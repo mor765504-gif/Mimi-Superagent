@@ -1,24 +1,20 @@
-"""Isolated browser engine port. Session authorization belongs to the caller.
+"""Isolated WPE WebKit browser engine port. Session authorization belongs to the caller.
 
 The caller must fence ownership and generation with each effect; this engine
 alone does not implement C-B authority or make takeover atomic.
 
-VNext17 Seam-4 extensions:
-- Retains /Applications/ego lite.app (com.citrolabs.ego.lite) discovery with full bundle metadata.
-- Adds persistent isolated profile launch (launch_persistent_context) per (environment_id, session_id).
-- Adds explicit Seam-4 environment_id binding and VM/remote transport routing (never silent host fallback).
-- Adds verified download handoff into the active environment's handoff_dir with SHA-256 receipts.
+VNext18 convergence:
+- WPE WebKit 2.54.x (`WPENativeDriver`) is the sole official Agent Browser runtime.
+- Legacy EgoLite, Chromium, Playwright, and CDP proxy shims are retired (fail-closed).
+- Preserves explicit Seam-4 environment_id binding and verified download handoffs.
 """
 from __future__ import annotations
 
 import asyncio
 import hashlib
-import math
 import os
-import plistlib
 import re
 import shutil
-import subprocess
 import time
 from copy import deepcopy
 from dataclasses import dataclass
@@ -26,16 +22,9 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Protocol
 from urllib.parse import urlsplit
 
-from .selkies_stream import PointerTelemetryTracker
-
-EGOLITE_APP_NAME = 'ego_lite'
-EGOLITE_BUNDLE_ID = 'com.citrolabs.ego.lite'
-DEFAULT_EGOLITE_APP_PATH = Path('/Applications/ego lite.app')
-EGOLITE_EXECUTABLE_NAME = 'ego lite'
-EGOLITE_CLI_NAME = 'ego-browser'
+MIMI_BROWSER_APP = 'mimi_browser'
 ENGINE_FAMILY_WPE = 'wpe-webkit'
 OFFICIAL_BROWSER_ENGINE_FAMILY = ENGINE_FAMILY_WPE
-ENGINE_FAMILY_EGOLITE = 'ego-lite'
 RETIRED_ENGINE_FAMILIES = frozenset({
     'ego-lite',
     'chromium',
@@ -43,12 +32,15 @@ RETIRED_ENGINE_FAMILIES = frozenset({
     'chrome',
     'playwright',
 })
-WPE_EXECUTABLE_CANDIDATES = ('cog', 'wpewebkit-webdriver')
-WPE_ROOTFS_COG_PATH = Path('/var/lib/mimi-wpe-rootfs/usr/bin/cog')
+WPE_EXECUTABLE_CANDIDATES = ('WPEWebDriver', 'MiniBrowser', 'cog', 'wpewebkit-webdriver')
 
+VALID_ENV_KINDS = frozenset({'host', 'vm', 'sandbox'})
+VALID_ENV_LIFECYCLE = frozenset({
+    'creating', 'ready', 'running', 'stopping', 'stopped', 'destroyed', 'error',
+})
+READY_ENV_STATES = frozenset({'ready', 'running'})
 
-def _is_production_runtime() -> bool:
-    return os.environ.get('MIMI_PRODUCTION', '').strip().lower() in {'1', 'true', 'yes', 'on'}
+_SAFE_FILENAME_RE = re.compile(r'[^A-Za-z0-9._-]+')
 
 
 def _is_nonempty_executable(path: str | Path | None) -> bool:
@@ -60,13 +52,17 @@ def _is_nonempty_executable(path: str | Path | None) -> bool:
     except OSError:
         return False
 
-VALID_ENV_KINDS = frozenset({'host', 'vm', 'sandbox'})
-VALID_ENV_LIFECYCLE = frozenset({
-    'creating', 'ready', 'running', 'stopping', 'stopped', 'destroyed', 'error',
-})
-READY_ENV_STATES = frozenset({'ready', 'running'})
 
-_SAFE_FILENAME_RE = re.compile(r'[^A-Za-z0-9._-]+')
+def discover_executable() -> str | None:
+    """Discover the official WPE WebKit runtime executable (never legacy browsers)."""
+    wpe_override = os.environ.get('MIMI_WPE_EXECUTABLE')
+    if wpe_override and _is_nonempty_executable(wpe_override):
+        return wpe_override
+    for name in WPE_EXECUTABLE_CANDIDATES:
+        found = shutil.which(name)
+        if found and _is_nonempty_executable(found):
+            return found
+    return None
 
 
 class EnvironmentTransportError(RuntimeError):
@@ -112,7 +108,7 @@ def _safe_origin(url: str | None) -> str:
 
 @dataclass(frozen=True)
 class BrowserEnvironmentBinding:
-    """Seam-4 unified execution environment descriptor consumed by EgoLite runtime."""
+    """Seam-4 unified execution environment descriptor consumed by Mimi Browser runtime."""
 
     environment_id: str
     node_id: str
@@ -293,380 +289,106 @@ def write_verified_handoff_file(
     }
 
 
-class BrowserTransportPort(Protocol):
-    """Transport port for VM or remote-node EgoLite instances (never silent host fallback)."""
-
-    async def prepare_browser(
-        self,
-        environment: BrowserEnvironmentBinding,
-        *,
-        session_id: str,
-        profile_dir: str | Path | None = None,
-        headless: bool = True,
-    ) -> dict[str, Any]:
-        """Return {'cdp_url': str, 'instance_ref'?: str, 'remote_downloads_dir'?: str}."""
-        ...
-
-    async def transfer_download(
-        self,
-        environment: BrowserEnvironmentBinding,
-        *,
-        remote_path: str,
-        filename: str,
-        source_origin: str = 'about:blank',
-    ) -> dict[str, Any]:
-        """Copy/verify a guest download into environment.handoff_dir and return its receipt."""
-        ...
-
-    async def close_browser(
-        self,
-        environment: BrowserEnvironmentBinding,
-        instance_ref: str | None = None,
-    ) -> None: ...
-
-
-class VMBrowserTransport:
-    """Concrete VM/remote EgoLite transport adapter over an explicit CDP endpoint & file fetcher."""
-
-    def __init__(
-        self,
-        *,
-        prepare_fn: Callable[..., Awaitable[dict[str, Any]] | dict[str, Any]],
-        fetch_download_fn: Callable[..., Awaitable[bytes] | bytes] | None = None,
-        close_fn: Callable[..., Awaitable[None] | None] | None = None,
-    ):
-        if not callable(prepare_fn):
-            raise ValueError('prepare_fn required')
-        self._prepare_fn = prepare_fn
-        self._fetch_download_fn = fetch_download_fn
-        self._close_fn = close_fn
-
-    async def prepare_browser(
-        self,
-        environment: BrowserEnvironmentBinding,
-        *,
-        session_id: str,
-        profile_dir: str | Path | None = None,
-        headless: bool = True,
-    ) -> dict[str, Any]:
-        res = self._prepare_fn(
-            environment=environment,
-            session_id=session_id,
-            profile_dir=str(profile_dir) if profile_dir is not None else None,
-            headless=headless,
-        )
-        if asyncio.iscoroutine(res) or hasattr(res, '__await__'):
-            res = await res
-        if not isinstance(res, dict) or not _valid_text(res.get('cdp_url'), max_len=1024):
-            raise EnvironmentTransportError(
-                503,
-                'VM_TRANSPORT_UNAVAILABLE',
-                'VM browser transport did not return a valid cdp_url',
-            )
-        return dict(res)
-
-    async def transfer_download(
-        self,
-        environment: BrowserEnvironmentBinding,
-        *,
-        remote_path: str,
-        filename: str,
-        source_origin: str = 'about:blank',
-    ) -> dict[str, Any]:
-        if self._fetch_download_fn is None:
-            # Shared-mount VM path: verify the file already resides inside environment.handoff_dir.
-            candidate = Path(remote_path).resolve()
-            handoff_root = Path(environment.handoff_dir).resolve()
-            if not candidate.is_file():
-                raise EnvironmentTransportError(
-                    503,
-                    'VM_DOWNLOAD_TRANSFER_FAILED',
-                    f'guest download missing at {remote_path}',
-                )
-            if handoff_root not in candidate.parents and candidate.parent != handoff_root:
-                raw = candidate.read_bytes()
-                return write_verified_handoff_file(
-                    handoff_root,
-                    filename or candidate.name,
-                    raw,
-                    environment_id=environment.environment_id,
-                    node_id=environment.node_id,
-                    session_id=environment.session_id,
-                    source_origin=source_origin,
-                    transport_mode='vm_shared_mount',
-                )
-            raw = candidate.read_bytes()
-            return {
-                'filename': candidate.name,
-                'path': str(candidate),
-                'handoff_dir': str(handoff_root),
-                'size_bytes': len(raw),
-                'sha256': hashlib.sha256(raw).hexdigest(),
-                'mime_type': 'application/octet-stream',
-                'environment_id': environment.environment_id,
-                'node_id': environment.node_id,
-                'session_id': environment.session_id,
-                'source_origin': _safe_origin(source_origin),
-                'transport': 'vm_shared_mount',
-                'created_at': time.time(),
-            }
-        data = self._fetch_download_fn(
-            environment=environment,
-            remote_path=remote_path,
-            filename=filename,
-        )
-        if asyncio.iscoroutine(data) or hasattr(data, '__await__'):
-            data = await data
-        if not isinstance(data, (bytes, bytearray)):
-            raise EnvironmentTransportError(
-                503,
-                'VM_DOWNLOAD_TRANSFER_FAILED',
-                'VM download fetcher returned invalid bytes',
-            )
-        return write_verified_handoff_file(
-            environment.handoff_dir,
-            filename,
-            bytes(data),
-            environment_id=environment.environment_id,
-            node_id=environment.node_id,
-            session_id=environment.session_id,
-            source_origin=source_origin,
-            transport_mode='vm_transport',
-        )
-
-    async def close_browser(
-        self,
-        environment: BrowserEnvironmentBinding,
-        instance_ref: str | None = None,
-    ) -> None:
-        if self._close_fn is None:
-            return
-        res = self._close_fn(environment=environment, instance_ref=instance_ref)
-        if asyncio.iscoroutine(res) or hasattr(res, '__await__'):
-            await res
-
-
-def discover_egolite_app(app_path: str | Path | None = None) -> dict[str, Any]:
-    """Discover the local EgoLite macOS app bundle without fabricating readiness."""
-    raw_override = os.environ.get('MIMI_EGOLITE_APP') if app_path is None else None
-    bundle = Path(app_path if app_path is not None else (raw_override or DEFAULT_EGOLITE_APP_PATH))
-    base = {
-        'browser_app': EGOLITE_APP_NAME,
-        'available': False,
-        'ready': False,
-        'app_path': str(bundle),
-        'executable': None,
-        'bundle_id': None,
-        'version': None,
-        'scm_revision': None,
-        'product_dir_name': None,
-        'framework_version': None,
-        'url_schemes': [],
-        'cli_path': shutil.which(EGOLITE_CLI_NAME),
-        'reason': None,
-    }
-    if not bundle.is_dir():
-        base['reason'] = 'egolite_bundle_missing'
-        return base
-
-    info_plist = bundle / 'Contents' / 'Info.plist'
-    exe_name = EGOLITE_EXECUTABLE_NAME
-    bundle_id = None
-    version = None
-    scm_revision = None
-    product_dir_name = None
-    url_schemes: list[str] = []
-    if info_plist.is_file():
-        try:
-            with info_plist.open('rb') as fh:
-                plist = plistlib.load(fh)
-        except (OSError, plistlib.InvalidFileException, ValueError):
-            base['reason'] = 'egolite_invalid_plist'
-            return base
-        if not isinstance(plist, dict):
-            base['reason'] = 'egolite_invalid_plist'
-            return base
-        raw_bid = plist.get('CFBundleIdentifier')
-        if isinstance(raw_bid, str) and raw_bid.strip():
-            bundle_id = raw_bid.strip()
-        raw_ver = plist.get('CFBundleShortVersionString') or plist.get('CFBundleVersion')
-        if isinstance(raw_ver, str) and raw_ver.strip():
-            version = raw_ver.strip()
-        raw_scm = plist.get('SCMRevision')
-        if isinstance(raw_scm, str) and raw_scm.strip():
-            scm_revision = raw_scm.strip()
-        raw_prod = plist.get('CrProductDirName')
-        if isinstance(raw_prod, str) and raw_prod.strip():
-            product_dir_name = raw_prod.strip()
-        raw_url_types = plist.get('CFBundleURLTypes')
-        if isinstance(raw_url_types, list):
-            for entry in raw_url_types:
-                if isinstance(entry, dict) and isinstance(entry.get('CFBundleURLSchemes'), list):
-                    for scheme in entry['CFBundleURLSchemes']:
-                        if isinstance(scheme, str) and scheme.strip() and scheme.strip() not in url_schemes:
-                            url_schemes.append(scheme.strip())
-        raw_exe = plist.get('CFBundleExecutable')
-        if isinstance(raw_exe, str) and raw_exe.strip() and '/' not in raw_exe and '..' not in raw_exe:
-            exe_name = raw_exe.strip()
-    elif info_plist.exists():
-        base['reason'] = 'egolite_invalid_plist'
-        return base
-
-    fw_current = bundle / 'Contents' / 'Frameworks' / 'ego Framework.framework' / 'Versions' / 'Current'
-    if fw_current.exists():
-        try:
-            base['framework_version'] = fw_current.resolve().name
-        except OSError:
-            pass
-
-    exe_path = bundle / 'Contents' / 'MacOS' / exe_name
-    base['bundle_id'] = bundle_id
-    base['version'] = version
-    base['scm_revision'] = scm_revision
-    base['product_dir_name'] = product_dir_name
-    base['url_schemes'] = url_schemes
-    if not exe_path.is_file():
-        base['reason'] = 'egolite_executable_missing'
-        return base
-    if not os.access(exe_path, os.X_OK):
-        base['reason'] = 'egolite_executable_not_executable'
-        return base
-
-    base['available'] = True
-    base['ready'] = True
-    base['executable'] = str(exe_path)
-    base['official_agent_browser'] = False
-    base['retired_as_agent_browser'] = True
-    base['official_engine_family'] = ENGINE_FAMILY_WPE
-    return base
-
-
-def discover_executable(
-    app_path: str | Path | None = None,
-    *,
-    allow_isolated_test_compat: bool = False,
-):
-    """Discover the official WPE WebKit runtime executable.
-
-    Never falls back to legacy EgoLite, Chrome, Chromium, or Playwright in
-    normal/production operation. Legacy bundle lookup requires explicit
-    ``allow_isolated_test_compat=True`` outside production mode.
-    """
-    wpe_override = os.environ.get('MIMI_WPE_EXECUTABLE')
-    if wpe_override and _is_nonempty_executable(wpe_override):
-        return wpe_override
-    for name in WPE_EXECUTABLE_CANDIDATES:
-        found = shutil.which(name)
-        if found and _is_nonempty_executable(found):
-            return found
-    if _is_nonempty_executable(WPE_ROOTFS_COG_PATH):
-        return str(WPE_ROOTFS_COG_PATH)
-    if allow_isolated_test_compat and not _is_production_runtime():
-        override = os.environ.get('FRUGAL_BROWSER_EXECUTABLE')
-        if override:
-            return override
-        egolite = discover_egolite_app(app_path)
-        return egolite['executable'] if egolite['available'] else None
-    return None
-
-
-def activate_egolite_window(app_path: str | Path | None = None) -> dict[str, Any]:
-    """Bring /Applications/ego lite.app to foreground for human takeover on macOS."""
-    info = discover_egolite_app(app_path)
-    if not info['ready']:
-        return {'activated': False, 'reason': info['reason'], 'app_path': info['app_path']}
-    if os.uname().sysname != 'Darwin':
-        return {'activated': False, 'reason': 'macos_required', 'app_path': info['app_path']}
-    try:
-        proc = subprocess.run(
-            ['open', '-a', info['app_path']],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            stdin=subprocess.DEVNULL,
-        )
-        return {
-            'activated': proc.returncode == 0,
-            'returncode': proc.returncode,
-            'app_path': info['app_path'],
-            'bundle_id': info['bundle_id'],
-        }
-    except (OSError, subprocess.SubprocessError) as exc:
-        return {'activated': False, 'reason': str(exc), 'app_path': info['app_path']}
-
-
 class BrowserEngine:
+    """WPE-only browser engine facade delegating to WPENativeDriver."""
+
     def __init__(
         self,
-        page,
-        context=None,
-        browser=None,
-        playwright=None,
+        driver: Any = None,
         *,
+        backend: Any = None,
         user_data_dir: str | Path | None = None,
         downloads_dir: str | Path | None = None,
-        environment: BrowserEnvironmentBinding | None = None,
+        environment: BrowserEnvironmentBinding | dict[str, Any] | None = None,
         session_id: str | None = None,
-        cdp_url: str | None = None,
-        transport: BrowserTransportPort | None = None,
-        transport_instance_ref: str | None = None,
         headless: bool = True,
-        executable: str | None = None,
+        viewport: dict[str, int] | None = None,
+        wpe_platform: str = 'wayland',
     ):
-        self._page = page
-        self._context = context
-        self._browser = browser
-        self._playwright = playwright
+        if driver is None and backend is not None:
+            from .wpe_driver import WPENativeDriver
+            driver = WPENativeDriver(
+                environment=environment,
+                backend=backend,
+                session_id=session_id,
+                profile_dir=user_data_dir,
+                downloads_dir=downloads_dir,
+                viewport=viewport,
+                wpe_platform=wpe_platform,
+            )
+        self._driver = driver
         self._closed = False
         self._closing = False
         self._close_lock = asyncio.Lock()
-        self._close_error = None
-        self.user_data_dir = str(Path(user_data_dir).resolve()) if user_data_dir is not None else None
-        self.downloads_dir = str(Path(downloads_dir).resolve()) if downloads_dir is not None else None
-        self.environment = environment
-        self.session_id = session_id or (environment.session_id if environment is not None else None)
-        self.cdp_url = cdp_url
-        self._transport = transport
-        self._transport_instance_ref = transport_instance_ref
+        self._close_error: BaseException | None = None
         self.headless = bool(headless)
-        self.executable = executable
-        self._downloads: list[dict[str, Any]] = []
-        self._scene_generation = 1
-        self._window_generation = 1
-        self._pointer = PointerTelemetryTracker(
-            scene_generation=self._scene_generation,
-            window_generation=self._window_generation,
-        )
+
+    @property
+    def cdp_url(self) -> None:
+        return None
 
     @property
     def scene_generation(self) -> int:
-        return self._scene_generation
+        return getattr(self._driver, 'scene_generation', 1)
 
     @property
     def window_generation(self) -> int:
-        return self._window_generation
+        return getattr(self._driver, 'window_generation', 1)
+
+    @property
+    def environment(self) -> BrowserEnvironmentBinding | None:
+        return getattr(self._driver, 'environment', None)
+
+    @environment.setter
+    def environment(self, value: BrowserEnvironmentBinding | None) -> None:
+        if self._driver is not None:
+            self._driver.environment = value
+
+    @property
+    def downloads_dir(self) -> str | None:
+        return getattr(self._driver, 'downloads_dir', None)
+
+    @downloads_dir.setter
+    def downloads_dir(self, value: str | None) -> None:
+        if self._driver is not None:
+            self._driver.downloads_dir = value
 
     @property
     def environment_id(self) -> str | None:
-        return self.environment.environment_id if self.environment is not None else None
+        env = self.environment
+        return env.environment_id if env is not None else None
 
     @property
     def node_id(self) -> str | None:
-        return self.environment.node_id if self.environment is not None else None
+        env = self.environment
+        return env.node_id if env is not None else None
+
+    @property
+    def session_id(self) -> str | None:
+        return getattr(self._driver, 'session_id', None)
+
+    @property
+    def user_data_dir(self) -> str | None:
+        return getattr(self._driver, 'profile_dir', None)
 
     @property
     def transport_mode(self) -> str:
-        if self._transport is not None:
-            return 'vm_transport'
-        if self.cdp_url:
-            return 'cdp'
-        if self.user_data_dir:
-            return 'egolite_persistent'
-        return 'egolite_ephemeral'
+        return getattr(self._driver, 'transport_mode', 'wpe_native')
+
+    @property
+    def commit_status(self) -> str:
+        if self._closed or self._closing:
+            return 'CLOSED'
+        return getattr(self._driver, 'commit_status', 'CLOSED' if self._driver is None else 'CONFIRMED')
 
     def environment_metadata(self) -> dict[str, Any]:
+        if self._driver is not None and callable(getattr(self._driver, 'environment_metadata', None)):
+            meta = dict(self._driver.environment_metadata())
+            meta.setdefault('browser_app', MIMI_BROWSER_APP)
+            return meta
         return {
-            'browser_app': EGOLITE_APP_NAME,
+            'browser_app': MIMI_BROWSER_APP,
+            'engine_family': ENGINE_FAMILY_WPE,
             'transport_mode': self.transport_mode,
             'environment_id': self.environment_id,
             'node_id': self.node_id,
@@ -675,6 +397,7 @@ class BrowserEngine:
             'downloads_dir': self.downloads_dir,
             'headless': self.headless,
             'persistent_profile': self.user_data_dir is not None,
+            'cdp_enabled': False,
             'ready': self.is_ready(),
         }
 
@@ -691,21 +414,14 @@ class BrowserEngine:
         locale: str = 'en-US',
         cdp_url: str | None = None,
         environment: BrowserEnvironmentBinding | dict[str, Any] | None = None,
-        transport: BrowserTransportPort | None = None,
+        transport: Any = None,
         session_id: str | None = None,
         accept_downloads: bool = True,
         engine_family: str | None = None,
         wpe_platform: str = 'wayland',
         wpe_backend: Any = None,
-        allow_isolated_test_compat: bool = False,
     ):
-        """Launch Mimi Browser (WPE WebKit 2.54.x native), failing closed on retired engines.
-
-        ``ENGINE_FAMILY_WPE`` (``'wpe-webkit'``) is the sole official Agent Browser
-        runtime. Passing ``cdp_url``, legacy ``engine_family`` (``'ego-lite'``,
-        ``'chromium'``, ``'firefox'``), or omitting WPE in normal/production calls
-        raises ``EnvironmentTransportError(410, 'LEGACY_BROWSER_ENGINE_RETIRED', ...)``.
-        """
+        """Launch Mimi Browser (WPE WebKit 2.54.x native), failing closed on retired engines."""
         from .wpe_driver import WPEBrowserTransport, WPENativeDriver
 
         normalized_family = (
@@ -742,194 +458,20 @@ class BrowserEngine:
             await wpe_driver.start(headless=headless)
             return wpe_driver
 
-        if (
-            not allow_isolated_test_compat
-            or environment is not None
-            or _is_production_runtime()
-        ):
-            requested = normalized_family or ('cdp' if cdp_url else 'unspecified')
-            raise EnvironmentTransportError(
-                410,
-                'LEGACY_BROWSER_ENGINE_RETIRED',
-                f'Legacy browser engine ({requested}) is retired; only {ENGINE_FAMILY_WPE!r} is supported',
-            )
-
-        env_binding: BrowserEnvironmentBinding | None = None
-        if environment is not None:
-            env_binding = validate_environment_binding(
-                environment,
-                expected_session_id=session_id,
-                require_browser=True,
-                require_ready=True,
-            )
-
-        effective_downloads: Path | None = None
-        if env_binding is not None:
-            handoff_root = Path(env_binding.handoff_dir).resolve()
-            if downloads_path is not None:
-                candidate_dl = Path(downloads_path).resolve()
-                if candidate_dl != handoff_root and handoff_root not in candidate_dl.parents:
-                    raise EnvironmentTransportError(
-                        400,
-                        'DOWNLOADS_OUTSIDE_HANDOFF_DIR',
-                        'downloads_path must stay inside environment.handoff_dir',
-                    )
-                effective_downloads = candidate_dl
-            else:
-                effective_downloads = handoff_root
-            if env_binding.kind == 'host':
-                effective_downloads.mkdir(mode=0o700, parents=True, exist_ok=True)
-        elif downloads_path is not None:
-            effective_downloads = Path(downloads_path).resolve()
-            effective_downloads.mkdir(mode=0o700, parents=True, exist_ok=True)
-
-        # Seam-4: VM environment MUST use VM/remote transport or explicit VM CDP endpoint.
-        transport_instance_ref: str | None = None
-        effective_cdp_url = cdp_url
-        if env_binding is not None and env_binding.kind == 'vm':
-            if transport is not None:
-                prepared = await transport.prepare_browser(
-                    env_binding,
-                    session_id=session_id or env_binding.session_id,
-                    profile_dir=user_data_dir,
-                    headless=headless,
-                )
-                effective_cdp_url = prepared['cdp_url']
-                transport_instance_ref = prepared.get('instance_ref')
-            elif not effective_cdp_url:
-                raise EnvironmentTransportError(
-                    503,
-                    'VM_TRANSPORT_UNAVAILABLE',
-                    f'VM environment {env_binding.environment_id} requires VM browser transport or cdp_url; host fallback forbidden',
-                )
-
-        from playwright.async_api import async_playwright
-        p = await async_playwright().start()
-        browser = context = None
-        vp = dict(viewport) if viewport is not None else {'width': 1366, 'height': 900}
-        try:
-            if effective_cdp_url:
-                browser = await p.chromium.connect_over_cdp(effective_cdp_url)
-                if browser.contexts:
-                    context = browser.contexts[0]
-                else:
-                    context = await browser.new_context(
-                        locale=locale,
-                        viewport=vp,
-                        accept_downloads=accept_downloads,
-                    )
-                page = context.pages[0] if context.pages else await context.new_page()
-                return cls(
-                    page,
-                    context,
-                    browser,
-                    p,
-                    user_data_dir=user_data_dir,
-                    downloads_dir=effective_downloads,
-                    environment=env_binding,
-                    session_id=session_id,
-                    cdp_url=effective_cdp_url,
-                    transport=transport,
-                    transport_instance_ref=transport_instance_ref,
-                    headless=headless,
-                    executable=None,
-                )
-
-            executable = executable or discover_executable(allow_isolated_test_compat=True)
-            launch_kwargs: dict[str, Any] = {
-                'headless': headless,
-                'chromium_sandbox': True,
-            }
-            if executable:
-                launch_kwargs['executable_path'] = executable
-            if args is not None:
-                launch_kwargs['args'] = list(args)
-            if effective_downloads is not None:
-                launch_kwargs['downloads_path'] = str(effective_downloads)
-
-            if user_data_dir is not None:
-                profile_path = Path(user_data_dir).resolve()
-                profile_path.mkdir(mode=0o700, parents=True, exist_ok=True)
-                context = await p.chromium.launch_persistent_context(
-                    str(profile_path),
-                    locale=locale,
-                    viewport=vp,
-                    accept_downloads=accept_downloads,
-                    **launch_kwargs,
-                )
-                page = context.pages[0] if context.pages else await context.new_page()
-                return cls(
-                    page,
-                    context,
-                    None,
-                    p,
-                    user_data_dir=profile_path,
-                    downloads_dir=effective_downloads,
-                    environment=env_binding,
-                    session_id=session_id,
-                    headless=headless,
-                    executable=executable,
-                )
-
-            browser = await p.chromium.launch(**launch_kwargs)
-            context = await browser.new_context(
-                locale=locale,
-                viewport=vp,
-                accept_downloads=accept_downloads,
-            )
-            page = await context.new_page()
-            return cls(
-                page,
-                context,
-                browser,
-                p,
-                downloads_dir=effective_downloads,
-                environment=env_binding,
-                session_id=session_id,
-                headless=headless,
-                executable=executable,
-            )
-        except BaseException:
-            try:
-                if context:
-                    await context.close()
-            finally:
-                try:
-                    if browser:
-                        await browser.close()
-                finally:
-                    try:
-                        await p.stop()
-                    finally:
-                        if transport is not None and env_binding is not None:
-                            try:
-                                await transport.close_browser(env_binding, transport_instance_ref)
-                            except Exception:
-                                pass
-            raise
+        requested = normalized_family or ('cdp' if cdp_url else 'unspecified')
+        raise EnvironmentTransportError(
+            410,
+            'LEGACY_BROWSER_ENGINE_RETIRED',
+            f'Legacy browser engine ({requested}) is retired; only {ENGINE_FAMILY_WPE!r} is supported',
+        )
 
     @classmethod
-    async def connect_over_cdp(
-        cls,
-        cdp_url: str,
-        *,
-        environment: BrowserEnvironmentBinding | dict[str, Any] | None = None,
-        transport: BrowserTransportPort | None = None,
-        session_id: str | None = None,
-        downloads_path: str | Path | None = None,
-        viewport: dict[str, int] | None = None,
-        allow_isolated_test_compat: bool = False,
-    ):
-        if not _valid_text(cdp_url, max_len=1024):
-            raise ValueError('invalid cdp_url')
-        return await cls.launch(
-            cdp_url=cdp_url,
-            environment=environment,
-            transport=transport,
-            session_id=session_id,
-            downloads_path=downloads_path,
-            viewport=viewport,
-            allow_isolated_test_compat=allow_isolated_test_compat,
+    async def connect_over_cdp(cls, cdp_url: str, **_kwargs):
+        """Always forbid CDP shims in WPE-only BrowserEngine."""
+        raise EnvironmentTransportError(
+            400,
+            'CDP_SHIM_FORBIDDEN',
+            'CDP proxy shims are forbidden; only native WPE WebKit is supported',
         )
 
     @classmethod
@@ -961,220 +503,82 @@ class BrowserEngine:
         )
 
     def is_ready(self) -> bool:
-        return not self._closing and not self._closed
+        if self._closing or self._closed or self._driver is None:
+            return False
+        return bool(self._driver.is_ready())
 
-    def _require_open(self):
-        if self._closing or self._closed:
+    def _require_open(self) -> Any:
+        if self._closing or self._closed or self._driver is None:
             raise RuntimeError('browser session closed')
+        return self._driver
 
-    @staticmethod
-    def _validate_xy(x, y):
-        if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0 for v in (x, y)):
-            raise ValueError('invalid coordinates')
-        return float(x), float(y)
+    async def start(self, *, headless: bool = True) -> dict[str, Any]:
+        driver = self._require_open()
+        return await driver.start(headless=headless)
 
-    async def navigate(self, url):
-        self._require_open()
-        if not isinstance(url, str) or not url:
-            raise ValueError('invalid URL')
-        await self._page.goto(url, wait_until='load')
-        self._scene_generation += 1
-        self._window_generation += 1
-        self._pointer.sync_generations(
-            scene_generation=self._scene_generation,
-            window_generation=self._window_generation,
-        )
+    async def navigate(self, url: str, *, action_id: str | None = None) -> None:
+        driver = self._require_open()
+        await driver.navigate(url, action_id=action_id)
 
-    async def screenshot(self):
-        self._require_open()
-        return await self._page.screenshot(type='png')
+    async def screenshot(self) -> bytes:
+        driver = self._require_open()
+        return await driver.screenshot()
 
-    async def move(self, x, y, *, action_id: str | None = None):
-        self._require_open()
-        nx, ny = self._validate_xy(x, y)
-        await self._page.mouse.move(nx, ny)
-        self._scene_generation += 1
-        self._pointer.record(
-            'drag_move' if self._pointer.button_down else 'move',
-            nx,
-            ny,
-            button_down=self._pointer.button_down,
-            action_id=action_id,
-            confirmed=True,
-            scene_generation=self._scene_generation,
-            window_generation=self._window_generation,
-        )
+    async def observe_perception(self, *, include_frame: bool = True):
+        driver = self._require_open()
+        return await driver.observe_perception(include_frame=include_frame)
 
-    async def mouse_down(self, x, y, *, button: str = 'left', action_id: str | None = None):
-        self._require_open()
-        nx, ny = self._validate_xy(x, y)
-        await self._page.mouse.move(nx, ny)
-        await self._page.mouse.down(button=button)
-        self._scene_generation += 1
-        self._pointer.record(
-            'drag_start',
-            nx,
-            ny,
-            button_down=True,
-            drag_origin={'x': nx, 'y': ny},
-            action_id=action_id,
-            confirmed=True,
-            scene_generation=self._scene_generation,
-            window_generation=self._window_generation,
-        )
+    async def reconcile_unknown(self):
+        driver = self._require_open()
+        return await driver.reconcile_unknown()
 
-    async def mouse_up(self, x, y, *, button: str = 'left', action_id: str | None = None):
-        self._require_open()
-        nx, ny = self._validate_xy(x, y)
-        await self._page.mouse.move(nx, ny)
-        await self._page.mouse.up(button=button)
-        self._scene_generation += 1
-        self._pointer.record(
-            'drag_end',
-            nx,
-            ny,
-            button_down=False,
-            drag_origin=None,
-            action_id=action_id,
-            confirmed=True,
-            scene_generation=self._scene_generation,
-            window_generation=self._window_generation,
-        )
+    async def move(self, x: float, y: float, *, action_id: str | None = None) -> None:
+        driver = self._require_open()
+        await driver.move(x, y, action_id=action_id)
 
-    async def drag(self, x1, y1, x2, y2, *, action_id: str | None = None):
-        self._require_open()
-        sx, sy = self._validate_xy(x1, y1)
-        ex, ey = self._validate_xy(x2, y2)
-        await self._page.mouse.move(sx, sy)
-        await self._page.mouse.down()
-        await self._page.mouse.move((sx + ex) / 2.0, (sy + ey) / 2.0)
-        await self._page.mouse.move(ex, ey)
-        await self._page.mouse.up()
-        self._scene_generation += 1
-        self._pointer.record(
-            'drag_start',
-            sx,
-            sy,
-            button_down=True,
-            drag_origin={'x': sx, 'y': sy},
-            action_id=action_id,
-            confirmed=True,
-            scene_generation=self._scene_generation,
-            window_generation=self._window_generation,
-        )
-        self._pointer.record(
-            'drag_end',
-            ex,
-            ey,
-            button_down=False,
-            drag_origin={'x': sx, 'y': sy},
-            action_id=action_id,
-            confirmed=True,
-            scene_generation=self._scene_generation,
-            window_generation=self._window_generation,
-        )
+    async def mouse_down(self, x: float, y: float, *, button: str = 'left', action_id: str | None = None) -> None:
+        driver = self._require_open()
+        await driver.mouse_down(x, y, button=button, action_id=action_id)
 
-    async def click(self, x, y, *, action_id: str | None = None):
-        self._require_open()
-        nx, ny = self._validate_xy(x, y)
-        await self._page.mouse.click(nx, ny)
-        self._scene_generation += 1
-        self._pointer.record(
-            'click',
-            nx,
-            ny,
-            button_down=False,
-            drag_origin=None,
-            action_id=action_id,
-            confirmed=True,
-            scene_generation=self._scene_generation,
-            window_generation=self._window_generation,
-        )
+    async def mouse_up(self, x: float, y: float, *, button: str = 'left', action_id: str | None = None) -> None:
+        driver = self._require_open()
+        await driver.mouse_up(x, y, button=button, action_id=action_id)
+
+    async def drag(self, x1: float, y1: float, x2: float, y2: float, *, action_id: str | None = None) -> None:
+        driver = self._require_open()
+        await driver.drag(x1, y1, x2, y2, action_id=action_id)
+
+    async def click(self, x: float, y: float, *, action_id: str | None = None) -> None:
+        driver = self._require_open()
+        await driver.click(x, y, action_id=action_id)
 
     def mark_pointer_stationary(self) -> dict[str, Any]:
-        return self._pointer.mark_stationary(
-            scene_generation=self._scene_generation,
-            window_generation=self._window_generation,
-        )
+        driver = self._require_open()
+        return driver.mark_pointer_stationary()
 
     def pointer_state(self) -> dict[str, Any]:
-        return self._pointer.snapshot()
+        driver = self._require_open()
+        return driver.pointer_state()
 
-    async def key(self, key):
-        self._require_open()
-        if not isinstance(key, str) or not key or len(key) > 128:
-            raise ValueError('invalid key')
-        await self._page.keyboard.press(key)
+    async def key(self, key: str, *, action_id: str | None = None) -> None:
+        driver = self._require_open()
+        await driver.key(key, action_id=action_id)
+
+    async def type_text(self, text: str) -> None:
+        driver = self._require_open()
+        await driver.type_text(text)
+
+    async def scroll(self, dx: int, dy: int) -> None:
+        driver = self._require_open()
+        await driver.scroll(dx, dy)
 
     async def current_url(self) -> str:
-        self._require_open()
-        return str(getattr(self._page, 'url', '') or '')
+        driver = self._require_open()
+        return await driver.current_url()
 
-    def _target_handoff_dir(self) -> Path:
-        if self.environment is not None:
-            return Path(self.environment.handoff_dir).resolve()
-        if self.downloads_dir is not None:
-            return Path(self.downloads_dir).resolve()
-        raise EnvironmentTransportError(
-            400,
-            'HANDOFF_DIR_UNCONFIGURED',
-            'no environment handoff_dir or downloads_dir configured for browser downloads',
-        )
-
-    async def download_from_trigger(
-        self,
-        trigger: Callable[[], Awaitable[Any]],
-        *,
-        filename: str | None = None,
-        timeout_ms: int = 30000,
-    ) -> dict[str, Any]:
-        """Execute a page trigger that starts a browser download and land it in handoff_dir."""
-        self._require_open()
-        handoff_root = self._target_handoff_dir()
-        async with self._page.expect_download(timeout=timeout_ms) as dl_info:
-            await trigger()
-        download = await dl_info.value
-        suggested = filename or getattr(download, 'suggested_filename', None) or 'download.bin'
-        src_url = getattr(download, 'url', None) or getattr(self._page, 'url', 'about:blank')
-
-        if self._transport is not None and self.environment is not None:
-            remote_path = await download.path()
-            if not remote_path:
-                raise EnvironmentTransportError(503, 'VM_DOWNLOAD_TRANSFER_FAILED', 'remote download path unavailable')
-            receipt = await self._transport.transfer_download(
-                self.environment,
-                remote_path=str(remote_path),
-                filename=suggested,
-                source_origin=src_url,
-            )
-        else:
-            handoff_root.mkdir(mode=0o700, parents=True, exist_ok=True)
-            safe_name = sanitize_download_filename(suggested)
-            stem = Path(safe_name).stem or 'download'
-            suffix = Path(safe_name).suffix
-            dest = handoff_root / safe_name
-            counter = 1
-            while dest.exists():
-                dest = handoff_root / f'{stem}_{counter}{suffix}'
-                counter += 1
-            await download.save_as(str(dest))
-            raw = dest.read_bytes()
-            receipt = {
-                'filename': dest.name,
-                'path': str(dest.resolve()),
-                'handoff_dir': str(handoff_root),
-                'size_bytes': len(raw),
-                'sha256': hashlib.sha256(raw).hexdigest(),
-                'mime_type': 'application/octet-stream',
-                'environment_id': self.environment_id,
-                'node_id': self.node_id,
-                'session_id': self.session_id,
-                'source_origin': _safe_origin(src_url),
-                'transport': self.transport_mode,
-                'created_at': time.time(),
-            }
-        self._downloads.append(deepcopy(receipt))
-        return receipt
+    async def window_info(self) -> dict[str, Any]:
+        driver = self._require_open()
+        return await driver.window_info()
 
     async def save_download_bytes(
         self,
@@ -1184,75 +588,32 @@ class BrowserEngine:
         source_origin: str = 'about:blank',
         mime_type: str = 'application/octet-stream',
     ) -> dict[str, Any]:
-        """Persist verified download bytes directly into the active environment's handoff_dir."""
-        self._require_open()
-        handoff_root = self._target_handoff_dir()
-        receipt = write_verified_handoff_file(
-            handoff_root,
+        driver = self._require_open()
+        return await driver.save_download_bytes(
             filename,
             data,
-            environment_id=self.environment_id,
-            node_id=self.node_id,
-            session_id=self.session_id,
             source_origin=source_origin,
-            transport_mode=self.transport_mode,
             mime_type=mime_type,
         )
-        self._downloads.append(deepcopy(receipt))
-        return receipt
 
     def list_downloads(self) -> list[dict[str, Any]]:
-        return deepcopy(self._downloads)
+        if self._driver is None:
+            return []
+        return self._driver.list_downloads()
 
-    async def close(self):
-        # Fence effects immediately, but retain ownership until each awaited
-        # cleanup confirms completion. No detached cleanup outlives the caller.
+    async def close(self) -> None:
         self._closing = True
-        self._pointer.mark_paused(
-            reason_state='disconnected',
-            clear_confirmed=True,
-            scene_generation=self._scene_generation,
-            window_generation=self._window_generation,
-        )
         async with self._close_lock:
-            errors = []
-            for attribute, method in (('_context', 'close'), ('_browser', 'close'), ('_playwright', 'stop')):
-                resource = getattr(self, attribute)
-                if resource is None:
-                    continue
+            if self._closed:
+                return
+            if self._driver is not None:
                 try:
-                    await getattr(resource, method)()
-                except asyncio.CancelledError as exc:
-                    # The interrupted resource and all later resources remain
-                    # owned for the next close under the same lifecycle.
+                    await self._driver.close()
+                except BaseException as exc:
                     self._close_error = exc
                     raise
-                except Exception as exc:
-                    # EgoLite (Chromium 156) with --no-startup-window may exit immediately
-                    # when its final context closes, causing Playwright to raise
-                    # TargetClosedError even though the target is already cleanly closed.
-                    if attribute in ('_context', '_browser') and type(exc).__name__ == 'TargetClosedError':
-                        setattr(self, attribute, None)
-                    else:
-                        errors.append(exc)
-                else:
-                    setattr(self, attribute, None)
-            if self._transport is not None and self.environment is not None:
-                try:
-                    await self._transport.close_browser(self.environment, self._transport_instance_ref)
-                except asyncio.CancelledError as exc:
-                    self._close_error = exc
-                    raise
-                except Exception as exc:
-                    errors.append(exc)
-                else:
-                    self._transport = None
-                    self._transport_instance_ref = None
-            self._closed = all(resource is None for resource in
-                               (self._context, self._browser, self._playwright, self._transport))
-            self._close_error = errors[0] if errors else None
-            if errors:
-                raise errors[0]
+            self._closed = True
+            self._close_error = None
 
 
 # The engine and the C-B authority are separate ports. The authority must hold

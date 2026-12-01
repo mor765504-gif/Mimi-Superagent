@@ -11,6 +11,13 @@ struct MimiChatMessage: Identifiable, Equatable {
     var role: String
     var text: String
     var imageData: Data? = nil
+    var runID: String? = nil
+}
+
+struct MimiHistoryPayload: Equatable {
+    var messages: [MimiChatMessage]
+    var collabRuns: [String: MultiAgentTurnCard]
+    var runOrder: [String]
 }
 
 enum NativeChatError: LocalizedError {
@@ -184,6 +191,67 @@ final class NativeChatAPI: NativeChatTransport {
         }
     }
 
+    static func historyPayload(from response: [String: Any]) throws -> MimiHistoryPayload {
+        guard let rows = response["data"] as? [[String: Any]] else { throw NativeChatError.invalidResponse }
+        let messages = try historyMessages(rows)
+        var rawRuns: [[String: Any]] = []
+        var runOrder: [String] = []
+
+        func appendRuns(_ candidate: Any?) {
+            if let array = candidate as? [[String: Any]] {
+                for item in array {
+                    rawRuns.append(item)
+                    if let rid = item["run_id"] as? String, !rid.isEmpty, !runOrder.contains(rid) {
+                        runOrder.append(rid)
+                    }
+                }
+            } else if let map = candidate as? [String: Any] {
+                let entries: [(String, [String: Any])] = map.compactMap { key, value in
+                    guard var dict = value as? [String: Any] else { return nil }
+                    if (dict["run_id"] as? String)?.isEmpty ?? true {
+                        dict["run_id"] = key
+                    }
+                    return (key, dict)
+                }.sorted { lhs, rhs in
+                    let lts = (lhs.1["updated_at"] as? Double) ?? (lhs.1["updated_at"] as? Int).map(Double.init) ?? 0
+                    let rts = (rhs.1["updated_at"] as? Double) ?? (rhs.1["updated_at"] as? Int).map(Double.init) ?? 0
+                    if lts != rts { return lts < rts }
+                    return lhs.0 < rhs.0
+                }
+                for (key, dict) in entries {
+                    rawRuns.append(dict)
+                    let rid = (dict["run_id"] as? String) ?? key
+                    if !rid.isEmpty, !runOrder.contains(rid) {
+                        runOrder.append(rid)
+                    }
+                }
+            }
+        }
+
+        appendRuns(response["collab_runs"])
+        for row in rows {
+            appendRuns(row["collab_runs"])
+            if let displayMeta = row["display_metadata"] as? [String: Any] {
+                appendRuns(displayMeta["mimi_collab_runs_v1"])
+            }
+            if let record = (row["ui"] as? [String: Any])?["record"] as? [String: Any],
+               let blocks = record["blocks"] as? [[String: Any]] {
+                for block in blocks where block["type"] as? String == "collab_card" {
+                    var normalized = block
+                    if (normalized["run_id"] as? String)?.isEmpty ?? true,
+                       let rowRunID = (row["run_id"] as? String) ?? (record["run_id"] as? String) {
+                        normalized["run_id"] = rowRunID
+                    }
+                    appendRuns([normalized])
+                }
+            }
+        }
+
+        let hydrated = MultiAgentActivityReducer.hydrateFromHistory(rawRuns)
+        let orderedKeys = runOrder.filter { hydrated[$0] != nil } + hydrated.keys.filter { !runOrder.contains($0) }.sorted()
+        return MimiHistoryPayload(messages: messages, collabRuns: hydrated, runOrder: orderedKeys)
+    }
+
     // A native screenshot block may be referenced later in the same assistant turn.
     // Only fold matching, server-supplied image bytes. Leave ordinary Markdown intact.
     static func historyMessages(_ rows: [[String: Any]]) throws -> [MimiChatMessage] {
@@ -254,7 +322,9 @@ final class NativeChatAPI: NativeChatTransport {
         if role == "tool" || (captureEnvelope && record?["text"] == nil) {
             text = image == nil ? "工具执行结果" : "截图"
         }
-        return MimiChatMessage(id: String(describing: rawID), role: role, text: text, imageData: image)
+        let collabBlockRunID = blocks.first(where: { $0["type"] as? String == "collab_card" })?["run_id"] as? String
+        let rowRunID = (row["run_id"] as? String) ?? (record?["run_id"] as? String) ?? collabBlockRunID
+        return MimiChatMessage(id: String(describing: rawID), role: role, text: text, imageData: image, runID: rowRunID)
     }
 
     static func inlineImage(_ value: String?) -> Data? {

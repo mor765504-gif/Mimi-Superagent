@@ -379,7 +379,7 @@ export function translateMimiUiEvent(event, { originSessionId, assistantContentF
         name: 'browser:handoff',
         payload: {
           handoff_id: String(safeInner.handoff_id || ''),
-          browser_app: String(safeInner.browser_app || 'ego_lite'),
+          browser_app: String(safeInner.browser_app || 'mimi_browser'),
           session_id: String(safeInner.session_id || session_id),
           origin_session_id,
           reason: String(safeInner.reason || 'login'),

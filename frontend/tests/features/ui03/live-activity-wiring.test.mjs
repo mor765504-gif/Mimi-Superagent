@@ -613,7 +613,7 @@ test('UI03 Real Producer Shapes: Search Evidence domains, OAR External Agent, au
 
   projector.consume(makeUiEvent('browser.handoff', {
     handoff_id: 'hoff_99',
-    browser_app: 'ego_lite',
+    browser_app: 'mimi_browser',
     session_id: 's-oar',
     reason: 'mfa',
     target_url_origin: 'https://wx.mail.qq.com/login?sid=secret_sid',
@@ -847,7 +847,7 @@ test('UI03 End-to-End Wiring: activity-panel fallback & UI01/UI02 renderer seam,
       }, { session_id: 's1', run_id: 'r1', message_id: 'm1' }),
       makeUiEvent('browser.handoff', {
         handoff_id: 'ho-live',
-        browser_app: 'ego_lite',
+        browser_app: 'mimi_browser',
         session_id: 's1',
         reason: 'login',
         target_url_origin: 'https://docs.qq.com/desktop?secret=strip-me',

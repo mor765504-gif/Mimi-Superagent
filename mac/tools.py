@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 
-ALLOWED=('node','npm','npx','cua-driver','pdftotext','pdfinfo','ffmpeg','ffprobe','agent-browser','browser-use','uvx')
+ALLOWED=('node','npm','npx','cua-driver','pdftotext','pdfinfo','ffmpeg','ffprobe','limactl','uvx')
 SYSTEM='/usr/bin:/bin:/usr/sbin:/sbin'
 FFMPEG_WHEEL_SHA256='5636d691e36e5274b13fe38182b1f627b2e35dcecc63944012c2470f9484fc45'
 
@@ -100,7 +100,7 @@ def status(home):
     if (home/'runtime/bin').is_dir() and str(home/'runtime/bin') not in extra_bins:
         extra_bins.append(str(home/'runtime/bin'))
     return {'tools':valid,'invalid':invalid,'required_missing':[] if 'node' in valid else ['node'],
-            'optional_missing':[n for n in ('cua-driver','pdftotext','pdfinfo','ffmpeg','ffprobe','agent-browser') if n not in valid],
+            'optional_missing':[n for n in ('cua-driver','pdftotext','pdfinfo','ffmpeg','ffprobe','limactl') if n not in valid],
             'hermes_cua_driver_cmd':cua_path,
             'cua_driver':{'installed':cua_path is not None,'path':cua_path,'registered':'cua-driver' in valid,
                           'version':valid['cua-driver']['version'] if 'cua-driver' in valid else None},
@@ -110,7 +110,7 @@ def discover(home):
     # Never replace a user's existing selection, even if it now needs repair.
     existing=load(home)['tools']
     candidates={}
-    prefixes=[home/'runtime/bin',Path.home()/'.local/opt/node/bin',Path('/opt/homebrew/opt/node@22/bin'),Path('/usr/local/opt/node@22/bin'),Path('/opt/homebrew/bin'),Path('/usr/local/bin'),Path('/Applications/CuaDriver.app/Contents/MacOS'),Path.home()/'.local/bin',Path.home()/'.cache/codex-runtimes/codex-primary-runtime/dependencies/native/poppler/poppler/bin']
+    prefixes=[home/'runtime/bin',Path.home()/'.local/opt/node/bin',Path('/opt/homebrew/opt/node@22/bin'),Path('/usr/local/opt/node@22/bin'),Path('/opt/homebrew/bin'),Path('/usr/local/bin'),Path('/usr/bin'),Path('/Applications/CuaDriver.app/Contents/MacOS'),Path.home()/'.local/bin',Path.home()/'.cache/codex-runtimes/codex-primary-runtime/dependencies/native/poppler/poppler/bin']
     for name in ALLOWED:
         if name in existing: continue
         for prefix in prefixes:

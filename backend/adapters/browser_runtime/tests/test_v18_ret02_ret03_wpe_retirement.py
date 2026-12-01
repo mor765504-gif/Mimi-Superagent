@@ -1,6 +1,7 @@
 """RET02 & RET03 retirement tests: WPE WebKit sole runtime, legacy fail-closed, dependency isolation."""
 from __future__ import annotations
 
+import ast
 import asyncio
 import json
 import os
@@ -10,12 +11,16 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from assisthub_core import enterprise_contracts as cb
+from adapters.browser_runtime import engine as engine_mod
 from adapters.browser_runtime.engine import (
     BrowserEngine,
     ENGINE_FAMILY_WPE,
     EnvironmentTransportError,
+    RETIRED_ENGINE_FAMILIES,
     discover_executable,
 )
+from adapters.browser_runtime.takeover import AtomicSessionAuthority
 from adapters.browser_runtime.wpe_driver import (
     InMemoryWPEBackend,
     LimaWPEBackend,
@@ -27,6 +32,7 @@ from deploy.mimi_cli.mimi_vm_runtime import (
     audit_providers,
     probe_environment_capabilities,
 )
+from engineering.parallel_control.retirement_guard import audit_retirement_invariants
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -92,8 +98,9 @@ class WpeRetirementAndFailClosedTests(unittest.TestCase):
                 {'engine_family': 'ego-lite'},
                 {'engine_family': 'chromium'},
                 {'engine_family': 'firefox'},
+                {'engine_family': 'playwright'},
                 {'cdp_url': 'http://127.0.0.1:9222'},
-                {'allow_isolated_test_compat': True, 'environment': vm_env, 'session_id': 'sess-ret02'},
+                {'environment': vm_env, 'session_id': 'sess-ret02'},
             ]
             for kwargs in rejected_calls:
                 with self.subTest(kwargs=kwargs):
@@ -102,15 +109,21 @@ class WpeRetirementAndFailClosedTests(unittest.TestCase):
                     self.assertEqual(err.exception.status, 410)
                     self.assertEqual(err.exception.code, 'LEGACY_BROWSER_ENGINE_RETIRED')
 
+            # Retired EgoLite / VMBrowserTransport symbols must no longer be exposed in engine.py.
+            for retired_attr in (
+                'BrowserTransportPort',
+                'VMBrowserTransport',
+                'discover_egolite_app',
+                'activate_egolite_window',
+                'EGOLITE_APP_NAME',
+            ):
+                self.assertFalse(hasattr(engine_mod, retired_attr), f'{retired_attr} must be retired from engine.py')
+
+            # connect_over_cdp() always forbids CDP shims with 400 CDP_SHIM_FORBIDDEN.
             with self.assertRaises(EnvironmentTransportError) as cdp_conn_err:
                 asyncio.run(BrowserEngine.connect_over_cdp('http://127.0.0.1:9222'))
-            self.assertEqual(cdp_conn_err.exception.code, 'LEGACY_BROWSER_ENGINE_RETIRED')
-
-            # Production mode rejects allow_isolated_test_compat even without environment.
-            with patch.dict(os.environ, {'MIMI_PRODUCTION': '1'}):
-                with self.assertRaises(EnvironmentTransportError) as prod_err:
-                    asyncio.run(BrowserEngine.launch(allow_isolated_test_compat=True))
-                self.assertEqual(prod_err.exception.code, 'LEGACY_BROWSER_ENGINE_RETIRED')
+            self.assertEqual(cdp_conn_err.exception.status, 400)
+            self.assertEqual(cdp_conn_err.exception.code, 'CDP_SHIM_FORBIDDEN')
 
             # WPE launch forbids CDP shims explicitly.
             with self.assertRaises(EnvironmentTransportError) as wpe_cdp:
@@ -122,9 +135,10 @@ class WpeRetirementAndFailClosedTests(unittest.TestCase):
                         session_id='sess-ret02',
                     )
                 )
+            self.assertEqual(wpe_cdp.exception.status, 400)
             self.assertEqual(wpe_cdp.exception.code, 'CDP_SHIM_FORBIDDEN')
 
-            # discover_executable must never return legacy EgoLite/Chrome overrides in normal mode.
+            # discover_executable must never return legacy EgoLite/Chrome overrides.
             fake_bundle = root / 'ego lite.app'
             fake_exe = fake_bundle / 'Contents' / 'MacOS' / 'ego lite'
             fake_exe.parent.mkdir(parents=True)
@@ -138,8 +152,30 @@ class WpeRetirementAndFailClosedTests(unittest.TestCase):
                     'MIMI_WPE_EXECUTABLE': '',
                     'PATH': str(root / 'empty_path'),
                 },
-            ), patch('adapters.browser_runtime.engine.WPE_ROOTFS_COG_PATH', root / 'missing_cog'):
+            ):
                 self.assertIsNone(discover_executable())
+
+            wpe_dir = root / 'wpe_bins'
+            wpe_bin = _make_dummy_bin(wpe_dir, 'WPEWebDriver')
+            with patch.dict(os.environ, {'MIMI_WPE_EXECUTABLE': '', 'PATH': str(wpe_dir)}):
+                self.assertEqual(discover_executable(), str(wpe_bin))
+
+    def test_engine_py_has_zero_playwright_chromium_ast_hits_and_passes_guard(self) -> None:
+        engine_path = REPO_ROOT / 'adapters' / 'browser_runtime' / 'engine.py'
+        tree = ast.parse(engine_path.read_text(encoding='utf-8'), filename=str(engine_path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    self.assertNotIn('playwright', (alias.name or '').lower())
+            elif isinstance(node, ast.ImportFrom):
+                self.assertNotIn('playwright', (node.module or '').lower())
+            elif isinstance(node, ast.Attribute):
+                self.assertNotEqual(node.attr, 'chromium')
+            elif isinstance(node, ast.Name):
+                self.assertNotEqual(node.id, 'async_playwright')
+        verdict = audit_retirement_invariants(REPO_ROOT, require_retired_dirs_removed=False)
+        self.assertTrue(verdict['ok'], verdict['violations'])
+        self.assertIn('ego-lite', RETIRED_ENGINE_FAMILIES)
 
     def test_probe_environment_capabilities_negative_counterexamples(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -267,16 +303,13 @@ class WpeRetirementAndFailClosedTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'backend_unavailable_fail_closed'):
                 WPENativeDriver(environment=_vm_env(root), backend=InMemoryWPEBackend(), production=True)
 
-            # 7: macOS host never reports EgoLite as official Agent Browser ready (preserves shell & files).
-            fake_app = root / 'ego lite.app'
-            fake_app.mkdir()
+            # 7: macOS host never reports browser ready (preserves shell & files).
             host_caps, host_det = probe_environment_capabilities(
                 kind='host',
                 provider='macos-host',
                 os_name='darwin',
                 workspace_root=str(ws),
                 handoff_dir=str(ho),
-                host_browser_app=fake_app,
             )
             self.assertIn('shell', host_caps)
             self.assertIn('files', host_caps)
@@ -286,9 +319,33 @@ class WpeRetirementAndFailClosedTests(unittest.TestCase):
             self.assertEqual(host_det['browser']['reason'], 'macos_host_uses_wkwebview_shell_wpe_runs_in_guest')
             self.assertTrue(host_det['browser']['wkwebview_shell'])
 
-            audit = audit_providers(repo_root=REPO_ROOT, egolite_app_path=fake_app)
+            audit = audit_providers(repo_root=REPO_ROOT)
             self.assertNotIn('browser', audit['providers']['macos-host']['observed_capabilities'])
             self.assertFalse(audit['providers']['macos-host']['browser_ready'])
+
+            # 8: Direct guest WPE binaries (WPEWebDriver / MiniBrowser) succeed without rootfs chroot.
+            for bin_name in ('WPEWebDriver', 'MiniBrowser'):
+                with self.subTest(wpe_binary=bin_name):
+                    def _direct_exec(cmd: str, bname: str = bin_name) -> CommandResult:
+                        if 'mimi-shell-ok' in cmd:
+                            return CommandResult(0, 'mimi-shell-ok\n')
+                        if 'WPE_OK:' in cmd:
+                            return CommandResult(0, f'WPE_OK:/usr/bin/{bname}|WPE WebKit 2.54.3\n')
+                        if 'DISPLAY_READY' in cmd:
+                            return CommandResult(0, 'DISPLAY_READY\n')
+                        return CommandResult(0, '')
+
+                    c_dir, d_dir = probe_environment_capabilities(
+                        kind='vm',
+                        provider='lima',
+                        os_name='linux',
+                        workspace_root=str(ws),
+                        handoff_dir=str(ho),
+                        exec_fn=_direct_exec,
+                    )
+                    self.assertIn('browser', c_dir)
+                    self.assertTrue(d_dir['browser']['wpe_ready'])
+                    self.assertEqual(d_dir['browser']['binary'], f'/usr/bin/{bin_name}')
 
     def test_requirements_convergence_excludes_playwright_and_dev_file_isolates_it(self) -> None:
         prod_req = REPO_ROOT / 'requirements-convergence.txt'
@@ -400,6 +457,41 @@ class WpeRetirementAndFailClosedTests(unittest.TestCase):
                 asyncio.run(_exercise())
             finally:
                 asyncio.run(driver.close())
+
+    def test_authority_preserves_health_on_400_wpe_operation_unsupported(self) -> None:
+        tok = lambda n: 'opaque:' + format(n, '032x')
+        ref = {
+            'customer_domain': tok(1),
+            'identity': tok(2),
+            'profile_ref': tok(3),
+            'runtime_instance': tok(4),
+            'generation': 1,
+            'control_owner': tok(2),
+        }
+        driver = WPENativeDriver(backend=InMemoryWPEBackend())
+
+        async def _exercise() -> None:
+            await driver.start()
+            authority = AtomicSessionAuthority(
+                ref,
+                driver,
+                cb.validate_cb_operational_request,
+                cb.validate_cb_result,
+                cb.CB_VERSION,
+            )
+            req = {'operation': 'input', 'actor': tok(2), 'session': dict(ref), 'closed': False}
+            with self.assertRaises(EnvironmentTransportError) as exc_ctx:
+                await authority.execute(req, lambda: driver.key('UnsupportedMultiKey'))
+            self.assertEqual(exc_ctx.exception.status, 400)
+            self.assertEqual(exc_ctx.exception.code, 'WPE_OPERATION_UNSUPPORTED')
+            state = await authority.query()
+            self.assertEqual(state['status'], 'confirmed')
+            self.assertFalse(state['closed'])
+            ok_res, _ = await authority.execute(req, lambda: driver.key('Enter'))
+            self.assertEqual(ok_res['outcome'], 'success')
+            await driver.close()
+
+        asyncio.run(_exercise())
 
 
 if __name__ == '__main__':

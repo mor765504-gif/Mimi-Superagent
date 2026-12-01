@@ -14,7 +14,7 @@ import re
 from typing import Any
 
 from .engine import BrowserEnvironmentBinding, EnvironmentTransportError
-from .wpe_guest_agent import InputRejected, key_actions
+from .wpe_guest_agent import InputRejected, _is_non_loopback_http_url, key_actions
 
 
 class LimaWebDriverBackend:
@@ -180,14 +180,27 @@ class LimaWebDriverBackend:
             # Exact readback of a caller-known URL without transporting unknown
             # query/fragment secrets from the page. Observation stays redacted.
             try:
-                if type(result['matches_requested']) is not bool or not isinstance(result['url'], str):
+                if (not isinstance(result, dict)
+                        or type(result.get('matches_requested')) is not bool
+                        or not isinstance(result.get('url'), str)):
+                    raise ValueError('invalid readback')
+                if 'same_site_redirect' in result and type(result['same_site_redirect']) is not bool:
                     raise ValueError('invalid readback')
                 if result['matches_requested'] is True and self._navigation_url is not None:
                     return self._navigation_url
                 if self._navigation_url is not None and result['url'] == self._navigation_url:
                     # Redaction must never turn a real URL mismatch into equality.
                     raise ValueError('redacted readback mismatch')
-                return result['url']
+                readback = result['url']
+                if readback == 'about:blank':
+                    if self._navigation_url not in (None, 'about:blank'):
+                        raise ValueError('unexpected about:blank readback')
+                    return readback
+                if not _is_non_loopback_http_url(readback):
+                    raise ValueError('invalid redirect readback')
+                if 'same_site_redirect' in result and result['same_site_redirect'] is not True:
+                    raise ValueError('invalid redirect readback')
+                return readback
             except Exception:
                 await self._dispose()
                 raise self._error('WPE_URL_READBACK_UNCONFIRMED') from None

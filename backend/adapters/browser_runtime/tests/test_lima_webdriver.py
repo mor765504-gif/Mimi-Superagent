@@ -206,6 +206,70 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
             await backend.current_url()
         self.assertTrue(backend._closed)
 
+    async def test_legitimate_redirect_preserves_backend_and_rejects_invalid_readback(self):
+        backend = LimaWebDriverBackend()
+        backend._process = self.process([
+            {'id': 1, 'ok': True, 'result': {'url': 'https://www.google.com/maps/search/?api=1&query=Tokyo'}},
+            {'id': 2, 'ok': True, 'result': {
+                'url': 'https://www.google.com/maps/place/Tokyo/@35.68,139.76,12z',
+                'matches_requested': False,
+                'same_site_redirect': True,
+            }},
+            {'id': 3, 'ok': True, 'result': {
+                'url': 'https://www.google.com/maps/place/Tokyo/@35.68,139.76,12z',
+                'title': '[REDACTED]',
+                'elements': [],
+                'atspi_available': False,
+                'observation_source': 'webdriver-dom',
+            }},
+            {'id': 4, 'ok': True, 'result': PNG},
+        ])
+        driver = WPENativeDriver(backend=backend, production=False)
+        await driver.navigate('https://www.google.com/maps/search/?api=1&query=Tokyo')
+        self.assertFalse(backend._closed)
+        self.assertEqual(driver.commit_status, 'CONFIRMED')
+        self.assertEqual(driver._navigation_url, 'https://www.google.com/maps/place/Tokyo/@35.68,139.76,12z')
+        await backend.close()
+
+        for bad_readback in ('', 'about:blank', '[REDACTED URL]', 'http://127.0.0.1:8080/admin', 'http://localhost/x', 'file:///etc/passwd'):
+            with self.subTest(bad_readback=bad_readback):
+                b = LimaWebDriverBackend()
+                b.navigate = AsyncMock(return_value={'url': 'https://example.test/ok'})
+                b.current_url = AsyncMock(return_value=bad_readback)
+                d = WPENativeDriver(backend=b, production=False)
+                with self.assertRaises(EnvironmentTransportError) as caught:
+                    await d.navigate('https://example.test/ok')
+                self.assertEqual(caught.exception.code, 'COMMIT_UNKNOWN')
+                self.assertEqual(d.commit_status, 'UNKNOWN')
+
+    async def test_guest_unsupported_does_not_kill_guest_loop(self):
+        source = Path(guest.__file__).read_text().split("if __name__ == '__main__':")[0]
+        source += '\ndef fixture_prepare(self, viewport):\n if self.prepared:\n  raise RuntimeError("already")\n self.prepared = True\n self.viewport = dict(viewport)\n return {}\n'
+        source += 'def fixture_info(self):\n return {"url": "about:blank", "viewport": dict(self.viewport)}\n'
+        source += 'GuestAgent.prepare = fixture_prepare\nGuestAgent.info = fixture_info\nmain()\n'
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable, '-u', '-c', source,
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            proc.stdin.write(b'{"id":1,"op":"prepare","params":{"viewport":{"width":800,"height":600}}}\n')
+            proc.stdin.write(b'{"id":2,"op":"execute_script","params":{}}\n')
+            proc.stdin.write(b'{"id":3,"op":"key","params":{"key":"Control+arbitrary"}}\n')
+            proc.stdin.write(b'{"id":4,"op":"window_info","params":{}}\n')
+            await proc.stdin.drain()
+            r1 = json.loads(await proc.stdout.readline())
+            r2 = json.loads(await proc.stdout.readline())
+            r3 = json.loads(await proc.stdout.readline())
+            r4 = json.loads(await proc.stdout.readline())
+            self.assertTrue(r1['ok'])
+            self.assertEqual(r2, {'id': 2, 'ok': False, 'error': 'unsupported'})
+            self.assertEqual(r3, {'id': 3, 'ok': False, 'error': 'input_rejected'})
+            self.assertEqual(r4, {'id': 4, 'ok': True, 'result': {'url': 'about:blank', 'viewport': {'width': 800, 'height': 600}}})
+        finally:
+            proc.stdin.close()
+            await proc.wait()
+            await proc.stderr.read()
+
     def test_trusted_instance_validation(self):
         for name in ('--user=root', '../other', 'one;uname', '', 'one two'):
             with self.assertRaises(ValueError):
@@ -313,9 +377,17 @@ class GuestTests(unittest.TestCase):
         agent.session_request.assert_not_called()
 
     def test_version_and_unprivileged_fail_closed(self):
-        for version in ('2.52.3-1', '2.56.0-1', ''):
+        for version in ('2.52.3-1', '2.55.0-1', '2.60.0-1', ''):
             agent = guest.GuestAgent()
             packages = Mock(stdout='libwpewebkit-2.0-1=' + version + '\nwpewebkit-webdriver=' + version + '\n')
+            with patch.object(guest.os, 'geteuid', return_value=501), patch.object(guest.subprocess, 'run', return_value=packages):
+                with self.assertRaises(RuntimeError):
+                    agent.prepare({'width': 800, 'height': 600})
+                self.assertIsNone(agent.temp)
+        # Mismatched driver version rejected even for allowed series 2.(54|56|58).
+        for version in ('2.54.3-1', '2.56.0-1', '2.58.1-1'):
+            agent = guest.GuestAgent()
+            packages = Mock(stdout=f'libwpewebkit-2.0-1={version}\nwpewebkit-webdriver=2.54.0-1\n')
             with patch.object(guest.os, 'geteuid', return_value=501), patch.object(guest.subprocess, 'run', return_value=packages):
                 with self.assertRaises(RuntimeError):
                     agent.prepare({'width': 800, 'height': 600})
@@ -326,7 +398,7 @@ class GuestTests(unittest.TestCase):
 
     def test_prepare_creates_private_session_and_sanitized_environment(self):
         agent = guest.GuestAgent()
-        packages = Mock(stdout='libwpewebkit-2.0-1=2.54.3-1\nwpewebkit-webdriver=2.54.3-1\n')
+        packages = Mock(stdout='libwpewebkit-2.0-1=2.56.2-1\nwpewebkit-webdriver=2.56.2-1\n')
         files = Mock(stdout='/usr/lib/aarch64-linux-gnu/wpe-webkit-2.0/MiniBrowser\n')
         agent.request = Mock(side_effect=[{'ready': True}, {'sessionId': 'new-session'}])
         agent.session_request = Mock(side_effect=[None, 'new-window', PNG])
@@ -342,6 +414,7 @@ class GuestTests(unittest.TestCase):
              patch.object(guest.os, 'access', return_value=True), \
              patch.object(guest.subprocess, 'run', side_effect=[packages, files]), \
              patch.object(guest.subprocess, 'Popen', return_value=child) as launch, \
+             patch.object(guest.locale, 'setlocale', side_effect=['C.UTF-8', guest.locale.Error('missing'), 'C.UTF-8']), \
              patch.object(guest.os, 'killpg'):
             result = agent.prepare({'width': 800, 'height': 600})
             root = agent.temp.name
@@ -349,16 +422,42 @@ class GuestTests(unittest.TestCase):
             env = launch.call_args.kwargs['env']
             self.assertNotIn('HTTP_PROXY', env)
             self.assertNotIn('WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS', env)
+            self.assertEqual(env['LIBGL_ALWAYS_SOFTWARE'], '1')
+            self.assertEqual(env['LC_ALL'], 'C.UTF-8')
             self.assertTrue(env['HOME'].startswith(root))
             self.assertEqual(launch.call_args.args[0][1], '--host=127.0.0.1')
             caps = agent.request.call_args.args[2]['capabilities']['alwaysMatch']
             self.assertEqual(caps['proxy'], {'proxyType': 'direct'})
             self.assertNotIn('targetAddress', caps['wpe:browserOptions'])
             self.assertIn('--size=800x600', caps['wpe:browserOptions']['args'])
-            self.assertEqual(result['wpe_version'], '2.54.3-1')
+            self.assertEqual(result['wpe_version'], '2.56.2-1')
             self.assertNotIn('sessionId', result)
             agent.close()
             self.assertFalse(os.path.exists(root))
+
+    def test_navigate_settle_wait_and_current_url_same_site_redirect(self):
+        agent = self.agent()
+        agent.session_request.side_effect = [
+            None,   # POST /url
+            False,  # POST /execute/sync (waiting)
+            True,   # POST /execute/sync (settled)
+            'new-window',
+            'https://map.qq.com/?type=search',
+        ]
+        with patch.object(guest.socket, 'getaddrinfo', return_value=[]):
+            info = agent.dispatch('navigate', {'url': 'https://map.qq.com/?type=search'})
+        self.assertEqual(info['url'], 'https://map.qq.com/')
+        exec_calls = [c for c in agent.session_request.call_args_list if c.args[1] == '/execute/sync']
+        self.assertEqual(len(exec_calls), 2)
+        agent.session_request.side_effect = None
+        agent.session_request.return_value = 'https://m.map.qq.com/route?secret=abc'
+        cur = agent.dispatch('current_url', {})
+        self.assertEqual(cur['url'], 'https://m.map.qq.com/route')
+        self.assertFalse(cur['matches_requested'])
+        self.assertTrue(cur['same_site_redirect'])
+        self.assertNotIn('abc', json.dumps(cur))
+        agent.session_request.return_value = 'http://127.0.0.1:8080/internal'
+        self.assertFalse(agent.dispatch('current_url', {})['same_site_redirect'])
 
     def test_eof_cleans_idle_profile(self):
         # Real stdio/process cleanup, fixture prepare only (no browser claim).

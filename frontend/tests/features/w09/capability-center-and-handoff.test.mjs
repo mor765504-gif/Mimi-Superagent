@@ -364,7 +364,7 @@ test('W09 SEAM-05 Browser Handoff UI: login/mfa/payment/captcha prompts, origin 
   // 2. Payload sanitizer strips all secret-bearing keys
   const cleaned = sanitizeHandoffPayload({
     handoff_id: 'ho-sec-1',
-    browser_app: 'ego_lite',
+    browser_app: 'mimi_browser',
     session_id: 's1',
     reason: 'payment',
     target_url_origin: 'https://pay.weixin.qq.com/checkout?card=4111',
@@ -385,7 +385,7 @@ test('W09 SEAM-05 Browser Handoff UI: login/mfa/payment/captcha prompts, origin 
   for (const reason of ['login', 'mfa', 'payment', 'captcha']) {
     const html = renderHandoffCardHTML({ ...cleaned, reason }, { lang: 'zh-CN' });
     assert.ok(html.includes(`data-handoff-reason="${reason}"`));
-    assert.ok(html.includes('EgoLite'));
+    assert.ok(html.includes('Mimi'));
     assert.equal(html.includes('<input'), false, 'Handoff card must never render credential input fields');
   }
 
@@ -434,20 +434,20 @@ test('W09 SEAM-05 Browser Handoff UI: login/mfa/payment/captcha prompts, origin 
   const controller = createBrowserHandoffController(ctx, { requestKey: () => `rk-${++keyCounter}` });
   controller.requestHandoff({
     handoff_id: 'ho-login-1',
-    browser_app: 'ego_lite',
+    browser_app: 'mimi_browser',
     session_id: 's1',
     reason: 'login',
     target_url_origin: 'https://passport.bilibili.com/login',
     status: 'waiting_user',
   });
 
-  assert.equal(controller.activateEgoLite('ho-login-1'), true);
-  assert.equal(activatedApp, 'ego_lite');
+  assert.equal(controller.activateBrowserApp('ho-login-1'), true);
+  assert.equal(activatedApp, 'mimi_browser');
 
-  // Clicking Resume before user finishes login in EgoLite stays in waiting_user
+  // Clicking Resume before user finishes login in Mimi Browser stays in waiting_user
   const stillWaiting = await controller.resumeAfterUserAuth('ho-login-1');
   assert.equal(stillWaiting.status, 'waiting_user');
-  assert.ok(stillWaiting.notice.includes('EgoLite'));
+  assert.ok(stillWaiting.notice.includes('Mimi'));
 
   // Clicking Resume after user finishes login transitions to resumed and triggers chat:refresh
   readyOnServer = true;
@@ -459,7 +459,7 @@ test('W09 SEAM-05 Browser Handoff UI: login/mfa/payment/captcha prompts, origin 
   // Cancel handoff transitions cleanly to cancelled without retrying/submitting
   controller.requestHandoff({
     handoff_id: 'ho-pay-2',
-    browser_app: 'ego_lite',
+    browser_app: 'mimi_browser',
     session_id: 's1',
     reason: 'payment',
     target_url_origin: 'https://checkout.stripe.com/pay/cs_test',

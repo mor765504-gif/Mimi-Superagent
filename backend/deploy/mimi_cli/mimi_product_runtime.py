@@ -53,6 +53,31 @@ def project_orchestration_config(projection, workspace, config=None):
     return projection
 
 
+def seed_codex_oauth_default_role(v18_state_root: Path, *, codex_auth_path: Path | None = None):
+    """Seed Codex OAuth (gpt-6.2-sol, reasoning_effort=high) onto coordinator when ready and unconfigured."""
+    from server.features.providers_env.catalog import CodexAuthInspector
+    from server.features.providers_env.providers_store import ProvidersStore
+
+    inspector = CodexAuthInspector(auth_path=codex_auth_path)
+    codex_state = inspector.inspect(probe_cli=False)
+    if not codex_state.get('ready'):
+        return None
+    store = ProvidersStore(Path(v18_state_root), codex_inspector=inspector)
+    try:
+        catalog = store.list_catalog_and_state(probe_codex_cli=False)
+        roles_state = store.get_model_roles()
+        coord = roles_state.get('roles', {}).get('coordinator', {})
+        if (
+            not catalog.get('connected_providers')
+            and roles_state.get('version', 0) == 0
+            and coord.get('provider_id') == 'openai-codex'
+        ):
+            return store.reuse_codex_auth(model_id='gpt-6.2-sol', reasoning_effort='high')
+        return None
+    finally:
+        store.close()
+
+
 class ProductRuntime:
     def __init__(self, state_root: Path, frontend_root: Path, config_path: Path):
         self.state = Path(state_root).expanduser().resolve()
@@ -508,6 +533,8 @@ class ProductRuntime:
                 state_db_path=v18_state_root / 'payment_sandbox.sqlite3',
                 signing_key_path=v18_state_root / 'payment_sandbox_hmac.key',
             )
+            if (self.frontend / 'server' / 'features' / 'providers_env').is_dir():
+                seed_codex_oauth_default_role(v18_state_root)
             options['services']['v18_state_root'] = v18_state_root
             options['services']['workspace_roots'] = _workspace_root_for_session
             options['services']['plugin_gateway'] = self.plugin_gateway

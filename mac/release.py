@@ -249,8 +249,8 @@ def dependency_report(runtime):
         if rt_bin not in path.split(':'):
             path = rt_bin + ':' + path
     env={'HOME':str(Path.home()),'PATH':path,'PYTHONDONTWRITEBYTECODE':'1','CUA_DRIVER_RS_TELEMETRY_ENABLED':'0'}
-    result={'finder_path':path,'configured_tools':configured,'tools':{},'browser_apps':{},'runtime':None,'cua_driver':None}
-    for name in ('brew','node','npm','npx','cua-driver','agent-browser','browser-use','uvx','ffmpeg','ffprobe','pdftotext','pdfinfo'):
+    result={'finder_path':path,'configured_tools':configured,'tools':{},'runtime':None,'cua_driver':None}
+    for name in ('brew','node','npm','npx','cua-driver','limactl','uvx','ffmpeg','ffprobe','pdftotext','pdfinfo'):
         tool_path=shutil.which(name,path=env['PATH'])
         if not tool_path: result['tools'][name]={'available':False}; continue
         flag='-v' if name in ('pdftotext','pdfinfo') else '-version' if name in ('ffmpeg','ffprobe') else '--version'
@@ -260,12 +260,10 @@ def dependency_report(runtime):
     cua_mod = _cua_driver_bundle_module()
     if cua_mod is not None:
         result['cua_driver'] = cua_mod.diagnose_cua_driver(mimi_root=home, env=env, probe_mcp=False, run_driver_doctor=False)
-    for name,path in {'EgoLite':'/Applications/ego lite.app/Contents/MacOS/ego lite','Google Chrome':'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome','Chromium':'/Applications/Chromium.app/Contents/MacOS/Chromium'}.items():
-        result['browser_apps'][name]={'path':path,'executable':os.access(path,os.X_OK) or (name=='EgoLite' and Path('/Applications/ego lite.app').is_dir())}
     if runtime:
         py=Path(runtime).expanduser().absolute()
         if not py.is_file() or not os.access(py,os.X_OK): raise ValueError('runtime_python_missing')
-        code='import sys,json,importlib.metadata as m; names=["httpx","PyYAML","mcp","aiohttp","openai","playwright","pypdf","PyMuPDF","pdfplumber"]; out={}; exec("for name in names:\\n try: out[name]=m.version(name)\\n except m.PackageNotFoundError: out[name]=None"); print(json.dumps({"version":sys.version.split()[0],"packages":out}))'
+        code='import sys,json,importlib.metadata as m; names=["httpx","PyYAML","mcp","aiohttp","openai","pypdf","PyMuPDF","pdfplumber"]; out={}; exec("for name in names:\\n try: out[name]=m.version(name)\\n except m.PackageNotFoundError: out[name]=None"); print(json.dumps({"version":sys.version.split()[0],"packages":out}))'
         report=json.loads(run([py,'-c',code],env=env))
         p=subprocess.run([str(py),'-m','pip','check'],env=env,capture_output=True,text=True,timeout=60)
         report['pip_check_passed']=p.returncode==0; report['pip_check_output']=(p.stdout+p.stderr).strip()

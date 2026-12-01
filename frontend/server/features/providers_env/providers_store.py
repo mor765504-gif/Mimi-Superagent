@@ -56,6 +56,8 @@ VALID_PROTOCOLS = frozenset({
     "ollama_native",
 })
 
+VALID_REASONING_EFFORTS = frozenset({"low", "medium", "high", "xhigh"})
+
 _SAFE_PROVIDER_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._:-]{0,63}$")
 
 
@@ -71,6 +73,20 @@ class ProvidersStoreError(RuntimeError):
 
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _normalize_reasoning_effort(reasoning_effort: Any, *, default: str = "medium") -> str:
+    """Validate and normalize reasoning_effort against low|medium|high|xhigh."""
+    if reasoning_effort is None:
+        return default
+    if not isinstance(reasoning_effort, str):
+        raise ProvidersStoreError(400, "INVALID_INPUT", "reasoning_effort must be low, medium, high, or xhigh")
+    effort = reasoning_effort.strip().lower()
+    if not effort:
+        return default
+    if effort not in VALID_REASONING_EFFORTS:
+        raise ProvidersStoreError(400, "INVALID_INPUT", "reasoning_effort must be low, medium, high, or xhigh")
+    return effort
 
 
 def validate_endpoint_url(url: str | None, *, allow_empty: bool = False) -> str:
@@ -239,18 +255,18 @@ class ProvidersStore:
             }
             now = _utc_now_iso()
             defaults = {
-                "coordinator": ("openai-codex", "gpt-5.3-codex", "openai", "gpt-5"),
-                "auxiliary": ("deepseek", "deepseek-chat", "ollama", "qwen2.5:14b"),
-                "worker": ("anthropic", "claude-sonnet-4-5", "openai-codex", "gpt-5.2-codex"),
+                "coordinator": ("openai-codex", "gpt-6.2-sol", "openai", "gpt-5", "high"),
+                "auxiliary": ("deepseek", "deepseek-chat", "ollama", "qwen2.5:14b", "medium"),
+                "worker": ("anthropic", "claude-sonnet-4-5", "openai-codex", "gpt-5.2-codex", "medium"),
             }
-            for role_id, (prov, mod, fb_prov, fb_mod) in defaults.items():
+            for role_id, (prov, mod, fb_prov, fb_mod, default_effort) in defaults.items():
                 if role_id not in existing_roles:
                     self._conn.execute(
                         """
                         INSERT INTO model_roles (role_id, provider_id, model_id, fallback_provider_id, fallback_model_id, reasoning_effort, updated_at)
                         VALUES (?, ?, ?, ?, ?, ?, ?)
                         """,
-                        (role_id, prov, mod, fb_prov, fb_mod, "medium", now),
+                        (role_id, prov, mod, fb_prov, fb_mod, default_effort, now),
                     )
             self._conn.commit()
 
@@ -546,7 +562,13 @@ class ProvidersStore:
             ).fetchone()
         return self._row_to_public_provider(row)
 
-    def reuse_codex_auth(self, *, model_id: str | None = None, probe_cli: bool = False) -> dict[str, Any]:
+    def reuse_codex_auth(
+        self,
+        *,
+        model_id: str | None = None,
+        reasoning_effort: str | None = None,
+        probe_cli: bool = False,
+    ) -> dict[str, Any]:
         codex_state = self.codex.inspect(probe_cli=probe_cli)
         if not codex_state.get("ready"):
             raise ProvidersStoreError(
@@ -556,12 +578,36 @@ class ProvidersStore:
                 {"codex_auth": codex_state},
             )
         cat = CATALOG_BY_ID["openai-codex"]
-        return self.connect_provider({
+        raw_model = model_id.strip() if isinstance(model_id, str) else ""
+        resolved_model = raw_model or cat["default_model"]
+        default_effort = "high" if resolved_model == "gpt-6.2-sol" else "medium"
+        effort = _normalize_reasoning_effort(reasoning_effort, default=default_effort)
+        provider = self.connect_provider({
             "provider_id": "openai-codex",
-            "model_id": (model_id or cat["default_model"]).strip(),
+            "model_id": resolved_model,
             "protocol": cat["protocol"],
             "base_url": cat["default_base_url"],
         })
+        now = _utc_now_iso()
+        with self._lock:
+            self._conn.execute(
+                """
+                UPDATE model_roles
+                SET provider_id = ?, model_id = ?, reasoning_effort = ?, updated_at = ?
+                WHERE role_id = 'coordinator'
+                """,
+                ("openai-codex", resolved_model, effort, now),
+            )
+            version_row = self._conn.execute(
+                "SELECT value FROM meta_state WHERE key = 'roles_version'"
+            ).fetchone()
+            current_version = int(version_row["value"]) if version_row else 0
+            self._conn.execute(
+                "UPDATE meta_state SET value = ? WHERE key = 'roles_version'",
+                (str(current_version + 1),),
+            )
+            self._conn.commit()
+        return provider
 
     def disconnect_provider(self, provider_id: str) -> dict[str, Any]:
         pid = str(provider_id or "").strip().lower()
@@ -715,9 +761,8 @@ class ProvidersStore:
                     raise ProvidersStoreError(400, "INVALID_MODEL_ID", f"Invalid model_id for role {rid}")
                 fb_prov = cfg.get("fallback_provider_id")
                 fb_mod = cfg.get("fallback_model_id")
-                effort = str(cfg.get("reasoning_effort") or "medium").strip().lower()
-                if effort not in ("low", "medium", "high"):
-                    raise ProvidersStoreError(400, "INVALID_INPUT", "reasoning_effort must be low, medium, or high")
+                default_effort = "high" if (provider_id == "openai-codex" and model_id == "gpt-6.2-sol") else "medium"
+                effort = _normalize_reasoning_effort(cfg.get("reasoning_effort"), default=default_effort)
                 self._conn.execute(
                     """
                     UPDATE model_roles

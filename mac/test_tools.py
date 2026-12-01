@@ -52,4 +52,22 @@ class ToolTests(unittest.TestCase):
             self.assertTrue(result['cua_driver']['installed'])
             self.assertTrue(result['cua_driver']['registered'])
             self.assertIn('/paths/cua-driver',result['path'])
+
+    def test_limactl_discovered_and_legacy_browser_tools_retired(self):
+        self.assertNotIn('agent-browser',tools.ALLOWED)
+        self.assertNotIn('browser-use',tools.ALLOWED)
+        self.assertIn('limactl',tools.ALLOWED)
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t);home=root/'home';home.mkdir(mode=0o700)
+            self.assertIn('limactl',tools.status(home)['optional_missing'])
+            fake_bin=root/'.local/bin';fake_bin.mkdir(parents=True)
+            lima=fake_bin/'limactl';lima.write_text('#!/bin/sh\necho "limactl version 1.0.0"\n');lima.chmod(0o700)
+            ab=fake_bin/'agent-browser';ab.write_text('#!/bin/sh\necho 1.0\n');ab.chmod(0o700)
+            with self.assertRaisesRegex(ValueError,'unknown_tool'):
+                tools.register(home,{'agent-browser':str(ab)})
+            with patch.object(Path,'home',return_value=root):
+                result=tools.discover(home)
+            self.assertIn('limactl',result['tools'])
+            self.assertEqual(result['tools']['limactl']['path'],str(lima.resolve()))
+            self.assertNotIn('limactl',result['optional_missing'])
 if __name__=='__main__':unittest.main()

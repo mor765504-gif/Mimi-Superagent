@@ -20,7 +20,6 @@ from .engine import (
     BoundBrowserSession,
     BrowserEnvironmentBinding,
     EnvironmentTransportError,
-    discover_egolite_app,
     validate_environment_binding,
 )
 from .selkies_stream import SelkiesStreamManager, SelkiesTransportError
@@ -45,7 +44,7 @@ def _text(value):
 class BrowserHostService:
     """Trusted registrations and all browser effects live on a single owner loop."""
     def __init__(self, loop, authorizer, *, clock=time.monotonic, timeout=30,
-                 reconcile_verifier=None, handoffs=None, egolite_app_path=None, streams=None):
+                 reconcile_verifier=None, handoffs=None, streams=None):
         if not isinstance(loop, asyncio.AbstractEventLoop) or not loop.is_running() or loop.is_closed():
             raise ValueError('running_owner_loop_required')
         if not callable(authorizer) or not callable(clock) or type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
@@ -58,7 +57,6 @@ class BrowserHostService:
         self.reconcile_verifier = reconcile_verifier
         self.handoffs = handoffs if handoffs is not None else HandoffCoordinator()
         self.streams = streams if streams is not None else SelkiesStreamManager()
-        self.egolite_app_path = egolite_app_path
         self._bindings, self._handles = {}, {}
         self._closed = False
         self._uncertain = threading.Event()
@@ -422,8 +420,16 @@ class BrowserHostService:
             raise _error(400,'BROWSER_BAD_REQUEST')
         if operation=='status':self._fields(payload,('handle',))
         elif operation=='input':
-            if type(payload) is not dict or payload.get('kind') not in ('click','key'):raise _error(400,'BROWSER_BAD_REQUEST')
-            self._fields(payload,('handle','generation','kind','x','y') if payload['kind']=='click' else ('handle','generation','kind','key'))
+            kind = payload.get('kind') if type(payload) is dict else None
+            input_fields = {
+                'click': ('handle', 'generation', 'kind', 'x', 'y'),
+                'key': ('handle', 'generation', 'kind', 'key'),
+                'type_text': ('handle', 'generation', 'kind', 'text'),
+                'scroll': ('handle', 'generation', 'kind', 'dx', 'dy'),
+            }
+            if kind not in input_fields:
+                raise _error(400, 'BROWSER_BAD_REQUEST')
+            self._fields(payload, input_fields[kind])
         else:self._fields(payload,('handle','generation'))
         handle=payload.get('handle')
         if type(handle) is not str or len(handle)!=32 or any(x not in '0123456789abcdef' for x in handle):raise _error(400,'BROWSER_BAD_REQUEST')
@@ -474,10 +480,22 @@ class BrowserHostService:
                     x,y=payload['x'],payload['y'];v=binding['viewport']
                     if any(type(n) not in (int,float) or not math.isfinite(n) for n in (x,y)) or not 0<=x<v['width'] or not 0<=y<v['height']:raise _error(400,'BROWSER_BAD_REQUEST')
                     effect=lambda:binding['bound'].engine.click(x,y)
-                elif operation=='input':
+                elif operation=='input' and payload['kind']=='key':
                     key=payload['key']
                     if type(key) is not str or not key or len(key)>128 or '\x00' in key:raise _error(400,'BROWSER_BAD_REQUEST')
                     effect=lambda:binding['bound'].engine.key(key)
+                elif operation=='input' and payload['kind']=='type_text':
+                    text_val=payload['text']
+                    if type(text_val) is not str or not text_val or len(text_val)>4096 or '\x00' in text_val:raise _error(400,'BROWSER_BAD_REQUEST')
+                    type_fn=getattr(binding['bound'].engine,'type_text',None)
+                    if not callable(type_fn):raise _error(400,'WPE_OPERATION_UNSUPPORTED')
+                    effect=lambda:type_fn(text_val)
+                elif operation=='input' and payload['kind']=='scroll':
+                    dx,dy=payload['dx'],payload['dy']
+                    if type(dx) is not int or type(dy) is not int or abs(dx)>100000 or abs(dy)>100000:raise _error(400,'BROWSER_BAD_REQUEST')
+                    scroll_fn=getattr(binding['bound'].engine,'scroll',None)
+                    if not callable(scroll_fn):raise _error(400,'WPE_OPERATION_UNSUPPORTED')
+                    effect=lambda:scroll_fn(dx,dy)
                 else:
                     if self.handoffs.is_screenshot_blocked(scope[2]):
                         raise _error(409,'HANDOFF_REQUIRED')
@@ -493,7 +511,10 @@ class BrowserHostService:
                         denied[0]=True
                         raise
                     return await effect()
-                result,value=await binding['bound']._execute('observe' if operation=='frame' else 'input',row['actor'],ref,guarded)
+                try:
+                    result,value=await binding['bound']._execute('observe' if operation=='frame' else 'input',row['actor'],ref,guarded)
+                except EnvironmentTransportError as exc:
+                    raise _error(exc.status, exc.code) from None
                 if expired[0]:
                     self.loop.call_soon(self._start_expiry,handle)
                     raise _error(410,'BROWSER_HANDLE_EXPIRED')
@@ -669,7 +690,6 @@ class BrowserHostService:
             env_id = payload.get('environment_id')
             if binding is not None and env_id is None and binding.get('environment') is not None:
                 env_id = binding['environment'].environment_id
-            egolite = discover_egolite_app(self.egolite_app_path)
             try:
                 return self.handoffs.request_handoff(
                     session_id=sid,
@@ -682,7 +702,6 @@ class BrowserHostService:
                     run_id=payload.get('run_id', 'run-0'),
                     state_revision=payload.get('state_revision', '0'),
                     details=payload.get('details'),
-                    egolite_ready=egolite['ready'],
                 )
             except ValueError:
                 raise _error(400, 'BROWSER_BAD_REQUEST') from None
@@ -702,13 +721,10 @@ class BrowserHostService:
             except RuntimeError:
                 raise _error(409, 'HANDOFF_STATE_CONFLICT') from None
         # handoff_resume
-        allowed_keys = {'session_id', 'handoff_id', 'user_confirmed', 'require_egolite_app',
+        allowed_keys = {'session_id', 'handoff_id', 'user_confirmed',
                         'message_id', 'run_id', 'state_revision'}
         if not {'session_id', 'handoff_id', 'user_confirmed'}.issubset(payload) or not set(payload).issubset(allowed_keys):
             raise _error(400, 'BROWSER_BAD_REQUEST')
-        require_egolite = bool(payload.get('require_egolite_app', False))
-        if require_egolite and not discover_egolite_app(self.egolite_app_path)['ready']:
-            raise _error(503, 'EGOLITE_UNAVAILABLE')
         ready = await self._is_binding_ready(scope)
         try:
             return self.handoffs.resume_after_user_auth(
@@ -895,8 +911,11 @@ class BrowserHostService:
                 return await effect()
             binding.pop('agent_observation', None)
             observing = operation in ('observe', 'screenshot')
-            result, value = await binding['bound']._execute(
-                'observe' if observing else 'input', reference['identity'], reference, guarded)
+            try:
+                result, value = await binding['bound']._execute(
+                    'observe' if observing else 'input', reference['identity'], reference, guarded)
+            except EnvironmentTransportError as exc:
+                raise _error(exc.status, exc.code) from None
             if paused[0]:raise _error(409,'HANDOFF_REQUIRED')
             if denied[0]:raise _error(403,'BROWSER_DENIED')
             self._result(result)

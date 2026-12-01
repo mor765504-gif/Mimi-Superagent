@@ -822,7 +822,9 @@ function defaultTitleForType(type, { toolName, provider, agentId, skillName } = 
     case 'auth_wait':
       return provider ? `等待授权 · ${provider}` : '等待授权';
     case 'browser_handoff':
-      return provider === 'ego_lite' ? 'EgoLite 浏览器接管' : (provider ? `浏览器接管 · ${provider}` : '浏览器人工接管');
+      return (provider === 'mimi_browser' || provider === 'ego_lite')
+        ? 'Mimi 浏览器接管'
+        : (provider ? `浏览器接管 · ${provider}` : '浏览器人工接管');
     case 'task_recovery':
       return toolName || '任务状态恢复';
     case 'tool':
@@ -2479,7 +2481,7 @@ export class ActivityProjector {
       case 'browser.handoff':
       case 'browser:handoff': {
         const handoffId = String(safePayload.handoff_id || '').trim();
-        const browserApp = String(safePayload.browser_app || 'ego_lite').trim() || 'ego_lite';
+        const browserApp = String(safePayload.browser_app || 'mimi_browser').trim() || 'mimi_browser';
         const aid = safePayload.activity_id || (handoffId ? `handoff:${handoffId}` : `${runId}:browser_handoff`);
         if (handoffId) {
           this.handoffToRun.set(handoffId, {

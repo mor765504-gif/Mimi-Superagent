@@ -61,7 +61,7 @@ def include(path: str) -> bool:
     """Explicit product roots; historical test artifacts are not product code."""
     path = _path(path)
     p = PurePosixPath(path)
-    if re.fullmatch(r"(?i)(?:licen[sc]e|notice|authors|copying|copyright)(?:[._-].*)?", p.name):
+    if re.fullmatch(r"(?i)(?:(?:.*-)?licen[sc]e(?:\.(?:txt|md))?|(?:licen[sc]e|notice|authors|copying|copyright)(?:[._-].*)?|third_party_notices\.md)", p.name):
         return True
     if re.fullmatch(r"contracts/common/i0-attempt[0-9]+-(?:candidate|verification)\.json", path):
         return False

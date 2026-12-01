@@ -3,8 +3,8 @@
 The ports are interfaces only: neither credential storage nor a browser is supplied.
 A caller must keep the lease open until the browser is stopped.
 
-VNext17 Seam-4 extensions:
-- EnvironmentProfileStore provides isolated persistent EgoLite profile directories
+VNext17 Seam-4 / VNext18 WPE extensions:
+- EnvironmentProfileStore provides isolated persistent Mimi Browser (WPE) profile directories
   keyed strictly by (environment_id, session_id).
 - Enforces exclusive per-profile flock + in-process mutex for concurrent session isolation.
 - Preserves persistent user_data_dir across clean disconnect/restart so login state survives.
@@ -96,7 +96,7 @@ def _pid_alive(pid: int) -> bool:
 
 
 def _verify_pid_matches_user_data_dir(pid: int, user_data_dir: Path) -> bool:
-    """Fail-closed check that `pid` is actually a browser process bound to `user_data_dir`."""
+    """Fail-closed check that `pid` is actually a WPE MiniBrowser process bound to `--profile-dir`."""
     if not _pid_alive(pid):
         return False
     want = str(user_data_dir.resolve())
@@ -111,7 +111,7 @@ def _verify_pid_matches_user_data_dir(pid: int, user_data_dir: Path) -> bool:
         if proc.returncode != 0:
             return False
         cmdline = (proc.stdout or '').strip()
-        return bool(cmdline) and f'--user-data-dir={want}' in cmdline
+        return bool(cmdline) and f'--profile-dir={want}' in cmdline
     except (OSError, subprocess.SubprocessError):
         return False
 
@@ -528,11 +528,11 @@ class AsyncProfileLease:
             self._lock = None
 
 
-# --- VNext17 Seam-4: Isolated Persistent EgoLite Profiles per (environment_id, session_id) ---
+# --- VNext17 Seam-4 / VNext18 WPE: Isolated Persistent Mimi Browser Profiles per (environment_id, session_id) ---
 
 
 class IsolatedProfileLease:
-    """Active exclusive lease over a persistent (environment_id, session_id) EgoLite profile."""
+    """Active exclusive lease over a persistent (environment_id, session_id) Mimi Browser profile."""
 
     def __init__(
         self,
@@ -616,7 +616,7 @@ class IsolatedProfileLease:
 
 
 class EnvironmentProfileStore:
-    """Manages isolated persistent EgoLite profiles keyed by (environment_id, session_id).
+    """Manages isolated persistent Mimi Browser (WPE) profiles keyed by (environment_id, session_id).
 
     - Different (environment_id, session_id) pairs NEVER share user_data_dir or locks.
     - Same (environment_id, session_id) reuses its persistent user_data_dir after clean
@@ -699,15 +699,12 @@ class EnvironmentProfileStore:
                 raise
 
     @staticmethod
-    def _cleanup_stale_chromium_locks(user_data_dir: Path) -> list[str]:
+    def _cleanup_stale_browser_locks(user_data_dir: Path) -> list[str]:
         removed = []
         for marker in (
-            'SingletonLock',
-            'SingletonCookie',
-            'SingletonSocket',
-            'DevToolsActivePort',
             'wpe-profile.lock',
             'WebKitWebsiteData.lock',
+            'MiniBrowser.lock',
         ):
             target = user_data_dir / marker
             if target.exists() or target.is_symlink():
@@ -717,8 +714,6 @@ class EnvironmentProfileStore:
                 except OSError:
                     pass
         return removed
-
-    _cleanup_stale_browser_locks = _cleanup_stale_chromium_locks
 
     def _reap_locked_entry(
         self,
@@ -739,7 +734,7 @@ class EnvironmentProfileStore:
                     pass
         if callable(recover_dirty):
             recover_dirty(deepcopy(state))
-        removed_markers = self._cleanup_stale_chromium_locks(user_data_dir)
+        removed_markers = self._cleanup_stale_browser_locks(user_data_dir)
         return {
             'profile_dir': str(profile_dir),
             'environment_id': state.get('environment_id'),

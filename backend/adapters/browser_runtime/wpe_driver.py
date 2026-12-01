@@ -23,7 +23,7 @@ from .engine import (
 )
 from .perception import PerceptionSnapshot, normalize_atspi_tree
 from .selkies_stream import PointerTelemetryTracker
-from .wpe_guest_agent import InputRejected, key_actions
+from .wpe_guest_agent import InputRejected, _is_non_loopback_http_url, key_actions
 
 WPE_ENGINE_FAMILY = 'wpe-webkit'
 WPE_TARGET_SERIES = '2.54.x'
@@ -638,6 +638,7 @@ class WPENativeDriver:
         self._scene_generation = 1
         self._window_generation = 1
         self._last_snapshot: PerceptionSnapshot | None = None
+        self._navigation_url: str | None = None
         self._downloads: list[dict[str, Any]] = []
         self._cdp_url = None
         self._pointer = PointerTelemetryTracker(
@@ -779,7 +780,16 @@ class WPENativeDriver:
                 window_generation=self._window_generation,
             )
             raise EnvironmentTransportError(503, 'COMMIT_UNKNOWN', f'navigation unconfirmed: {exc}') from exc
-        if readback_url != url and not (url.startswith('about:') and readback_url == url):
+        accepted = (
+            readback_url == url
+            or (
+                not url.startswith('about:')
+                and isinstance(readback_url, str)
+                and readback_url not in ('', 'about:blank', '[REDACTED URL]')
+                and _is_non_loopback_http_url(readback_url)
+            )
+        )
+        if not accepted:
             self._unknown = True
             self._pointer.mark_paused(
                 reason_state='paused',
@@ -792,6 +802,7 @@ class WPENativeDriver:
                 'COMMIT_UNKNOWN',
                 f'navigation readback mismatch: expected {url!r}, observed {readback_url!r}',
             )
+        self._navigation_url = readback_url
         self._scene_generation += 1
         self._window_generation += 1
         snap_ptr = self._pointer.snapshot()['pointer']
@@ -1041,25 +1052,69 @@ class WPENativeDriver:
             window_generation=self._window_generation,
         )
 
-    async def type_text(self, text: str) -> None:
+    async def type_text(self, text: str, *, action_id: str | None = None) -> None:
         self._require_confirmed()
-        if not isinstance(text, str) or '\x00' in text:
+        if not isinstance(text, str) or '\x00' in text or len(text) > 100_000:
             raise ValueError('invalid text')
         try:
             await self._backend.type_text(text)
         except Exception as exc:
+            if (isinstance(exc, EnvironmentTransportError) and exc.status == 400
+                    and exc.code == 'WPE_OPERATION_UNSUPPORTED'):
+                raise
             self._unknown = True
+            self._pointer.mark_paused(
+                reason_state='paused',
+                clear_confirmed=True,
+                scene_generation=self._scene_generation,
+                window_generation=self._window_generation,
+            )
             raise EnvironmentTransportError(503, 'COMMIT_UNKNOWN', f'type unconfirmed: {exc}') from exc
         self._scene_generation += 1
+        snap_ptr = self._pointer.snapshot()['pointer']
+        self._pointer.record(
+            'stationary',
+            snap_ptr['x'],
+            snap_ptr['y'],
+            button_down=False,
+            drag_origin=None,
+            action_id=action_id,
+            confirmed=True,
+            scene_generation=self._scene_generation,
+            window_generation=self._window_generation,
+        )
 
-    async def scroll(self, dx: int, dy: int) -> None:
+    async def scroll(self, dx: int, dy: int, *, action_id: str | None = None) -> None:
         self._require_confirmed()
+        if type(dx) is not int or type(dy) is not int or abs(dx) > 1_000_000 or abs(dy) > 1_000_000:
+            raise ValueError('invalid scroll delta')
         try:
-            await self._backend.scroll(int(dx), int(dy))
+            await self._backend.scroll(dx, dy)
         except Exception as exc:
+            if (isinstance(exc, EnvironmentTransportError) and exc.status == 400
+                    and exc.code == 'WPE_OPERATION_UNSUPPORTED'):
+                raise
             self._unknown = True
+            self._pointer.mark_paused(
+                reason_state='paused',
+                clear_confirmed=True,
+                scene_generation=self._scene_generation,
+                window_generation=self._window_generation,
+            )
             raise EnvironmentTransportError(503, 'COMMIT_UNKNOWN', f'scroll unconfirmed: {exc}') from exc
         self._scene_generation += 1
+        snap_ptr = self._pointer.snapshot()['pointer']
+        self._pointer.record(
+            'stationary',
+            snap_ptr['x'],
+            snap_ptr['y'],
+            button_down=False,
+            drag_origin=None,
+            action_id=action_id,
+            confirmed=True,
+            scene_generation=self._scene_generation,
+            window_generation=self._window_generation,
+        )
 
     async def current_url(self) -> str:
         self._require_confirmed()

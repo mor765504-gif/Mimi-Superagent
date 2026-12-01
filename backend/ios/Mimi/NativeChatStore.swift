@@ -5,6 +5,8 @@ import Combine
 final class NativeChatStore: ObservableObject {
     @Published var sessions: [MimiChatSession] = []
     @Published var messages: [MimiChatMessage] = []
+    @Published var turnActivities: [String: MultiAgentTurnCard] = [:]
+    @Published var turnActivityOrder: [String] = []
     @Published var draft = ""
     @Published var selectedID: String?
     @Published var isStreaming = false
@@ -34,6 +36,7 @@ final class NativeChatStore: ObservableObject {
     private var uncertainSessions: Set<String> = []
     private var uncertainRuns: [String: String] = [:]
     private var sequences: [String: Int] = [:]
+    private var activitySequences: [String: Int] = [:]
 
     init() { makeAPI = { try NativeChatAPI(baseURL: $0, token: $1) } }
     init(makeAPI: @escaping (URL, String) throws -> NativeChatTransport) { self.makeAPI = makeAPI }
@@ -53,7 +56,7 @@ final class NativeChatStore: ObservableObject {
                 isConnected = true
                 let id = sessions.first(where: { $0.id == selectedID })?.id ?? sessions.first?.id
                 if let id { await select(id) }
-                else { selectedID = nil; messages = []; draft = "" }
+                else { selectedID = nil; messages = []; turnActivities = [:]; turnActivityOrder = []; activitySequences = [:]; draft = "" }
             } catch { if connection == generation { record(error) } }
             return
         }
@@ -61,7 +64,8 @@ final class NativeChatStore: ObservableObject {
         connectedURL = nil; connectedToken = nil
         let generation = connection
         streamTask?.cancel(); streamTask = nil
-        api = nil; sessions = []; messages = []; drafts = [:]; draft = ""; selectedID = nil
+        api = nil; sessions = []; messages = []; turnActivities = [:]; turnActivityOrder = []; activitySequences = [:]
+        drafts = [:]; draft = ""; selectedID = nil
         isStreaming = false; isConnected = false; errorText = nil
         activeSession = nil; runID = nil; stopRequested = false; stopping = false; creating = false
         uncertainSessions = []; uncertainRuns = [:]; createKey = nil; bootstrapKey = UUID().uuidString; bootstrapped = false
@@ -130,12 +134,14 @@ final class NativeChatStore: ObservableObject {
         if let old = selectedID { drafts[old] = draft }
         selection = UUID()
         let view = selection, generation = connection
-        selectedID = id; draft = composerDraft ?? drafts[id] ?? ""; messages = []; errorText = nil
+        selectedID = id; draft = composerDraft ?? drafts[id] ?? ""; messages = []
+        turnActivities = [:]; turnActivityOrder = []; activitySequences = [:]; errorText = nil
         // Keep the accepted run alive when switching sessions; it cannot mutate this history.
         do {
-            let rows = try await history(client, id: id)
+            let payload = try await historyPayload(client, id: id)
             guard generation == connection, view == selection else { return view }
-            messages = rows
+            messages = payload.messages
+            mergeTurnActivities(from: payload)
             if let rid = uncertainRuns[id] {
                 let run = try await client.json(["target_role", "sessions", id, "runs", rid], body: nil)
                 if generation == connection, ["completed", "failed", "cancelled", "interrupted", "stopped"].contains(run["canonical_status"] as? String ?? run["status"] as? String ?? "") {
@@ -143,16 +149,23 @@ final class NativeChatStore: ObservableObject {
                 }
             }
             guard generation == connection, view == selection else { return view }
-            messages = rows
+            messages = payload.messages
+            mergeTurnActivities(from: payload)
             if uncertainSessions.contains(id) { errorText = "此前运行结果尚未确认，请核对历史；不会自动重发。" }
         } catch { if generation == connection, view == selection { record(error) } }
         return view
     }
 
-    private func history(_ client: NativeChatTransport, id: String) async throws -> [MimiChatMessage] {
+    private func historyPayload(_ client: NativeChatTransport, id: String) async throws -> MimiHistoryPayload {
         let result = try await client.json(["target_role", "sessions", id, "messages"], body: nil)
-        guard let rows = result["data"] as? [[String: Any]] else { throw NativeChatError.invalidResponse }
-        return try NativeChatAPI.historyMessages(rows)
+        return try NativeChatAPI.historyPayload(from: result)
+    }
+
+    private func mergeTurnActivities(from payload: MimiHistoryPayload) {
+        MultiAgentActivityReducer.mergeHistory(payload.collabRuns, into: &turnActivities)
+        for rid in payload.runOrder where turnActivities[rid] != nil && !turnActivityOrder.contains(rid) {
+            turnActivityOrder.append(rid)
+        }
     }
 
     // Creation may suspend across account changes, selection changes and composer edits.
@@ -210,8 +223,11 @@ final class NativeChatStore: ObservableObject {
             guard self.connection == generation, !Task.isCancelled else { return }
             let readView = self.selection
             do {
-                let rows = try await self.history(client, id: id)
-                if self.connection == generation, self.selection == readView, self.selectedID == id { self.messages = rows }
+                let payload = try await self.historyPayload(client, id: id)
+                if self.connection == generation, self.selection == readView, self.selectedID == id {
+                    self.messages = payload.messages
+                    self.mergeTurnActivities(from: payload)
+                }
             } catch { if self.connection == generation, self.selection == view { self.record(error) } }
         }
         streamTask = task
@@ -229,24 +245,41 @@ final class NativeChatStore: ObservableObject {
         if let existing = runID, let rid, existing != rid { return }
         observedRun = true
         if let rid { runID = rid }
-        if let seq = envelope["seq"] as? Int ?? p["seq"] as? Int, let rid {
+        let seq = envelope["seq"] as? Int ?? p["seq"] as? Int
+        if let seq, let rid {
             if let previous = sequences[rid], seq <= previous { return }
             sequences[rid] = seq
         }
         let visible = selectedID == id
+        let effectiveRunID = rid ?? runID ?? id
+        if visible, MultiAgentActivityReducer.apply(
+            eventName: name,
+            payload: envelope,
+            runID: effectiveRunID,
+            seq: seq,
+            state: &turnActivities,
+            sequences: &activitySequences
+        ) {
+            if !turnActivityOrder.contains(effectiveRunID) {
+                turnActivityOrder.append(effectiveRunID)
+            }
+        }
         if ["run.started", "turn.started"].contains(name) {
             if visible, draft == submitted { draft = ""; drafts[id] = "" }
             else if drafts[id] == submitted { drafts[id] = "" }
             let userID = "\(runID ?? id):user"
             if visible, !messages.contains(where: { $0.id == userID }) {
-                messages.append(MimiChatMessage(id: userID, role: "user", text: submitted))
+                messages.append(MimiChatMessage(id: userID, role: "user", text: submitted, runID: rid ?? runID))
             }
         }
         if ["assistant.delta", "message.delta", "text.delta", "assistant.completed", "turn.completed"].contains(name), visible {
             let mid = envelope["message_id"] ?? p["message_id"] ?? "\(runID ?? id):assistant"
             let key = String(describing: mid)
-            if !messages.contains(where: { $0.id == key }) { messages.append(MimiChatMessage(id: key, role: "assistant", text: "")) }
+            if !messages.contains(where: { $0.id == key }) {
+                messages.append(MimiChatMessage(id: key, role: "assistant", text: "", runID: rid ?? runID))
+            }
             if let index = messages.firstIndex(where: { $0.id == key }) {
+                if messages[index].runID == nil { messages[index].runID = rid ?? runID }
                 if ["assistant.completed", "turn.completed"].contains(name), let content = p["content"] as? String { messages[index].text = content }
                 else { messages[index].text += p["delta"] as? String ?? p["text"] as? String ?? "" }
             }
@@ -254,11 +287,29 @@ final class NativeChatStore: ObservableObject {
         if ["run.completed", "turn.completed", "run.cancelled", "run.interrupted", "run.failed", "turn.failed"].contains(name) {
             terminal = true; uncertainSessions.remove(id)
             if name.hasSuffix("failed") || p["failed"] as? Bool == true || p["unfinished"] as? Bool == true || p["error"] != nil { errorText = "服务端运行失败，请核对历史。" }
+            if visible, var card = turnActivities[effectiveRunID], !card.isCompleted {
+                if name == "run.cancelled" || name == "run.interrupted" {
+                    card.tasks = card.tasks.map { settleTask($0, to: .cancelled) }
+                    card.isCompleted = true
+                } else if name.hasSuffix("failed") {
+                    card.tasks = card.tasks.map { settleTask($0, to: .blocked) }
+                    card.isCompleted = true
+                }
+                card.completed_count = card.tasks.filter { $0.status == .done }.count
+                turnActivities[effectiveRunID] = card
+            }
         }
         if stopRequested, runID != nil, !terminal, !stopping {
             await stop()
             if terminal { throw CancellationError() }
         }
+    }
+
+    private func settleTask(_ task: MultiAgentTaskItem, to status: MultiAgentTaskStatus) -> MultiAgentTaskItem {
+        guard !task.status.isTerminal else { return task }
+        var updated = task
+        updated.status = status
+        return updated
     }
 
     func stop() async {
@@ -285,8 +336,17 @@ final class NativeChatStore: ObservableObject {
                     terminal = true; uncertainSessions.remove(id); errorText = nil
                     let readView = selection
                     do {
-                        let rows = try await history(client, id: id)
-                        if connection == generation, operation == stopOperation, selection == readView, selectedID == id { messages = rows }
+                        let payload = try await historyPayload(client, id: id)
+                        if connection == generation, operation == stopOperation, selection == readView, selectedID == id {
+                            messages = payload.messages
+                            mergeTurnActivities(from: payload)
+                            if var card = turnActivities[rid], !card.isCompleted, ["cancelled", "stopped", "interrupted"].contains(status) {
+                                card.tasks = card.tasks.map { settleTask($0, to: .cancelled) }
+                                card.isCompleted = true
+                                card.completed_count = card.tasks.filter { $0.status == .done }.count
+                                turnActivities[rid] = card
+                            }
+                        }
                     } catch { if connection == generation, operation == stopOperation { record(error) } }
                     if connection == generation, operation == stopOperation { streamTask?.cancel() }
                     return

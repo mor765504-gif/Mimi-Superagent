@@ -268,6 +268,7 @@ def register(app):
         try:
             prov = p_store.reuse_codex_auth(
                 model_id=body.get("model_id"),
+                reasoning_effort=body.get("reasoning_effort"),
                 probe_cli=bool(body.get("probe_cli", False)),
             )
             return {"ok": True, "provider": prov, "catalog": p_store.list_catalog_and_state()}

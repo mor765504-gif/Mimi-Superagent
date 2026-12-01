@@ -234,7 +234,7 @@ export function renderMapRouteBlock(data, opts = {}) {
       const preloaded = Boolean(m.preview_frame_data_url);
       sections.push(
         `<div class="gu-map-viewport" data-map-viewport="true" data-map-preview-url="${e(primaryUrl)}" data-map-embed-url="${e(m.embed_url)}" data-map-provider="${e(m.routed_provider)}" data-map-state="${preloaded ? 'live' : 'loading'}"${preloaded ? ' data-map-hydrated="true"' : ''} style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">` +
-        `<img class="gu-map-preview-img" alt="${e(altText)}" style="width:100%;max-height:320px;border-radius:10px;object-fit:cover;"${preloaded ? ` src="${e(m.preview_frame_data_url)}"` : ' hidden'}>` +
+        `<img class="gu-map-preview-img" alt="${e(altText)}" style="width:100%;aspect-ratio:16 / 9;max-height:360px;border-radius:10px;object-fit:contain;background:rgba(15,23,42,0.06);"${preloaded ? ` src="${e(m.preview_frame_data_url)}"` : ' hidden'}>` +
         `<div class="gu-map-viewport-status gu-tpl-row-sub" data-map-viewport-status="true" role="status"${preloaded ? ' hidden' : ''}>${e(statusMsg)}</div>` +
         `<div class="gu-map-viewport-actions" style="display:flex;flex-wrap:wrap;gap:8px;">` +
         `<button type="button" class="gu-tpl-btn" data-map-refresh="true">${e(refreshLabel)}</button>` +

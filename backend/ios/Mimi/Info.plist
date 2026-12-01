@@ -41,6 +41,8 @@
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
 		<false/>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>允许秘秘在拍照或上传图片时访问相机。 / Allow Mimi to access the camera when capturing photos.</string>

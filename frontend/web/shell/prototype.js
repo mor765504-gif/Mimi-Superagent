@@ -657,6 +657,63 @@ function patchSidebarList(listEl,html){
  }
  return true;
 }
+function wanziStateForWorker(st){
+ return st==='run'?'running':st==='wait'?'wait_auth':st==='done'?'done':(st==='cancel'||st==='stuck')?'blocked':'idle';
+}
+function buildSidebarAgentEntries(){
+ const en=document.documentElement.lang.toLowerCase().startsWith('en');
+ const entries=[];
+ const seenIds=new Set();
+ for(const a of loadCustomAgents()){
+  const id=String(a.id||a.name||'').trim();
+  if(!id||seenIds.has(id)) continue;
+  seenIds.add(id);
+  const rawState=String(a.state||a.status||'idle').toLowerCase();
+  const wanziSpec=resolveWanziExpression(rawState,normalizeWanziSpec(a.wanzi||a.avatar_spec||a.spec,id));
+  const sub=String(a.act||a.summary||a.model||a.role||(en?'Custom agent · Ready':'自定义 Agent · 待命')).trim();
+  entries.push({id,name:String(a.name||id),sub,rowAct:'view',current:view===id,wanziSpec});
+ }
+ if(WORKERS.length){
+  const rank=w=>w.st==='run'?0:w.st==='wait'?1:w.st==='stuck'?2:3;
+  const sorted=[...WORKERS].sort((a,b)=>rank(a)-rank(b)).slice(0,8);
+  for(const w of sorted){
+   const id=String(w.id||'').trim();
+   if(!id||seenIds.has(id)) continue;
+   seenIds.add(id);
+   const st=wanziStateForWorker(w.st);
+   const wanziSpec=resolveWanziExpression(st,normalizeWanziSpec(w.wanzi||w.avatar_spec,id));
+   const sub=[w.what,w.model].filter(Boolean).join(' · ')||(en?'Active worker':'运行中');
+   entries.push({id,workerId:id,name:String(w.pkg||w.name||id),sub,rowAct:'worker-open',current:panelSub==='wk:'+id,wanziSpec});
+  }
+ }else{
+  const configuredSeats=SEATS.filter(s=>{
+   const sid=String(s.seat_id||s.id||'');
+   return sid&&sid!=='run'&&sid!=='mimi'&&sid!=='c0';
+  });
+  if(configuredSeats.length){
+   for(const s of configuredSeats){
+    const id=String(s.seat_id||s.id);
+    if(seenIds.has(id)) continue;
+    seenIds.add(id);
+    const rawState=String(s.status||'idle').toLowerCase()==='busy'?'running':'idle';
+    const wanziSpec=resolveWanziExpression(rawState,normalizeWanziSpec(s.wanzi||s.avatar_spec,id));
+    const sub=String(s.purpose||s.model||(en?'Standby':'待命'));
+    entries.push({id,name:String(s.name||id),sub,rowAct:'view',current:view===id,wanziSpec});
+   }
+  }else{
+   for(const b of BOTS){
+    if(b.id==='mimi'||b.id==='c0'||(b.kind!=='w'&&b.kind!=='seat')) continue;
+    if(seenIds.has(b.id)) continue;
+    seenIds.add(b.id);
+    const st=b.st==='busy'?'running':b.st==='ok'?'done':b.st==='bad'?'blocked':'idle';
+    const wanziSpec=resolveWanziExpression(st,normalizeWanziSpec(b.wanzi||b.avatar_spec,b.id));
+    const sub=b.act==='尚未连接'&&!ctx.fixture?(en?'Not connected':'尚未连接'):(b.act||b.model||(en?'Standby':'待命'));
+    entries.push({id:b.id,name:b.name,sub,rowAct:'view',current:view===b.id,wanziSpec});
+   }
+  }
+ }
+ return entries;
+}
  function renderList(){
  const todo=decisions();
  renderBrand(todo);
@@ -690,62 +747,8 @@ function patchSidebarList(listEl,html){
   scheduleSyncShellState();
   return;
  }
- const wanziStateForWorker=st=>st==='run'?'running':st==='wait'?'wait_auth':st==='done'?'done':(st==='cancel'||st==='stuck')?'blocked':'idle';
- const sidebarAgentEntries=()=>{
-  const entries=[];
-  const seenIds=new Set();
-  for(const a of loadCustomAgents()){
-   const id=String(a.id||a.name||'').trim();
-   if(!id||seenIds.has(id)) continue;
-   seenIds.add(id);
-   const rawState=String(a.state||a.status||'idle').toLowerCase();
-   const wanziSpec=resolveWanziExpression(rawState,normalizeWanziSpec(a.wanzi||a.avatar_spec||a.spec,id));
-   const sub=String(a.act||a.summary||a.model||a.role||(en?'Custom agent · Ready':'自定义 Agent · 待命')).trim();
-   entries.push({id,name:String(a.name||id),sub,rowAct:'view',current:view===id,wanziSpec});
-  }
-  if(WORKERS.length){
-   const rank=w=>w.st==='run'?0:w.st==='wait'?1:w.st==='stuck'?2:3;
-   const sorted=[...WORKERS].sort((a,b)=>rank(a)-rank(b)).slice(0,8);
-   for(const w of sorted){
-    const id=String(w.id||'').trim();
-    if(!id||seenIds.has(id)) continue;
-    seenIds.add(id);
-    const st=wanziStateForWorker(w.st);
-    const wanziSpec=resolveWanziExpression(st,normalizeWanziSpec(w.wanzi||w.avatar_spec,id));
-    const sub=[w.what,w.model].filter(Boolean).join(' · ')||(en?'Active worker':'运行中');
-    entries.push({id,workerId:id,name:String(w.pkg||w.name||id),sub,rowAct:'worker-open',current:panelSub==='wk:'+id,wanziSpec});
-   }
-  }else{
-   const configuredSeats=SEATS.filter(s=>{
-    const sid=String(s.seat_id||s.id||'');
-    return sid&&sid!=='run'&&sid!=='mimi'&&sid!=='c0';
-   });
-   if(configuredSeats.length){
-    for(const s of configuredSeats){
-     const id=String(s.seat_id||s.id);
-     if(seenIds.has(id)) continue;
-     seenIds.add(id);
-     const rawState=String(s.status||'idle').toLowerCase()==='busy'?'running':'idle';
-     const wanziSpec=resolveWanziExpression(rawState,normalizeWanziSpec(s.wanzi||s.avatar_spec,id));
-     const sub=String(s.purpose||s.model||(en?'Standby':'待命'));
-     entries.push({id,name:String(s.name||id),sub,rowAct:'view',current:view===id,wanziSpec});
-    }
-   }else{
-    for(const b of BOTS){
-     if(b.id==='mimi'||b.id==='c0'||(b.kind!=='w'&&b.kind!=='seat')) continue;
-     if(seenIds.has(b.id)) continue;
-     seenIds.add(b.id);
-     const st=b.st==='busy'?'running':b.st==='ok'?'done':b.st==='bad'?'blocked':'idle';
-     const wanziSpec=resolveWanziExpression(st,normalizeWanziSpec(b.wanzi||b.avatar_spec,b.id));
-     const sub=b.act==='尚未连接'&&!ctx.fixture?(en?'Not connected':'尚未连接'):(b.act||b.model||(en?'Standby':'待命'));
-     entries.push({id:b.id,name:b.name,sub,rowAct:'view',current:view===b.id,wanziSpec});
-    }
-   }
-  }
-  return entries;
- };
  const renderAgentsLayer=()=>{
-  const items=sidebarAgentEntries();
+  const items=buildSidebarAgentEntries();
   const rows=items.map(item=>`<button type="button" class="rs-agent-row" data-list-key="agent:${esc(item.id)}" data-act="${item.rowAct}" data-id="${esc(item.id)}"${item.workerId?` data-worker-id="${esc(item.workerId)}"`:''} aria-current="${String(item.current)}" aria-label="${esc(item.name+(item.sub?'，'+item.sub:''))}" title="${esc(item.name+(item.sub?' · '+item.sub:''))}"><span class="rs-agent-av" aria-hidden="true">${renderWanziAvatarHTML(item.wanziSpec,{size:34,assetBase:'/web/assets/wanzi',label:item.name})}</span><span class="rs-agent-meta"><b class="rs-agent-name">${esc(item.name)}</b><small class="rs-agent-sub">${esc(item.sub)}</small></span></button>`).join('');
   return `<section class="rs-layer-agents" data-list-key="agents" aria-label="${esc(en?'Agents & Workers':'智能体与 Worker')}"><div class="rs-sec-head rs-agents-head"><span>${esc(en?'Agents':'智能体')}</span><button type="button" class="rs-agents-add" data-act="open-agent-creator" aria-label="${esc(en?'New Agent':'新建 Agent')}" title="${esc(en?'New Agent':'新建 Agent')}">${ic('plus','ico s')}</button></div><div class="rs-agents-list">${rows}</div></section>`;
  };
@@ -2245,18 +2248,20 @@ async function handleAction(e){
    panelSub=null; renderPanel(); openPanel(); break;
   }
   case 'panel-close': {
-   if(!isSmall()&&panelSub){ panelSub=null; renderPanel(); applyCalm(); break }
+   if(!isSmall()&&panelSub){ panelSub=null; if(document.documentElement.dataset.mimiDesktopNative==='macos') delete document.documentElement.dataset.mimiNativeSettings; renderPanel(); applyCalm(); break }
    if(!isSmall()){
     manualBackstageByView.set(view,'collapsed');
     mimiOpen=false;
+    if(document.documentElement.dataset.mimiDesktopNative==='macos') delete document.documentElement.dataset.mimiNativeSettings;
     if(!isWide()) closePanel(); else setLayout('no-panel',true);
     applyCalm(); break;
    }
+   if(document.documentElement.dataset.mimiDesktopNative==='macos') delete document.documentElement.dataset.mimiNativeSettings;
    closePanel(); break;
   }
-  case 'settings': panelSub='settings'; manualBackstageByView.set(view,'expanded'); renderPanel(); showPanelWide(); $('#app').classList.remove('drawer'); break;
-  case 'open-import-migration': panelSub='settings'; manualBackstageByView.set(view,'expanded'); renderPanel(); showPanelWide(); $('#app').classList.remove('drawer'); ctx.emit?.('personalization:open-migration',{expandMigration:true,entrySource:'first_run_onboarding'}); break;
-  case 'memory': panelSub='memory'; manualBackstageByView.set(view,'expanded'); renderPanel(); showPanelWide(); $('#app').classList.remove('drawer'); break;
+  case 'settings': openNativePanelOverlay('settings'); break;
+  case 'open-import-migration': openNativePanelOverlay('settings'); ctx.emit?.('personalization:open-migration',{expandMigration:true,entrySource:'first_run_onboarding'}); break;
+  case 'memory': openNativePanelOverlay('memory'); break;
   case 'connect': { const c=CONNECT.find(x=>x.id===id); c.on=!c.on; renderPanel(); break }
   case 'pref': { const q2=PREFS.find(x=>x.id===id); q2.on=!q2.on; renderPanel(); break }
   case 'font': { FONT=id; if(id==='kai'&&!document.getElementById('kai-css')){ const l=document.createElement('link'); l.id='kai-css'; l.rel='stylesheet'; ctx.ui.toast('离线字体使用系统回退') } document.documentElement.dataset.font=id; renderPanel(); break }
@@ -2646,6 +2651,16 @@ function buildShellStateSnapshot(){
   pinned:pinnedIds.map(id=>talkMap.get(id)),
   recent:allTalkItems.filter(x=>!pinnedSet.has(x.id)),
   tasks:TASKS.map(t=>{const s=taskStatusSnapshot(t);return {id:t.id,name:t.name||t.id,owner:s.owner,status:s.label,kind:s.kind,at:s.at,time:s.time};}),
+  agents:buildSidebarAgentEntries().map(item=>({
+   id:item.id,
+   name:item.name,
+   sub:item.sub,
+   row_act:item.rowAct,
+   worker_id:item.workerId||null,
+   current:Boolean(item.current),
+   state:item.wanziSpec?.state||'idle',
+   palette:item.wanziSpec?.palette||'cream'
+  })),
   appearance:{
    theme:document.documentElement.dataset.theme||'',
    theme_mode:document.documentElement.dataset.themeMode||'system',
@@ -2706,12 +2721,42 @@ function applyNativeAppearance(payload={}){
  scheduleSyncShellState();
  return true;
 }
+function openNativePanelOverlay(sub){
+ if(document.documentElement.dataset.mimiDesktopNative==='macos'){
+  document.documentElement.dataset.mimiNativeSettings='open';
+ }
+ panelSub=sub;
+ manualBackstageByView.set(view,'expanded');
+ renderPanel();
+ showPanelWide();
+ $('#app')?.classList?.remove('drawer');
+}
 function nativeDispatch(action,payload={}){
  (globalThis.__mimiDispatches=globalThis.__mimiDispatches||[]).push({action,payload});
  switch(action){
+  case 'open_account': {
+   openNativePanelOverlay('settings');
+   return true;
+  }
+  case 'select_chat': {
+   const chatId=String(payload?.id||payload?.chat_id||payload?.view||'').trim();
+   if(!chatId) return false;
+   if(document.documentElement.dataset.mimiDesktopNative==='macos') delete document.documentElement.dataset.mimiNativeSettings;
+   go(chatId);
+   return true;
+  }
+  case 'worker_open': {
+   const workerId=String(payload?.id||payload?.worker_id||'').trim();
+   if(!workerId) return false;
+   panelSub='wk:'+workerId; manualBackstageByView.set(view,'expanded'); renderPanel(); showPanelWide(); renderList(); $('#app')?.classList?.remove('drawer');
+   return true;
+  }
   case 'navigate': {
    const target=String(payload?.view||payload?.id||payload?.nav||'').trim();
    if(!target) return false;
+   if(document.documentElement.dataset.mimiDesktopNative==='macos'&&!['settings','memory','migration'].includes(target)){
+    delete document.documentElement.dataset.mimiNativeSettings;
+   }
    if(target==='capabilities'){
     const btn=document.querySelector('[data-open-capabilities]');
     if(btn){ btn.click?.(); return true; }
@@ -2724,8 +2769,41 @@ function nativeDispatch(action,payload={}){
    if(target==='library'){ go('a2'); return true; }
    if(target==='discover'){ go('a1'); return true; }
    if(target==='today'){ handleAction({target:Object.assign(document.createElement('button'),{dataset:{act:'nav-today'}})}); return true; }
+   if(target==='tasks'){
+    if(!ctx.fixture) void ctx.route('nav-today',{});
+    go('mimi'); panelSub=null; mimiOpen=true;
+    manualBackstageByView.set(view,'expanded');
+    renderPanel(); showPanelWide(); renderList();
+    const trackTarget=$('#panel [data-mimi-tasks], #panel [data-act="track"], #panel .t-body');
+    trackTarget?.scrollIntoView?.({behavior:scrollMotion(),block:'nearest'});
+    if(document.documentElement.dataset.mimiDesktopNative==='macos'){
+     const host=document.defaultView?.__mimiHost||globalThis.__mimiHost;
+     host?.toggleBackstage?.(true);
+    }
+    return true;
+   }
+   if(target==='search'){ return nativeDispatch('search',payload); }
+   if(target==='migration'){
+    openNativePanelOverlay('settings');
+    ctx.emit?.('personalization:open-migration',{expandMigration:true,entrySource:'native_menu'});
+    return true;
+   }
+   if(target==='collect_link'){
+    const btn=document.createElement('button');
+    btn.dataset.act='attachment-link';
+    const linkValue=payload?.url??payload?.value;
+    if(linkValue!=null) btn.dataset.v=String(linkValue);
+    void handleAction({target:btn,preventDefault(){}});
+    return true;
+   }
+   if(target==='agent_creator'){
+    document.dispatchEvent(new CustomEvent('mimi:open-agent-creator'));
+    ctx.emit?.('mimi:open-agent-creator',payload);
+    return true;
+   }
    if(target==='settings'||target==='memory'){
-    panelSub=target; manualBackstageByView.set(view,'expanded'); renderPanel(); showPanelWide(); return true;
+    openNativePanelOverlay(target);
+    return true;
    }
    go(target); return true;
   }

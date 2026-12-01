@@ -256,6 +256,17 @@ struct MimiConversationItem: Equatable {
     let attention: Bool
 }
 
+struct MimiAgentItem: Equatable {
+    let id: String
+    let name: String
+    let sub: String
+    let rowAct: String
+    let workerId: String?
+    let current: Bool
+    let state: String
+    let palette: String
+}
+
 struct MimiTaskItem: Equatable {
     let id: String
     let name: String
@@ -324,6 +335,7 @@ struct MimiShellState {
     var pinned: [MimiConversationItem] = []
     var recent: [MimiConversationItem] = []
     var tasks: [MimiTaskItem] = []
+    var agents: [MimiAgentItem] = []
 
     var isEnglish: Bool {
         let code = lang.isEmpty ? "zh-CN" : lang
@@ -391,6 +403,21 @@ struct MimiShellState {
         if let rawTasks = dict["tasks"] as? [[String: Any]] {
             next.tasks = rawTasks.compactMap(MimiTaskItem.from(dict:))
         }
+        if let rawAgents = dict["agents"] as? [[String: Any]] {
+            next.agents = rawAgents.compactMap { item in
+                guard let id = item["id"] as? String, !id.isEmpty else { return nil }
+                return MimiAgentItem(
+                    id: id,
+                    name: (item["name"] as? String) ?? id,
+                    sub: (item["sub"] as? String) ?? "",
+                    rowAct: (item["row_act"] as? String) ?? "view",
+                    workerId: item["worker_id"] as? String,
+                    current: (item["current"] as? Bool) ?? false,
+                    state: (item["state"] as? String) ?? "idle",
+                    palette: (item["palette"] as? String) ?? "cream"
+                )
+            }
+        }
         return next
     }
 }
@@ -415,6 +442,7 @@ enum MimiNativeUI {
         ("设置", "route:settings", false),
         ("导入迁移", "route:migration", false),
         ("收取链接", "route:collect_link", false),
+        ("新建 Agent", "route:agent_creator", false),
         ("独立工坊", "native:workshop_window", true),
         ("原生组件实验室", "native:component_lab", true)
     ]
@@ -1732,6 +1760,144 @@ final class MimiFlippedDocumentView: NSView {
     override var isFlipped: Bool { true }
 }
 
+private final class MimiAgentRowView: NSView {
+    let item: MimiAgentItem
+    private let avatarBadge = NSView()
+    private let stateDot = NSView()
+    private let nameLabel = NSTextField(labelWithString: "")
+    private let subLabel = NSTextField(labelWithString: "")
+    private var isSelected = false
+    private var isHovered = false
+    private var currentTheme = MimiThemeState()
+    private var trackingAreaRef: NSTrackingArea?
+
+    var onSelect: ((MimiAgentItem) -> Void)?
+
+    private static func paletteColor(_ palette: String) -> NSColor {
+        switch palette {
+        case "lavender": return NSColor(calibratedRed: 0.72, green: 0.61, blue: 0.94, alpha: 1)
+        case "sky": return NSColor(calibratedRed: 0.56, green: 0.78, blue: 0.96, alpha: 1)
+        case "mint": return NSColor(calibratedRed: 0.52, green: 0.85, blue: 0.71, alpha: 1)
+        case "blush": return NSColor(calibratedRed: 0.95, green: 0.67, blue: 0.78, alpha: 1)
+        case "butter": return NSColor(calibratedRed: 0.94, green: 0.82, blue: 0.45, alpha: 1)
+        case "peach": return NSColor(calibratedRed: 0.96, green: 0.71, blue: 0.56, alpha: 1)
+        case "slate": return NSColor(calibratedRed: 0.66, green: 0.72, blue: 0.80, alpha: 1)
+        default: return NSColor(calibratedRed: 0.95, green: 0.80, blue: 0.75, alpha: 1)
+        }
+    }
+
+    private static func stateColor(_ state: String, fallback: NSColor) -> NSColor {
+        switch state {
+        case "running", "thinking": return fallback
+        case "wait_auth": return NSColor.systemOrange
+        case "done": return NSColor.systemGreen
+        case "blocked": return NSColor.systemRed
+        default: return NSColor.secondaryLabelColor.withAlphaComponent(0.55)
+        }
+    }
+
+    init(item: MimiAgentItem) {
+        self.item = item
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        layer?.cornerRadius = 8
+
+        avatarBadge.translatesAutoresizingMaskIntoConstraints = false
+        avatarBadge.wantsLayer = true
+        avatarBadge.layer?.cornerRadius = 11
+        avatarBadge.layer?.backgroundColor = Self.paletteColor(item.palette).cgColor
+
+        stateDot.translatesAutoresizingMaskIntoConstraints = false
+        stateDot.wantsLayer = true
+        stateDot.layer?.cornerRadius = 3
+
+        nameLabel.translatesAutoresizingMaskIntoConstraints = false
+        nameLabel.stringValue = item.name
+        nameLabel.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        nameLabel.lineBreakMode = .byTruncatingTail
+        nameLabel.maximumNumberOfLines = 1
+
+        subLabel.translatesAutoresizingMaskIntoConstraints = false
+        subLabel.stringValue = item.sub
+        subLabel.font = NSFont.systemFont(ofSize: 11.5, weight: .regular)
+        subLabel.lineBreakMode = .byTruncatingTail
+        subLabel.maximumNumberOfLines = 1
+        subLabel.isHidden = item.sub.isEmpty
+
+        avatarBadge.addSubview(stateDot)
+        addSubview(avatarBadge)
+        addSubview(nameLabel)
+        addSubview(subLabel)
+
+        var constraints: [NSLayoutConstraint] = [
+            avatarBadge.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            avatarBadge.centerYAnchor.constraint(equalTo: centerYAnchor),
+            avatarBadge.widthAnchor.constraint(equalToConstant: 22),
+            avatarBadge.heightAnchor.constraint(equalToConstant: 22),
+            stateDot.trailingAnchor.constraint(equalTo: avatarBadge.trailingAnchor, constant: 1),
+            stateDot.bottomAnchor.constraint(equalTo: avatarBadge.bottomAnchor, constant: 1),
+            stateDot.widthAnchor.constraint(equalToConstant: 6),
+            stateDot.heightAnchor.constraint(equalToConstant: 6),
+            nameLabel.leadingAnchor.constraint(equalTo: avatarBadge.trailingAnchor, constant: 8),
+            nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10)
+        ]
+        if item.sub.isEmpty {
+            constraints += [
+                heightAnchor.constraint(equalToConstant: 34),
+                nameLabel.centerYAnchor.constraint(equalTo: centerYAnchor)
+            ]
+        } else {
+            constraints += [
+                heightAnchor.constraint(greaterThanOrEqualToConstant: 42),
+                nameLabel.topAnchor.constraint(equalTo: topAnchor, constant: 6),
+                subLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 1),
+                subLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
+                subLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
+                bottomAnchor.constraint(equalTo: subLabel.bottomAnchor, constant: 6)
+            ]
+        }
+        NSLayoutConstraint.activate(constraints)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(item.name)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingAreaRef { removeTrackingArea(existing) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        trackingAreaRef = area
+    }
+
+    private func refreshVisualState() {
+        nameLabel.textColor = isSelected ? currentTheme.primaryTextColor : currentTheme.secondaryTextColor
+        nameLabel.font = NSFont.systemFont(ofSize: 13, weight: isSelected ? .semibold : .medium)
+        subLabel.textColor = currentTheme.secondaryTextColor
+        stateDot.layer?.backgroundColor = Self.stateColor(item.state, fallback: currentTheme.accentColor).cgColor
+        if isSelected {
+            layer?.backgroundColor = currentTheme.rowSelectedTintColor.cgColor
+        } else if isHovered {
+            layer?.backgroundColor = currentTheme.rowHoverColor.cgColor
+        } else {
+            layer?.backgroundColor = nil
+        }
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovered = true; refreshVisualState() }
+    override func mouseExited(with event: NSEvent) { isHovered = false; refreshVisualState() }
+    override func mouseDown(with event: NSEvent) { onSelect?(item) }
+
+    func apply(selected: Bool, theme: MimiThemeState) {
+        isSelected = selected
+        currentTheme = theme
+        refreshVisualState()
+    }
+}
+
 final class MimiSidebarViewController: NSViewController {
     private let brandTitleLabel = NSTextField(labelWithString: "秘秘")
     private let toggleLeftControl = MimiGlassIconToggleButton(symbol: "sidebar.left", fallback: "sidebar.leading", svgKind: .menu, label: "切换左栏")
@@ -1750,6 +1916,8 @@ final class MimiSidebarViewController: NSViewController {
     private let themeToggleButton = NSButton()
     private let moreButton = NSButton()
     private var convRows: [(id: String, view: MimiConversationRowView)] = []
+    private var agentRows: [(id: String, view: MimiAgentRowView)] = []
+    private var addAgentButton: NSButton?
     private var currentTheme = MimiThemeState()
     private var currentCandidates = MimiLabCandidates()
     private var currentState = MimiShellState()
@@ -1761,6 +1929,8 @@ final class MimiSidebarViewController: NSViewController {
     var onNewChat: (() -> Void)?
     var onSelectNav: ((String) -> Void)?
     var onSelectConversation: ((String) -> Void)?
+    var onCreateAgent: (() -> Void)?
+    var onSelectAgent: ((MimiAgentItem) -> Void)?
     var onOpenAccount: (() -> Void)?
     var onToggleDark: (() -> Void)?
     var onShowMoreMenu: ((NSView) -> Void)?
@@ -2062,6 +2232,7 @@ final class MimiSidebarViewController: NSViewController {
     @objc private func handleOrg() { onOpenOrg?() }
     @objc private func handleNewChat() { onNewChat?() }
     @objc private func handleAccount() { onOpenAccount?() }
+    @objc private func handleCreateAgent() { onCreateAgent?() }
     @objc private func handleToggleDark() { onToggleDark?() }
     @objc private func handleMore() { onShowMoreMenu?(moreButton) }
     @objc private func handlePinTap(_ sender: NSButton) {
@@ -2078,7 +2249,7 @@ final class MimiSidebarViewController: NSViewController {
     }
 
     func update(state: MimiShellState, theme: MimiThemeState, candidates: MimiLabCandidates, reduceTransparency: Bool = false) {
-        let listChanged = (state.pinned != currentState.pinned || state.recent != currentState.recent)
+        let listChanged = (state.pinned != currentState.pinned || state.recent != currentState.recent || state.agents != currentState.agents)
         currentState = state
         currentTheme = theme
         currentCandidates = candidates
@@ -2116,8 +2287,12 @@ final class MimiSidebarViewController: NSViewController {
             row.update(selected: row.item.id == state.activeNav, theme: theme, indicatorWidth: candidates.indicatorLineWidth)
         }
 
-        if listChanged || convRows.isEmpty {
+        if listChanged || (convRows.isEmpty && agentRows.isEmpty) {
             rebuildConversationSections()
+        }
+        addAgentButton?.contentTintColor = theme.secondaryTextColor
+        for entry in agentRows {
+            entry.view.apply(selected: entry.view.item.current || entry.id == state.activeChatId, theme: theme)
         }
         for entry in convRows {
             entry.view.apply(selected: entry.id == state.activeChatId, theme: theme)
@@ -2138,6 +2313,45 @@ final class MimiSidebarViewController: NSViewController {
             $0.removeFromSuperview()
         }
         convRows.removeAll()
+        agentRows.removeAll()
+        addAgentButton = nil
+
+        let agentHeaderWrap = NSView()
+        agentHeaderWrap.translatesAutoresizingMaskIntoConstraints = false
+        let agentHeader = makeSectionHeader(currentState.isEnglish ? "Agents" : "智能体")
+        let addBtn = NSButton()
+        addBtn.translatesAutoresizingMaskIntoConstraints = false
+        addBtn.isBordered = false
+        addBtn.title = ""
+        addBtn.image = MimiNativeUI.svgImage(.plus, size: 12, description: "新建 Agent")
+            ?? MimiNativeUI.symbolImage(primary: "plus", fallback: "plus", description: "新建 Agent", pointSize: 11, weight: .semibold)
+        addBtn.contentTintColor = currentTheme.secondaryTextColor
+        addBtn.toolTip = currentState.isEnglish ? "New Agent" : "新建 Agent"
+        addBtn.setAccessibilityLabel(currentState.isEnglish ? "New Agent" : "新建 Agent")
+        addBtn.target = self
+        addBtn.action = #selector(handleCreateAgent)
+        addAgentButton = addBtn
+        agentHeaderWrap.addSubview(agentHeader)
+        agentHeaderWrap.addSubview(addBtn)
+        NSLayoutConstraint.activate([
+            agentHeader.topAnchor.constraint(equalTo: agentHeaderWrap.topAnchor, constant: 2),
+            agentHeader.bottomAnchor.constraint(equalTo: agentHeaderWrap.bottomAnchor, constant: -2),
+            agentHeader.leadingAnchor.constraint(equalTo: agentHeaderWrap.leadingAnchor, constant: 10),
+            addBtn.trailingAnchor.constraint(equalTo: agentHeaderWrap.trailingAnchor, constant: -8),
+            addBtn.centerYAnchor.constraint(equalTo: agentHeader.centerYAnchor),
+            addBtn.widthAnchor.constraint(equalToConstant: 20),
+            addBtn.heightAnchor.constraint(equalToConstant: 20)
+        ])
+        listStack.addArrangedSubview(agentHeaderWrap)
+        agentHeaderWrap.widthAnchor.constraint(equalTo: listStack.widthAnchor).isActive = true
+
+        for agent in currentState.agents {
+            let row = MimiAgentRowView(item: agent)
+            row.onSelect = { [weak self] selected in self?.onSelectAgent?(selected) }
+            listStack.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: listStack.widthAnchor).isActive = true
+            agentRows.append((agent.id, row))
+        }
 
         func appendSection(_ header: String, items: [MimiConversationItem], isPinned: Bool) {
             guard !items.isEmpty else { return }
@@ -2146,7 +2360,7 @@ final class MimiSidebarViewController: NSViewController {
             let h = makeSectionHeader(header)
             hWrap.addSubview(h)
             NSLayoutConstraint.activate([
-                h.topAnchor.constraint(equalTo: hWrap.topAnchor, constant: isPinned ? 2 : 10),
+                h.topAnchor.constraint(equalTo: hWrap.topAnchor, constant: isPinned ? 8 : 10),
                 h.bottomAnchor.constraint(equalTo: hWrap.bottomAnchor, constant: -2),
                 h.leadingAnchor.constraint(equalTo: hWrap.leadingAnchor, constant: 10),
                 h.trailingAnchor.constraint(lessThanOrEqualTo: hWrap.trailingAnchor, constant: -10)
@@ -3963,7 +4177,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             openCapabilities(preset = '') {
               postHost({op:'open_capabilities', preset:String(preset || '').slice(0, 16)});
             },
-            activateBrowserApp(browserApp = 'ego_lite') {
+            activateBrowserApp(browserApp = 'mimi_browser') {
               postHost({op:'activate_browser', browser_app:String(browserApp || '').slice(0, 32)});
             },
             openManualFallback(url = '') {
@@ -4050,11 +4264,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                   height: 15px;
                   transform: translate(-6.67%, 6.67%);
                 }
-                :root[data-mimi-desktop-native="macos"][data-mimi-native-settings="open"] .app > .sheet > .scroll,
-                :root[data-mimi-desktop-native="macos"][data-mimi-native-settings="open"] .app > .sheet > .composer {
+                :root[data-mimi-desktop-native="macos"]:is([data-mimi-native-settings="open"], [data-mimi-native-browser="open"], :has(.app > .today .enterprise-surface:not([hidden]))) .app > .sheet > .scroll,
+                :root[data-mimi-desktop-native="macos"]:is([data-mimi-native-settings="open"], [data-mimi-native-browser="open"], :has(.app > .today .enterprise-surface:not([hidden]))) .app > .sheet > .composer {
                   display: none !important;
                 }
-                :root[data-mimi-desktop-native="macos"][data-mimi-native-settings="open"] .app > .today {
+                :root[data-mimi-desktop-native="macos"]:is([data-mimi-native-settings="open"], [data-mimi-native-browser="open"], :has(.app > .today .enterprise-surface:not([hidden]))) .app > .today {
                   display: flex !important;
                   flex-direction: column;
                   align-items: center;
@@ -4065,7 +4279,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                   padding: 58px 24px 28px;
                   overflow: auto;
                 }
-                :root[data-mimi-desktop-native="macos"][data-mimi-native-settings="open"] .app > .today > .today-in {
+                :root[data-mimi-desktop-native="macos"]:is([data-mimi-native-settings="open"], [data-mimi-native-browser="open"], :has(.app > .today .enterprise-surface:not([hidden]))) .app > .today > .today-in {
                   display: block !important;
                   width: min(700px, calc(100% - 48px)) !important;
                   max-width: 700px !important;
@@ -4075,7 +4289,21 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                   border: 0;
                   box-shadow: none;
                 }
-                :root[data-mimi-desktop-native="macos"][data-mimi-native-settings="open"] .app > .today > .today-in > .t-body {
+                :root[data-mimi-desktop-native="macos"]:is([data-mimi-native-browser="open"], :has(.app > .today .enterprise-surface:not([hidden]))) .app > .today > .today-in {
+                  width: min(920px, calc(100% - 48px)) !important;
+                  max-width: 920px !important;
+                }
+                :root[data-mimi-desktop-native="macos"]:is([data-mimi-native-settings="open"], [data-mimi-native-browser="open"], :has(.app > .today .enterprise-surface:not([hidden]))) .app > .today > .today-in > .t-body:not([hidden]) {
+                  display: block !important;
+                  width: 100%;
+                }
+                :root[data-mimi-desktop-native="macos"]:is([data-mimi-native-browser="open"], :has(.app > .today .enterprise-surface:not([hidden]))) .app > .today > .today-in > nav:not([hidden]) {
+                  display: flex !important;
+                  flex-wrap: wrap;
+                  gap: 6px;
+                  margin-bottom: 12px;
+                }
+                :root[data-mimi-desktop-native="macos"]:is([data-mimi-native-browser="open"], :has(.app > .today .enterprise-surface:not([hidden]))) .app > .today > .today-in > .enterprise-surface:not([hidden]) {
                   display: block !important;
                   width: 100%;
                 }
@@ -4087,6 +4315,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                 }
               `;
               document.head.appendChild(st);
+            }
+            const entSurface = document.querySelector('.enterprise-surface:not([hidden])');
+            if (entSurface) {
+              document.documentElement.dataset.mimiNativeBrowser = 'open';
+            } else {
+              delete document.documentElement.dataset.mimiNativeBrowser;
             }
             if (window.ui26?.ready) {
               const comp = document.getElementById('comp');
@@ -4105,10 +4339,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             const root = document.getElementById('app') || document.body;
             if (!root || root.__mimiR2Observed) return;
             root.__mimiR2Observed = true;
-            new MutationObserver(() => applyR2NativeChrome()).observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+            new MutationObserver(() => applyR2NativeChrome()).observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden'] });
             document.addEventListener('click', (e) => {
               const closeBtn = e.target?.closest?.('[data-act="panel-close"]');
-              if (closeBtn) delete document.documentElement.dataset.mimiNativeSettings;
+              if (closeBtn) {
+                delete document.documentElement.dataset.mimiNativeSettings;
+                delete document.documentElement.dataset.mimiNativeBrowser;
+              }
             }, true);
           };
           if (document.readyState === 'loading') {
@@ -4291,6 +4528,17 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             self.shellState.activeChatId = chatId
             self.refreshUIState()
             self.dispatchToWeb(action: "select_chat", payload: ["id": chatId])
+        }
+        sidebarVC.onCreateAgent = { [weak self] in
+            self?.dispatchToWeb(action: "navigate", payload: ["nav": "agent_creator"])
+        }
+        sidebarVC.onSelectAgent = { [weak self] agent in
+            guard let self = self else { return }
+            if agent.rowAct == "worker-open", let wid = agent.workerId, !wid.isEmpty {
+                self.dispatchToWeb(action: "worker_open", payload: ["id": wid])
+            } else {
+                self.dispatchToWeb(action: "navigate", payload: ["view": agent.id])
+            }
         }
         sidebarVC.onOpenAccount = { [weak self] in
             self?.dispatchToWeb(action: "open_account", payload: [:])
@@ -4854,12 +5102,16 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         let actionData = (try? JSONSerialization.data(withJSONObject: [action])) ?? Data("[\"unknown\"]".utf8)
         let actionLit = String(data: actionData, encoding: .utf8).map { String($0.dropFirst().dropLast()) } ?? "\"unknown\""
         var extraJS = ""
-        if action == "navigate", let navTarget = (payload["nav"] as? String) ?? (payload["view"] as? String) {
-            if navTarget == "settings" || navTarget == "memory" {
+        if action == "open_account" {
+            extraJS = "document.documentElement.dataset.mimiNativeSettings='open';"
+        } else if action == "navigate", let navTarget = (payload["nav"] as? String) ?? (payload["view"] as? String) {
+            if ["settings", "memory", "migration"].contains(navTarget) {
                 extraJS = "document.documentElement.dataset.mimiNativeSettings='open';"
             } else {
                 extraJS = "delete document.documentElement.dataset.mimiNativeSettings;"
             }
+        } else if action == "select_chat" {
+            extraJS = "delete document.documentElement.dataset.mimiNativeSettings;"
         }
         let js = "\(extraJS) window.__mimiNativeDispatch?.(\(actionLit), \(payloadJSON));"
         DispatchQueue.main.async {
@@ -4893,7 +5145,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                 openCapabilityCenter(preset: preset)
             case "activate_browser":
                 guard let body = message.body as? [String: String] else { return }
-                guard body["browser_app"] == "ego_lite" else { return }
+                guard body["browser_app"] == "mimi_browser" else { return }
                 activateMimiBrowser()
             case "manual_fallback":
                 if let raw = body["url"] as? String, let url = URL(string: raw) {
@@ -5039,9 +5291,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     func activateMimiBrowser() {
         let candidates = [
             URL(fileURLWithPath: "/Applications/Mimi Browser.app", isDirectory: true),
-            FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/Mimi Browser.app", isDirectory: true),
-            URL(fileURLWithPath: "/Applications/ego lite.app", isDirectory: true),
-            FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/ego lite.app", isDirectory: true)
+            FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/Mimi Browser.app", isDirectory: true)
         ]
         guard let appURL = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }) else {
             message("Mimi Browser was not found. Install or open Mimi Browser manually, complete verification, then click Resume. / 未找到 Mimi Browser，请手动打开完成后点击继续。")
@@ -5269,8 +5519,19 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             proc.arguments = ["-m", "deploy.mimi_cli.mimi_harness", "start", "--state-root", state, "--frontend-root", frontendRoot.path, "--config", config, "--port", "18260"]
             let inherited = ProcessInfo.processInfo.environment
             var env: [String: String] = [:]
-            for key in ["HOME", "LANG", "LC_ALL", "TZ", "TMPDIR"] { if let value = inherited[key] { env[key] = value } }
-            env["PATH"] = toolsStatus()?["path"] as? String ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+            for key in ["HOME", "LANG", "LC_ALL", "TZ", "TMPDIR", "MIMI_WPE_LIMA_INSTANCE", "LIMA_HOME"] {
+                if let value = inherited[key], !value.isEmpty { env[key] = value }
+            }
+            let basePath = toolsStatus()?["path"] as? String ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+            var pathEntries = basePath.split(separator: ":").map(String.init)
+            let localBin = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin").path
+            for candidateDir in [localBin, "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"] {
+                let limactlPath = (candidateDir as NSString).appendingPathComponent("limactl")
+                if FileManager.default.isExecutableFile(atPath: limactlPath), !pathEntries.contains(candidateDir) {
+                    pathEntries.insert(candidateDir, at: 0)
+                }
+            }
+            env["PATH"] = pathEntries.joined(separator: ":")
             if let cuaCmd = inherited["HERMES_CUA_DRIVER_CMD"], !cuaCmd.isEmpty {
                 env["HERMES_CUA_DRIVER_CMD"] = cuaCmd
             } else {
@@ -5398,13 +5659,29 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         }
     }
 
+    private func isAllowlistedMapEmbedSubframe(_ url: URL, targetFrame: WKFrameInfo?) -> Bool {
+        guard let targetFrame = targetFrame, !targetFrame.isMainFrame else { return false }
+        guard url.scheme?.lowercased() == "https",
+              url.host?.lowercased() == "maps.google.com",
+              url.path.hasPrefix("/maps"),
+              url.user == nil,
+              url.password == nil else {
+            return false
+        }
+        return true
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { decisionHandler(.cancel); return }
+        let isMainFrame = action.targetFrame?.isMainFrame ?? true
         if url.scheme == "http" && url.host == "127.0.0.1" && url.port == allowedOriginPort {
             if action.shouldPerformDownload { decisionHandler(.download) } else { decisionHandler(.allow) }
         } else if url.scheme?.lowercased() == "mimi" {
-            handleMimiScheme(url); decisionHandler(.cancel)
-        } else if action.navigationType == .linkActivated && ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+            if isMainFrame { handleMimiScheme(url) }
+            decisionHandler(.cancel)
+        } else if isAllowlistedMapEmbedSubframe(url, targetFrame: action.targetFrame) {
+            decisionHandler(.allow)
+        } else if action.navigationType == .linkActivated && isMainFrame && ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
             NSWorkspace.shared.open(url); decisionHandler(.cancel)
         } else { decisionHandler(.cancel) }
     }
@@ -5425,6 +5702,38 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         let panel = NSOpenPanel(); panel.allowsMultipleSelection = parameters.allowsMultipleSelection
         panel.canChooseDirectories = parameters.allowsDirectories; panel.canChooseFiles = !parameters.allowsDirectories
         panel.beginSheetModal(for: window) { result in completionHandler(result == .OK ? panel.urls : nil) }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+        guard frame.isMainFrame else { completionHandler(nil); return }
+        let alert = NSAlert()
+        alert.messageText = prompt
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        field.stringValue = defaultText ?? ""
+        alert.accessoryView = field
+        alert.addButton(withTitle: "确定 / OK")
+        alert.addButton(withTitle: "取消 / Cancel")
+        alert.beginSheetModal(for: window) { response in
+            completionHandler(response == .alertFirstButtonReturn ? field.stringValue : nil)
+        }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.addButton(withTitle: "确定 / OK")
+        alert.beginSheetModal(for: window) { _ in completionHandler() }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        guard frame.isMainFrame else { completionHandler(false); return }
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.addButton(withTitle: "确定 / OK")
+        alert.addButton(withTitle: "取消 / Cancel")
+        alert.beginSheetModal(for: window) { response in
+            completionHandler(response == .alertFirstButtonReturn)
+        }
     }
 
     // MARK: - Scripted Native Acceptance Capture Mode (--acceptance-capture <config.json>)

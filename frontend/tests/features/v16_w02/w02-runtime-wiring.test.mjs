@@ -746,7 +746,7 @@ test('W02-9 org_formal & org_actual: clear sample arrays on live mount, guard nu
   assert.deepEqual(ports.PROPOSALS, []);
 });
 
-test('W02-10 browser_runtime: renders sanitized zero-secret EgoLite handoff state and clears on auth loss', () => {
+test('W02-10 browser_runtime: renders sanitized zero-secret Mimi Browser handoff state and clears on auth loss', () => {
   const doc = makeDoc('en');
   const root = makeMiniEl(doc, 'div');
   const enterprise = makeMiniEl(doc, 'div'); enterprise.id = 'enterprise';
@@ -770,7 +770,7 @@ test('W02-10 browser_runtime: renders sanitized zero-secret EgoLite handoff stat
     for (const fn of listeners.get('browser:handoff') || []) {
       fn({
         handoff_id: 'h1',
-        browser_app: 'ego_lite',
+        browser_app: 'mimi_browser',
         session_id: 's1',
         reason: 'login',
         target_url_origin: 'https://user:secret@passport.bilibili.com/login?token=abc',
@@ -784,7 +784,7 @@ test('W02-10 browser_runtime: renders sanitized zero-secret EgoLite handoff stat
     assert.doesNotMatch(statusBox.textContent, /secret|token|never-store-password/);
 
     for (const fn of listeners.get('browser:handoff-resumed') || []) {
-      fn({ handoff_id: 'h1', browser_app: 'ego_lite', session_id: 's1', reason: 'login', target_url_origin: 'https://passport.bilibili.com' });
+      fn({ handoff_id: 'h1', browser_app: 'mimi_browser', session_id: 's1', reason: 'login', target_url_origin: 'https://passport.bilibili.com' });
     }
     assert.match(statusBox.textContent, /Resumed/);
 

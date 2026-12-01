@@ -407,7 +407,7 @@ export function mountCapabilityCenter(ctx) {
     if (entry.auth_mode === 'browser_handoff') {
       ctx.emit('browser:handoff', {
         handoff_id: `cap-${providerId}-${Date.now()}`,
-        browser_app: 'ego_lite',
+        browser_app: 'mimi_browser',
         session_id: ctx.auth?.allowed_sessions?.[0] || 'capability-setup',
         reason: 'login',
         target_url_origin: providerId === 'bilibili' ? 'https://passport.bilibili.com' : 'https://localhost',

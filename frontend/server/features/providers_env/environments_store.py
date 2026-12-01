@@ -550,7 +550,7 @@ class EnvironmentsStore:
         caps = {
             "shell": True,
             "files": True,
-            "browser": gui_supported or ("wpe" in out_lower or "chromium" in out_lower),
+            "browser": gui_supported or ("wpe" in out_lower),
             "gui": gui_supported,
         }
         desktop = env["remote_desktop"]

@@ -270,7 +270,7 @@
   ],
   "original_css_length": 86998,
   "original_body_sha256": "14411047748058872f23314ec5aafcc5d6ef42c0c6368eec7fce72ccc5449c92",
-  "reviewed_body_sha256": "c8ca971b3e57bfb6c510a1aaf7e27b3be793a1277f8b1c684e5e3f46d4480b06",
+  "reviewed_body_sha256": "17f21b04c5777bfdea523186f8279579ba8f51b7a9080646d47bc3daa3d295fb",
   "reviewed_body_reason": "Reviewed workspace change replaces the embedded personal-name fallback with the neutral Chinese label 你 and adds the explicit generation-stop button [data-act=\"chat:stop\"] distinct from [data-act=\"stop-rec\"]; body structure and layout remain unchanged.",
   "local_changes": [
     "Visible non-layout mode label",

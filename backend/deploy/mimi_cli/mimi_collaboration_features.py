@@ -4,6 +4,8 @@ The host's authorization callback must verify current owner/session authority on
 *every* call. The browser is a session-specific native WPE context in Lima. All effects use the same C-B authority.
 """
 import asyncio
+import base64
+import struct
 import threading
 import uuid
 
@@ -15,7 +17,7 @@ from assisthub_core import enterprise_contracts as cb
 
 class OwnedBrowser:
     def __init__(self, authorize, *, instance_name='mimi-v18-guest', state_dir=None,
-                 timeout=30, _backend_factory=None):
+                 timeout=65, _backend_factory=None):
         import re
         from pathlib import Path
         from deploy.mimi_cli.mimi_environment import EnvironmentRegistry
@@ -38,6 +40,7 @@ class OwnedBrowser:
             raise RuntimeError('browser_loop_unavailable')
         self.service = BrowserHostService(self.loop, authorize, timeout=timeout)
         self._lock = threading.RLock()
+        self._map_preview_lock = threading.Lock()
         self._scopes = {}
         self._failed_cleanup = set()
         self._cleaned = set()
@@ -144,7 +147,7 @@ class OwnedBrowser:
 
     def exec_browser_action(self, principal, profile, session_id, operation, payload, *, action_id=None, idempotency_key=None):
         """Narrow agent API; all effects share the registered authority and fence."""
-        if operation not in ('navigate', 'click', 'key', 'screenshot', 'observe'):
+        if operation not in ('navigate', 'click', 'key', 'type_text', 'scroll', 'screenshot', 'observe'):
             raise BrowserHostError(400, 'BROWSER_BAD_REQUEST')
         scope = (principal, profile, session_id)
         self.service.call('context', {'session_id':session_id},
@@ -182,6 +185,84 @@ class OwnedBrowser:
 
     def navigate(self, principal, profile, session_id, url):
         return self.exec_browser_action(principal, profile, session_id, 'navigate', {'url':url})
+
+    def map_preview(self, *, url, viewport, auth, session_id=None):
+        """Render an isolated stateless map preview without touching active chat browser tabs or handoff."""
+        if self._closed or self._closing:
+            raise BrowserHostError(503, 'BROWSER_UNAVAILABLE')
+        if not isinstance(auth, dict) or auth.get('authenticated') is not True:
+            raise BrowserHostError(401, 'AUTH_REQUIRED')
+        principal = auth.get('principal')
+        profile = auth.get('profile')
+        if not isinstance(principal, str) or not principal or not isinstance(profile, str) or not profile:
+            raise BrowserHostError(401, 'AUTH_REQUIRED')
+        if session_id is not None:
+            self.service._authorize((principal, profile, session_id))
+        else:
+            allowed = auth.get('allowed_sessions')
+            if isinstance(allowed, (list, tuple)) and allowed:
+                if not any(isinstance(s, str) and s and self.authorize(principal=principal, profile=profile, session_id=s) for s in allowed):
+                    raise BrowserHostError(403, 'BROWSER_DENIED')
+            elif not self.authorize(principal=principal, profile=profile, session_id=''):
+                raise BrowserHostError(403, 'BROWSER_DENIED')
+        if (not isinstance(viewport, dict) or set(viewport) != {'width', 'height'}
+                or type(viewport['width']) is not int or type(viewport['height']) is not int
+                or not 1 <= viewport['width'] <= 2048 or not 1 <= viewport['height'] <= 1536):
+            raise BrowserHostError(400, 'BROWSER_BAD_REQUEST')
+        w, h = viewport['width'], viewport['height']
+        if not isinstance(url, str) or not url.startswith('https://'):
+            raise BrowserHostError(400, 'BROWSER_BAD_REQUEST')
+
+        async def _capture_preview():
+            if self._backend_factory is None:
+                from adapters.browser_runtime.lima_webdriver import LimaWebDriverBackend
+                backend = LimaWebDriverBackend(instance_name=self.instance_name)
+            else:
+                backend = self._backend_factory()
+            from adapters.browser_runtime.wpe_driver import WPENativeDriver
+            preview_sid = f'map-preview-{uuid.uuid4().hex[:12]}'
+            driver = WPENativeDriver(
+                environment=None,
+                backend=backend,
+                session_id=preview_sid,
+                viewport={'width': w, 'height': h},
+                wpe_platform='headless',
+                require_real_backend=self._backend_factory is None,
+            )
+            try:
+                await driver.start()
+                await driver.navigate(url)
+                actual_url = await driver.current_url()
+                raw_png = await driver.screenshot()
+                return raw_png, actual_url
+            finally:
+                await driver.close()
+
+        with self._map_preview_lock:
+            if self._closed or self._closing:
+                raise BrowserHostError(503, 'BROWSER_UNAVAILABLE')
+            future = asyncio.run_coroutine_threadsafe(_capture_preview(), self.loop)
+            try:
+                raw_png, actual_url = future.result(self.timeout)
+            except Exception:
+                future.cancel()
+                raise BrowserHostError(503, 'BROWSER_UNAVAILABLE') from None
+
+        if (not isinstance(raw_png, (bytes, bytearray))
+                or not (24 <= len(raw_png) <= 4194304)
+                or raw_png[:8] != b'\x89PNG\r\n\x1a\n'
+                or raw_png[8:16] != b'\x00\x00\x00\rIHDR'
+                or struct.unpack('>II', raw_png[16:24]) != (w, h)):
+            raise BrowserHostError(503, 'BROWSER_UNAVAILABLE')
+        return {
+            'frame': {
+                'mime': 'image/png',
+                'data_base64': base64.b64encode(bytes(raw_png)).decode('ascii'),
+                'width': w,
+                'height': h,
+            },
+            'final_url': actual_url,
+        }
 
     def close(self):
         with self._lock:

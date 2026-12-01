@@ -12,7 +12,9 @@ function handoffLabel(record, doc) {
     cancelled: en ? 'Cancelled' : '已取消接管',
   };
   const parts = [
-    record.browser_app === 'ego_lite' ? 'EgoLite' : record.browser_app,
+    (record.browser_app === 'mimi_browser' || record.browser_app === 'ego_lite')
+      ? 'Mimi Browser'
+      : record.browser_app,
     record.reason?.toUpperCase?.() || 'LOGIN',
     record.target_url_origin || 'unknown-origin',
     statusMap[record.status] || record.status || 'UNKNOWN',

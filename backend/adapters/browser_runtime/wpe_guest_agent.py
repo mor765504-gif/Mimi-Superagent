@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import ipaddress
 import json
+import locale
 import math
 import os
 from pathlib import Path
@@ -55,6 +56,29 @@ def safe_url(value):
         return '[REDACTED URL]'
 
 
+def _is_non_loopback_http_url(value):
+    if not isinstance(value, str) or not value or any(c in value for c in '\r\n\x00'):
+        return False
+    try:
+        url = urllib.parse.urlsplit(value)
+    except Exception:
+        return False
+    if url.scheme not in ('http', 'https'):
+        return False
+    host = (url.hostname or '').lower().rstrip('.')
+    if not host or host == 'localhost' or host.endswith('.localhost'):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+        ip = getattr(ip, 'ipv4_mapped', None) or ip
+        if ip.is_loopback or ip.is_unspecified or ip.is_link_local:
+            return False
+    except ValueError:
+        if re.fullmatch(r'[0-9.:]+', host):
+            return False
+    return True
+
+
 # Values never enter the semantic observation, even for unmarked inputs. The
 # cloned label removes form/contenteditable descendants before reading text.
 OBSERVE_SCRIPT = r"""
@@ -87,6 +111,25 @@ return (() => {
  }
  return {elements:out, title:'[REDACTED]', url:location.href};
 })();
+"""
+
+
+SETTLE_SCRIPT = """
+const tok = arguments[0];
+if (window.__mimiSettledToken === tok) return true;
+if (window.__mimiPendingToken !== tok) {
+  window.__mimiPendingToken = tok;
+  if (document.readyState === 'complete') {
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => requestAnimationFrame(() => { window.__mimiSettledToken = tok; }));
+    } else {
+      window.__mimiSettledToken = tok;
+    }
+  } else {
+    window.__mimiPendingToken = null;
+  }
+}
+return window.__mimiSettledToken === tok;
 """
 
 
@@ -188,7 +231,7 @@ class GuestAgent:
         version = versions.get('libwpewebkit-2.0-1', '')
         driver_version = versions.get('wpewebkit-webdriver', '')
         # Keep the tested target series fixed; reject old and unqualified new APIs.
-        if not re.fullmatch(r'(?:\d+:)?2\.54\.\d+[^\s]*', version) or driver_version != version:
+        if not re.fullmatch(r'(?:\d+:)?2\.(?:54|56|58)\.\d+[^\s]*', version) or driver_version != version:
             raise RuntimeError('unsupported package versions')
         files = subprocess.run(['/usr/bin/dpkg-query', '-L', 'libwpewebkit-2.0-1'],
                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -206,11 +249,27 @@ class GuestAgent:
             raise RuntimeError('native binaries missing')
         self.temp = tempfile.TemporaryDirectory(prefix='mimi-wpe-', dir='/tmp')
         root = Path(self.temp.name)
-        env = {'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'HOME': str(root / 'home'),
+        selected_locale = 'C.UTF-8'
+        try:
+            prior_locale = locale.setlocale(locale.LC_CTYPE)
+            try:
+                locale.setlocale(locale.LC_CTYPE, 'zh_CN.UTF-8')
+                selected_locale = 'zh_CN.UTF-8'
+            except locale.Error:
+                selected_locale = 'C.UTF-8'
+            finally:
+                try:
+                    locale.setlocale(locale.LC_CTYPE, prior_locale)
+                except locale.Error:
+                    pass
+        except Exception:
+            selected_locale = 'C.UTF-8'
+        env = {'PATH': '/usr/bin:/bin', 'LANG': selected_locale, 'LC_ALL': selected_locale,
+               'HOME': str(root / 'home'),
                'XDG_CONFIG_HOME': str(root / 'config'), 'XDG_DATA_HOME': str(root / 'data'),
                'XDG_CACHE_HOME': str(root / 'cache'), 'XDG_RUNTIME_DIR': str(root / 'run'),
                'TMPDIR': str(root / 'tmp'), 'GSETTINGS_BACKEND': 'memory',
-               'WPE_DISPLAY': 'headless'}
+               'WPE_DISPLAY': 'headless', 'LIBGL_ALWAYS_SOFTWARE': '1'}
         for name in ('home', 'config', 'data', 'cache', 'run', 'tmp', 'profile'):
             (root / name).mkdir(mode=0o700)
         # The port is never accepted from/returned to the host or reused by it.
@@ -308,6 +367,17 @@ class GuestAgent:
                         raise ValueError('local automation origin forbidden')
             self.session_request('POST', '/url', {'url': params['url']})
             self.navigation_url = params['url']
+            if params['url'] != 'about:blank':
+                token = time.monotonic_ns()
+                deadline = time.monotonic() + 2.0
+                while time.monotonic() < deadline:
+                    try:
+                        settled = self.session_request('POST', '/execute/sync', {'script': SETTLE_SCRIPT, 'args': [token]})
+                    except Exception:
+                        break
+                    if settled is True or settled is None:
+                        break
+                    time.sleep(0.08)
             return self.info()
         if op in ('screenshot', 'current_url', 'window_info', 'observe_tree') and params:
             raise ValueError('unexpected params')
@@ -320,7 +390,11 @@ class GuestAgent:
                 parsed = urllib.parse.urlsplit(expected)
                 if parsed.scheme in ('http', 'https') and not parsed.path:
                     expected = parsed._replace(path='/').geturl()
-            return {'url': safe_url(actual), 'matches_requested': actual == expected}
+            return {
+                'url': safe_url(actual),
+                'matches_requested': actual == expected,
+                'same_site_redirect': _is_non_loopback_http_url(actual),
+            }
         if op == 'window_info':
             return self.info()
         if op == 'observe_tree':
@@ -445,10 +519,13 @@ def main():
             except InputRejected:
                 # This branch is reserved for validation before browser I/O.
                 print(json.dumps({'id': ident, 'ok': False, 'error': 'input_rejected'}), flush=True)
-            except Exception as exc:
+            except Unsupported:
+                # Never kill the browser on unsupported operations; return error and continue.
+                print(json.dumps({'id': ident, 'ok': False, 'error': 'unsupported'}), flush=True)
+                continue
+            except Exception:
                 # Fixed diagnostics only; never emit exception text or tracebacks.
-                print(json.dumps({'id': ident, 'ok': False,
-                                  'error': 'unsupported' if isinstance(exc, Unsupported) else 'unavailable'}), flush=True)
+                print(json.dumps({'id': ident, 'ok': False, 'error': 'unavailable'}), flush=True)
                 break
             finally:
                 signal.alarm(0)

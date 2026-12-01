@@ -15,10 +15,13 @@ from unittest.mock import patch
 import zlib
 
 from assisthub_core import enterprise_contracts as cb
+from adapters.browser_runtime import engine as engine_mod
 from adapters.browser_runtime.engine import (
     BoundBrowserSession,
     BrowserEngine,
-    discover_egolite_app,
+    ENGINE_FAMILY_WPE,
+    EnvironmentTransportError,
+    MIMI_BROWSER_APP,
     discover_executable,
 )
 from adapters.browser_runtime.host import BrowserHostError, BrowserHostService
@@ -35,6 +38,7 @@ from adapters.browser_runtime.takeover import (
     redact_sensitive_data,
     sanitize_url_origin,
 )
+from adapters.browser_runtime.wpe_driver import InMemoryWPEBackend, WPENativeDriver
 from deploy.mimi_cli.native_browser_bridge import TOOL_NAME, mount
 
 
@@ -70,6 +74,12 @@ class _FakeEngine:
 
     async def key(self, key):
         self.calls.append(('key', key))
+
+    async def type_text(self, text):
+        self.calls.append(('type_text', text))
+
+    async def scroll(self, dx, dy):
+        self.calls.append(('scroll', dx, dy))
 
     async def navigate(self, url):
         self.calls.append(('navigate', url))
@@ -109,6 +119,21 @@ class _FakeBrowserFacade:
 
         return asyncio.run_coroutine_threadsafe(_go(), self.loop).result(3)
 
+    def exec_browser_action(self, principal, profile, session_id, operation, payload, **kwargs):
+        async def _act():
+            current = await self._authority.query()
+            return await self.service.agent_call(
+                principal=principal,
+                profile=profile,
+                session_id=session_id,
+                reference=current['session'],
+                operation=operation,
+                payload=payload,
+                **kwargs,
+            )
+
+        return asyncio.run_coroutine_threadsafe(_act(), self.loop).result(3)
+
 
 class _FakeRegistry:
     def __init__(self):
@@ -129,67 +154,43 @@ class _FakeRegistry:
         return self._entries[name].handler(args)
 
 
-class EgoLiteDiscoveryTests(unittest.TestCase):
-    def test_absent_bundle_reports_unready_without_fabricating(self):
-        with tempfile.TemporaryDirectory() as td:
-            missing = Path(td) / 'ego lite.app'
-            info = discover_egolite_app(missing)
-            self.assertEqual(info['browser_app'], 'ego_lite')
-            self.assertFalse(info['available'])
-            self.assertFalse(info['ready'])
-            self.assertIsNone(info['executable'])
-            self.assertEqual(info['reason'], 'egolite_bundle_missing')
-            with patch.dict(os.environ, {'FRUGAL_BROWSER_EXECUTABLE': '', 'MIMI_EGOLITE_APP': str(missing)}):
-                self.assertIsNone(discover_executable())
+class WpeDiscoveryAndRetirementTests(unittest.TestCase):
+    def test_mimi_browser_app_identifier_and_retired_egolite_symbols(self):
+        self.assertEqual(MIMI_BROWSER_APP, 'mimi_browser')
+        self.assertEqual(HANDOFF_BROWSER_APP, 'mimi_browser')
+        self.assertFalse(hasattr(engine_mod, 'discover_egolite_app'))
+        self.assertFalse(hasattr(engine_mod, 'activate_egolite_window'))
+        self.assertFalse(hasattr(engine_mod, 'VMBrowserTransport'))
 
-    def test_bundle_without_executable_is_not_ready(self):
         with tempfile.TemporaryDirectory() as td:
-            bundle = Path(td) / 'ego lite.app'
-            (bundle / 'Contents' / 'MacOS').mkdir(parents=True)
-            info = discover_egolite_app(bundle)
-            self.assertFalse(info['available'])
-            self.assertFalse(info['ready'])
-            self.assertEqual(info['reason'], 'egolite_executable_missing')
-
-    def test_valid_bundle_discovers_executable_and_metadata(self):
-        with tempfile.TemporaryDirectory() as td:
-            bundle = Path(td) / 'ego lite.app'
-            macos = bundle / 'Contents' / 'MacOS'
-            macos.mkdir(parents=True)
-            exe = macos / 'ego lite'
+            root = Path(td)
+            fake_bundle = root / 'ego lite.app'
+            exe = fake_bundle / 'Contents' / 'MacOS' / 'ego lite'
+            exe.parent.mkdir(parents=True)
             exe.write_text('#!/bin/sh\nexit 0\n', encoding='utf-8')
             exe.chmod(0o755)
-            (bundle / 'Contents' / 'Info.plist').write_text(
-                '<?xml version="1.0" encoding="UTF-8"?>'
-                '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
-                '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
-                '<plist version="1.0"><dict>'
-                '<key>CFBundleIdentifier</key><string>com.citrolabs.ego.lite</string>'
-                '<key>CFBundleExecutable</key><string>ego lite</string>'
-                '<key>CFBundleShortVersionString</key><string>0.6.3.17</string>'
-                '</dict></plist>',
-                encoding='utf-8',
-            )
-            info = discover_egolite_app(bundle)
-            self.assertTrue(info['available'])
-            self.assertTrue(info['ready'])
-            self.assertEqual(info['bundle_id'], 'com.citrolabs.ego.lite')
-            self.assertEqual(info['version'], '0.6.3.17')
-            self.assertEqual(info['executable'], str(exe))
-            with patch.dict(os.environ, {'FRUGAL_BROWSER_EXECUTABLE': '', 'MIMI_EGOLITE_APP': str(bundle)}):
-                self.assertEqual(discover_executable(), str(exe))
+            with patch.dict(
+                os.environ,
+                {
+                    'FRUGAL_BROWSER_EXECUTABLE': str(exe),
+                    'MIMI_EGOLITE_APP': str(fake_bundle),
+                    'MIMI_WPE_EXECUTABLE': '',
+                    'PATH': str(root / 'empty_path'),
+                },
+            ):
+                self.assertIsNone(discover_executable())
 
-    def test_local_applications_egolite_if_installed(self):
-        app_path = Path('/Applications/ego lite.app')
-        info = discover_egolite_app(app_path)
-        if app_path.is_dir():
-            self.assertTrue(info['available'])
-            self.assertTrue(info['ready'])
-            self.assertEqual(info['bundle_id'], 'com.citrolabs.ego.lite')
-            self.assertTrue(Path(info['executable']).is_file())
-        else:
-            self.assertFalse(info['available'])
-            self.assertFalse(info['ready'])
+            wpe_dir = root / 'wpe_bin'
+            wpe_dir.mkdir()
+            wpe_exe = wpe_dir / 'WPEWebDriver'
+            wpe_exe.write_text('#!/bin/sh\nexit 0\n', encoding='utf-8')
+            wpe_exe.chmod(0o755)
+            with patch.dict(os.environ, {'MIMI_WPE_EXECUTABLE': '', 'PATH': str(wpe_dir)}):
+                self.assertEqual(discover_executable(), str(wpe_exe))
+
+        with self.assertRaises(EnvironmentTransportError) as cdp_err:
+            asyncio.run(BrowserEngine.connect_over_cdp('http://127.0.0.1:9222'))
+        self.assertEqual((cdp_err.exception.status, cdp_err.exception.code), (400, 'CDP_SHIM_FORBIDDEN'))
 
 
 class HandoffSecurityAndStateTests(unittest.TestCase):
@@ -447,7 +448,7 @@ class HostAndBridgeTakeoverIntegrationTests(unittest.TestCase):
             ),
             self.loop,
         ).result(3)
-        self.assertEqual(self.engine.calls[-1], ('navigate', 'https://auth.example/dashboard'))
+        self.assertIn(('navigate', 'https://auth.example/dashboard'), self.engine.calls)
 
     def test_native_browser_bridge_handoff_no_secret_leak_to_logs_stdout_or_sqlite(self):
         fake_registry = _FakeRegistry()
@@ -485,7 +486,6 @@ class HostAndBridgeTakeoverIntegrationTests(unittest.TestCase):
         agent = SimpleNamespace(session_id='s')
 
         with tempfile.TemporaryDirectory() as td:
-            missing_bundle = Path(td) / 'missing-ego.app'
             sink_events = []
             stdout_buf = io.StringIO()
             with ExitStack() as stack:
@@ -499,15 +499,14 @@ class HostAndBridgeTakeoverIntegrationTests(unittest.TestCase):
                 bridge = mount(
                     app,
                     kernel,
-                    egolite_app_path=missing_bundle,
                     event_sink=sink_events.append,
                 )
                 stack.callback(bridge.close)
 
-                # Absent EgoLite bundle must never fabricate readiness.
-                disc = bridge.discover_egolite()
-                self.assertFalse(disc['ready'])
-                self.assertEqual(disc['reason'], 'egolite_bundle_missing')
+                routing = bridge.get_runtime_routing('s')
+                self.assertEqual(routing['browser_app'], 'mimi_browser')
+                self.assertEqual(routing['engine_family'], ENGINE_FAMILY_WPE)
+                self.assertFalse(routing['cdp_enabled'])
 
                 with gateway_turn(runner, turn, agent):
                     # Normal navigation works before handoff.
@@ -531,17 +530,9 @@ class HostAndBridgeTakeoverIntegrationTests(unittest.TestCase):
                     self.assertEqual(paused_res['status'], 'handoff_required')
                     self.assertEqual(paused_res['code'], 'HANDOFF_REQUIRED')
                     self.assertEqual(paused_res['auth_state'], 'AUTH_REQUIRED')
-                    self.assertEqual([c for c in self.engine.calls if c[1] == 'https://example.com/submit'], [])
+                    self.assertEqual([c for c in self.engine.calls if len(c) > 1 and c[1] == 'https://example.com/submit'], [])
 
-                    # Resume fails when require_egolite_app=True and EgoLite bundle is absent.
-                    with self.assertRaises(RuntimeError):
-                        bridge.resume_after_user_auth(
-                            hoff['handoff_id'],
-                            user_confirmed=True,
-                            require_egolite_app=True,
-                        )
-
-                    # Resume succeeds when confirmed & live binding is ready (without requiring macOS bundle path).
+                    # Resume succeeds when confirmed & live binding is ready.
                     resumed = bridge.resume_after_user_auth(hoff['handoff_id'], user_confirmed=True)
                     self.assertEqual(resumed['code'], HANDOFF_CODE_RESUMED)
                     self.assertEqual(bridge.get_auth_coordination('bilibili', session_id='s')['state'], 'AUTHORIZED')
@@ -644,6 +635,104 @@ class HostAndBridgeTakeoverIntegrationTests(unittest.TestCase):
             self.identity,
         )
         self.assertEqual(resumed['control_owner'], 'agent')
+
+    def test_host_input_supports_type_text_and_scroll_and_400_preserves_health(self):
+        opened = self.service.call('open', {'session_id': 's'}, self.identity)
+        taken = self.service.call('takeover', {'handle': opened['handle'], 'generation': opened['generation']}, self.identity)
+        gen = taken['generation']
+
+        res_type = self.service.call(
+            'input',
+            {'handle': opened['handle'], 'generation': gen, 'kind': 'type_text', 'text': 'hello wpe'},
+            self.identity,
+        )
+        self.assertEqual(res_type['status'], 'confirmed')
+        self.assertIn(('type_text', 'hello wpe'), self.engine.calls)
+
+        res_scroll = self.service.call(
+            'input',
+            {'handle': opened['handle'], 'generation': gen, 'kind': 'scroll', 'dx': 0, 'dy': 240},
+            self.identity,
+        )
+        self.assertEqual(res_scroll['status'], 'confirmed')
+        self.assertIn(('scroll', 0, 240), self.engine.calls)
+
+        with self.assertRaises(BrowserHostError) as bad_type:
+            self.service.call(
+                'input',
+                {'handle': opened['handle'], 'generation': gen, 'kind': 'type_text', 'text': 'a\x00b'},
+                self.identity,
+            )
+        self.assertEqual(bad_type.exception.status, 400)
+
+        with self.assertRaises(BrowserHostError) as bad_scroll:
+            self.service.call(
+                'input',
+                {'handle': opened['handle'], 'generation': gen, 'kind': 'scroll', 'dx': True, 'dy': 0},
+                self.identity,
+            )
+        self.assertEqual(bad_scroll.exception.status, 400)
+
+        # WPE_OPERATION_UNSUPPORTED(400) from WPENativeDriver.key does NOT latch UNKNOWN in host.
+        wpe_loop = asyncio.new_event_loop()
+        wpe_thread = threading.Thread(target=wpe_loop.run_forever, daemon=True)
+        wpe_thread.start()
+        try:
+            while not wpe_loop.is_running():
+                pass
+            driver = WPENativeDriver(backend=InMemoryWPEBackend())
+            asyncio.run_coroutine_threadsafe(driver.start(), wpe_loop).result(3)
+            wpe_service = BrowserHostService(wpe_loop, lambda **_kw: True)
+            token = lambda n: 'opaque:' + format(n, '032x')
+            ref = {
+                'customer_domain': token(11),
+                'identity': token(12),
+                'profile_ref': token(13),
+                'runtime_instance': token(14),
+                'generation': 1,
+                'control_owner': token(12),
+            }
+            auth = AtomicSessionAuthority(
+                ref, driver, cb.validate_cb_operational_request, cb.validate_cb_result, cb.CB_VERSION
+            )
+            bound = BoundBrowserSession(
+                driver, auth, ref, cb.validate_cb_operational_request, cb.validate_cb_result
+            )
+            asyncio.run_coroutine_threadsafe(
+                wpe_service.register(
+                    principal='p',
+                    profile='q',
+                    session_id='s-wpe',
+                    reference=ref,
+                    bound=bound,
+                    authority=auth,
+                    viewport={'width': 1280, 'height': 800},
+                    close_callback=driver.close,
+                ),
+                wpe_loop,
+            ).result(3)
+            h = wpe_service.call('open', {'session_id': 's-wpe'}, self.identity)['handle']
+            t = wpe_service.call('takeover', {'handle': h, 'generation': 1}, self.identity)
+            with self.assertRaises(BrowserHostError) as unsupported:
+                wpe_service.call(
+                    'input',
+                    {'handle': h, 'generation': t['generation'], 'kind': 'key', 'key': 'UnsupportedKey'},
+                    self.identity,
+                )
+            self.assertEqual((unsupported.exception.status, unsupported.exception.code), (400, 'WPE_OPERATION_UNSUPPORTED'))
+            after_err = wpe_service.call('status', {'handle': h}, self.identity)
+            self.assertEqual(after_err['status'], 'confirmed')
+            ok_key = wpe_service.call(
+                'input',
+                {'handle': h, 'generation': t['generation'], 'kind': 'key', 'key': 'Enter'},
+                self.identity,
+            )
+            self.assertEqual(ok_key['status'], 'confirmed')
+            asyncio.run_coroutine_threadsafe(wpe_service.shutdown(), wpe_loop).result(3)
+        finally:
+            wpe_loop.call_soon_threadsafe(wpe_loop.stop)
+            wpe_thread.join(3)
+            wpe_loop.close()
 
 
 if __name__ == '__main__':

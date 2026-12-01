@@ -19,21 +19,19 @@ from typing import Any, Callable
 from adapters.browser_runtime.engine import (
     BrowserEnvironmentBinding,
     EnvironmentTransportError,
-    discover_egolite_app,
     validate_environment_binding,
 )
 from adapters.browser_runtime.takeover import (
-    HANDOFF_BROWSER_APP,
     HandoffCoordinator,
+    MIMI_BROWSER_APP,
     classify_handoff_gate,
     redact_sensitive_data,
 )
 
 TOOL_NAME = 'mimi_browser_navigate'
 TOOLSET = 'mimi_orchestration'
-PRODUCT_BROWSER_APP = 'mimi_browser'
+PRODUCT_BROWSER_APP = MIMI_BROWSER_APP
 DEFAULT_ENGINE_FAMILY = 'wpe-webkit'
-LEGACY_ENGINE_FAMILY = 'ego-lite'
 SCHEMA = {
     'name': TOOL_NAME,
     'description': (
@@ -68,7 +66,6 @@ class NativeBrowserBridge:
         kernel,
         *,
         selector='live-owner',
-        egolite_app_path=None,
         event_sink=None,
         handoffs=None,
         environment_resolver: Callable[[str], BrowserEnvironmentBinding | dict[str, Any] | None] | None = None,
@@ -77,7 +74,6 @@ class NativeBrowserBridge:
         from tools.registry import registry
         self.app, self.kernel, self.selector, self.registry = app, kernel, selector, registry
         self.browser = app.services['browser_runtime']
-        self.egolite_app_path = egolite_app_path
         self.engine_family = str(engine_family or DEFAULT_ENGINE_FAMILY)
         self._event_sink = event_sink
         self._environment_resolver = environment_resolver
@@ -123,12 +119,8 @@ class NativeBrowserBridge:
             service.authorizer = self._original_authorizer
             raise
 
-    def discover_egolite(self) -> dict:
-        """Inspect local /Applications/ego lite.app bundle without fabricating readiness."""
-        return discover_egolite_app(self.egolite_app_path)
-
     def get_runtime_routing(self, session_id: str | None = None) -> dict:
-        """Return product-facing Mimi Browser / WPE routing & legacy EgoLite compatibility info."""
+        """Return product-facing Mimi Browser / WPE routing info."""
         active_engine = self.engine_family
         stream_state = None
         service = getattr(self.browser, 'service', None)
@@ -136,11 +128,7 @@ class NativeBrowserBridge:
             for scope, binding in getattr(service, '_bindings', {}).items():
                 if len(scope) == 3 and scope[2] == session_id:
                     eng = binding['bound'].engine
-                    active_engine = getattr(eng, 'engine_family', None) or (
-                        DEFAULT_ENGINE_FAMILY
-                        if str(getattr(eng, 'transport_mode', '')).startswith('wpe_')
-                        else LEGACY_ENGINE_FAMILY
-                    )
+                    active_engine = getattr(eng, 'engine_family', None) or DEFAULT_ENGINE_FAMILY
                     streams = getattr(service, 'streams', None)
                     if streams is not None:
                         stream_state = streams.get_stream(session_id)
@@ -149,9 +137,8 @@ class NativeBrowserBridge:
             'browser_app': PRODUCT_BROWSER_APP,
             'engine_family': active_engine,
             'default_engine_family': DEFAULT_ENGINE_FAMILY,
-            'legacy_engine_family': LEGACY_ENGINE_FAMILY,
             'legacy_migration_compatible': True,
-            'cdp_enabled': active_engine == LEGACY_ENGINE_FAMILY,
+            'cdp_enabled': False,
             'stream': stream_state,
         }
 
@@ -243,7 +230,7 @@ class NativeBrowserBridge:
         if validated.kind == 'vm' and binding is not None:
             engine = binding['bound'].engine
             mode = getattr(engine, 'transport_mode', None)
-            if mode in ('egolite_persistent', 'egolite_ephemeral'):
+            if mode in ('egolite_persistent', 'egolite_ephemeral', 'wpe_native'):
                 raise EnvironmentTransportError(
                     503,
                     'VM_TRANSPORT_UNAVAILABLE',
@@ -263,12 +250,10 @@ class NativeBrowserBridge:
         if callable(service_sink):
             service_sink(deepcopy(clean))
 
-    def _check_live_session_ready(self, session_id: str, *, require_egolite_app: bool = False) -> bool:
+    def _check_live_session_ready(self, session_id: str) -> bool:
         with self._lock:
             if self._closed or self.app.services.get('browser_runtime') is not self.browser:
                 return False
-        if require_egolite_app and not self.discover_egolite()['ready']:
-            return False
         service = getattr(self.browser, 'service', None)
         if service is None:
             return False
@@ -318,7 +303,6 @@ class NativeBrowserBridge:
                 env_id = env.environment_id if env is not None else None
             except EnvironmentTransportError:
                 env_id = None
-        egolite = self.discover_egolite()
         result = self.handoffs.request_handoff(
             session_id=sid,
             reason=reason,
@@ -330,7 +314,6 @@ class NativeBrowserBridge:
             run_id=run_id,
             state_revision=state_revision,
             details=details,
-            egolite_ready=egolite['ready'],
         )
         self._dispatch_event(result['event'])
         return redact_sensitive_data(result)
@@ -362,7 +345,6 @@ class NativeBrowserBridge:
         handoff_id: str,
         *,
         user_confirmed: bool = False,
-        require_egolite_app: bool = False,
         session_ready=None,
         message_id: str = 'msg-0',
         run_id: str = 'run-0',
@@ -370,7 +352,7 @@ class NativeBrowserBridge:
     ) -> dict:
         """Verify live session readiness and resume ONLY after explicit user confirmation."""
         def check_ready(sid: str, _rec: dict) -> bool:
-            if not self._check_live_session_ready(sid, require_egolite_app=require_egolite_app):
+            if not self._check_live_session_ready(sid):
                 return False
             if callable(session_ready):
                 return session_ready(sid, _rec) is True
@@ -392,7 +374,6 @@ class NativeBrowserBridge:
         handoff_id: str,
         *,
         user_confirmed: bool = True,
-        require_egolite_app: bool = False,
         session_ready=None,
         message_id: str = 'msg-0',
         run_id: str = 'run-0',
@@ -402,7 +383,6 @@ class NativeBrowserBridge:
         return self.resume_after_user_auth(
             handoff_id,
             user_confirmed=user_confirmed,
-            require_egolite_app=require_egolite_app,
             session_ready=session_ready,
             message_id=message_id,
             run_id=run_id,
@@ -455,7 +435,7 @@ class NativeBrowserBridge:
             has_mfa=has_mfa,
         )
         if reason is None:
-            return {'status': 'clear', 'paused': False, 'browser_app': HANDOFF_BROWSER_APP}
+            return {'status': 'clear', 'paused': False, 'browser_app': MIMI_BROWSER_APP}
         return self.request_handoff(
             session_id=session_id,
             reason=reason,
@@ -500,13 +480,11 @@ class NativeBrowserBridge:
             status['control_owner'] = 'human'
             status['human_takeover_active'] = True
         status['generation'] = generation
-        status['egolite'] = self.discover_egolite()
         return redact_sensitive_data(status)
 
     def get_auth_coordination(self, provider_id: str | None = None, *, session_id: str | None = None) -> dict:
-        """Return SEAM-04 compatible auth status and EgoLite bundle readiness without secrets."""
+        """Return SEAM-04 compatible auth coordination status without secrets."""
         status = self.handoffs.auth_status(provider_id, session_id=session_id)
-        status['egolite'] = self.discover_egolite()
         return redact_sensitive_data(status)
 
     def download_to_environment(
@@ -808,7 +786,6 @@ def mount(
     kernel,
     *,
     selector='live-owner',
-    egolite_app_path=None,
     event_sink=None,
     handoffs=None,
     environment_resolver=None,
@@ -818,7 +795,6 @@ def mount(
         app,
         kernel,
         selector=selector,
-        egolite_app_path=egolite_app_path,
         event_sink=event_sink,
         handoffs=handoffs,
         environment_resolver=environment_resolver,

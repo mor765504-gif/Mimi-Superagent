@@ -254,7 +254,7 @@ export default {
       const viewportEl=mapOpenBtn.closest?.('[data-map-viewport="true"]');
       const provider=viewportEl?.dataset?.mapProvider||'';
       const cardEl=mapOpenBtn.closest?.('[data-template="map_route"]');
-      const sessionId=cardEl?.dataset?.sessionId||'';
+      const sessionId=cardEl?.dataset?.sessionId||mapOpenBtn.closest?.('[data-session-id]')?.dataset?.sessionId||'';
       emitSeamlessEvent('browser:action-receipt',{action:'map_open_browser',url,provider,session_id:sessionId},mapOpenBtn);
       return;
     }

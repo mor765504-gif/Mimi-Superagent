@@ -100,3 +100,70 @@ test('WP-1E preserves root.children[0..10], sets semantic classes, brwState/brwM
  dispose();
  assert.equal(root.__mimiBrowserOpen,undefined);
 });
+
+test('multi-char input sends type_text, named/chord keys send key, and bounded settle + autoRefreshMs polling work cleanly',async()=>{
+ const calls=[],timeouts=new Map();let nextTimeout=0;
+ class E{constructor(doc){this.ownerDocument=doc;this.children=[];this.listeners={};this.style={};this.disabled=false;this.value='';this.dataset={};this.attributes={};this._classes=new Set();this.classList={add:(...xs)=>xs.forEach(x=>this._classes.add(x)),contains:x=>this._classes.has(x)};}append(...x){this.children.push(...x)}replaceChildren(...x){this.children=x}setAttribute(k,v){this.attributes[k]=String(v)}removeAttribute(k){delete this[k];delete this.attributes[k]}addEventListener(k,f){this.listeners[k]=f}removeEventListener(k){delete this.listeners[k]}getBoundingClientRect(){return {left:0,top:0,width:200,height:100}}click(e={}){if(!this.disabled)this.listeners.click?.(e)}}
+ const d={documentElement:{lang:'zh'},events:{},addEventListener(k,f){this.events[k]=f},removeEventListener(k){delete this.events[k]}};
+ d.createElement=()=>new E(d);
+ d.defaultView={Blob,URL:{createObjectURL:()=>'blob:t',revokeObjectURL(){}},setInterval:()=>1,clearInterval(){},setTimeout:(fn,ms)=>{const id=++nextTimeout;timeouts.set(id,{fn,ms});return id},clearTimeout:id=>timeouts.delete(id)};
+ const root=new E(d);let current=state(1,'self');
+ const port={
+  open:async()=>{calls.push(['open']);return current},
+  frame:async(h,g)=>{calls.push(['frame',h,g]);return {state:current,bytes:new Uint8Array([1])}},
+  takeover:async()=>current,
+  release:async()=>current,
+  status:async()=>current,
+  renew:async()=>current,
+  input:async(h,g,e)=>{calls.push(['input',h,g,e]);return current},
+  disconnect:async()=>({released:true}),
+ };
+ const dispose=mountBrowser(root,{port});
+ const [,open,close,,,,,input,key,img]=root.children;
+ open.click();await tick();await tick();
+ assert.equal(calls.filter(c=>c[0]==='frame').length,1);
+ // Periodic repaint polling scheduled at default 2000ms
+ const periodic=[...timeouts.entries()].filter(([,v])=>v.ms===2000);
+ assert.equal(periodic.length,1);
+ const [periodicId,periodicEntry]=periodic[0];
+ timeouts.delete(periodicId);
+ await periodicEntry.fn();
+ assert.equal(calls.filter(c=>c[0]==='frame').length,2);
+ // Multi-char text uses type_text; chords/named keys use key
+ input.value='北京国贸';key.click();await tick();await tick();
+ assert.deepEqual(calls.find(c=>c[0]==='input'),['input','opaque',1,{kind:'type_text',text:'北京国贸'}]);
+ input.value='Control+A';key.click();await tick();await tick();
+ assert.deepEqual(calls.filter(c=>c[0]==='input')[1],['input','opaque',1,{kind:'key',key:'Control+A'}]);
+ input.value='1+2';key.click();await tick();await tick();
+ assert.deepEqual(calls.filter(c=>c[0]==='input')[2],['input','opaque',1,{kind:'type_text',text:'1+2'}]);
+ // Post-action settle pulls scheduled at +650ms and +1600ms
+ const settle650=[...timeouts.entries()].find(([,v])=>v.ms===650);
+ const settle1600=[...timeouts.entries()].find(([,v])=>v.ms===1600);
+ assert.ok(settle650);assert.ok(settle1600);
+ const beforeSettleFrames=calls.filter(c=>c[0]==='frame').length;
+ timeouts.delete(settle650[0]);await settle650[1].fn();
+ timeouts.delete(settle1600[0]);await settle1600[1].fn();
+ assert.equal(calls.filter(c=>c[0]==='frame').length,beforeSettleFrames+2);
+ // Click schedules settle pulls and stop() cancels pending timers
+ img.click({clientX:50,clientY:25});await tick();await tick();
+ assert.ok([...timeouts.values()].some(v=>v.ms===650));
+ close.click();await tick();
+ assert.equal(timeouts.size,0);
+ dispose();
+
+ // autoRefreshMs: 0 disables periodic polling even when setTimeout exists
+ const t2=new Map();let id2=0;
+ d.defaultView.setTimeout=(fn,ms)=>{const id=++id2;t2.set(id,{fn,ms});return id};
+ d.defaultView.clearTimeout=id=>t2.delete(id);
+ const root2=new E(d);
+ const dispose2=mountBrowser(root2,{port,pointerOptions:{autoRefreshMs:0}});
+ root2.children[1].click();await tick();await tick();
+ assert.equal([...t2.values()].filter(v=>v.ms===2000).length,0);
+ dispose2();
+
+ // port.navigate posts {session_id, url} to /api/features/browser_runtime/navigate
+ const navCalls=[];
+ const realPort=createBrowserPort(async(path,opts)=>{navCalls.push([path,opts.body]);return {ok:true};},'sess-nav');
+ await realPort.navigate('https://map.qq.com/?type=search');
+ assert.deepEqual(navCalls,[['/api/features/browser_runtime/navigate',{session_id:'sess-nav',url:'https://map.qq.com/?type=search'}]]);
+});

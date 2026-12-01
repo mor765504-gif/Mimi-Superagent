@@ -21,7 +21,7 @@ test('V17-W09: manual user takeover reason, environment_id metadata preservation
 
   const cleaned = sanitizeHandoffPayload({
     handoff_id: 'ho-manual-1',
-    browser_app: 'ego_lite',
+    browser_app: 'mimi_browser',
     session_id: 'sess-a',
     reason: 'manual',
     target_url_origin: 'https://user:pw@portal.example/path?otp=123456',
@@ -83,7 +83,7 @@ test('V17-W09: bidirectional initiateUserTakeover, syncStatus reconnect reconcil
       if (path.endsWith('/handoff/request')) {
         const rec = {
           handoff_id: 'hoff-user-1',
-          browser_app: 'ego_lite',
+          browser_app: 'mimi_browser',
           session_id: opts.body.session_id,
           reason: opts.body.reason,
           target_url_origin: opts.body.target_url,

@@ -74,6 +74,13 @@ class MacOSDesktopNativeTests(unittest.TestCase):
             "deferredVoiceAsrActions",
             "voiceAsrDeferred: true",
             "verifyIndependentCollapseInvariant",
+            "MIMI_WPE_LIMA_INSTANCE",
+            "LIMA_HOME",
+            "MimiAgentItem",
+            "isAllowlistedMapEmbedSubframe",
+            "action.targetFrame?.isMainFrame",
+            "data-mimi-native-browser",
+            ".enterprise-surface:not([hidden])",
         ]:
             self.assertIn(required, swift, f"Missing expected symbol/contract: {required}")
 
@@ -177,6 +184,7 @@ class MacOSDesktopNativeTests(unittest.TestCase):
                 "设置",
                 "导入迁移",
                 "收取链接",
+                "新建 Agent",
                 "独立工坊",
                 "原生组件实验室",
             ]:

@@ -184,26 +184,27 @@ class FixtureAuthority:
 
 def make_async_manager(root, ref, recover=None):
     br, cb = _dependencies()
-    page = Mock()
-    page.screenshot = AsyncMock(return_value=b'png')
-    page.mouse.click = AsyncMock()
-    page.keyboard.press = AsyncMock()
-    context = Mock(close=AsyncMock())
-    browser = Mock(close=AsyncMock())
+    from adapters.browser_runtime.wpe_driver import InMemoryWPEBackend, WPENativeDriver
+    backend = InMemoryWPEBackend()
+    backend.screenshot = AsyncMock(return_value=b'png')
+    backend.click = AsyncMock(return_value={'clicked': [1, 2]})
+    backend.key = AsyncMock(return_value={'key': 'Enter'})
+    backend.close = AsyncMock(return_value=None)
     authority = FixtureAuthority(cb, ref)
     launched = []
     async def launch(directory, handle, instance):
         launched.append((directory, handle, instance))
-        return br.BrowserEngine(page, context, browser)
+        driver = WPENativeDriver(backend=backend, profile_dir=directory)
+        return br.BrowserEngine(driver)
     manager = AsyncProfileManager(root, Credentials(), launch, recover, br.BoundBrowserSession,
                                   authority, cb.validate_cb_operational_request, cb.validate_cb_result)
-    return manager, authority, launched, page, context, browser, cb
+    return manager, authority, launched, backend, cb
 
 
 def test_async_real_engine_lock_and_cb_fence(tmp_path):
     async def run():
         ref = reference()
-        manager, authority, launched, page, context, browser, cb = make_async_manager(tmp_path, ref)
+        manager, authority, launched, backend, cb = make_async_manager(tmp_path, ref)
         lease = await manager.open(ref, token(2), 'ref')
         assert launched[0][0].parent == tmp_path
         assert launched[0][2] == ref['runtime_instance']
@@ -218,18 +219,17 @@ def test_async_real_engine_lock_and_cb_fence(tmp_path):
         assert result['outcome'] == 'success' and data == b'png'
         denied, _ = await lease.click(token(5), ref, 1, 2)
         assert denied['reason'] == 'not_owner'
-        page.mouse.click.assert_not_awaited()
+        backend.click.assert_not_awaited()
         next_ref = dict(ref, generation=2)
         authority.ref = next_ref
         with pytest.raises(cb.ContractError, match='stale'):
             await lease.key(token(2), ref, 'Enter')
-        page.keyboard.press.assert_not_awaited()
+        backend.key.assert_not_awaited()
         await lease.key(token(2), next_ref, 'Enter')
-        page.keyboard.press.assert_awaited_once_with('Enter')
+        backend.key.assert_awaited_once_with('Enter')
         result = await lease.close(token(2), next_ref)
         assert result['closed'] is True
-        context.close.assert_awaited_once()
-        browser.close.assert_awaited_once()
+        backend.close.assert_awaited_once()
         with pytest.raises(ProfileError, match='lease closed'):
             await lease.screenshot(token(2), result['session'])
         closed_request = dict(operation='input', actor=token(2),
@@ -258,7 +258,7 @@ def attempt_ref(root, profile, queue):
 def test_async_crash_unknown_never_relaunches(tmp_path):
     async def run():
         ref = reference()
-        manager, _, launched, _, _, _, _ = make_async_manager(tmp_path, ref)
+        manager, _, launched, _, _ = make_async_manager(tmp_path, ref)
         ctx = multiprocessing.get_context('spawn')
         queue = ctx.Queue()
         process = ctx.Process(target=async_crash_with_lease, args=(str(tmp_path), queue))
@@ -276,7 +276,7 @@ def test_async_crash_unknown_never_relaunches(tmp_path):
 def async_crash_with_lease(root, queue):
     async def run():
         ref = reference()
-        manager, _, _, _, _, _, _ = make_async_manager(Path(root), ref)
+        manager, _, _, _, _ = make_async_manager(Path(root), ref)
         lease = await manager.open(ref, token(2), 'ref')
         queue.put('active')
         queue.close()
@@ -289,7 +289,7 @@ def async_crash_with_lease(root, queue):
 def test_async_denied_or_stale_open_never_launches(tmp_path):
     async def run():
         ref = reference()
-        manager, authority, launched, _, _, _, cb = make_async_manager(tmp_path, ref)
+        manager, authority, launched, _, cb = make_async_manager(tmp_path, ref)
         with pytest.raises(ProfileError, match='not authorized'):
             await manager.open(ref, token(5), 'ref')
         authority.ref = dict(ref, generation=2)
@@ -302,7 +302,7 @@ def test_async_denied_or_stale_open_never_launches(tmp_path):
 def test_async_uncertain_start_does_not_retry(tmp_path):
     async def run():
         ref = reference()
-        manager, _, _, _, _, _, _ = make_async_manager(tmp_path, ref)
+        manager, _, _, _, _ = make_async_manager(tmp_path, ref)
         calls = []
         async def launch(directory, handle, instance):
             calls.append(instance)
@@ -322,9 +322,9 @@ def test_async_failed_close_requires_confirmed_recovery(tmp_path):
         ref = reference()
         calls = []
         async def recover(instance): calls.append(instance)
-        manager, authority, launched, _, context, _, _ = make_async_manager(tmp_path, ref, recover)
+        manager, authority, launched, backend, _ = make_async_manager(tmp_path, ref, recover)
         lease = await manager.open(ref, token(2), 'ref')
-        context.close.side_effect = RuntimeError('partial')
+        backend.close.side_effect = RuntimeError('partial')
         with pytest.raises(RuntimeError, match='partial'):
             await lease.close(token(2), ref)
         assert json.loads(next(tmp_path.glob('*/.profile-state.json')).read_text())['status'] == 'active'
@@ -334,15 +334,16 @@ def test_async_failed_close_requires_confirmed_recovery(tmp_path):
         await lease.recover_unknown(reconcile)
         new_ref = dict(ref, runtime_instance=token(6))
         authority.ref = deepcopy(new_ref)
+        backend.close.side_effect = None
         lease2 = await manager.open(new_ref, token(2), 'ref')
         assert calls == [ref['runtime_instance']] and len(launched) == 2
-        context.close.side_effect = None
         await lease2.close(token(2), new_ref)
     asyncio.run(run())
 
 
 def make_atomic_manager(root, ref, recover=None):
     br, cb = _dependencies()
+    from adapters.browser_runtime.wpe_driver import InMemoryWPEBackend, WPENativeDriver
     if 'BR03_AUTHORITY_SNAPSHOT' in os.environ:
         path = os.environ['BR03_AUTHORITY_SNAPSHOT']
         spec = importlib.util.spec_from_file_location('br03_frozen_authority', path)
@@ -350,9 +351,10 @@ def make_atomic_manager(root, ref, recover=None):
         spec.loader.exec_module(module)
     else:
         from adapters.browser_runtime import takeover as module
-    page = Mock()
-    context, browser = Mock(close=AsyncMock()), Mock(close=AsyncMock())
-    engine = br.BrowserEngine(page, context, browser)
+    backend = InMemoryWPEBackend()
+    backend.close = AsyncMock(return_value=None)
+    driver = WPENativeDriver(backend=backend)
+    engine = br.BrowserEngine(driver)
     authority = module.AtomicSessionAuthority(ref, engine, cb.validate_cb_operational_request,
                                               cb.validate_cb_result, cb.CB_VERSION)
     launched = []
@@ -361,7 +363,7 @@ def make_atomic_manager(root, ref, recover=None):
         return engine
     manager = AsyncProfileManager(root, Credentials(), launch, recover, br.BoundBrowserSession,
                                   authority, cb.validate_cb_operational_request, cb.validate_cb_result)
-    return manager, authority, launched, context, browser
+    return manager, authority, launched, backend
 
 
 def assert_other_process_busy(root, profile):
@@ -379,12 +381,12 @@ def assert_other_process_busy(root, profile):
 def test_atomic_close_cancelled_waiter_preserves_owner_lock(tmp_path):
     async def run():
         ref = reference()
-        manager, authority, _, context, browser = make_atomic_manager(tmp_path, ref)
+        manager, authority, _, backend = make_atomic_manager(tmp_path, ref)
         entered, proceed = asyncio.Event(), asyncio.Event()
         async def slow_close():
             entered.set()
             await proceed.wait()
-        context.close.side_effect = slow_close
+        backend.close.side_effect = slow_close
         lease = await manager.open(ref, token(2), 'ref')
         owner = asyncio.create_task(lease.close(token(2), ref))
         await entered.wait()
@@ -399,20 +401,20 @@ def test_atomic_close_cancelled_waiter_preserves_owner_lock(tmp_path):
         assert (await owner)['outcome'] == 'success'
         assert (await authority.query())['closed'] is True
         assert json.loads(lease._path.read_text())['status'] == 'closed'
-        browser.close.assert_awaited_once()
+        backend.close.assert_awaited_once()
     asyncio.run(run())
 
 
 def test_atomic_unknown_close_requires_same_instance_host_proof(tmp_path):
     async def run():
         ref = reference()
-        manager, authority, launched, context, browser = make_atomic_manager(tmp_path, ref)
-        context.close.side_effect = RuntimeError('partial close')
+        manager, authority, launched, backend = make_atomic_manager(tmp_path, ref)
+        backend.close.side_effect = RuntimeError('partial close')
         lease = await manager.open(ref, token(2), 'ref')
         result = await lease.close(token(2), ref)
         assert result['outcome'] == 'unknown'
         assert (await authority.query())['status'] == 'unknown'
-        browser.close.assert_awaited_once()
+        backend.close.assert_awaited_once()
         assert_other_process_busy(tmp_path, ref['profile_ref'])
         with pytest.raises(ProfileError, match='recovery required'):
             await lease.close(token(2), ref)
@@ -446,20 +448,20 @@ def test_atomic_unknown_close_requires_same_instance_host_proof(tmp_path):
         assert (await authority.query())['status'] == 'unknown'
         async def recover_old(instance):
             assert instance == ref['runtime_instance']
-        same_manager, _, same_launches, _, _ = make_atomic_manager(tmp_path, ref, recover_old)
+        same_manager, _, same_launches, _ = make_atomic_manager(tmp_path, ref, recover_old)
         with pytest.raises(ProfileError, match='session not authorized'):
             await same_manager.open(ref, token(2), 'ref')
         assert not same_launches
         assert json.loads(lease._path.read_text())['status'] == 'active'
         new_ref = dict(ref, runtime_instance=token(6))
-        new_manager, _, new_launches, _, _ = make_atomic_manager(tmp_path, new_ref)
+        new_manager, _, new_launches, _ = make_atomic_manager(tmp_path, new_ref)
         with pytest.raises(ProfileError, match='session not authorized'):
             await new_manager.open(new_ref, token(2), 'ref')
         assert new_launches == []
         recovered = []
         async def recover(instance):
             recovered.append(instance)
-        new_manager, _, new_launches, _, _ = make_atomic_manager(tmp_path, new_ref, recover)
+        new_manager, _, new_launches, _ = make_atomic_manager(tmp_path, new_ref, recover)
         new_lease = await new_manager.open(new_ref, token(2), 'ref')
         assert recovered == [ref['runtime_instance']]
         assert len(new_launches) == 1
@@ -471,7 +473,7 @@ def test_atomic_close_commit_error_still_recoverable(tmp_path, monkeypatch):
     import adapters.browser_runtime.profiles as profiles
     async def run():
         ref = reference()
-        manager, _, _, _, _ = make_atomic_manager(tmp_path, ref)
+        manager, _, _, _ = make_atomic_manager(tmp_path, ref)
         lease = await manager.open(ref, token(2), 'ref')
         real_write = profiles._write
         def fail_after_replace(path, value):
@@ -494,12 +496,12 @@ def test_atomic_close_commit_error_still_recoverable(tmp_path, monkeypatch):
 def test_atomic_cancel_close_owner_needs_recovery(tmp_path):
     async def run():
         ref = reference()
-        manager, authority, _, context, browser = make_atomic_manager(tmp_path, ref)
+        manager, authority, _, backend = make_atomic_manager(tmp_path, ref)
         entered = asyncio.Event()
         async def interrupted():
             entered.set()
             await asyncio.Event().wait()
-        context.close.side_effect = interrupted
+        backend.close.side_effect = interrupted
         lease = await manager.open(ref, token(2), 'ref')
         owner = asyncio.create_task(lease.close(token(2), ref))
         await entered.wait()
@@ -507,7 +509,6 @@ def test_atomic_cancel_close_owner_needs_recovery(tmp_path):
         with pytest.raises(asyncio.CancelledError):
             await owner
         assert (await authority.query())['status'] == 'unknown'
-        browser.close.assert_not_awaited()
         assert_other_process_busy(tmp_path, ref['profile_ref'])
         async def proof(instance):
             assert instance == ref['runtime_instance']
@@ -521,7 +522,7 @@ def test_async_open_context_receives_locked_actual_profile_and_unwinds(tmp_path)
     import fcntl
     async def run():
         ref = reference()
-        manager, _, launched, _, _, _, _ = make_async_manager(tmp_path, ref)
+        manager, _, launched, _, _ = make_async_manager(tmp_path, ref)
         calls = []
         class Guard:
             def __init__(self, snapshot, actor, directory, lock):
@@ -549,7 +550,7 @@ def test_async_open_context_receives_locked_actual_profile_and_unwinds(tmp_path)
 def test_async_known_engine_cleanup_after_atomic_authority_unknown(tmp_path):
     async def run():
         ref = reference()
-        manager, authority, _, context, browser = make_atomic_manager(tmp_path, ref)
+        manager, authority, _, backend = make_atomic_manager(tmp_path, ref)
         original_launch = manager.launch
         returned = False
         class Guard:
@@ -568,8 +569,28 @@ def test_async_known_engine_cleanup_after_atomic_authority_unknown(tmp_path):
         with pytest.raises(ProfileError, match='profile launch failed'):
             await manager.open(ref, token(2), 'ref')
         assert (await authority.query())['status'] == 'unknown'
-        context.close.assert_awaited_once()
-        browser.close.assert_awaited_once()
+        backend.close.assert_awaited_once()
         assert manager.pending_recovery(ref['profile_ref']) is None
         assert json.loads(next(tmp_path.glob('*/.profile-state.json')).read_text())['status'] == 'starting'
     asyncio.run(run())
+
+
+def test_verify_pid_matches_user_data_dir_uses_profile_dir_flag(tmp_path, monkeypatch):
+    import subprocess
+    from adapters.browser_runtime import profiles
+    user_data_dir = tmp_path / 'user_data'
+    user_data_dir.mkdir()
+    resolved = str(user_data_dir.resolve())
+    monkeypatch.setattr(profiles, '_pid_alive', lambda _pid: True)
+    monkeypatch.setattr(
+        subprocess,
+        'run',
+        lambda *_a, **_kw: subprocess.CompletedProcess([], 0, stdout=f'/usr/bin/MiniBrowser --profile-dir={resolved}\n', stderr=''),
+    )
+    assert profiles._verify_pid_matches_user_data_dir(12345, user_data_dir) is True
+    monkeypatch.setattr(
+        subprocess,
+        'run',
+        lambda *_a, **_kw: subprocess.CompletedProcess([], 0, stdout=f'/usr/bin/chromium --user-data-dir={resolved}\n', stderr=''),
+    )
+    assert profiles._verify_pid_matches_user_data_dir(12345, user_data_dir) is False

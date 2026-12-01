@@ -1,13 +1,9 @@
-"""VNext17 W09 EgoLite browser runtime tests (mock/unit + live /Applications/ego lite.app probes).
-
-Clearly separates deterministic mock/unit tests from live EgoLite browser tests.
-"""
+"""VNext17/VNext18 W09 Mimi Browser (WPE) runtime, isolation, and retirement tests."""
 from __future__ import annotations
 
 import asyncio
 from contextlib import contextmanager, ExitStack
 import hashlib
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
@@ -23,9 +19,9 @@ from adapters.browser_runtime.engine import (
     BrowserEngine,
     BoundBrowserSession,
     BrowserEnvironmentBinding,
+    ENGINE_FAMILY_WPE,
     EnvironmentTransportError,
-    VMBrowserTransport,
-    discover_egolite_app,
+    MIMI_BROWSER_APP,
     sanitize_download_filename,
     validate_environment_binding,
 )
@@ -40,6 +36,11 @@ from adapters.browser_runtime.takeover import (
     HANDOFF_CODE_REQUIRED,
     HANDOFF_CODE_RESUMED,
     HandoffCoordinator,
+)
+from adapters.browser_runtime.wpe_driver import (
+    InMemoryWPEBackend,
+    WPEBrowserTransport,
+    WPENativeDriver,
 )
 from deploy.mimi_cli.native_browser_bridge import TOOL_NAME, mount
 
@@ -87,7 +88,7 @@ def _make_ref(seed: int) -> dict:
 
 
 class _FakeEngineWithEnv:
-    def __init__(self, *, environment=None, transport_mode='egolite_persistent'):
+    def __init__(self, *, environment=None, transport_mode='wpe_native'):
         self.calls = []
         self.closed = False
         self.environment = environment
@@ -180,6 +181,21 @@ class _FakeFacade:
             )
         return asyncio.run_coroutine_threadsafe(_go(), self.loop).result(5)
 
+    def exec_browser_action(self, principal, profile, session_id, operation, payload, **kwargs):
+        auth = self._authorities[(principal, profile, session_id)]
+        async def _act():
+            cur = await auth.query()
+            return await self.service.agent_call(
+                principal=principal,
+                profile=profile,
+                session_id=session_id,
+                reference=cur['session'],
+                operation=operation,
+                payload=payload,
+                **kwargs,
+            )
+        return asyncio.run_coroutine_threadsafe(_act(), self.loop).result(5)
+
 
 class W09UnitAndContractTests(unittest.TestCase):
     """Deterministic unit & seam contract tests (mock engines, no live browser launch)."""
@@ -218,16 +234,16 @@ class W09UnitAndContractTests(unittest.TestCase):
                 self.assertEqual((lease_a2.user_data_dir / 'login_cookie.txt').read_text(encoding='utf-8'), 'session-a-auth')
                 # Simulate dirty exit / orphan lock files on another session while lease_a2 stays live.
                 dirty_lease = store.acquire('env:host:c', 'sess-dirty')
-                (dirty_lease.user_data_dir / 'SingletonLock').write_text('stale', encoding='utf-8')
-                (dirty_lease.user_data_dir / 'DevToolsActivePort').write_text('99999\n/devtools/browser/x\n', encoding='utf-8')
+                (dirty_lease.user_data_dir / 'wpe-profile.lock').write_text('stale', encoding='utf-8')
+                (dirty_lease.user_data_dir / 'WebKitWebsiteData.lock').write_text('stale', encoding='utf-8')
                 dirty_lease.record_browser_pid(999999)  # non-existent PID
                 dirty_lease.close(clean=False)
 
                 reaped = store.reap_stale_profiles()
                 self.assertEqual(len(reaped), 1)
                 self.assertEqual(reaped[0]['environment_id'], 'env:host:c')
-                self.assertIn('SingletonLock', reaped[0]['removed_markers'])
-                self.assertFalse((dirty_lease.user_data_dir / 'SingletonLock').exists())
+                self.assertIn('wpe-profile.lock', reaped[0]['removed_markers'])
+                self.assertFalse((dirty_lease.user_data_dir / 'wpe-profile.lock').exists())
                 # Active lease_a2 was NOT touched by reaper.
                 self.assertTrue(lease_a2.is_open)
             finally:
@@ -242,11 +258,16 @@ class W09UnitAndContractTests(unittest.TestCase):
                 validate_environment_binding(mts1, require_browser=True)
             self.assertEqual(cap_err.exception.code, 'ENVIRONMENT_CAPABILITY_MISSING')
 
-            # VM environment without VM transport or cdp_url -> BrowserEngine.launch MUST fail explicitly (no host fallback!).
+            # Legacy launch without WPE fails closed with 410 LEGACY_BROWSER_ENGINE_RETIRED.
             vm_env = _make_env(root, environment_id='env:vm:lima-1', kind='vm', provider='lima')
-            with self.assertRaises(EnvironmentTransportError) as vm_err:
+            with self.assertRaises(EnvironmentTransportError) as legacy_err:
                 asyncio.run(BrowserEngine.launch(environment=vm_env))
-            self.assertEqual(vm_err.exception.code, 'VM_TRANSPORT_UNAVAILABLE')
+            self.assertEqual((legacy_err.exception.status, legacy_err.exception.code), (410, 'LEGACY_BROWSER_ENGINE_RETIRED'))
+
+            # WPE launch for VM environment in production mode without real backend MUST fail closed!
+            with patch.dict(os.environ, {'MIMI_PRODUCTION': '1'}):
+                with self.assertRaisesRegex(RuntimeError, 'backend_unavailable_fail_closed'):
+                    asyncio.run(BrowserEngine.launch(engine_family=ENGINE_FAMILY_WPE, environment=vm_env))
 
             # Stopped environment -> ENVIRONMENT_NOT_READY.
             stopped = _make_env(root, environment_id='env:host:stopped', lifecycle_state='stopped')
@@ -258,28 +279,36 @@ class W09UnitAndContractTests(unittest.TestCase):
             self.assertEqual(sanitize_download_filename('../../etc/passwd'), 'passwd')
             self.assertEqual(sanitize_download_filename('..\\..\\report 2026.pdf'), 'report_2026.pdf')
 
-    def test_vm_transport_download_transfer_and_sha256_verification(self):
+    def test_wpe_transport_download_transfer_and_sha256_verification(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             vm_env = validate_environment_binding(_make_env(root, environment_id='env:vm:colima-1', kind='vm', provider='colima'))
-            payload = b'vm-downloaded-report-bytes-v17'
+            payload = b'vm-downloaded-report-bytes-v18-wpe'
 
-            transport = VMBrowserTransport(
-                prepare_fn=lambda **kw: {'cdp_url': 'http://127.0.0.1:9222', 'instance_ref': 'vm-inst-1'},
-                fetch_download_fn=lambda **kw: payload,
+            backend = InMemoryWPEBackend()
+            transport = WPEBrowserTransport(backend=backend)
+            driver = asyncio.run(
+                BrowserEngine.launch(
+                    engine_family=ENGINE_FAMILY_WPE,
+                    environment=vm_env,
+                    transport=transport,
+                    session_id='sess-1',
+                )
             )
-            receipt = asyncio.run(transport.transfer_download(
-                vm_env,
-                remote_path='/guest/tmp/report.csv',
-                filename='../report.csv',
-                source_origin='https://portal.example/export?token=secret',
-            ))
-            self.assertEqual(receipt['environment_id'], 'env:vm:colima-1')
-            self.assertEqual(Path(receipt['handoff_dir']).resolve(), Path(vm_env.handoff_dir).resolve())
-            self.assertEqual(receipt['filename'], 'report.csv')
-            self.assertEqual(receipt['sha256'], hashlib.sha256(payload).hexdigest())
-            self.assertEqual(receipt['source_origin'], 'https://portal.example')
-            self.assertEqual(Path(receipt['path']).read_bytes(), payload)
+            try:
+                receipt = asyncio.run(driver.save_download_bytes(
+                    '../report.csv',
+                    payload,
+                    source_origin='https://portal.example/export?token=secret',
+                ))
+                self.assertEqual(receipt['environment_id'], 'env:vm:colima-1')
+                self.assertEqual(Path(receipt['handoff_dir']).resolve(), Path(vm_env.handoff_dir).resolve())
+                self.assertEqual(receipt['filename'], 'report.csv')
+                self.assertEqual(receipt['sha256'], hashlib.sha256(payload).hexdigest())
+                self.assertEqual(receipt['source_origin'], 'https://portal.example')
+                self.assertEqual(Path(receipt['path']).read_bytes(), payload)
+            finally:
+                asyncio.run(driver.close())
 
     def test_bidirectional_takeover_environment_binding_downloads_and_http_routes(self):
         from server.app import App, Request
@@ -299,9 +328,9 @@ class W09UnitAndContractTests(unittest.TestCase):
             vm_env_no_transport = validate_environment_binding(_make_env(root, environment_id='env:vm:bad', session_id='s-vm', kind='vm', provider='lima'))
 
             service = BrowserHostService(loop, lambda **kw: True)
-            engine_a = _FakeEngineWithEnv(environment=env_a, transport_mode='egolite_persistent')
-            engine_b = _FakeEngineWithEnv(environment=env_b, transport_mode='egolite_persistent')
-            engine_vm_miswired = _FakeEngineWithEnv(environment=vm_env_no_transport, transport_mode='egolite_persistent')
+            engine_a = _FakeEngineWithEnv(environment=env_a, transport_mode='wpe_native')
+            engine_b = _FakeEngineWithEnv(environment=env_b, transport_mode='wpe_native')
+            engine_vm_miswired = _FakeEngineWithEnv(environment=vm_env_no_transport, transport_mode='wpe_native')
 
             ref_a, ref_b, ref_vm = _make_ref(10), _make_ref(20), _make_ref(30)
             auth_a = AtomicSessionAuthority(ref_a, engine_a, cb.validate_cb_operational_request, cb.validate_cb_result, cb.CB_VERSION)
@@ -344,6 +373,7 @@ class W09UnitAndContractTests(unittest.TestCase):
                     'environment_id': 'env:host:a',
                 }))
                 self.assertEqual(st, 200)
+                self.assertEqual(req['browser_app'], MIMI_BROWSER_APP)
                 self.assertEqual(req['status'], 'waiting_user')
                 self.assertEqual(req['initiated_by'], 'user')
                 self.assertEqual(req['control_owner'], 'human')
@@ -519,208 +549,70 @@ class W09UnitAndContractTests(unittest.TestCase):
                 loop.close()
 
 
-_EGOLITE_INFO = discover_egolite_app()
+class W09WpeRetirementAndIsolationTests(unittest.TestCase):
+    """WPE-native replacement tests covering multi-session isolation, downloads, and legacy retirement."""
 
-
-@unittest.skipUnless(_EGOLITE_INFO['ready'], 'live /Applications/ego lite.app required')
-class W09LiveEgoLiteProbeTests(unittest.TestCase):
-    """LIVE probes against real /Applications/ego lite.app (NOT mocked)."""
-
-    def test_live_egolite_bundle_isolation_persistence_takeover_and_download_handoff(self):
-        # Verify real EgoLite metadata
-        self.assertEqual(_EGOLITE_INFO['bundle_id'], 'com.citrolabs.ego.lite')
-        self.assertTrue(bool(_EGOLITE_INFO['version']))
-        self.assertTrue(bool(_EGOLITE_INFO['framework_version']))
-
-        # Spin up a local loopback HTTP fixture server (cookie/storage + real file download)
-        download_payload = b'EGOLITE-LIVE-V17-DOWNLOAD-ARTIFACT-2026\n'
+    def test_wpe_isolation_download_handoff_and_retired_egolite_fail_closed(self):
+        download_payload = b'WPE-V18-DOWNLOAD-ARTIFACT-2026\n'
         expected_sha256 = hashlib.sha256(download_payload).hexdigest()
-
-        class Handler(BaseHTTPRequestHandler):
-            def log_message(self, *_args):
-                pass
-
-            def do_GET(self):
-                if self.path.startswith('/login'):
-                    token = self.path.split('token=')[-1] if 'token=' in self.path else 'default'
-                    self.send_response(200)
-                    self.send_header('Content-Type', 'text/html; charset=utf-8')
-                    self.send_header('Set-Cookie', f'mimi_auth={token}; Path=/; Max-Age=3600')
-                    self.end_headers()
-                    self.wfile.write(
-                        f'<html><body><h1 id="status">logged-in:{token}</h1>'
-                        f'<script>localStorage.setItem("mimi_user", "{token}");</script>'
-                        f'<a id="dl" href="/artifact.txt" download="task_report.txt">Download</a>'
-                        f'</body></html>'.encode('utf-8')
-                    )
-                elif self.path == '/whoami':
-                    cookie = self.headers.get('Cookie', '')
-                    self.send_response(200)
-                    self.send_header('Content-Type', 'text/html; charset=utf-8')
-                    self.end_headers()
-                    self.wfile.write(
-                        f'<html><body><pre id="cookie">{cookie}</pre>'
-                        f'<pre id="ls"></pre>'
-                        f'<script>document.getElementById("ls").textContent = localStorage.getItem("mimi_user") || "NONE";</script>'
-                        f'</body></html>'.encode('utf-8')
-                    )
-                elif self.path == '/artifact.txt':
-                    self.send_response(200)
-                    self.send_header('Content-Type', 'text/plain; charset=utf-8')
-                    self.send_header('Content-Disposition', 'attachment; filename="task_report.txt"')
-                    self.send_header('Content-Length', str(len(download_payload)))
-                    self.end_headers()
-                    self.wfile.write(download_payload)
-                else:
-                    self.send_response(404)
-                    self.end_headers()
-
-        httpd = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
-        base_url = f'http://127.0.0.1:{httpd.server_port}'
-        srv_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
-        srv_thread.start()
 
         async def scenario():
             with tempfile.TemporaryDirectory() as td:
                 root = Path(td)
                 store = EnvironmentProfileStore(root / 'profiles')
-                env_a = _make_env(root, environment_id='env:host:live-a', session_id='sess-live-a')
-                env_b = _make_env(root, environment_id='env:host:live-b', session_id='sess-live-b')
+                env_a = _make_env(root, environment_id='env:vm:wpe-a', session_id='sess-wpe-a', kind='vm', provider='lima')
+                env_b = _make_env(root, environment_id='env:vm:wpe-b', session_id='sess-wpe-b', kind='vm', provider='lima')
 
-                # 1. Launch TWO concurrent isolated persistent EgoLite sessions
-                lease_a = store.acquire('env:host:live-a', 'sess-live-a')
-                lease_b = store.acquire('env:host:live-b', 'sess-live-b')
-                eng_a = eng_b = eng_a2 = None
+                lease_a = store.acquire('env:vm:wpe-a', 'sess-wpe-a')
+                lease_b = store.acquire('env:vm:wpe-b', 'sess-wpe-b')
+                drv_a = drv_b = None
                 try:
-                    eng_a, eng_b = await asyncio.gather(
-                        BrowserEngine.launch(
-                            executable=_EGOLITE_INFO['executable'],
-                            user_data_dir=lease_a.user_data_dir,
-                            environment=env_a,
-                            session_id='sess-live-a',
-                            headless=True,
-                        ),
-                        BrowserEngine.launch(
-                            executable=_EGOLITE_INFO['executable'],
-                            user_data_dir=lease_b.user_data_dir,
-                            environment=env_b,
-                            session_id='sess-live-b',
-                            headless=True,
-                        ),
+                    drv_a = await BrowserEngine.launch(
+                        engine_family=ENGINE_FAMILY_WPE,
+                        user_data_dir=lease_a.user_data_dir,
+                        environment=env_a,
+                        session_id='sess-wpe-a',
+                        wpe_backend=InMemoryWPEBackend(initial_url='https://a.example/'),
                     )
-                    self.assertEqual(eng_a.transport_mode, 'egolite_persistent')
-                    self.assertEqual(eng_b.transport_mode, 'egolite_persistent')
-
-                    # Login only in session A; verify session B sees ZERO cookies/localStorage from A!
-                    await eng_a.navigate(f'{base_url}/login?token=alice_live_token')
-                    await eng_b.navigate(f'{base_url}/whoami')
-                    b_cookie = await eng_b._page.locator('#cookie').inner_text()
-                    b_ls = await eng_b._page.locator('#ls').inner_text()
-                    self.assertNotIn('alice_live_token', b_cookie)
-                    self.assertEqual(b_ls, 'NONE')
-
-                    # 2. Live download via EgoLite -> lands in env_a.handoff_dir with verified SHA-256!
-                    dl_receipt = await eng_a.download_from_trigger(
-                        lambda: eng_a._page.locator('#dl').click(),
+                    drv_b = await BrowserEngine.launch(
+                        engine_family=ENGINE_FAMILY_WPE,
+                        user_data_dir=lease_b.user_data_dir,
+                        environment=env_b,
+                        session_id='sess-wpe-b',
+                        wpe_backend=InMemoryWPEBackend(initial_url='https://b.example/'),
                     )
-                    self.assertEqual(dl_receipt['environment_id'], 'env:host:live-a')
-                    self.assertEqual(dl_receipt['handoff_dir'], str(Path(env_a['handoff_dir']).resolve()))
-                    self.assertEqual(dl_receipt['filename'], 'task_report.txt')
+                    self.assertNotEqual(drv_a.profile_dir, drv_b.profile_dir)
+                    self.assertEqual(drv_a.environment_metadata()['engine_family'], ENGINE_FAMILY_WPE)
+                    self.assertFalse(drv_a.environment_metadata()['cdp_enabled'])
+
+                    dl_receipt = await drv_a.save_download_bytes(
+                        'task_report.txt',
+                        download_payload,
+                        source_origin='https://a.example/dl',
+                    )
+                    self.assertEqual(dl_receipt['environment_id'], 'env:vm:wpe-a')
                     self.assertEqual(dl_receipt['sha256'], expected_sha256)
                     self.assertEqual(Path(dl_receipt['path']).read_bytes(), download_payload)
-                    # Session B's handoff_dir does NOT have A's download
                     self.assertEqual(list(Path(env_b['handoff_dir']).iterdir()), [])
-
-                    # 3. Clean disconnect/close of both sessions
-                    await eng_a.close()
-                    await eng_b.close()
-                    eng_a = eng_b = None
                 finally:
-                    if eng_a is not None and not eng_a._closed:
-                        await eng_a.close()
-                    if eng_b is not None and not eng_b._closed:
-                        await eng_b.close()
+                    if drv_a is not None:
+                        await drv_a.close()
+                    if drv_b is not None:
+                        await drv_b.close()
                     lease_a.close(clean=True)
                     lease_b.close(clean=True)
 
-                # 4. Restart session A -> persistent profile preserves cookies & localStorage!
-                lease_a2 = store.acquire('env:host:live-a', 'sess-live-a')
-                try:
-                    eng_a2 = await BrowserEngine.launch(
-                        executable=_EGOLITE_INFO['executable'],
-                        user_data_dir=lease_a2.user_data_dir,
-                        environment=env_a,
-                        session_id='sess-live-a',
-                        headless=True,
-                    )
-                    await eng_a2.navigate(f'{base_url}/whoami')
-                    persisted_cookie = await eng_a2._page.locator('#cookie').inner_text()
-                    persisted_ls = await eng_a2._page.locator('#ls').inner_text()
-                    self.assertIn('mimi_auth=alice_live_token', persisted_cookie)
-                    self.assertEqual(persisted_ls, 'alice_live_token')
+            # Retired engines and CDP shims fail closed.
+            for legacy_family in ('ego-lite', 'chromium', 'firefox', 'playwright'):
+                with self.assertRaises(EnvironmentTransportError) as err:
+                    await BrowserEngine.launch(engine_family=legacy_family)
+                self.assertEqual((err.exception.status, err.exception.code), (410, 'LEGACY_BROWSER_ENGINE_RETIRED'))
 
-                    # 5. Live bidirectional takeover/handback on real EgoLite via BrowserHostService
-                    loop = asyncio.get_running_loop()
-                    service = BrowserHostService(loop, lambda **kw: True)
-                    ref = _make_ref(90)
-                    authority = AtomicSessionAuthority(
-                        ref, eng_a2, cb.validate_cb_operational_request, cb.validate_cb_result, cb.CB_VERSION,
-                    )
-                    bound = BoundBrowserSession(
-                        eng_a2, authority, ref, cb.validate_cb_operational_request, cb.validate_cb_result,
-                    )
-                    await service.register(
-                        principal='p', profile='q', session_id='sess-live-a',
-                        reference=ref, bound=bound, authority=authority,
-                        viewport={'width': 1366, 'height': 900},
-                        close_callback=eng_a2.close,
-                        environment=env_a,
-                    )
-                    # Request user takeover directly on owner loop via HandoffCoordinator
-                    hoff = service.handoffs.request_user_takeover(
-                        session_id='sess-live-a',
-                        target_url=f'{base_url}/whoami',
-                        environment_id='env:host:live-a',
-                        egolite_ready=True,
-                    )
-                    self.assertEqual(hoff['code'], HANDOFF_CODE_REQUIRED)
-                    with self.assertRaises(BrowserHostError) as blocked:
-                        await service.agent_call(
-                            principal='p', profile='q', session_id='sess-live-a',
-                            reference=ref, operation='navigate',
-                            payload={'url': f'{base_url}/login?token=should_not_run'},
-                            environment_id='env:host:live-a',
-                        )
-                    self.assertEqual(blocked.exception.code, 'HANDOFF_REQUIRED')
+            with self.assertRaises(EnvironmentTransportError) as cdp_err:
+                await BrowserEngine.connect_over_cdp('http://127.0.0.1:9222')
+            self.assertEqual((cdp_err.exception.status, cdp_err.exception.code), (400, 'CDP_SHIM_FORBIDDEN'))
 
-                    # Return control to agent and verify agent can navigate live EgoLite again
-                    resumed = service.handoffs.resume_after_user_auth(
-                        hoff['handoff_id'], user_confirmed=True,
-                    )
-                    self.assertEqual(resumed['code'], HANDOFF_CODE_RESUMED)
-                    ok_res, _ = await service.agent_call(
-                        principal='p', profile='q', session_id='sess-live-a',
-                        reference=ref, operation='navigate',
-                        payload={'url': f'{base_url}/login?token=resumed_agent_token'},
-                        environment_id='env:host:live-a',
-                    )
-                    self.assertEqual(ok_res['outcome'], 'success')
-                    h1_text = await eng_a2._page.locator('#status').inner_text()
-                    self.assertEqual(h1_text, 'logged-in:resumed_agent_token')
-
-                    await service.shutdown()
-                    eng_a2 = None
-                finally:
-                    if eng_a2 is not None and not eng_a2._closed:
-                        await eng_a2.close()
-                    lease_a2.close(clean=True)
-
-        try:
-            asyncio.run(scenario())
-        finally:
-            httpd.shutdown()
-            httpd.server_close()
-            srv_thread.join(3)
+        asyncio.run(scenario())
 
 
 if __name__ == '__main__':

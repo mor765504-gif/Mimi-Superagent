@@ -4,6 +4,7 @@ import binascii
 import inspect
 import ipaddress
 import math
+import re
 import socket
 import struct
 import time
@@ -12,7 +13,9 @@ from copy import deepcopy
 from server.shared.transport import ApiError
 from server.features.groups.feature import authorize_session
 
-_MAP_PREVIEW_ALLOWED_HOSTS = frozenset({'map.qq.com', 'www.google.com', 'maps.google.com'})
+_TENCENT_MAP_HOST_RE = re.compile(r'^(?:[a-z0-9-]+\.)*map\.qq\.com$')
+_GOOGLE_MAPS_HOST_RE = re.compile(r'^maps\.google\.(?:[a-z]{2,3}|(?:com|co)\.[a-z]{2})$')
+_GOOGLE_WWW_HOST_RE = re.compile(r'^www\.google\.(?:[a-z]{2,3}|(?:com|co)\.[a-z]{2})$')
 _SENSITIVE_MAP_QUERY_KEYS = frozenset({
     'key', 'api_key', 'apikey', 'token', 'access_token', 'secret', 'signature', 'sig',
 })
@@ -24,7 +27,7 @@ _POINTER_OWNERS={'agent','human','none'}
 _POINTER_MODES={'normal','performance'}
 _POINTER_STATES={'idle','move','click','drag_start','drag_move','drag_end','stationary','paused','disconnected'}
 _ERRORS={
-    400:{'BROWSER_BAD_REQUEST','ENVIRONMENT_CAPABILITY_MISSING','ENVIRONMENT_INVALID','ENVIRONMENT_REQUIRED','DOWNLOADS_OUTSIDE_HANDOFF_DIR'},
+    400:{'BROWSER_BAD_REQUEST','ENVIRONMENT_CAPABILITY_MISSING','ENVIRONMENT_INVALID','ENVIRONMENT_REQUIRED','DOWNLOADS_OUTSIDE_HANDOFF_DIR','WPE_OPERATION_UNSUPPORTED'},
     401:{'AUTH_REQUIRED'},
     403:{'BROWSER_DENIED','AUTH_REQUIRED'},
     404:{'HANDOFF_NOT_FOUND'},
@@ -201,6 +204,63 @@ def _require_auth(request):
         raise ApiError(401,'AUTH_REQUIRED','Trusted identity required')
     return auth
 
+def _assert_non_private_host(hostname, port):
+    if not hostname or hostname == 'localhost' or hostname.endswith('.localhost'):
+        bad()
+    try:
+        ipaddress.ip_address(hostname)
+        bad()
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+    except OSError:
+        infos = []
+    for info in infos:
+        addr_str = info[4][0].split('%')[0]
+        try:
+            ip_obj = ipaddress.ip_address(addr_str)
+        except ValueError:
+            continue
+        ip_obj = getattr(ip_obj, 'ipv4_mapped', None) or ip_obj
+        # Allow 198.18.0.0/15 (macOS tun/proxy fake-IP range) for valid public domains;
+        # still block loopback, link-local, RFC1918/ULA private, multicast, and unspecified targets.
+        if isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in _FAKE_IP_PROXY_NET:
+            continue
+        if (
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_multicast
+            or ip_obj.is_reserved
+            or ip_obj.is_unspecified
+        ):
+            bad()
+
+def _validate_navigate_url(raw_url):
+    if type(raw_url) is not str or not raw_url or raw_url != raw_url.strip() or len(raw_url) > 2048 or '\0' in raw_url:
+        bad()
+    if any(ord(ch) < 32 or ch.isspace() for ch in raw_url):
+        bad()
+    try:
+        parsed = urllib.parse.urlsplit(raw_url)
+    except ValueError:
+        bad()
+    scheme = parsed.scheme.lower()
+    if scheme not in ('http', 'https'):
+        bad()
+    if parsed.username is not None or parsed.password is not None or '@' in parsed.netloc:
+        bad()
+    try:
+        port = parsed.port
+    except ValueError:
+        bad()
+    if port is not None and not (1 <= port <= 65535):
+        bad()
+    hostname = (parsed.hostname or '').lower().rstrip('.')
+    _assert_non_private_host(hostname, port or (443 if scheme == 'https' else 80))
+    return raw_url
+
 def _validate_map_preview_url(raw_url):
     if type(raw_url) is not str or not raw_url or raw_url != raw_url.strip() or len(raw_url) > 2048 or '\0' in raw_url:
         bad()
@@ -221,40 +281,16 @@ def _validate_map_preview_url(raw_url):
     if port not in (None, 443):
         bad()
     hostname = (parsed.hostname or '').lower().rstrip('.')
-    if hostname not in _MAP_PREVIEW_ALLOWED_HOSTS:
-        bad()
-    try:
-        ipaddress.ip_address(hostname)
-        bad()
-    except ValueError:
-        pass
     path = parsed.path or '/'
-    if hostname == 'www.google.com' and not (path == '/maps' or path.startswith('/maps/')):
+    if _TENCENT_MAP_HOST_RE.fullmatch(hostname):
+        provider = 'tencent_maps'
+    elif _GOOGLE_MAPS_HOST_RE.fullmatch(hostname):
+        provider = 'google_maps'
+    elif _GOOGLE_WWW_HOST_RE.fullmatch(hostname) and (path == '/maps' or path.startswith('/maps/')):
+        provider = 'google_maps'
+    else:
         bad()
-    try:
-        infos = socket.getaddrinfo(hostname, 443, type=socket.SOCK_STREAM)
-    except OSError:
-        infos = []
-    for info in infos:
-        addr_str = info[4][0].split('%')[0]
-        try:
-            ip_obj = ipaddress.ip_address(addr_str)
-        except ValueError:
-            continue
-        ip_obj = getattr(ip_obj, 'ipv4_mapped', None) or ip_obj
-        # Allow 198.18.0.0/15 (macOS tun/proxy fake-IP range) for allowlisted map domains;
-        # still block loopback, link-local, RFC1918/ULA private, multicast, and unspecified targets.
-        if isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in _FAKE_IP_PROXY_NET:
-            continue
-        if (
-            ip_obj.is_private
-            or ip_obj.is_loopback
-            or ip_obj.is_link_local
-            or ip_obj.is_multicast
-            or ip_obj.is_reserved
-            or ip_obj.is_unspecified
-        ):
-            bad()
+    _assert_non_private_host(hostname, 443)
     clean_pairs = [
         (k, v)
         for k, v in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
@@ -262,7 +298,6 @@ def _validate_map_preview_url(raw_url):
     ]
     clean_query = urllib.parse.urlencode(clean_pairs, doseq=True)
     sanitized_url = urllib.parse.urlunsplit(('https', hostname, path, clean_query, ''))
-    provider = 'tencent_maps' if hostname == 'map.qq.com' else 'google_maps'
     return sanitized_url, provider
 
 def _extract_png_frame(raw_payload, fallback_viewport):
@@ -299,8 +334,11 @@ def register(app):
         if request.query or type(b) is not dict: bad()
         keys={'context':{'session_id'},'open':{'session_id'},'status':{'handle'},'frame':{'handle','generation'},'takeover':{'handle','generation'},'release':{'handle','generation'},'renew':{'handle','generation'},'pointer':{'handle','generation'},'disconnect':{'handle','generation'}}
         if op=='input':
-            if b.get('kind')=='click': expected={'handle','generation','kind','x','y'}
-            elif b.get('kind')=='key': expected={'handle','generation','kind','key'}
+            kind=b.get('kind')
+            if kind=='click': expected={'handle','generation','kind','x','y'}
+            elif kind=='key': expected={'handle','generation','kind','key'}
+            elif kind=='type_text': expected={'handle','generation','kind','text'}
+            elif kind=='scroll': expected={'handle','generation','kind','dx','dy'}
             else: bad()
         else: expected=keys[op]
         if set(b)!=expected: bad()
@@ -312,7 +350,9 @@ def register(app):
             if 'generation' in b and (type(b['generation']) is not int or not 1<=b['generation']<=9007199254740991): bad()
         if op=='input':
             if b['kind']=='key' and (type(b['key']) is not str or not b['key'] or len(b['key'])>128 or '\0' in b['key']): bad()
+            if b['kind']=='type_text' and (type(b['text']) is not str or not b['text'] or len(b['text'])>4096 or '\0' in b['text']): bad()
             if b['kind']=='click' and any(type(b[k]) not in (int,float) or not 0<=b[k]<limit for k,limit in [('x',2048),('y',1536)]): bad()
+            if b['kind']=='scroll' and any(type(b[k]) is not int or abs(b[k])>10000 for k in ('dx','dy')): bad()
         service=app.services.get('browser_runtime')
         if service is None:
             if op=='context': return {'version':'browser-ui/1','session_id':b['session_id'],'availability':'unconfigured'}
@@ -445,8 +485,9 @@ def register(app):
             except Exception:
                 return unavailable
             if isinstance(res, dict):
-                if res.get('final_url'):
-                    final_url, _ = _validate_map_preview_url(res.get('final_url'))
+                cand_final = res.get('final_url') or res.get('after_url') or res.get('url')
+                if cand_final:
+                    final_url, _ = _validate_map_preview_url(cand_final)
                 frame_obj = _extract_png_frame(res, viewport)
         elif callable(getattr(service, 'exec_browser_action', None)):
             target_sid = session_id
@@ -464,15 +505,17 @@ def register(app):
                     )
                     nav_payload = nav_res[1] if isinstance(nav_res, tuple) and len(nav_res) == 2 else nav_res
                     if isinstance(nav_payload, dict):
-                        cand_final = nav_payload.get('final_url') or nav_payload.get('url')
+                        cand_final = nav_payload.get('final_url') or nav_payload.get('after_url') or nav_payload.get('url')
                         if cand_final:
                             final_url, _ = _validate_map_preview_url(cand_final)
                     shot_res = service.exec_browser_action(
                         auth['principal'], auth['profile'], target_sid, 'screenshot', {}
                     )
                     shot_payload = shot_res[1] if isinstance(shot_res, tuple) and len(shot_res) == 2 else shot_res
-                    if isinstance(shot_payload, dict) and shot_payload.get('final_url'):
-                        final_url, _ = _validate_map_preview_url(shot_payload.get('final_url'))
+                    if isinstance(shot_payload, dict):
+                        cand_shot_final = shot_payload.get('final_url') or shot_payload.get('after_url') or shot_payload.get('url')
+                        if cand_shot_final:
+                            final_url, _ = _validate_map_preview_url(cand_shot_final)
                     frame_obj = _extract_png_frame(shot_payload, viewport)
                 except ApiError:
                     raise
@@ -493,9 +536,48 @@ def register(app):
             'frame': frame_obj,
         }
 
+    def run_navigate(request):
+        auth = _require_auth(request)
+        b = request.json
+        if request.query or type(b) is not dict or set(b) != {'session_id', 'url'}:
+            bad()
+        if not text(b.get('session_id')):
+            bad()
+        if not authorize_session(app, auth, b['session_id']):
+            raise ApiError(403, 'BROWSER_DENIED', 'Browser access denied')
+        nav_url = _validate_navigate_url(b.get('url'))
+        service = app.services.get('browser_runtime')
+        if service is None:
+            raise ApiError(503, 'BROWSER_UNAVAILABLE', 'Browser service unavailable')
+        exec_fn = getattr(service, 'exec_browser_action', None)
+        nav_fn = getattr(service, 'navigate', None)
+        try:
+            if callable(exec_fn):
+                res = exec_fn(auth['principal'], auth['profile'], b['session_id'], 'navigate', {'url': nav_url})
+            elif callable(nav_fn):
+                res = nav_fn(auth['principal'], auth['profile'], b['session_id'], nav_url)
+            else:
+                raise ApiError(503, 'BROWSER_UNAVAILABLE', 'Browser service unavailable')
+        except ApiError:
+            raise
+        except Exception as e:
+            _raise_typed(e, 'Browser navigate failed')
+        payload = res[1] if isinstance(res, tuple) and len(res) == 2 else res
+        after_url = None
+        if isinstance(payload, dict):
+            cand = payload.get('after_url') or payload.get('final_url') or payload.get('url')
+            if isinstance(cand, str) and cand:
+                after_url = cand
+        return {
+            'ok': True,
+            'session_id': b['session_id'],
+            'url': after_url or nav_url,
+        }
+
     app.route('POST','/api/features/browser_runtime/handoff/request')(lambda request:run_handoff(request,'handoff_request'))
     app.route('POST','/api/features/browser_runtime/handoff/status')(lambda request:run_handoff(request,'handoff_status'))
     app.route('POST','/api/features/browser_runtime/handoff/resume')(lambda request:run_handoff(request,'handoff_resume'))
     app.route('POST','/api/features/browser_runtime/handoff/cancel')(lambda request:run_handoff(request,'handoff_cancel'))
     app.route('POST','/api/features/browser_runtime/downloads')(run_downloads)
+    app.route('POST','/api/features/browser_runtime/navigate')(run_navigate)
     app.route('POST','/api/features/browser_runtime/map-preview')(run_map_preview)

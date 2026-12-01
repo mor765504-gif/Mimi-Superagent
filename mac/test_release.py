@@ -160,8 +160,24 @@ class PackageTests(unittest.TestCase):
     def test_dependency_report_includes_cua_driver_pin_and_diagnostics(self):
         report=release.dependency_report(None)
         self.assertIn('cua-driver',report['tools'])
+        self.assertIn('limactl',report['tools'])
+        self.assertNotIn('agent-browser',report['tools'])
+        self.assertNotIn('browser-use',report['tools'])
+        self.assertNotIn('browser_apps',report)
         self.assertIsInstance(report['cua_driver'],dict)
         self.assertEqual(report['cua_driver']['pinned_version'],'0.62.1')
         self.assertEqual(report['cua_driver']['license'],'MIT')
         self.assertIn(report['cua_driver']['state'],('missing','degraded','healthy','unverified','unsupported','incompatible'))
+
+    def test_stop_managed_cua_before_swap_supports_paired_layouts(self):
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t)
+            mimi_home=root/'mimi_home'
+            (mimi_home/'runtime/cua-driver/daemons').mkdir(parents=True)
+            app=root/'Mimi.app'
+            bundle=app/'Contents/Resources/source/backend/deploy/mimi_cli/cua_driver_bundle.py'
+            bundle.parent.mkdir(parents=True)
+            bundle.write_text('called=[]\ndef stop_managed_daemons(rt):\n    called.append(str(rt))\n    return {"stopped": 0, "runtime": str(rt)}\n')
+            result=installer.stop_managed_cua_before_swap(mimi_home,source=app)
+            self.assertEqual(result,{'stopped':0,'runtime':str((mimi_home/'runtime').resolve())})
 if __name__=='__main__':unittest.main()

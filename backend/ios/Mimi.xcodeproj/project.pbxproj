@@ -21,8 +21,11 @@
 		100000000000000000000108 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000208 /* PrivacyInfo.xcprivacy */; };
 		200000000000000000000005 /* MobileIcons-Licenses.txt in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000005 /* MobileIcons-Licenses.txt */; };
 		200000000000000000000006 /* QuickLookPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000006 /* QuickLookPreview.swift */; };
+		200000000000000000000007 /* MultiAgentActivityModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000007 /* MultiAgentActivityModel.swift */; };
+		200000000000000000000008 /* MultiAgentActivityView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000008 /* MultiAgentActivityView.swift */; };
 		100000000000000000000109 /* MimiTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000209 /* MimiTests.swift */; };
 		200000000000000000000004 /* NativeChatTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000004 /* NativeChatTests.swift */; };
+		200000000000000000000009 /* MultiAgentActivityModelCLIRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000009 /* MultiAgentActivityModelCLIRunner.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -43,6 +46,8 @@
 		300000000000000000000002 /* NativeChatStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeChatStore.swift; sourceTree = "<group>"; };
 		300000000000000000000001 /* NativeChatAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeChatAPI.swift; sourceTree = "<group>"; };
 		300000000000000000000000 /* NativeChatScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeChatScreen.swift; sourceTree = "<group>"; };
+		300000000000000000000007 /* MultiAgentActivityModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiAgentActivityModel.swift; sourceTree = "<group>"; };
+		300000000000000000000008 /* MultiAgentActivityView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiAgentActivityView.swift; sourceTree = "<group>"; };
 		100000000000000000000202 /* MimiWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MimiWebView.swift; sourceTree = "<group>"; };
 		300000000000000000000006 /* QuickLookPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickLookPreview.swift; sourceTree = "<group>"; };
 		100000000000000000000203 /* SessionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionManager.swift; sourceTree = "<group>"; };
@@ -54,6 +59,7 @@
 		300000000000000000000005 /* MobileIcons-Licenses.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = MobileIcons-Licenses.txt; sourceTree = "<group>"; };
 		100000000000000000000209 /* MimiTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MimiTests.swift; sourceTree = "<group>"; };
 		300000000000000000000004 /* NativeChatTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeChatTests.swift; sourceTree = "<group>"; };
+		300000000000000000000009 /* MultiAgentActivityModelCLIRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiAgentActivityModelCLIRunner.swift; sourceTree = "<group>"; };
 		10000000000000000000020A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -92,6 +98,8 @@
 				300000000000000000000002 /* NativeChatStore.swift */,
 				300000000000000000000001 /* NativeChatAPI.swift */,
 				300000000000000000000000 /* NativeChatScreen.swift */,
+				300000000000000000000007 /* MultiAgentActivityModel.swift */,
+				300000000000000000000008 /* MultiAgentActivityView.swift */,
 				100000000000000000000202 /* MimiWebView.swift */,
 				300000000000000000000006 /* QuickLookPreview.swift */,
 				100000000000000000000203 /* SessionManager.swift */,
@@ -111,6 +119,7 @@
 			children = (
 				100000000000000000000209 /* MimiTests.swift */,
 				300000000000000000000004 /* NativeChatTests.swift */,
+				300000000000000000000009 /* MultiAgentActivityModelCLIRunner.swift */,
 			);
 			path = MimiTests;
 			sourceTree = "<group>";
@@ -241,6 +250,8 @@
 				200000000000000000000002 /* NativeChatStore.swift in Sources */,
 				200000000000000000000001 /* NativeChatAPI.swift in Sources */,
 				200000000000000000000000 /* NativeChatScreen.swift in Sources */,
+				200000000000000000000007 /* MultiAgentActivityModel.swift in Sources */,
+				200000000000000000000008 /* MultiAgentActivityView.swift in Sources */,
 				100000000000000000000102 /* MimiWebView.swift in Sources */,
 				200000000000000000000006 /* QuickLookPreview.swift in Sources */,
 				100000000000000000000103 /* SessionManager.swift in Sources */,
@@ -256,6 +267,7 @@
 			files = (
 				100000000000000000000109 /* MimiTests.swift in Sources */,
 				200000000000000000000004 /* NativeChatTests.swift in Sources */,
+				200000000000000000000009 /* MultiAgentActivityModelCLIRunner.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -278,13 +290,13 @@
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MARKETING_VERSION = 1.8.0;
 				CURRENT_PROJECT_VERSION = 1800;
 				PRODUCT_BUNDLE_IDENTIFIER = com.mimi.ios;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1";
 			};
 			name = Debug;
 		};
@@ -296,14 +308,14 @@
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MARKETING_VERSION = 1.8.0;
 				CURRENT_PROJECT_VERSION = 1800;
 				PRODUCT_BUNDLE_IDENTIFIER = com.mimi.ios;
 				SDKROOT = iphoneos;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1";
 			};
 			name = Release;
 		};

@@ -5458,9 +5458,49 @@ summary:focus-visible,
 }
 
 :root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .app > .roster,
-:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .app > .today,
+:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]):not([data-mimi-native-settings="open"]):not([data-mimi-native-browser="open"]):not(:has(.app > .today .enterprise-surface:not([hidden]))) .app > .today,
 :root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .app > .sheet > .head {
   display: none;
+}
+
+:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]):is([data-mimi-native-browser="open"], :has(.app > .today .enterprise-surface:not([hidden]))) .app > .sheet > .scroll,
+:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]):is([data-mimi-native-browser="open"], :has(.app > .today .enterprise-surface:not([hidden]))) .app > .sheet > .composer {
+  display: none;
+}
+
+:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]):is([data-mimi-native-browser="open"], :has(.app > .today .enterprise-surface:not([hidden]))) .app > .today {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: var(--sheet);
+  padding: 58px 24px 28px;
+  overflow: auto;
+}
+
+:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]):is([data-mimi-native-browser="open"], :has(.app > .today .enterprise-surface:not([hidden]))) .app > .today > .today-in {
+  display: block;
+  width: min(920px, calc(100% - 48px));
+  max-width: 920px;
+  min-width: 0;
+  margin: 0 auto;
+  background: var(--sheet);
+  border: 0;
+  box-shadow: none;
+}
+
+:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]):is([data-mimi-native-browser="open"], :has(.app > .today .enterprise-surface:not([hidden]))) .app > .today > .today-in > nav:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]):is([data-mimi-native-browser="open"], :has(.app > .today .enterprise-surface:not([hidden]))) .app > .today > .today-in > .enterprise-surface:not([hidden]) {
+  display: block;
+  width: 100%;
 }
 
 :root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .app > .sheet {

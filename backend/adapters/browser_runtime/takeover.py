@@ -75,6 +75,13 @@ class AsyncSessionAuthority(Protocol):
         ...
 
 
+def _is_input_validation_transport_error(exc: BaseException) -> bool:
+    """Return True for pre-I/O input-validation EnvironmentTransportError(status=400)."""
+    if getattr(exc, 'status', None) != 400 or not isinstance(getattr(exc, 'code', None), str):
+        return False
+    return any(cls.__name__ == 'EnvironmentTransportError' for cls in type(exc).__mro__)
+
+
 class AtomicSessionAuthority:
     """Single-event-loop C-B executor for one engine and all of its consumers.
 
@@ -126,7 +133,9 @@ class AtomicSessionAuthority:
                 except asyncio.CancelledError:
                     self._unknown = True
                     raise
-                except Exception:
+                except Exception as exc:
+                    if _is_input_validation_transport_error(exc):
+                        raise
                     self._unknown = True
                     outcome, reason = 'unknown', 'unavailable'
                 except BaseException:
@@ -196,10 +205,10 @@ class AsyncTakeover:
         return await self._execute('close', actor, session, self.engine.close)
 
 
-# --- SEAM-05 / VNext17 Seam-4: EgoLite Bidirectional Handoff, Pause/Resume & Secret Redaction ---
+# --- SEAM-05 / VNext17 Seam-4: Mimi Browser Bidirectional Handoff, Pause/Resume & Secret Redaction ---
 
-HANDOFF_BROWSER_APP = 'ego_lite'
 MIMI_BROWSER_APP = 'mimi_browser'
+HANDOFF_BROWSER_APP = MIMI_BROWSER_APP
 HANDOFF_REASONS = frozenset({'login', 'mfa', 'payment', 'captcha'})
 USER_TAKEOVER_REASONS = frozenset({'manual'})
 ALL_HANDOFF_REASONS = HANDOFF_REASONS | USER_TAKEOVER_REASONS
@@ -217,7 +226,7 @@ _SAFE_METADATA_KEYS = frozenset({
     'handoff_id', 'browser_app', 'session_id', 'reason', 'target_url_origin',
     'status', 'code', 'auth_state', 'provider_id', 'receipt_ref',
     'manual_fallback_url', 'contract', 'type', 'message_id', 'run_id',
-    'state_revision', 'paused', 'egolite_ready', 'bundle_id', 'seam04_state',
+    'state_revision', 'paused', 'bundle_id', 'seam04_state',
     'retry_allowed', 'submit_allowed', 'created_at', 'updated_at',
     'environment_id', 'initiated_by', 'control_owner', 'generation',
     'screenshot_blocked', 'human_takeover_active',
@@ -422,8 +431,6 @@ class HandoffCoordinator:
             payload['provider_id'] = record['provider_id']
         if record.get('environment_id'):
             payload['environment_id'] = record['environment_id']
-        if record.get('egolite_ready') is not None:
-            payload['egolite_ready'] = record['egolite_ready']
         event = redact_sensitive_data({
             'contract': UI_CONTRACT,
             'type': 'browser.handoff',
@@ -519,7 +526,6 @@ class HandoffCoordinator:
         run_id: str = 'run-0',
         state_revision: str = '0',
         details: dict | None = None,
-        egolite_ready: bool | None = None,
     ) -> dict:
         sid = _valid_handoff_text(session_id, field='session_id')
         if reason not in ALL_HANDOFF_REASONS:
@@ -550,7 +556,6 @@ class HandoffCoordinator:
                 'screenshot_blocked': reason in HANDOFF_REASONS,
                 'provider_id': clean_provider,
                 'environment_id': clean_env,
-                'egolite_ready': bool(egolite_ready) if egolite_ready is not None else None,
                 'receipt_ref': None,
                 'retry_allowed': False,
                 'submit_allowed': False,
@@ -590,7 +595,6 @@ class HandoffCoordinator:
         message_id: str = 'msg-0',
         run_id: str = 'run-0',
         state_revision: str = '0',
-        egolite_ready: bool | None = None,
     ) -> dict:
         """User-initiated bidirectional takeover: pauses agent and marks human control."""
         return self.request_handoff(
@@ -602,7 +606,6 @@ class HandoffCoordinator:
             message_id=message_id,
             run_id=run_id,
             state_revision=state_revision,
-            egolite_ready=egolite_ready,
         )
 
     def resume_after_user_auth(

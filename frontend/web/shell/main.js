@@ -93,7 +93,7 @@ try {
   const runtime = createRuntime({ http, root, auth: freeze(context.auth), fixture: context.fixture === true, entries:featureEntries, hostFeatures:context.features || [], genuiFlags:context.genui_flags,
     onAuthRetired(){document.querySelector('#menu')?.replaceChildren();showRecovery('auth');},
     ui: { toast, openServicePicker: () => openServicePicker(), activityRenderer: { renderActivityGroup, resolveIcon }, genuiLeaves, refresh() { for (const name of ['renderList', 'renderHead', 'renderThread', 'renderPanel']) runtime.ctx.prototype.call(name); } } });
-  let stopped = false, stopEnterprise = () => {}, stopSurface = () => {}, offScope = () => {}, offHandoffDemand = () => {}, offFollowup = () => {}, offOnboarding = () => {}, offBrowserReceipt = () => {}, offBrowserConfigure = () => {}, pendingBrowserAutoOpen = false, onServicePickerClick = () => {}, onServicePickerEvent = () => {}, stopPluginApps = null, paymentSandbox = null, agentCreator = null, capabilityCenter = null, servicePicker = null, browserHandoff = null;
+  let stopped = false, stopEnterprise = () => {}, stopSurface = () => {}, offScope = () => {}, offHandoffDemand = () => {}, offFollowup = () => {}, offOnboarding = () => {}, offBrowserReceipt = () => {}, offBrowserConfigure = () => {}, pendingBrowserAutoOpen = false, pendingBrowserNavigate = null, onServicePickerClick = () => {}, onServicePickerEvent = () => {}, stopPluginApps = null, paymentSandbox = null, agentCreator = null, capabilityCenter = null, servicePicker = null, browserHandoff = null;
   offFollowup = runtime.ctx.on('mimi:evidence-followup', detail => {
     if (stopped || !detail) return;
     const hint = typeof detail.prompt_hint === 'string' && detail.prompt_hint.trim()
@@ -106,8 +106,8 @@ try {
       inputEl.focus?.();
     }
   });
-  addEventListener('pagehide', () => { stopped = true; pendingBrowserAutoOpen = false; offScope(); offHandoffDemand(); offFollowup(); offOnboarding(); offBrowserReceipt(); offBrowserConfigure(); document.removeEventListener('click', onServicePickerClick); document.removeEventListener('mimi:open-service-picker', onServicePickerEvent); stopPluginApps?.(); paymentSandbox?.dispose?.(); agentCreator?.dispose?.(); capabilityCenter?.dispose?.(); servicePicker?.dispose?.(); browserHandoff?.dispose?.(); try { stopEnterprise(); } finally { try { runtime.dispose(); } finally { stopSurface(); } } }, { once: true });
-  runtime.ctx.on('auth:retired',()=>{stopped=true;pendingBrowserAutoOpen=false;offScope();offHandoffDemand();offFollowup();offOnboarding();offBrowserReceipt();offBrowserConfigure();document.removeEventListener('click', onServicePickerClick);document.removeEventListener('mimi:open-service-picker', onServicePickerEvent);stopPluginApps?.();paymentSandbox?.dispose?.();agentCreator?.dispose?.();capabilityCenter?.dispose?.();servicePicker?.dispose?.();browserHandoff?.dispose?.();stopEnterprise();stopSurface();});
+  addEventListener('pagehide', () => { stopped = true; pendingBrowserAutoOpen = false; pendingBrowserNavigate = null; offScope(); offHandoffDemand(); offFollowup(); offOnboarding(); offBrowserReceipt(); offBrowserConfigure(); document.removeEventListener('click', onServicePickerClick); document.removeEventListener('mimi:open-service-picker', onServicePickerEvent); stopPluginApps?.(); paymentSandbox?.dispose?.(); agentCreator?.dispose?.(); capabilityCenter?.dispose?.(); servicePicker?.dispose?.(); browserHandoff?.dispose?.(); try { stopEnterprise(); } finally { try { runtime.dispose(); } finally { stopSurface(); } } }, { once: true });
+  runtime.ctx.on('auth:retired',()=>{stopped=true;pendingBrowserAutoOpen=false;pendingBrowserNavigate=null;offScope();offHandoffDemand();offFollowup();offOnboarding();offBrowserReceipt();offBrowserConfigure();document.removeEventListener('click', onServicePickerClick);document.removeEventListener('mimi:open-service-picker', onServicePickerEvent);stopPluginApps?.();paymentSandbox?.dispose?.();agentCreator?.dispose?.();capabilityCenter?.dispose?.();servicePicker?.dispose?.();browserHandoff?.dispose?.();stopEnterprise();stopSurface();});
   runtime.ctx.on('auth:stale',()=>{
     let bar=document.querySelector('#authority-stale');if(bar)return;
     bar=document.createElement('div');bar.id='authority-stale';bar.className='authority-stale';bar.setAttribute('role','alert');
@@ -143,7 +143,7 @@ try {
       stopEnterprise=startEnterpriseProducer(runtime.ctx,{domains:[id]});
     } catch(error) {if(token===epoch){runtime.deactivate(id);toastError(error,'当前页面暂时无法打开，请稍后重试。','Could not open this view right now. Please retry.');}}
   };
-  stopSurface = createEnterpriseSurface(runtime.ctx,{open,close(closedId){if(!closedId||closedId==='browser_runtime')pendingBrowserAutoOpen=false;retire();demand=null;}});
+  stopSurface = createEnterpriseSurface(runtime.ctx,{open,close(closedId){if(!closedId||closedId==='browser_runtime'){pendingBrowserAutoOpen=false;pendingBrowserNavigate=null;}retire();demand=null;}});
   capabilityCenter = mountCapabilityCenter(runtime.ctx);
   servicePicker = mountFirstRunOnboarding(runtime.ctx, { root });
   openServicePicker = () => servicePicker?.open?.();
@@ -179,6 +179,38 @@ try {
     emit: runtime.ctx.emit,
   });
   agentCreator = mountAgentCreator(runtime.ctx);
+  const isSafeBrowserNavUrl = rawUrl => {
+    if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+    try {
+      const parsed = new URL(rawUrl.trim());
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+      const host = parsed.hostname.toLowerCase();
+      return Boolean(host) && host !== 'localhost' && !host.endsWith('.localhost') && host !== '127.0.0.1' && host !== '[::1]' && host !== '::1' && host !== '0.0.0.0';
+    } catch {
+      return false;
+    }
+  };
+  const navigatePendingBrowserUrl = async (brwRoot, nav) => {
+    if (stopped || !nav?.url) return;
+    try {
+      let sid = typeof nav.sessionId === 'string' && nav.sessionId.trim() ? nav.sessionId.trim() : '';
+      if (!sid) {
+        const draft = await runtime.ctx.dispatch('chat:draft-capture');
+        sid = typeof draft?.session_id === 'string' ? draft.session_id.trim() : '';
+      }
+      if (!sid || stopped) return;
+      await http('/api/features/browser_runtime/navigate', {
+        method: 'POST',
+        body: { session_id: sid, url: nav.url },
+      });
+      if (stopped) return;
+      brwRoot.querySelector?.('.brw-btn-refresh:not(:disabled)')?.click?.();
+    } catch (err) {
+      if (!stopped) {
+        toastError(err, '内置浏览器导航暂不可用。', 'Built-in browser navigation unavailable.');
+      }
+    }
+  };
   const tryOpenBrowserPreview = () => {
     if (stopped) return false;
     try {
@@ -186,30 +218,46 @@ try {
       const brwRoot = container?.querySelector?.('[data-enterprise-feature="browser_runtime"] .brw-preview-root');
       if (!brwRoot) return false;
       pendingBrowserAutoOpen = false;
+      const nav = pendingBrowserNavigate;
+      pendingBrowserNavigate = null;
+      let openPromise = null;
       if (typeof brwRoot.__mimiBrowserOpen === 'function') {
-        brwRoot.__mimiBrowserOpen();
+        openPromise = brwRoot.__mimiBrowserOpen();
       } else {
         brwRoot.querySelector?.('.brw-btn-open:not(:disabled)')?.click?.();
+      }
+      if (nav) {
+        void Promise.resolve(openPromise).then(() => navigatePendingBrowserUrl(brwRoot, nav));
       }
       return true;
     } catch {
       return false;
     }
   };
+  const scheduleBrowserAutoOpen = (attemptsLeft = 8) => {
+    if (stopped || !pendingBrowserAutoOpen || tryOpenBrowserPreview()) return;
+    if (attemptsLeft > 0) {
+      queueMicrotask(() => scheduleBrowserAutoOpen(attemptsLeft - 1));
+    }
+  };
   offBrowserConfigure = runtime.ctx.on('enterprise:configure', detail => {
     if (stopped || !pendingBrowserAutoOpen) return;
     if ((detail?.id || detail?.feature) === 'browser_runtime' && typeof detail?.config?.mountBrowser === 'function') {
-      queueMicrotask(() => { tryOpenBrowserPreview(); });
+      scheduleBrowserAutoOpen();
     }
   });
-  offBrowserReceipt = runtime.ctx.on('browser:action-receipt', () => {
+  offBrowserReceipt = runtime.ctx.on('browser:action-receipt', detail => {
     if (stopped) return;
+    if (detail?.action === 'map_open_browser' && isSafeBrowserNavUrl(detail?.url)) {
+      pendingBrowserNavigate = {
+        url: detail.url.trim(),
+        sessionId: typeof detail.session_id === 'string' ? detail.session_id.trim() : '',
+      };
+    }
     runtime.ctx.emit('enterprise:activate', { feature: 'browser_runtime' });
     pendingBrowserAutoOpen = true;
     if (!tryOpenBrowserPreview()) {
-      queueMicrotask(() => {
-        if (!stopped && pendingBrowserAutoOpen) tryOpenBrowserPreview();
-      });
+      scheduleBrowserAutoOpen();
     }
   });
   let browserHandoffPromise = null;

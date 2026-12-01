@@ -556,8 +556,12 @@ class MapsFeatureHttpLoopbackTests(unittest.TestCase):
         # 3. Allowlist accepted cleanly when no browser backend is attached (no 500 crash)
         for allowed_url, expected_provider, secret in [
             ("https://map.qq.com/?type=search&word=Beijing&key=SECRET_TC", "tencent_maps", "SECRET_TC"),
+            ("https://apis.map.qq.com/ws/place/v1/search?keyword=Beijing&key=SECRET_TC", "tencent_maps", "SECRET_TC"),
+            ("https://m.map.qq.com/?type=search&word=Beijing&token=SECRET_TC", "tencent_maps", "SECRET_TC"),
             ("https://www.google.com/maps/search/?api=1&query=Tokyo&api_key=SECRET_GG", "google_maps", "SECRET_GG"),
             ("https://maps.google.com/maps?q=Tokyo&output=embed&token=SECRET_TK", "google_maps", "SECRET_TK"),
+            ("https://maps.google.co.uk/maps?q=London&token=SECRET_TK", "google_maps", "SECRET_TK"),
+            ("https://www.google.co.uk/maps/dir/?api=1&destination=London&api_key=SECRET_GG", "google_maps", "SECRET_GG"),
         ]:
             with self.subTest(allowed_url=allowed_url):
                 code, body = _http_json(
@@ -570,6 +574,20 @@ class MapsFeatureHttpLoopbackTests(unittest.TestCase):
                 self.assertEqual(body["error"], "browser_preview_unavailable")
                 self.assertEqual(body["provider"], expected_provider)
                 self.assertNotIn(secret, json.dumps(body))
+
+        # Non-map Google hosts rejected with HTTP 400
+        for rejected_google in (
+            "https://accounts.google.com/ServiceLogin",
+            "https://consent.google.com/m?continue=https://www.google.com/maps",
+        ):
+            with self.subTest(rejected_google=rejected_google):
+                code, body = _http_json(
+                    f"{base}/api/features/browser_runtime/map-preview",
+                    method="POST",
+                    body={"url": rejected_google},
+                )
+                self.assertEqual(code, 400)
+                self.assertEqual(body["error"]["code"], "BROWSER_BAD_REQUEST")
 
         # 4. Live frame capture via attached browser_runtime backend (exec_browser_action)
         png_1x1 = (
@@ -624,6 +642,101 @@ class MapsFeatureHttpLoopbackTests(unittest.TestCase):
         )
         self.assertEqual(redir_code, 400)
         self.assertEqual(redir_body["error"]["code"], "BROWSER_BAD_REQUEST")
+
+        # 6. /api/features/browser_runtime/navigate validates auth, session & SSRF, and navigates valid URLs
+        backend.redirect_url = None
+        current_auth["authenticated"] = False
+        unauth_nav_code, _ = _http_json(
+            f"{base}/api/features/browser_runtime/navigate",
+            method="POST",
+            body={"session_id": "sess-map-1", "url": "https://map.qq.com/?type=search&word=Beijing"},
+        )
+        self.assertEqual(unauth_nav_code, 401)
+
+        current_auth.update({
+            "authenticated": True,
+            "principal": "alice",
+            "profile": "default",
+            "allowed_sessions": ["sess-map-1"],
+        })
+        denied_nav_code, denied_nav_body = _http_json(
+            f"{base}/api/features/browser_runtime/navigate",
+            method="POST",
+            body={"session_id": "sess-other", "url": "https://map.qq.com/?type=search&word=Beijing"},
+        )
+        self.assertEqual(denied_nav_code, 403)
+        self.assertEqual(denied_nav_body["error"]["code"], "BROWSER_DENIED")
+
+        for bad_nav in ("http://127.0.0.1:8080/", "http://localhost/status", "file:///etc/passwd", "javascript:alert(1)"):
+            with self.subTest(bad_nav=bad_nav):
+                bad_nav_code, bad_nav_body = _http_json(
+                    f"{base}/api/features/browser_runtime/navigate",
+                    method="POST",
+                    body={"session_id": "sess-map-1", "url": bad_nav},
+                )
+                self.assertEqual(bad_nav_code, 400)
+                self.assertEqual(bad_nav_body["error"]["code"], "BROWSER_BAD_REQUEST")
+
+        ok_nav_code, ok_nav_body = _http_json(
+            f"{base}/api/features/browser_runtime/navigate",
+            method="POST",
+            body={"session_id": "sess-map-1", "url": "https://map.qq.com/?type=search&word=Beijing"},
+        )
+        self.assertEqual(ok_nav_code, 200)
+        self.assertTrue(ok_nav_body["ok"])
+        self.assertEqual(ok_nav_body["session_id"], "sess-map-1")
+        self.assertEqual(ok_nav_body["url"], "https://map.qq.com/?type=search&word=Beijing")
+        self.assertEqual(backend.nav_url, "https://map.qq.com/?type=search&word=Beijing")
+
+        # 7. /api/features/browser_runtime/input accepts type_text & scroll validation and maps WPE_OPERATION_UNSUPPORTED to 400
+        class InputProxy:
+            def __init__(self):
+                self.events = []
+
+            def call(self, op, body, _auth):
+                if op == "input":
+                    self.events.append(body)
+                    if body.get("kind") == "key" and body.get("key") == "BadKey":
+                        err = RuntimeError("unsupported key")
+                        err.status = 400
+                        err.code = "WPE_OPERATION_UNSUPPORTED"
+                        raise err
+                return {
+                    "version": "browser-ui/1",
+                    "handle": body["handle"],
+                    "generation": body["generation"],
+                    "control": "self",
+                    "status": "confirmed",
+                    "viewport": {"width": 960, "height": 540},
+                }
+
+        input_proxy = InputProxy()
+        app.services["browser_runtime"] = input_proxy
+        tt_code, _ = _http_json(
+            f"{base}/api/features/browser_runtime/input",
+            method="POST",
+            body={"handle": "h1", "generation": 1, "kind": "type_text", "text": "北京国贸"},
+        )
+        self.assertEqual(tt_code, 200)
+        sc_code, _ = _http_json(
+            f"{base}/api/features/browser_runtime/input",
+            method="POST",
+            body={"handle": "h1", "generation": 1, "kind": "scroll", "dx": 0, "dy": 120},
+        )
+        self.assertEqual(sc_code, 200)
+        unsup_code, unsup_body = _http_json(
+            f"{base}/api/features/browser_runtime/input",
+            method="POST",
+            body={"handle": "h1", "generation": 1, "kind": "key", "key": "BadKey"},
+        )
+        self.assertEqual(unsup_code, 400)
+        self.assertEqual(unsup_body["error"]["code"], "WPE_OPERATION_UNSUPPORTED")
+        bad_scroll_code, _ = _http_json(
+            f"{base}/api/features/browser_runtime/input",
+            method="POST",
+            body={"handle": "h1", "generation": 1, "kind": "scroll", "dx": True, "dy": 0},
+        )
+        self.assertEqual(bad_scroll_code, 400)
 
 
 if __name__ == "__main__":

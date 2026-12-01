@@ -400,7 +400,6 @@ class WPEAgentContract:
             target_url=url,
             provider_id=provider_id,
             environment_id=env_id,
-            egolite_ready=True,
         )
         self._sync_stream()
         rec['interface'] = 'handoff'

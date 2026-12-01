@@ -26,6 +26,7 @@ from adapters.browser_runtime.wpe_driver import (
     EnvironmentTransportError,
     InMemoryWPEBackend,
     WPENativeDriver,
+    _png_bytes,
 )
 from deploy.mimi_cli.mimi_collaboration_features import OwnedBrowser
 from deploy.mimi_cli.native_browser_bridge import TOOL_NAME, mount
@@ -371,6 +372,75 @@ class BrowserClickReceiptIntegrationTests(unittest.TestCase):
         for t in threads:
             t.join(timeout=5)
         self.assertEqual(errors, [])
+
+    def test_owned_browser_timeout_hierarchy_and_isolated_map_preview(self) -> None:
+        created_backends: list[InMemoryWPEBackend] = []
+
+        class PreviewBackend(InMemoryWPEBackend):
+            async def navigate(self, url: str) -> dict:
+                res = await super().navigate(url)
+                if 'map.qq.com' in url:
+                    self.url = 'https://m.map.qq.com/?type=search&word=Beijing'
+                return {'url': self.url, 'title': self.title, 'window_id': self._window_id}
+
+            async def screenshot(self) -> bytes:
+                self.calls.append(('screenshot', self._frame_tick))
+                return _png_bytes(width=int(self.viewport['width']), height=int(self.viewport['height']))
+
+        def make_backend():
+            b = PreviewBackend(initial_url='https://chat.example.test/')
+            created_backends.append(b)
+            return b
+
+        browser = OwnedBrowser(
+            lambda **scope: scope == {'principal': 'p', 'profile': 'q', 'session_id': 's'},
+            _backend_factory=make_backend,
+        )
+        self.addCleanup(browser.close)
+        self.assertEqual(browser.timeout, 65)
+
+        # Open active chat tab and trigger human takeover (handoff pause)
+        auth = {'authenticated': True, 'principal': 'p', 'profile': 'q', 'allowed_sessions': ['s']}
+        browser.exec_browser_action('p', 'q', 's', 'navigate', {'url': 'https://chat.example.test/tab'})
+        active_backend = created_backends[0]
+        handoff = browser.service.call('handoff_request', {
+            'session_id': 's', 'reason': 'manual', 'target_url': 'https://chat.example.test/tab',
+        }, auth)
+        self.assertEqual(handoff['status'], 'waiting_user')
+
+        # Isolated map_preview must still succeed at 960x540 without hijacking active_backend or hitting handoff!
+        preview = browser.map_preview(
+            url='https://map.qq.com/?type=search&word=Beijing',
+            viewport={'width': 960, 'height': 540},
+            auth=auth,
+            session_id='s',
+        )
+        self.assertEqual(len(created_backends), 2)
+        ephemeral_backend = created_backends[1]
+        self.assertTrue(ephemeral_backend.closed)
+        self.assertFalse(active_backend.closed)
+        self.assertEqual(active_backend.url, 'https://chat.example.test/tab')
+        self.assertEqual(preview['final_url'], 'https://m.map.qq.com/?type=search&word=Beijing')
+        self.assertEqual(preview['frame']['width'], 960)
+        self.assertEqual(preview['frame']['height'], 540)
+
+        # Reject mismatched IHDR dimensions cleanly
+        class BadSizeBackend(PreviewBackend):
+            async def screenshot(self) -> bytes:
+                return _png_bytes(width=64, height=64)
+
+        bad_browser = OwnedBrowser(
+            lambda **scope: scope == {'principal': 'p', 'profile': 'q', 'session_id': 's'},
+            _backend_factory=lambda: BadSizeBackend(),
+        )
+        self.addCleanup(bad_browser.close)
+        with self.assertRaises(Exception):
+            bad_browser.map_preview(
+                url='https://map.qq.com/?type=search&word=Beijing',
+                viewport={'width': 960, 'height': 540},
+                auth=auth,
+                session_id='s',
+            )
 
 
 class LegacyMockEngineReceiptTests(unittest.IsolatedAsyncioTestCase):

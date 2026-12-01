@@ -47,6 +47,7 @@ export function createBrowserPort(http, sessionId) {
   renew:(handle,generation)=>call('renew',{handle,generation}),
   pointer:async(handle,generation)=>{const r=await post('pointer',{handle,generation});if(!validPointer(r)||r.handle!==handle)throw uiError('浏览器状态无效');return r},
   input:(handle,generation,event)=>call('input',{handle,generation,...event}),
+  navigate:url=>post('navigate',{session_id:sessionId,url}),
   frame:async(handle,generation)=>{const r=await post('frame',{handle,generation});const bytes=frameBytes(r);if(r.state.handle!==handle || r.state.generation!==generation || r.state.status!=='confirmed')throw uiError('浏览器帧已失效');return {state:r.state,bytes}},
   disconnect:async(handle,generation)=>{const r=await post('disconnect',{handle,generation},{keepalive:true});if(!exact(r,['released'])||typeof r.released!=='boolean')throw uiError('浏览器断开回执无效');return r},
   handoffRequest:(opts={})=>post('handoff/request',{session_id:sessionId,...opts}),

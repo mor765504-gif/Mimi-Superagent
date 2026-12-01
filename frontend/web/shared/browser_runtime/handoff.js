@@ -1,4 +1,4 @@
-// SEAM-05 / VNext17 Seam-4: EgoLite Bidirectional Browser Handoff UI Card,
+// SEAM-05 / VNext17 Seam-4: Mimi Browser Bidirectional Handoff UI Card,
 // User-Initiated Takeover, Pause/Resume & Zero-Secret Enforcement.
 // Consumes `browser.handoff` (`mimi-ui/1` SSE event) and exposes explicit
 // `requestHandoff`, `initiateUserTakeover`, `syncStatus`, `resumeAfterUserAuth`,
@@ -19,34 +19,34 @@ const SECRET_FIELD_NAMES = new Set([
 
 const REASON_PROMPTS = Object.freeze({
   login: {
-    zhTitle: '需要你在 EgoLite 浏览器完成账号登录',
-    enTitle: 'Sign in directly in EgoLite Browser',
-    zhBody: '当前页面触发了登录门禁。请切到 EgoLite 亲自完成登录后点击「我已完成，继续」；秘秘不会代填或读取密码。',
-    enBody: 'A login gate was reached. Sign in directly inside EgoLite, then click Resume. Mimi never fills or reads passwords.',
+    zhTitle: '需要你在 Mimi 浏览器完成账号登录',
+    enTitle: 'Sign in directly in Mimi Browser',
+    zhBody: '当前页面触发了登录门禁。请切到 Mimi 浏览器亲自完成登录后点击「我已完成，继续」；秘秘不会代填或读取密码。',
+    enBody: 'A login gate was reached. Sign in directly inside Mimi Browser, then click Resume. Mimi never fills or reads passwords.',
   },
   mfa: {
-    zhTitle: '需要你在 EgoLite 浏览器完成双重验证 (MFA)',
-    enTitle: 'Complete MFA verification in EgoLite Browser',
-    zhBody: '请在 EgoLite 中输入验证码或确认设备推送，完成后点击「我已完成，继续」。',
-    enBody: 'Enter your verification code or approve the prompt inside EgoLite, then click Resume.',
+    zhTitle: '需要你在 Mimi 浏览器完成双重验证 (MFA)',
+    enTitle: 'Complete MFA verification in Mimi Browser',
+    zhBody: '请在 Mimi 浏览器中输入验证码或确认设备推送，完成后点击「我已完成，继续」。',
+    enBody: 'Enter your verification code or approve the prompt inside Mimi Browser, then click Resume.',
   },
   payment: {
-    zhTitle: '检测到支付确认边界，请在 EgoLite 亲自核对',
-    enTitle: 'Payment boundary — review and confirm in EgoLite',
-    zhBody: '涉及订单或支付确认的操作已暂停。请在 EgoLite 浏览器核对金额与收款方并自行决定是否完成，或点击「取消接管」。',
-    enBody: 'Automation paused at a payment step. Review the order directly in EgoLite, or cancel this handoff.',
+    zhTitle: '检测到支付确认边界，请在 Mimi 浏览器亲自核对',
+    enTitle: 'Payment boundary — review and confirm in Mimi Browser',
+    zhBody: '涉及订单或支付确认的操作已暂停。请在 Mimi 浏览器核对金额与收款方并自行决定是否完成，或点击「取消接管」。',
+    enBody: 'Automation paused at a payment step. Review the order directly in Mimi Browser, or cancel this handoff.',
   },
   captcha: {
-    zhTitle: '需要你在 EgoLite 浏览器完成人机验证',
-    enTitle: 'Complete human verification in EgoLite Browser',
-    zhBody: '目标站点要求真人完成验证挑战。请在 EgoLite 完成后点击「我已完成，继续」。',
-    enBody: 'The site requested human verification. Complete it directly in EgoLite, then click Resume.',
+    zhTitle: '需要你在 Mimi 浏览器完成人机验证',
+    enTitle: 'Complete human verification in Mimi Browser',
+    zhBody: '目标站点要求真人完成验证挑战。请在 Mimi 浏览器完成后点击「我已完成，继续」。',
+    enBody: 'The site requested human verification. Complete it directly in Mimi Browser, then click Resume.',
   },
   manual: {
-    zhTitle: '你已接管 EgoLite 浏览器控制权',
-    enTitle: 'You have taken over EgoLite Browser',
-    zhBody: '秘秘自动化操作已暂停，不会与你的输入争用。在 EgoLite 中完成操作后，点击「归还控制权，继续」。',
-    enBody: 'Agent automation is paused so it will not fight your input. When finished in EgoLite, click Resume to return control.',
+    zhTitle: '你已接管 Mimi 浏览器控制权',
+    enTitle: 'You have taken over Mimi Browser',
+    zhBody: '秘秘自动化操作已暂停，不会与你的输入争用。在 Mimi 浏览器中完成操作后，点击「归还控制权，继续」。',
+    enBody: 'Agent automation is paused so it will not fight your input. When finished in Mimi Browser, click Resume to return control.',
   },
 });
 
@@ -81,7 +81,7 @@ export function sanitizeHandoffPayload(raw) {
   const handoff_id = String(cleaned.handoff_id || '').trim();
   if (!handoff_id) throw new Error('handoff_id required');
   const reason = ALL_HANDOFF_REASONS.includes(cleaned.reason) ? cleaned.reason : 'login';
-  const browser_app = String(cleaned.browser_app || 'ego_lite').trim() || 'ego_lite';
+  const browser_app = String(cleaned.browser_app || 'mimi_browser').trim() || 'mimi_browser';
   const session_id = String(cleaned.session_id || '').trim();
   const status = ['waiting_user', 'resumed', 'cancelled'].includes(cleaned.status)
     ? cleaned.status
@@ -111,7 +111,9 @@ export function renderHandoffCardHTML(record, { lang = 'zh-CN' } = {}) {
   const copy = REASON_PROMPTS[record.reason] || REASON_PROMPTS.login;
   const waiting = record.status === 'waiting_user';
   const busy = Boolean(record.busy);
-  const appLabel = record.browser_app === 'ego_lite' ? 'EgoLite' : record.browser_app;
+  const appLabel = (record.browser_app === 'mimi_browser' || record.browser_app === 'ego_lite')
+    ? 'Mimi Browser'
+    : record.browser_app;
   const controlLabel = waiting
     ? (en ? 'Human control (agent paused)' : '人工控制中（助手已暂停）')
     : (en ? 'Agent control' : '助手控制中');
@@ -138,10 +140,10 @@ export function renderHandoffCardHTML(record, { lang = 'zh-CN' } = {}) {
     <p>${esc(en ? copy.enBody : copy.zhBody)}</p>
     <p class="browser-handoff-sec">${esc(en
       ? 'Zero-secret boundary: passwords, OTPs, cookies, and payment details are never entered into or stored by Mimi.'
-      : '安全边界：密码、验证码、Cookie 与支付信息仅在 EgoLite 原生窗口内由你本人操作，秘秘绝不采集或写入日志。')}</p>
+      : '安全边界：密码、验证码、Cookie 与支付信息仅在内置浏览器窗口内由你本人操作，秘秘绝不采集或写入日志。')}</p>
     ${statusNote ? `<p role="status"><b>${esc(statusNote)}</b></p>` : ''}
     <div class="browser-handoff-actions">
-      ${waiting ? `<button type="button" data-handoff-focus-app="${esc(record.handoff_id)}" ${busy ? 'disabled' : ''}>${esc(en ? 'Open EgoLite' : '切到 EgoLite')}</button>` : ''}
+      ${waiting ? `<button type="button" data-handoff-focus-app="${esc(record.handoff_id)}" ${busy ? 'disabled' : ''}>${esc(en ? 'Open Mimi Browser' : '切到 Mimi 浏览器')}</button>` : ''}
       <button type="button" class="primary" data-handoff-resume="${esc(record.handoff_id)}" ${!waiting || busy ? 'disabled' : ''}>${esc(resumeLabel)}</button>
       <button type="button" data-handoff-cancel="${esc(record.handoff_id)}" ${!waiting || busy ? 'disabled' : ''}>${esc(en ? 'Cancel handoff' : '取消接管')}</button>
     </div>
@@ -237,7 +239,7 @@ export function createBrowserHandoffController(
     });
     return requestHandoff({
       handoff_id: res?.handoff_id,
-      browser_app: res?.browser_app || 'ego_lite',
+      browser_app: res?.browser_app || 'mimi_browser',
       session_id: res?.session_id || session_id,
       reason: res?.reason || body.reason,
       target_url_origin: res?.target_url_origin || body.target_url,
@@ -298,8 +300,8 @@ export function createBrowserHandoffController(
       });
       if (res?.ready === false || res?.status === 'waiting_user') {
         record.notice = en()
-          ? 'Browser session is still waiting for user authentication in EgoLite.'
-          : 'EgoLite 会话尚未完成验证，请在浏览器内完成后再点继续。';
+          ? 'Browser session is still waiting for user authentication in Mimi Browser.'
+          : 'Mimi 浏览器会话尚未完成验证，请在浏览器内完成后再点继续。';
       } else if (res?.status === 'resumed' || res?.status === 'confirmed' || res?.ready === true) {
         record.status = 'resumed';
         record.control_owner = 'agent';
@@ -382,7 +384,7 @@ export function createBrowserHandoffController(
     }
   }
 
-  function activateEgoLite(handoffId) {
+  function activateBrowserApp(handoffId) {
     const record = handoffs.get(handoffId);
     if (!record) return false;
     const bridge = doc()?.defaultView?.__mimiHost;
@@ -391,8 +393,8 @@ export function createBrowserHandoffController(
       return true;
     }
     ctx.ui?.toast?.(en()
-      ? 'Switch to /Applications/ego lite.app to complete verification.'
-      : '请切换到 /Applications/ego lite.app 完成操作。');
+      ? 'Switch to the built-in browser window to complete verification.'
+      : '请切换到内置浏览器窗口完成操作。');
     return false;
   }
 
@@ -426,7 +428,7 @@ export function createBrowserHandoffController(
     syncStatus,
     resumeAfterUserAuth,
     cancelHandoff,
-    activateEgoLite,
+    activateBrowserApp,
     snapshot,
     all: () => [...handoffs.keys()].map(snapshot),
     paint,
@@ -458,7 +460,7 @@ export function mountBrowserHandoff(ctx) {
     const focusBtn = event.target?.closest?.('[data-handoff-focus-app]');
     if (focusBtn) {
       event.preventDefault();
-      controller.activateEgoLite(focusBtn.dataset.handoffFocusApp);
+      controller.activateBrowserApp(focusBtn.dataset.handoffFocusApp);
       return;
     }
     const takeoverBtn = event.target?.closest?.('[data-browser-takeover-trigger]');

@@ -216,16 +216,24 @@ struct NativeChatScreen: View {
     private var conversation: some View {
         ScrollViewReader { proxy in
             GeometryReader { geometry in
+                let messages = visibleMessages
+                let inlineCards = inlineActivityCards(for: messages)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
-                        if store.messages.isEmpty {
+                        if messages.isEmpty && store.turnActivityOrder.isEmpty {
                             Text("今天想做什么？")
                                 .font(.title3.weight(.semibold))
                                 .multilineTextAlignment(.center)
                                 .frame(maxWidth: .infinity, minHeight: max(0, geometry.size.height - 52))
                         } else {
-                            ForEach(store.messages.filter { $0.imageData != nil || (!$0.text.isEmpty && $0.role != "tool") }) { message in
+                            ForEach(messages) { message in
+                                if let card = inlineCards.beforeAssistantMessageID[message.id] {
+                                    MultiAgentActivityView(card: card)
+                                }
                                 messageView(message)
+                            }
+                            ForEach(inlineCards.trailing) { card in
+                                MultiAgentActivityView(card: card)
                             }
                         }
                         if store.isStreaming {
@@ -263,6 +271,11 @@ struct NativeChatScreen: View {
                 .onChange(of: store.messages.last?.text) { _ in
                     if followingTail { proxy.scrollTo(ScrollTarget.bottom, anchor: .bottom) }
                 }
+                .onChange(of: store.turnActivityOrder) { _ in
+                    if followingTail {
+                        withAnimation(motion) { proxy.scrollTo(ScrollTarget.bottom, anchor: .bottom) }
+                    }
+                }
                 .onChange(of: store.selectedID) { _ in
                     proxy.scrollTo(ScrollTarget.bottom, anchor: .bottom)
                 }
@@ -271,6 +284,28 @@ struct NativeChatScreen: View {
                 }
             }
         }
+    }
+
+    private var visibleMessages: [MimiChatMessage] {
+        store.messages.filter { $0.imageData != nil || (!$0.text.isEmpty && $0.role != "tool") }
+    }
+
+    private func inlineActivityCards(
+        for messages: [MimiChatMessage]
+    ) -> (beforeAssistantMessageID: [String: MultiAgentTurnCard], trailing: [MultiAgentTurnCard]) {
+        var before: [String: MultiAgentTurnCard] = [:]
+        var attachedRunIDs: Set<String> = []
+        for message in messages where message.role == "assistant" {
+            if let rid = message.runID, !attachedRunIDs.contains(rid), let card = store.turnActivities[rid] {
+                before[message.id] = card
+                attachedRunIDs.insert(rid)
+            }
+        }
+        let trailing = store.turnActivityOrder.compactMap { rid -> MultiAgentTurnCard? in
+            guard !attachedRunIDs.contains(rid) else { return nil }
+            return store.turnActivities[rid]
+        }
+        return (before, trailing)
     }
 
     private func messageView(_ message: MimiChatMessage) -> some View {

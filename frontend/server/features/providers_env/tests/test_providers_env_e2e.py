@@ -305,12 +305,18 @@ class ProvidersEnvE2ETests(unittest.TestCase):
         self.assertEqual(codex_res["catalog"]["codex_auth"]["plan_type"], "plus")
         self.assertEqual(codex_res["catalog"]["codex_auth"]["email_masked"], "al***@example.com")
 
+        st, roles_after_codex = _http_json(f"{self.base}/api/features/model_roles")
+        self.assertEqual(st, 200)
+        self.assertEqual(roles_after_codex["version"], 1)
+        self.assertEqual(roles_after_codex["roles"]["coordinator"]["provider_id"], "openai-codex")
+        self.assertEqual(roles_after_codex["roles"]["coordinator"]["model_id"], "gpt-5.3-codex")
+
         # 5. Model Role switching + real inference routing
         st, roles_res = _http_json(
             f"{self.base}/api/features/model_roles",
             "PATCH",
             {
-                "expected_version": 0,
+                "expected_version": roles_after_codex["version"],
                 "roles": {
                     "coordinator": {"provider_id": "openai", "model_id": "gpt-5-mini"},
                     "auxiliary": {"provider_id": "custom:vllm", "model_id": "custom-model-1"},
@@ -320,13 +326,13 @@ class ProvidersEnvE2ETests(unittest.TestCase):
             origin=self.base,
         )
         self.assertEqual(st, 200)
-        self.assertEqual(roles_res["version"], 1)
+        self.assertEqual(roles_res["version"], 2)
 
         # Stale version triggers 409 VERSION_CONFLICT
         st_conflict, _ = _http_json(
             f"{self.base}/api/features/model_roles",
             "PATCH",
-            {"expected_version": 0, "roles": {"coordinator": {"provider_id": "openai", "model_id": "gpt-5"}}},
+            {"expected_version": 1, "roles": {"coordinator": {"provider_id": "openai", "model_id": "gpt-5"}}},
             origin=self.base,
         )
         self.assertEqual(st_conflict, 409)
@@ -609,6 +615,135 @@ class ProvidersEnvE2ETests(unittest.TestCase):
         self.assertTrue(id_scope["decoupled"])
         self.assertFalse(id_scope["mimi_account_required_for_byok"])
         self.assertFalse(id_scope["mimi_account_required_for_cloud_pc"])
+
+    def test_codex_reuse_gpt62_sol_high_reasoning_and_runtime_seeding(self) -> None:
+        from deploy.mimi_cli.mimi_product_runtime import seed_codex_oauth_default_role
+        from server.features.providers_env.providers_store import ProvidersStore, ProvidersStoreError
+
+        # 1. Catalog exposes gpt-6.2-sol as default while keeping legacy models intact
+        st, cat_res = _http_json(f"{self.base}/api/features/providers")
+        self.assertEqual(st, 200)
+        codex_entry = [p for p in cat_res["catalog_by_group"]["subscriptions"] if p["provider_id"] == "openai-codex"][0]
+        self.assertEqual(codex_entry["default_model"], "gpt-6.2-sol")
+        for expected_model in ("gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-sol", "gpt-5.3-codex"):
+            self.assertIn(expected_model, codex_entry["models"])
+
+        # 2. HTTP /api/features/providers/codex/reuse defaults to gpt-6.2-sol + reasoning_effort="high" on coordinator
+        st, reuse_res = _http_json(
+            f"{self.base}/api/features/providers/codex/reuse",
+            "POST",
+            {},
+            origin=self.base,
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(reuse_res["provider"]["provider_id"], "openai-codex")
+        self.assertEqual(reuse_res["provider"]["default_model"], "gpt-6.2-sol")
+        self.assertEqual(reuse_res["provider"]["auth_source"], "codex_auth_reuse")
+        dumped = json.dumps(reuse_res)
+        self.assertNotIn("rt_secret_do_not_leak_123456", dumped)
+        self.assertNotIn("fakesig", dumped)
+
+        st, roles_res = _http_json(f"{self.base}/api/features/model_roles")
+        self.assertEqual(st, 200)
+        coord = roles_res["roles"]["coordinator"]
+        self.assertEqual(coord["provider_id"], "openai-codex")
+        self.assertEqual(coord["model_id"], "gpt-6.2-sol")
+        self.assertEqual(coord["reasoning_effort"], "high")
+
+        st, resolved = _http_json(
+            f"{self.base}/api/features/model_roles/resolve",
+            "POST",
+            {"role_id": "coordinator", "allow_fallback": False},
+            origin=self.base,
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(resolved["provider_id"], "openai-codex")
+        self.assertEqual(resolved["model_id"], "gpt-6.2-sol")
+        self.assertEqual(resolved["reasoning_effort"], "high")
+        self.assertEqual(resolved["protocol"], "codex_responses")
+        self.assertEqual(resolved["base_url"], "https://chatgpt.com/backend-api/codex/responses")
+
+        # 3. Validate reasoning_effort ("low"|"medium"|"high"|"xhigh") via store & PATCH /model_roles
+        st, patch_xhigh = _http_json(
+            f"{self.base}/api/features/model_roles",
+            "PATCH",
+            {
+                "expected_version": roles_res["version"],
+                "roles": {
+                    "coordinator": {
+                        "provider_id": "openai-codex",
+                        "model_id": "gpt-6.2-sol",
+                        "reasoning_effort": "xhigh",
+                    }
+                },
+            },
+            origin=self.base,
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(patch_xhigh["roles"]["coordinator"]["reasoning_effort"], "xhigh")
+
+        st_bad, bad_effort = _http_json(
+            f"{self.base}/api/features/model_roles",
+            "PATCH",
+            {
+                "expected_version": patch_xhigh["version"],
+                "roles": {
+                    "coordinator": {
+                        "provider_id": "openai-codex",
+                        "model_id": "gpt-6.2-sol",
+                        "reasoning_effort": "ultra",
+                    }
+                },
+            },
+            origin=self.base,
+        )
+        self.assertEqual(st_bad, 400)
+        self.assertEqual(bad_effort["error"]["code"], "INVALID_INPUT")
+
+        p_store: ProvidersStore = self.app.services["providers_store"]
+        for valid_effort in ("low", "medium", "high", "xhigh"):
+            p_store.reuse_codex_auth(model_id="gpt-6.2-sol", reasoning_effort=valid_effort)
+            self.assertEqual(p_store.get_model_roles()["roles"]["coordinator"]["reasoning_effort"], valid_effort)
+        with self.assertRaises(ProvidersStoreError) as exc_ctx:
+            p_store.reuse_codex_auth(model_id="gpt-6.2-sol", reasoning_effort="invalid")
+        self.assertEqual(exc_ctx.exception.status, 400)
+
+        # Ensure raw tokens were never persisted into SQLite DB
+        db_bytes = (self.state_root / "providers_env.sqlite3").read_bytes()
+        self.assertNotIn(b"rt_secret_do_not_leak_123456", db_bytes)
+        self.assertNotIn(b"fakesig", db_bytes)
+
+        # 4. ProductRuntime Codex OAuth default role seeding on fresh state_root (idempotent, non-overwriting)
+        fresh_state = self.tmp / "fresh_runtime_v18_state"
+        fresh_state.mkdir(mode=0o700)
+        seeded = seed_codex_oauth_default_role(fresh_state, codex_auth_path=self.codex_auth)
+        self.assertIsNotNone(seeded)
+        self.assertEqual(seeded["provider_id"], "openai-codex")
+        self.assertEqual(seeded["default_model"], "gpt-6.2-sol")
+
+        seeded_store = ProvidersStore(fresh_state, codex_inspector=CodexAuthInspector(auth_path=self.codex_auth))
+        try:
+            route = seeded_store.resolve_route("coordinator", allow_fallback=False)
+            self.assertEqual(route["provider_id"], "openai-codex")
+            self.assertEqual(route["model_id"], "gpt-6.2-sol")
+            self.assertEqual(route["reasoning_effort"], "high")
+            seeded_store.update_model_roles(
+                {"coordinator": {"provider_id": "openai", "model_id": "gpt-5", "reasoning_effort": "low"}},
+                expected_version=seeded_store.get_model_roles()["version"],
+            )
+        finally:
+            seeded_store.close()
+
+        # Subsequent seeding must NOT overwrite user-configured coordinator role
+        self.assertIsNone(seed_codex_oauth_default_role(fresh_state, codex_auth_path=self.codex_auth))
+        verify_store = ProvidersStore(fresh_state, codex_inspector=CodexAuthInspector(auth_path=self.codex_auth))
+        try:
+            coord_after = verify_store.get_model_roles()["roles"]["coordinator"]
+            self.assertEqual(coord_after["provider_id"], "openai")
+            self.assertEqual(coord_after["model_id"], "gpt-5")
+            self.assertEqual(coord_after["reasoning_effort"], "low")
+        finally:
+            verify_store.close()
 
 
 if __name__ == "__main__":

@@ -60,8 +60,13 @@ DEFAULT_TOOL_SEARCH_DIRS = (
     "/bin",
 )
 
-EGOLITE_DEFAULT_APP = Path("/Applications/ego lite.app")
 WPE_ENGINE_FAMILY = "wpe-webkit"
+WPE_GUEST_BINARIES = (
+    "WPEWebDriver",
+    "MiniBrowser",
+    "cog",
+    "wpewebkit-webdriver",
+)
 LEGACY_BROWSER_BINARIES = (
     "ego-browser",
     "chromium",
@@ -70,24 +75,32 @@ LEGACY_BROWSER_BINARIES = (
     "firefox",
 )
 _WPE_GUEST_PROBE_SCRIPT = (
-    'for c in $(command -v cog 2>/dev/null || true) '
+    'wpe_found=""; '
+    'for c in /usr/bin/WPEWebDriver /usr/bin/MiniBrowser /usr/bin/cog '
+    '/usr/libexec/wpe-webkit-2.0/MiniBrowser '
+    '$(command -v WPEWebDriver 2>/dev/null || true) '
+    '$(command -v MiniBrowser 2>/dev/null || true) '
+    '$(command -v cog 2>/dev/null || true) '
     '$(command -v wpewebkit-webdriver 2>/dev/null || true); do '
     'if [ -n "$c" ] && [ -e "$c" ]; then '
     'if [ -s "$c" ] && [ -x "$c" ]; then '
     'ver=$("$c" --version 2>/dev/null); rc=$?; '
     'ver_line=$(printf "%s\\n" "$ver" | head -n 1); '
     'if [ "$rc" -eq 0 ] && [ -n "$ver_line" ]; then '
-    'echo "WPE_OK:$c|$ver_line"; break; '
+    'echo "WPE_OK:$c|$ver_line"; wpe_found=1; break; '
     'else echo "WPE_INVALID:$c|version_probe_failed"; fi; '
     'else echo "WPE_INVALID:$c|empty_or_unexecutable"; fi; '
     'fi; done; '
     'old_ifs="$IFS"; IFS=:; '
     'for d in $PATH; do [ -n "$d" ] || continue; '
-    'for name in cog wpewebkit-webdriver; do p="$d/$name"; '
+    'for name in WPEWebDriver MiniBrowser cog wpewebkit-webdriver; do p="$d/$name"; '
     'if [ -e "$p" ] && { [ ! -s "$p" ] || [ ! -x "$p" ]; }; then '
     'echo "WPE_INVALID:$p|empty_or_unexecutable"; fi; done; done; '
     'IFS="$old_ifs"; '
-    'for rcog in /var/lib/mimi-wpe-rootfs/usr/bin/cog '
+    'if [ -z "$wpe_found" ]; then '
+    'for rcog in /var/lib/mimi-wpe-rootfs/usr/bin/WPEWebDriver '
+    '/var/lib/mimi-wpe-rootfs/usr/bin/MiniBrowser '
+    '/var/lib/mimi-wpe-rootfs/usr/bin/cog '
     '/var/lib/mimi-wpe-rootfs/usr/bin/wpewebkit-webdriver; do '
     'if [ -e "$rcog" ]; then '
     'if [ -s "$rcog" ] && [ -x "$rcog" ]; then '
@@ -96,10 +109,10 @@ _WPE_GUEST_PROBE_SCRIPT = (
     'if [ "$rc" -ne 0 ]; then ver=$("$rcog" --version 2>/dev/null); rc=$?; fi; '
     'ver_line=$(printf "%s\\n" "$ver" | head -n 1); '
     'if [ "$rc" -eq 0 ] && [ -n "$ver_line" ]; then '
-    'echo "WPE_OK:$rcog|$ver_line"; '
+    'echo "WPE_OK:$rcog|$ver_line"; break; '
     'else echo "WPE_INVALID:$rcog|version_probe_failed"; fi; '
     'else echo "WPE_INVALID:$rcog|empty_or_unexecutable"; fi; '
-    'fi; done; '
+    'fi; done; fi; '
     'for leg in ego-browser chromium chromium-browser google-chrome firefox; do '
     'lp=$(command -v "$leg" 2>/dev/null || true); '
     'if [ -n "$lp" ]; then echo "LEGACY:$leg=$lp"; fi; done'
@@ -138,7 +151,7 @@ def _interpret_linux_guest_browser_probe(bprobe: CommandResult) -> dict[str, Any
     if wpe_ok is None and not wpe_invalid and not legacy_detected and bprobe.returncode == 0:
         for line in raw_lines:
             base = Path(line).name
-            if base in ("cog", "wpewebkit-webdriver"):
+            if base in WPE_GUEST_BINARIES:
                 wpe_ok = (line, "")
                 break
             if base in LEGACY_BROWSER_BINARIES and line not in legacy_detected:
@@ -258,7 +271,6 @@ def probe_guest_capabilities(
     workspace_root: str,
     handoff_dir: str,
     exec_fn: Callable[[str], CommandResult] | None = None,
-    host_browser_app: str | Path | None = EGOLITE_DEFAULT_APP,
     host_gui_driver: str | None = None,
 ) -> tuple[tuple[str, ...], dict[str, dict[str, Any]]]:
     """Probe and honestly report environment capabilities with evidence.
@@ -415,7 +427,6 @@ def audit_providers(
     search_dirs: Sequence[str] = DEFAULT_TOOL_SEARCH_DIRS,
     repo_root: str | Path | None = None,
     hermes_source: str | Path | None = None,
-    egolite_app_path: str | Path = EGOLITE_DEFAULT_APP,
 ) -> dict[str, Any]:
     """Read-only audit of host VM/sandbox providers, MTS-1, and Hermes backends.
 
@@ -434,7 +445,6 @@ def audit_providers(
     providers: dict[str, dict[str, Any]] = {}
 
     # 1. macos-host
-    egolite_present = Path(egolite_app_path).exists()
     cua_bin = os.environ.get("HERMES_CUA_DRIVER_CMD") or find_host_binary("cua-driver", search_dirs=search_dirs)
     host_caps = ["shell", "files"]
     if host_os == "darwin" and cua_bin and Path(cua_bin).exists():
@@ -451,8 +461,6 @@ def audit_providers(
         "browser_ready": False,
         "official_agent_browser_engine": WPE_ENGINE_FAMILY,
         "host_shell_webview": "WKWebView",
-        "egolite_app_present": egolite_present,
-        "egolite_retired": True,
         "cua_driver_path": cua_bin if (cua_bin and Path(cua_bin).exists()) else None,
         "notes": "Direct host execution; macOS/iOS product shell uses WKWebView while Agent Browser (WPE WebKit) runs in Linux guest.",
     }
@@ -697,11 +705,9 @@ class HostEnvironmentDriver(VMProviderDriver):
         self,
         *,
         runner: CommandRunner = _default_runner,
-        egolite_app_path: str | Path = EGOLITE_DEFAULT_APP,
         cua_driver_path: str | None = None,
     ) -> None:
         self._runner = runner
-        self._egolite_app_path = egolite_app_path
         self._cua_driver_path = cua_driver_path
 
     def create(self, binding: EnvironmentBinding, *, options: Mapping[str, Any] | None = None) -> dict[str, Any]:
@@ -722,7 +728,6 @@ class HostEnvironmentDriver(VMProviderDriver):
             workspace_root=binding.workspace_root,
             handoff_dir=binding.handoff_dir,
             exec_fn=lambda cmd: self.exec_shell(binding, cmd, timeout=5.0),
-            host_browser_app=self._egolite_app_path,
             host_gui_driver=self._cua_driver_path,
         )
         return os_name, arch, caps, details
@@ -865,9 +870,13 @@ class LimaVMDriver(VMProviderDriver):
         probe_cmd = (
             "mount | awk '{print $3}'; echo '---DISK---'; df -Pm / | tail -n 1; "
             "echo '---PKGS---'; "
-            f"if [ -d {rootfs_path!r} ]; then "
+            "if command -v WPEWebDriver >/dev/null 2>&1 || command -v cog >/dev/null 2>&1 "
+            "|| dpkg-query -W libwpewebkit-2.0-1 >/dev/null 2>&1; then "
+            "dpkg-query -W -f='${Package}=${Version}\\n' "
+            "libwpewebkit-2.0-1 wpewebkit-driver wpewebkit-webdriver cog weston labwc at-spi2-core gir1.2-atspi-2.0 2>/dev/null || true; "
+            f"elif [ -d {rootfs_path!r} ]; then "
             f"sudo chroot {rootfs_path!r} dpkg-query -W -f='${{Package}}=${{Version}}\\n' "
-            "libwpewebkit-2.0-1 wpewebkit-webdriver cog weston labwc at-spi2-core gir1.2-atspi-2.0 2>/dev/null || true; "
+            "libwpewebkit-2.0-1 wpewebkit-driver wpewebkit-webdriver cog weston labwc at-spi2-core gir1.2-atspi-2.0 2>/dev/null || true; "
             "fi"
         )
         instance = self._instance_name(binding)
@@ -2338,10 +2347,12 @@ for _ in range(50):
 
 result = {"ok": False, "nonce": nonce}
 try:
+    wpe_browser_bin = shutil.which("cog") or shutil.which("MiniBrowser") or "/usr/bin/cog"
+    wpe_browser_args = ["--automation"] if wpe_browser_bin.endswith("cog") else ["--automation"]
     sess = wd_req(
         "POST",
         "/session",
-        {"capabilities": {"alwaysMatch": {"wpe:browserOptions": {"binary": "/usr/bin/cog", "args": ["--automation"]}}}},
+        {"capabilities": {"alwaysMatch": {"wpe:browserOptions": {"binary": wpe_browser_bin, "args": wpe_browser_args}}}},
     )
     sid = sess["value"]["sessionId"]
     caps = sess["value"]["capabilities"]
@@ -2402,7 +2413,7 @@ try:
     )
     ua_ok = all("AppleWebKit" in h["user_agent"] and "Chrome/" not in h["user_agent"] for h in hits)
     ok = (
-        caps.get("browserName") == "cog"
+        caps.get("browserName") in ("cog", "MiniBrowser", "minibrowser", "wpe")
         and f"Page1 {nonce}" in title_p1
         and url_p2.endswith("/page2")
         and f"Page2 {nonce}" in title_p2
@@ -2475,7 +2486,6 @@ def _probe_ret02_live_guest_wpe(
     macos_host_probe = {
         "capabilities": list(host_caps),
         "details": host_details,
-        "egolite_app_present_on_host": EGOLITE_DEFAULT_APP.exists(),
         "macos_host_observed_capabilities": list(host_caps),
         "macos_host_browser_ready": "browser" in host_caps,
     }
@@ -2528,11 +2538,15 @@ def _probe_ret02_live_guest_wpe(
     uname_part, _, os_part = sys_res.stdout.partition("---OS---")
     os_lines = [ln.strip() for ln in os_part.splitlines() if ln.strip()]
 
-    # Execute live WPEWebDriver + cog 2.54.3 E2E probe inside rootfs
+    # Execute live WPEWebDriver E2E probe directly on Debian 14 guest (fallback to rootfs chroot if present)
     e2e_cmd = (
-        "sudo chroot /var/lib/mimi-wpe-rootfs python3 - <<'PY'\n"
+        "if [ -x /usr/bin/WPEWebDriver ] || [ -x /usr/bin/MiniBrowser ] || [ ! -d /var/lib/mimi-wpe-rootfs ]; then "
+        "python3 - <<'PY'\n"
         + _GUEST_WPE_DEEP_PROBE_PY.strip()
-        + "\nPY"
+        + "\nPY\n"
+        "else sudo chroot /var/lib/mimi-wpe-rootfs python3 - <<'PY'\n"
+        + _GUEST_WPE_DEEP_PROBE_PY.strip()
+        + "\nPY\nfi"
     )
     e2e_proc = _lima_shell(limactl_bin, instance_name, e2e_cmd, runner=runner, timeout=60.0)
     e2e_evidence: dict[str, Any] = {"ok": False}
@@ -2992,9 +3006,13 @@ def _probe_t02_wpe_lima_selkies_deep(
 
         # Guest process kill recovery + guest WS loopback drill
         kill_cmd = (
-            "sudo chroot /var/lib/mimi-wpe-rootfs python3 - <<'PY'\n"
+            "if [ -x /usr/bin/WPEWebDriver ] || [ -x /usr/bin/MiniBrowser ] || [ ! -d /var/lib/mimi-wpe-rootfs ]; then "
+            "python3 - <<'PY'\n"
             + _GUEST_KILL_AND_WS_PROBE_PY.strip()
-            + "\nPY"
+            + "\nPY\n"
+            "else sudo chroot /var/lib/mimi-wpe-rootfs python3 - <<'PY'\n"
+            + _GUEST_KILL_AND_WS_PROBE_PY.strip()
+            + "\nPY\nfi"
         )
         kill_proc = _lima_shell(limactl_bin, instance_name, kill_cmd, runner=runner, timeout=60.0)
         guest_kill_res: dict[str, Any] = {"ok": False}

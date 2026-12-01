@@ -472,4 +472,165 @@ final class NativeChatTests: XCTestCase {
         XCTAssertEqual(canonical.text, "canonical")
     }
 
+    @MainActor
+    func testMultiAgentSSEUpdatesStoreWithoutInterruptingStreamingText() async throws {
+        let stub = ChatTransportStub()
+        let store = await connected(stub)
+        func frame(_ type: String, _ seq: Int, _ payload: [String: Any]) -> NativeChatEvent {
+            NativeChatEvent(name: "message", payload: [
+                "contract": "mimi-ui/1",
+                "type": type,
+                "origin_session_id": "a",
+                "run_id": "r-collab",
+                "message_id": "m-collab",
+                "seq": seq,
+                "payload": payload
+            ])
+        }
+        stub.streaming = { event in
+            try await event(frame("turn.started", 0, [:]))
+            try await event(frame("collab.plan", 1, [
+                "run_id": "r-collab",
+                "summary": "并行检索并汇总",
+                "total_count": 2,
+                "completed_count": 0,
+                "tasks": [
+                    ["task_id": "t1", "run_id": "r-collab", "agent_name": "检索席", "status": "idle", "summary": "检索资料"],
+                    ["task_id": "t2", "run_id": "r-collab", "agent_name": "写作席", "status": "thinking", "model": "gpt-5"]
+                ]
+            ]))
+            XCTAssertEqual(store.turnActivities["r-collab"]?.tasks.count, 2)
+            try await event(frame("text.delta", 2, ["delta": "正在"]))
+            try await event(frame("subagent.thinking", 3, ["subagent_id": "hidden", "text": "cot"]))
+            try await event(frame("collab.worker.status", 4, [
+                "task_id": "t1",
+                "attempt_id": "att-1",
+                "run_id": "r-collab",
+                "status": "done",
+                "progress": "1/1"
+            ]))
+            // Duplicate seq 4 must be ignored; late regression seq 5 must respect terminal dominance.
+            try await event(frame("collab.worker.status", 4, ["task_id": "t1", "run_id": "r-collab", "status": "blocked"]))
+            try await event(frame("collab.worker.status", 5, ["task_id": "t1", "run_id": "r-collab", "status": "running"]))
+            try await event(frame("text.delta", 6, ["delta": "整理中"]))
+            XCTAssertEqual(store.messages.last?.text, "正在整理中")
+            XCTAssertEqual(store.turnActivities["r-collab"]?.tasks.first?.status, .done)
+            try await event(frame("collab.completed", 7, [
+                "run_id": "r-collab",
+                "status": "done",
+                "total_count": 2,
+                "completed_count": 2
+            ]))
+            try await event(frame("turn.completed", 8, ["content": "最终答复"]))
+        }
+        // History omits collab_runs: store must preserve live turnActivities across messages overwrite.
+        stub.handle = { _, _ in ["data": [["id": "m-collab", "role": "assistant", "content": "最终答复", "run_id": "r-collab"]]] }
+        store.draft = "开始协同"
+        await store.send()
+        XCTAssertEqual(store.messages.last?.text, "最终答复")
+        XCTAssertEqual(store.turnActivityOrder, ["r-collab"])
+        let card = try XCTUnwrap(store.turnActivities["r-collab"])
+        XCTAssertTrue(card.isCompleted)
+        XCTAssertEqual(card.completed_count, 2)
+        XCTAssertEqual(card.total_count, 2)
+        XCTAssertEqual(card.tasks.map(\.status), [.done, .done])
+    }
+
+    @MainActor
+    func testMultiAgentHistoryHydrationFromCollabRunsAndUIBlocks() async throws {
+        let stub = ChatTransportStub()
+        let historyResponse: [String: Any] = [
+            "collab_runs": [
+                "run-cold": [
+                    "run_id": "run-cold",
+                    "status": "running",
+                    "total_count": 1,
+                    "tasks": [
+                        ["task_id": "t-cold", "run_id": "run-cold", "agent_name": "离线席", "status": "running"]
+                    ]
+                ],
+                "run-live": [
+                    "run_id": "run-live",
+                    "status": "running",
+                    "disconnect_policy": "client_disconnect_preserves_workers",
+                    "quiet": false,
+                    "total_count": 1,
+                    "tasks": [
+                        ["task_id": "t-live", "attempt_id": "att-live", "run_id": "run-live", "phase": "RUNNING", "quiet": false, "status": "running"]
+                    ]
+                ]
+            ],
+            "data": [
+                [
+                    "id": "m-block",
+                    "role": "assistant",
+                    "content": "历史汇总",
+                    "run_id": "run-block",
+                    "ui": [
+                        "record": [
+                            "text": "历史汇总",
+                            "blocks": [
+                                [
+                                    "type": "collab_card",
+                                    "run_id": "run-block",
+                                    "status": "done",
+                                    "completed_count": 1,
+                                    "total_count": 1,
+                                    "tasks": [
+                                        ["task_id": "t-block", "run_id": "run-block", "agent_name": "审计席", "status": "done", "model": "claude-sonnet"]
+                                    ]
+                                ]
+                            ]
+                        ]
+                    ]
+                ]
+            ]
+        ]
+        let payload = try NativeChatAPI.historyPayload(from: historyResponse)
+        XCTAssertEqual(payload.messages.first?.runID, "run-block")
+        XCTAssertEqual(payload.collabRuns["run-cold"]?.tasks.first?.status, .blocked)
+        XCTAssertEqual(payload.collabRuns["run-live"]?.tasks.first?.status, .running)
+        XCTAssertEqual(payload.collabRuns["run-block"]?.isCompleted, true)
+        XCTAssertEqual(payload.collabRuns["run-block"]?.tasks.first?.model, "claude-sonnet")
+
+        stub.handle = { path, _ in
+            if path.contains("b") { return historyResponse }
+            if path.last == "bootstrap" { return ["routes": []] }
+            if path.last == "sessions" { return ["data": [["id": "a", "title": "A"], ["id": "b", "title": "B"]]] }
+            return ["data": []]
+        }
+        let store = await connected(stub)
+        XCTAssertTrue(store.turnActivities.isEmpty)
+        await store.select("b")
+        XCTAssertEqual(store.turnActivities["run-cold"]?.tasks.first?.status, .blocked)
+        XCTAssertEqual(store.turnActivities["run-live"]?.tasks.first?.status, .running)
+        XCTAssertEqual(store.turnActivities["run-block"]?.isCompleted, true)
+        await store.select("a")
+        XCTAssertTrue(store.turnActivities.isEmpty)
+    }
+
+    @MainActor
+    func testMultiAgentStopSettlesActiveTasksAndPreservesCard() async throws {
+        let stub = ChatTransportStub()
+        let store = await connected(stub)
+        stub.handle = { path, _ in
+            if path.last == "stop" { return ["status": "stopping"] }
+            if path.last == "r-stop" { return ["status": "cancelled"] }
+            return ["data": []]
+        }
+        stub.streaming = { event in
+            try await event(NativeChatEvent(name: "run.started", payload: ["run_id": "r-stop"]))
+            try await event(NativeChatEvent(name: "collab.plan", payload: [
+                "run_id": "r-stop",
+                "total_count": 1,
+                "tasks": [["task_id": "t-stop", "run_id": "r-stop", "status": "running"]]
+            ]))
+            await store.stop()
+        }
+        store.draft = "stop test"
+        await store.send()
+        XCTAssertEqual(store.turnActivities["r-stop"]?.isCompleted, true)
+        XCTAssertEqual(store.turnActivities["r-stop"]?.tasks.first?.status, .cancelled)
+    }
+
 }
