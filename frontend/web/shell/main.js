@@ -93,7 +93,7 @@ try {
   const runtime = createRuntime({ http, root, auth: freeze(context.auth), fixture: context.fixture === true, entries:featureEntries, hostFeatures:context.features || [], genuiFlags:context.genui_flags,
     onAuthRetired(){document.querySelector('#menu')?.replaceChildren();showRecovery('auth');},
     ui: { toast, openServicePicker: () => openServicePicker(), activityRenderer: { renderActivityGroup, resolveIcon }, genuiLeaves, refresh() { for (const name of ['renderList', 'renderHead', 'renderThread', 'renderPanel']) runtime.ctx.prototype.call(name); } } });
-  let stopped = false, stopEnterprise = () => {}, stopSurface = () => {}, offScope = () => {}, offHandoffDemand = () => {}, offFollowup = () => {}, offOnboarding = () => {}, offBrowserReceipt = () => {}, onServicePickerClick = () => {}, onServicePickerEvent = () => {}, stopPluginApps = null, paymentSandbox = null, agentCreator = null, capabilityCenter = null, servicePicker = null, browserHandoff = null;
+  let stopped = false, stopEnterprise = () => {}, stopSurface = () => {}, offScope = () => {}, offHandoffDemand = () => {}, offFollowup = () => {}, offOnboarding = () => {}, offBrowserReceipt = () => {}, offBrowserConfigure = () => {}, pendingBrowserAutoOpen = false, onServicePickerClick = () => {}, onServicePickerEvent = () => {}, stopPluginApps = null, paymentSandbox = null, agentCreator = null, capabilityCenter = null, servicePicker = null, browserHandoff = null;
   offFollowup = runtime.ctx.on('mimi:evidence-followup', detail => {
     if (stopped || !detail) return;
     const hint = typeof detail.prompt_hint === 'string' && detail.prompt_hint.trim()
@@ -106,8 +106,8 @@ try {
       inputEl.focus?.();
     }
   });
-  addEventListener('pagehide', () => { stopped = true; offScope(); offHandoffDemand(); offFollowup(); offOnboarding(); offBrowserReceipt(); document.removeEventListener('click', onServicePickerClick); document.removeEventListener('mimi:open-service-picker', onServicePickerEvent); stopPluginApps?.(); paymentSandbox?.dispose?.(); agentCreator?.dispose?.(); capabilityCenter?.dispose?.(); servicePicker?.dispose?.(); browserHandoff?.dispose?.(); try { stopEnterprise(); } finally { try { runtime.dispose(); } finally { stopSurface(); } } }, { once: true });
-  runtime.ctx.on('auth:retired',()=>{stopped=true;offScope();offHandoffDemand();offFollowup();offOnboarding();offBrowserReceipt();document.removeEventListener('click', onServicePickerClick);document.removeEventListener('mimi:open-service-picker', onServicePickerEvent);stopPluginApps?.();paymentSandbox?.dispose?.();agentCreator?.dispose?.();capabilityCenter?.dispose?.();servicePicker?.dispose?.();browserHandoff?.dispose?.();stopEnterprise();stopSurface();});
+  addEventListener('pagehide', () => { stopped = true; pendingBrowserAutoOpen = false; offScope(); offHandoffDemand(); offFollowup(); offOnboarding(); offBrowserReceipt(); offBrowserConfigure(); document.removeEventListener('click', onServicePickerClick); document.removeEventListener('mimi:open-service-picker', onServicePickerEvent); stopPluginApps?.(); paymentSandbox?.dispose?.(); agentCreator?.dispose?.(); capabilityCenter?.dispose?.(); servicePicker?.dispose?.(); browserHandoff?.dispose?.(); try { stopEnterprise(); } finally { try { runtime.dispose(); } finally { stopSurface(); } } }, { once: true });
+  runtime.ctx.on('auth:retired',()=>{stopped=true;pendingBrowserAutoOpen=false;offScope();offHandoffDemand();offFollowup();offOnboarding();offBrowserReceipt();offBrowserConfigure();document.removeEventListener('click', onServicePickerClick);document.removeEventListener('mimi:open-service-picker', onServicePickerEvent);stopPluginApps?.();paymentSandbox?.dispose?.();agentCreator?.dispose?.();capabilityCenter?.dispose?.();servicePicker?.dispose?.();browserHandoff?.dispose?.();stopEnterprise();stopSurface();});
   runtime.ctx.on('auth:stale',()=>{
     let bar=document.querySelector('#authority-stale');if(bar)return;
     bar=document.createElement('div');bar.id='authority-stale';bar.className='authority-stale';bar.setAttribute('role','alert');
@@ -143,7 +143,7 @@ try {
       stopEnterprise=startEnterpriseProducer(runtime.ctx,{domains:[id]});
     } catch(error) {if(token===epoch){runtime.deactivate(id);toastError(error,'当前页面暂时无法打开，请稍后重试。','Could not open this view right now. Please retry.');}}
   };
-  stopSurface = createEnterpriseSurface(runtime.ctx,{open,close(){retire();demand=null;}});
+  stopSurface = createEnterpriseSurface(runtime.ctx,{open,close(){pendingBrowserAutoOpen=false;retire();demand=null;}});
   capabilityCenter = mountCapabilityCenter(runtime.ctx);
   servicePicker = mountFirstRunOnboarding(runtime.ctx, { root });
   openServicePicker = () => servicePicker?.open?.();
@@ -179,17 +179,37 @@ try {
     emit: runtime.ctx.emit,
   });
   agentCreator = mountAgentCreator(runtime.ctx);
-  offBrowserReceipt = runtime.ctx.on('browser:action-receipt', () => {
-    if (stopped) return;
-    runtime.ctx.emit('enterprise:activate', { feature: 'browser_runtime' });
+  const tryOpenBrowserPreview = () => {
+    if (stopped) return false;
     try {
       const brwRoot = runtime.ctx.root?.querySelector?.('[data-enterprise-feature="browser_runtime"] .brw-preview-root');
-      if (brwRoot && typeof brwRoot.__mimiBrowserOpen === 'function') {
+      if (!brwRoot) return false;
+      pendingBrowserAutoOpen = false;
+      if (typeof brwRoot.__mimiBrowserOpen === 'function') {
         brwRoot.__mimiBrowserOpen();
       } else {
-        brwRoot?.querySelector?.('.brw-btn-open:not(:disabled)')?.click?.();
+        brwRoot.querySelector?.('.brw-btn-open:not(:disabled)')?.click?.();
       }
-    } catch {}
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  offBrowserConfigure = runtime.ctx.on('enterprise:configure', detail => {
+    if (stopped || !pendingBrowserAutoOpen) return;
+    if (detail?.feature === 'browser_runtime' && detail?.config?.mountBrowser) {
+      queueMicrotask(() => { tryOpenBrowserPreview(); });
+    }
+  });
+  offBrowserReceipt = runtime.ctx.on('browser:action-receipt', () => {
+    if (stopped) return;
+    pendingBrowserAutoOpen = true;
+    runtime.ctx.emit('enterprise:activate', { feature: 'browser_runtime' });
+    if (!tryOpenBrowserPreview()) {
+      queueMicrotask(() => {
+        if (!stopped && pendingBrowserAutoOpen) tryOpenBrowserPreview();
+      });
+    }
   });
   let browserHandoffPromise = null;
   const pendingHandoffs = [];
