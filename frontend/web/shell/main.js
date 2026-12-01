@@ -143,7 +143,7 @@ try {
       stopEnterprise=startEnterpriseProducer(runtime.ctx,{domains:[id]});
     } catch(error) {if(token===epoch){runtime.deactivate(id);toastError(error,'当前页面暂时无法打开，请稍后重试。','Could not open this view right now. Please retry.');}}
   };
-  stopSurface = createEnterpriseSurface(runtime.ctx,{open,close(){pendingBrowserAutoOpen=false;retire();demand=null;}});
+  stopSurface = createEnterpriseSurface(runtime.ctx,{open,close(closedId){if(!closedId||closedId==='browser_runtime')pendingBrowserAutoOpen=false;retire();demand=null;}});
   capabilityCenter = mountCapabilityCenter(runtime.ctx);
   servicePicker = mountFirstRunOnboarding(runtime.ctx, { root });
   openServicePicker = () => servicePicker?.open?.();
@@ -182,7 +182,8 @@ try {
   const tryOpenBrowserPreview = () => {
     if (stopped) return false;
     try {
-      const brwRoot = runtime.ctx.root?.querySelector?.('[data-enterprise-feature="browser_runtime"] .brw-preview-root');
+      const container = runtime.ctx.slots?.enterprise || runtime.ctx.root;
+      const brwRoot = container?.querySelector?.('[data-enterprise-feature="browser_runtime"] .brw-preview-root');
       if (!brwRoot) return false;
       pendingBrowserAutoOpen = false;
       if (typeof brwRoot.__mimiBrowserOpen === 'function') {
@@ -197,14 +198,14 @@ try {
   };
   offBrowserConfigure = runtime.ctx.on('enterprise:configure', detail => {
     if (stopped || !pendingBrowserAutoOpen) return;
-    if (detail?.feature === 'browser_runtime' && detail?.config?.mountBrowser) {
+    if ((detail?.id || detail?.feature) === 'browser_runtime' && typeof detail?.config?.mountBrowser === 'function') {
       queueMicrotask(() => { tryOpenBrowserPreview(); });
     }
   });
   offBrowserReceipt = runtime.ctx.on('browser:action-receipt', () => {
     if (stopped) return;
-    pendingBrowserAutoOpen = true;
     runtime.ctx.emit('enterprise:activate', { feature: 'browser_runtime' });
+    pendingBrowserAutoOpen = true;
     if (!tryOpenBrowserPreview()) {
       queueMicrotask(() => {
         if (!stopped && pendingBrowserAutoOpen) tryOpenBrowserPreview();
