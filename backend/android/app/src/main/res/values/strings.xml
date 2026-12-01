@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mimi Device Agent</string>
+    <string name="accessibility_service_label">Mimi Device Execution Bridge</string>
+    <string name="accessibility_service_description">Allows explicitly paired Mimi tasks to observe and act only inside user-allowlisted apps. Protected screens, QQ, and WeChat private chats are always blocked.</string>
+</resources>

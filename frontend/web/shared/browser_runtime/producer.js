@@ -36,7 +36,7 @@ export function startBrowserProducer(ctx) {
    if(context.availability!=='available')throw Error('browser_unavailable');
    selected=sid;
    const guarded={};
-   for(const name of ['open','status','takeover','release','renew','input','frame','handoffRequest','handoffStatus','handoffResume','handoffCancel','downloads']) guarded[name]=async(...args)=>{
+   for(const name of ['open','status','takeover','release','renew','input','frame','pointer','handoffRequest','handoffStatus','handoffResume','handoffCancel','downloads']) guarded[name]=async(...args)=>{
     try {
      if(disposed||token!==epoch||selected!==sid||await capture()!==sid||disposed||token!==epoch)throw Error('browser_session_changed');
     } catch(error) { if(!disposed&&token===epoch)retire(); throw error; }

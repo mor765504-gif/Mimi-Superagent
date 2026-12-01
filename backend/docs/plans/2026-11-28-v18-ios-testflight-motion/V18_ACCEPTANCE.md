@@ -56,10 +56,30 @@ Browser Harness 官方 README 的 2026-10-14 100任务对照是相同 Codex/GPT-
 - V18-04：现有 placeholder privacy gateway 在实际 GPT/DS 等模型请求与 GUI/文件/外部调用链覆盖适用范围，检测、恢复、隔离、错误/撤权测试；不要宣称零访问加密或把脱敏等同加密推理。实际产品数据流、第三方 consent、隐私及设备授权按 [RELEASE_READINESS](RELEASE_READINESS.md) 核实；MGRS #9 的规范未合并/未执行完整离线验收，规范与产品执行证据分别记录。
 
 ## 5. 产品体验、移动端与发行（T04）
-- P18-01：从正常对话发现并实际使用迁入的 MCP/Skill/Agent、登录恢复与真实用户环境迁移；用户授权后完成研究/执行/参数化规划。GUI 不依赖逐站插件，原生态工具仍可直接用；当前工具不可用状态诚实。
+- P18-01：从正常对话发现并实际使用迁入的 MCP/Skill/Agent、登录恢复与真实用户环境迁移；用户授权后完成研究/执行/参数化规划。GUI 不依赖逐站插件，原生态工具仍可直接用；当前工具不可用状态诚实。**并入导入与迁移选型合同（2026-12-01 补充，当前增量部分 PLANNED / NOT_IMPLEMENTED / NOT_RUN，不替换既定 P18-01 目标）：**
+  1. 技术路径：Agent 工作环境迁移与增量同步采用 **Hermes Agent Importers**（以固定版本实测 OpenClaw、Claude Code、Codex、Cursor、Grok Bot 等真实支持范围，不把来源名单当成已验收）；ChatGPT、Claude 历史复用 **LibreChat** 原有解析器；Gemini 补 **Google Takeout** 解析器；快速记忆导入负责文本提取与分类；迁移控制、幂等去重、回滚继续由 Mimi 现有 V17M（`adapters/personal_migration/`）承担；长期记忆与历史检索进入 **Mimi 四层记忆**；历史附件与引用预览接入 **DSH 资源系统**（`ui-sidebar-documentpreview` / `mimi-resource://`）。
+  2. 单库、入口放置、四向去向与开源合规（废止此前单独“数据管理”入口）：
+     - **单库与界面名称**：沿用秘秘现有记忆存储与工作空间，不引入第二套数据库；统一界面名称为 **「导入与迁移」**（`Import and Migration`）；固定上游版本、完成许可证核验并保留归属/版权声明。
+     - **唯一规范主入口与排序**：`Settings > Personalization > Import and Migration`（`设置 > 个性化 > 导入与迁移`，邻接 `Memory` / 记忆）；`Personalization` 固定顺序：`Custom Instructions`（自定义指令） → `Memory`（记忆） → `Import and Migration`（导入与迁移，副标题 `ChatGPT, Claude, Gemini and other agents` / `ChatGPT、Claude、Gemini 及其他智能体`） → `Interaction Preferences`（交互偏好）。
+     - **仅两个快捷入口（三路由复用同一组件）**：① 首次启动引导中位于**模型与执行环境配置之后**的入口；② 记忆管理（`Memory Management`）内的 **「导入现有记忆」**（`Import existing memories`）；上述主入口与两快捷入口全部复用同一组件。**废止此前单独的「数据管理」入口**。
+     - **严格禁入与 R2 冻结红线**：能力中心（`Capability Center`）与资料库（`Library`）**禁止设置导入入口**；不新增任何一级导航；不改动已冻结的 **R2** 桌面布局。
+     - **四向去向路由必验**：导入对话历史 → **会话历史**（`Chat History`）；历史附件 → **资料库**（`Library`，经 DSH 资源系统预览）；长期记忆 → **记忆管理**（`Memory Management` / Mimi 四层记忆）；Skills 与 MCP → **能力中心**（`Capability Center`）。
+  3. 诚实分项验收与当前现状基线：验收报告必须分别独立列出 ① **真实来源导入**、② **重复导入去重**、③ **回滚**、④ **四层记忆/历史检索与四向去向路由验证**、⑤ **历史附件入资料库及 DSH 预览**，以及三入口路由、禁入位置与 R2 未改动的实证；当前代码库仅落地 V17M-W02 基础包（`adapters/personal_migration/` 及单页 UI 叶子；且存在历史 V17M-W08 能力中心挂载遗留），`Settings > Personalization > Import and Migration`、首次启动位置、记忆管理快捷入口、上游解析器与四向去向路由均处于 `PLANNED / NOT_IMPLEMENTED / NOT_RUN`，不得虚标通过。
 - P18-02：GenUI/IUI 状态随普通续问、队列快照和真实控制提交、跨端冷恢复、产物选版续作/文档编辑、纯文本投影、图片/来源/视频分析；稳定组件 identity、真实模型生成、局部失败保留，数据一致不伪造。学习/脑爆模式在同一会话，真实概念证据/追问/解释质量；V17M 已有能力以实际回归和缺口收敛为主。
 - P18-03：原 IOS01–10、MO01–09、RR01–06 全量适用合同；两配色与深浅四组合、Reduce Motion、Mac/Web/iOS 真界面、iPad/窄屏、动效与 GUI 性能、文件/语音/通知及接管；常规界面删除工程字样/调试信息，统一“此为测试版，部分功能仅供预览。”与“AI 生成的信息需要结合实际情况进行甄别，重要内容请参考可靠来源进一步核实。”，保留真实授权、异常和用户主动查看的工程成果。正式上架真实隐私/条款/支持与审核信息，不凭预览字样替代产品完整性。
 - P18-04：手机真实 TestFlight build/签名/上传/处理/授权内测组/本人实际安装与日常操作；首版可分范围发布，但所有可达能力真实标注，T0 完整验收后才能称手机自主维护可用。Mac/Linux 洁净安装、真实双仓候选来源锁和 CI、原 V17R 外部门禁、回滚及必要 release policy；GitHub 候选不等于部署。
 - P18-05：完成后输出固定源/制品/实测回执、实际剩余项、用户可见的测试范围与使用入口；CODE_INTEGRATED、RC_ACCEPTED、PRODUCTION_ACCEPTED 分层，TestFlight 内测另记，不擅自发布正式 App Store 或公网生产。
+
+## 6. 统一图标与动态网站图标基础架构（IC01–IC03）
+继承 [MCP_AND_WEBSITE_ICONS](MCP_AND_WEBSITE_ICONS.md) 与 [NEXT_STAGE §6](NEXT_STAGE.md#L63-L69)，明确确认栈及验收约束（当前产品全量联调仍 NOT_RUN）：
+- **IC01（固定上游栈与本地命名空间层）**：`frontend/web/shared/icons/resolve.js` 提供本地 Iconify 命名空间层（`lobe:*`、`thesvg:*`、`simple-icons:*`、`lucide:*`、`vscode-icons:*`），严格从本地打包注册表解析，运行时零外部 CDN 拉取。
+  - `lobehub/lobe-icons`（`05260484d9f4de68f90cc87a634ae68fa4043efd`，MIT）：AI 模型、Provider、外部 Agent。
+  - `glincker/thesvg`（`926287a24607a7e814514e2b99dc6742551a3cf1`，MIT）：SaaS / MCP 彩色品牌（含 `slack`、`twilio` 等）。
+  - `simple-icons/simple-icons`（`43ae128a54f326a1f3a5dd64e0b2a18ce14b5e48`，CC0-1.0）：MCP / 云 / 开发 / 搜索单色品牌，SVG 根元素规范化为 `fill="currentColor"`（`monochrome: true`），适配四套主题。
+  - `vscode-icons/vscode-icons`（`2d4a25b81f6447e3ba471f1b158bd04b8a0fb465`，MIT）：文件类型与文件夹图标（`frontend/web/assets/icons/filetype/`），经 `frontend/web/shared/icons/filetype.js` 接入 DSH 文件树、工作区、预览与资料库（不破坏冻结 R2 布局）。
+  - `lucide-icons/lucide`（`d912cb423d7822204e40ecd9f1d043c870fb8676`，ISC）：系统 UI 控件与诚实通用回退（含 `file.svg`、`folder.svg`、`globe.svg`）。
+  - **原封不动保留**：`n3r4zzurr0/svg-spinners`（`frontend/web/shared/activity/spinners.js`）与 `vercel/ai-elements`（`frontend/web/shared/activity/index.js`）完全保持原样、不改写。
+- **IC02（严格清理、精确域名与动态 Favicon 缓存）**：全部静态 SVG 严禁 `<script>`、`on*`、`<foreignObject>`、`javascript:` 与外部引用。网站图标仅按精确主机名映射，未知搜索站点通过宿主机 `PublicSiteIconResolver`（`adapters/search_evidence/site_icons.py`）+ `GET /cache/site-icons/<sha256>.png` + `POST /api/features/site_icons/resolve` 经 `SecureFetcher` 与 Pillow 规范化为 `64x64` PNG 缓存（正缓存 24h / 负缓存 15m），绝不把图像注入模型 prompt，客户端仅消费经 `safeSiteFavicon` 校验的 `cached_favicon_url`。
+- **IC03（诚实遥测与跨端/四主题一致性）**：保持 `brandHit` / `genericFallback` 与 `source`（`mcp_metadata` | `cached_favicon` | `brand_local` | `filetype_local` | `system_fallback`）诚实分账，保持 277 项 MCP 候选中未知项 `pending_icon` 与 `excluded` 诚实记录。
 
 本文件仅静态矩阵，未执行任何新增评测。实际 D0 冻结环境和样本后按原 authority 写入真实证据。

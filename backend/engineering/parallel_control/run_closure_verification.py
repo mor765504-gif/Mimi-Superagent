@@ -476,6 +476,38 @@ def _validate_external_receipt(doc: Any, *, expected_sha: str) -> dict[str, Any]
     }
 
 
+def _evaluate_ret02_web_entry(*, code_ok: bool, guest_doc: Any, product_doc: Any,
+                              expected_sha: str, receipt_dir: Path, repo_root: Path = ROOT) -> dict[str, Any]:
+    """Keep isolated guest transport and authenticated product entry as separate assertions."""
+    from tools.acceptance.check_web_browser_entry import validate_evidence
+
+    guest_check = _validate_external_receipt(guest_doc, expected_sha=expected_sha)
+    guest = guest_doc if isinstance(guest_doc, Mapping) else {}
+    guest_ready = bool(
+        guest_check['valid']
+        and guest.get('live_wpe_e2e_navigation_and_input') is True
+        and guest.get('live_guest_currently_running') is True
+        and (guest.get('guest_probe') or {}).get('wpe_ready') is True
+        and (guest.get('live_wpe_e2e_evidence') or {}).get('ok') is True
+    )
+    product = validate_evidence(product_doc, expected_sha=expected_sha, receipt_dir=receipt_dir, repo_root=repo_root)
+    if not code_ok:
+        status, reason = 'FAIL', 'legacy_browser_retirement_check_failed'
+    elif product['status'] == 'FAIL':
+        status, reason = 'FAIL', product['reason']
+    elif not guest_check['valid']:
+        status, reason = 'UNVERIFIED', guest_check['reason']
+    elif not guest_ready:
+        status, reason = 'UNVERIFIED', 'isolated_guest_wpe_e2e_not_verified'
+    else:
+        status, reason = product['status'], product['reason']
+    return {'status': status, 'reason': reason,
+            'product_entry_connected': product['product_entry_connected'],
+            'fixed_running_build_verified': product['fixed_running_build_verified'],
+            'isolated_guest_transport_verified': guest_ready,
+            'wpe_probe_validation': guest_check, 'web_product_validation': product}
+
+
 def _load_feature_acceptance_matrix(
     rdir: Path,
     *,
@@ -1565,32 +1597,24 @@ def verify_all_69_gates(
 
     ret02_tests = pytest_run(['adapters/browser_runtime/tests/test_v18_track_b_wpe.py', 'adapters/browser_runtime/tests/test_v18_ret02_ret03_wpe_retirement.py'])
     ret02_code_ok = bool((rg_checks.get('agent_browser_wpe_only') or {}).get('ok')) and ret02_tests['exit_code'] == 0
-    if not ret02_code_ok:
-        ret02_status = 'FAIL'
-        ret02_reason = 'legacy_browser_retirement_check_failed'
-    elif wpe_probe_doc is not None and not wpe_check['valid']:
-        ret02_status = 'UNVERIFIED'
-        ret02_reason = wpe_check['reason']
-    elif live_wpe_ready and wpe_check['valid']:
-        ret02_status = 'PASS'
-        ret02_reason = 'live_guest_wpe_e2e_ready'
-    else:
-        ret02_status = 'WAIT_HOST'
-        ret02_reason = str((wpe_probe_doc or {}).get('host_recheck_reason') or 'lima_mimi_v18_guest_absent_or_e2e_not_verified')
+    web_entry_dir = rdir / 'ret02-web-browser'
+    _, web_entry_doc = _read_json_safe(web_entry_dir / 'v18_ret02_web_browser_entry.json')
+    ret02_eval = _evaluate_ret02_web_entry(
+        code_ok=ret02_code_ok, guest_doc=wpe_probe_doc, product_doc=web_entry_doc,
+        expected_sha=sha, receipt_dir=web_entry_dir, repo_root=root,
+    )
     record(
         'RET02',
         run=ret02_tests,
-        entry_point_kind='live_lima_wpe_guest',
-        product_entry_connected=(ret02_status == 'PASS'),
-        status=ret02_status,
-        expected={'legacy_browser_retired_in_code': True, 'live_guest_wpe_e2e_navigation_and_input': True, 'candidate_sha': sha},
-        actual={
-            'code_retirement_ok': ret02_code_ok,
-            'live_guest_wpe_e2e_ready': live_wpe_ready,
-            'wpe_probe_validation': wpe_check,
-            'reason': ret02_reason,
-        },
-        evidence_refs=['adapters/browser_runtime/engine.py', 'deploy/mimi_cli/mimi_vm_runtime.py', 'receipt://v18_ret02_live_guest_wpe_probe.json'],
+        entry_point_kind='authenticated_web_host_api',
+        product_entry_connected=ret02_eval['product_entry_connected'],
+        status=ret02_eval['status'],
+        expected={'legacy_browser_retired_in_code': True, 'live_guest_wpe_e2e_navigation_and_input': True,
+                  'authenticated_web_product_target_readback': True, 'fixed_running_build_verified': True, 'candidate_sha': sha},
+        actual={'code_retirement_ok': ret02_code_ok, **ret02_eval},
+        evidence_refs=['adapters/browser_runtime/engine.py', 'deploy/mimi_cli/mimi_vm_runtime.py',
+                       'receipt://v18_ret02_live_guest_wpe_probe.json',
+                       'receipt://ret02-web-browser/v18_ret02_web_browser_entry.json'],
         gate_group='RET',
     )
 

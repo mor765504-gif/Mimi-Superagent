@@ -15,6 +15,7 @@ spec.loader.exec_module(rules)
 ROOT_BINDING = '${esc(seat("run")?.name||"")}'
 LEGACY_GREETING = "const ms=THREADS[view]||[]; let h=view==='mimi'?`<div class=\"hero\">${dango('idle',104,96)}<b>你好，PRIVATE_DISPLAY</b><span></span></div>`:'', last=null;"
 CURRENT_GREETING = """ const ms=THREADS[view]||[];
+ if(view==='a2'&&!ms.some(m=>!m.stamp)){ thread.innerHTML=libraryEmptyHTML(); syncHelperModeBarVisibility(); applyCalm(); return; }
  if(!ctx.fixture&&ctx.genuiFlags?.incremental_rendering&&ms.every(m=>m.presentation_key||m.local_key)){reconcileThreadMessages(ms);return;}
  let h=view==='mimi'?`<div class="hero">${heroGreeting()}</div>`:'', last=null;"""
 NATIVE_GREETING = """else if(!hero){const welcome=doc.createElement('div');welcome.className='hero';welcome.innerHTML=`<b>秘秘</b><span></span>`;thread.append(welcome);}"""

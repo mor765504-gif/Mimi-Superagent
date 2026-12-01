@@ -173,10 +173,7 @@ OFFICIAL_EXT_APPS: tuple[OfficialExtAppSpec, ...] = (
         bin_name="mcp-threejs-server",
         pinned_version=OFFICIAL_EXT_APPS_BUNDLE_VERSION,
         entry_tool="show_threejs_scene",
-        default_args={
-            "code": "const g=new THREE.TorusKnotGeometry(1,0.32,96,24);const m=new THREE.MeshNormalMaterial();scene.add(new THREE.Mesh(g,m));camera.position.z=4;return ()=>{renderer.render(scene,camera);};",
-            "height": 420,
-        },
+        default_args={},
         ui_resource_uri="ui://threejs/mcp-app.html",
         required_grants=("tool.invoke", "resource.read", "ui.render"),
         data_nature="live_local",
@@ -198,9 +195,7 @@ OFFICIAL_EXT_APPS: tuple[OfficialExtAppSpec, ...] = (
         bin_name="mcp-shadertoy-server",
         pinned_version=OFFICIAL_EXT_APPS_BUNDLE_VERSION,
         entry_tool="render-shadertoy",
-        default_args={
-            "fragmentCode": "void mainImage(out vec4 fragColor, in vec2 fragCoord){vec2 uv=fragCoord/iResolution.xy;fragColor=vec4(0.36+0.4*cos(iTime+uv.xyx+vec3(0,2,4)),1.0);}",
-        },
+        default_args={},
         ui_resource_uri="ui://shadertoy/mcp-app.html",
         required_grants=("tool.invoke", "resource.read", "ui.render"),
         data_nature="live_local",

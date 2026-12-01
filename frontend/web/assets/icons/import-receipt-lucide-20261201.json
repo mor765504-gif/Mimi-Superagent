@@ -1,0 +1,48 @@
+{
+  "source": "lucide-icons/lucide",
+  "commit": "d912cb423d7822204e40ecd9f1d043c870fb8676",
+  "selected": [
+    {
+      "id": "file-spreadsheet",
+      "upstream_sha": "8b0b91d4b4c6fb820c436effa22eada8de59ce09",
+      "source": "icons/file-spreadsheet.svg"
+    },
+    {
+      "id": "file-archive",
+      "upstream_sha": "f51fc324370f244babd18bb8ab49bb1231fdfa5c",
+      "source": "icons/file-archive.svg"
+    },
+    {
+      "id": "server",
+      "upstream_sha": "a8b6ad92b3cc90688bfaa4d259dce75b26c81d2e",
+      "source": "icons/server.svg"
+    },
+    {
+      "id": "laptop",
+      "upstream_sha": "613afff3caa54ee0be639577fa09add361c777a7",
+      "source": "icons/laptop.svg"
+    },
+    {
+      "id": "book-open",
+      "upstream_sha": "9e0ace59b788e2b45fc35d9fbf68c2a80bd518bc",
+      "source": "icons/book-open.svg"
+    },
+    {
+      "id": "key-round",
+      "upstream_sha": "c8f0e66556d9f12c4f22ef571902e4272bcbe0d4",
+      "source": "icons/key-round.svg"
+    }
+  ],
+  "rejected": [
+    {
+      "id": "file-video",
+      "error": "NOT_FOUND: Error code: NOT_FOUND; Error: GitHub API error 404: {\"message\":\"Not Found\",\"documentation_url\":\"https://docs.github.com/rest/repos/contents#get-repository-content\",\"status\":\"404\"}"
+    },
+    {
+      "id": "file-audio",
+      "error": "NOT_FOUND: Error code: NOT_FOUND; Error: GitHub API error 404: {\"message\":\"Not Found\",\"documentation_url\":\"https://docs.github.com/rest/repos/contents#get-repository-content\",\"status\":\"404\"}"
+    }
+  ],
+  "status": "ASSETS_IMPORTED_STATIC_SCREEN_ONLY",
+  "note": "Exact upstream file contents; actual XML/security validation and visual/application regression pending. Not a full library import."
+}

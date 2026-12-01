@@ -23,6 +23,7 @@ from .engine import (
 )
 from .perception import PerceptionSnapshot, normalize_atspi_tree
 from .selkies_stream import PointerTelemetryTracker
+from .wpe_guest_agent import InputRejected, key_actions
 
 WPE_ENGINE_FAMILY = 'wpe-webkit'
 WPE_TARGET_SERIES = '2.54.x'
@@ -238,7 +239,14 @@ class InMemoryWPEBackend:
 
 
 class LimaWPEBackend:
-    """Real Lima guest WPE WebKit 2.54.x + Wayland + AT-SPI2 backend over `limactl shell`."""
+    """Lima guest WPE backend over `limactl shell`.
+
+    Stock Cog/WPEWebDriver installation alone does not provide this backend's
+    probe or input runner. The caller must provision the probe and bind a runner
+    to its authorized browser session; this class does not discover or attach to
+    arbitrary WebDriver sessions. A runner must acknowledge the requested action
+    only after confirming it, or raise when its outcome is unknown.
+    """
 
     def __init__(
         self,
@@ -296,7 +304,7 @@ class LimaWPEBackend:
         self._wpe_platform = wpe_platform
         cmd = (
             f'sudo chroot {shlex.quote(self.rootfs_path)} dpkg-query -W '
-            '-f="${Package}=${Version}\\n" libwpewebkit-2.0-1 weston at-spi2-core 2>/dev/null || true'
+            "-f='${Package}=${Version}\\n' libwpewebkit-2.0-1 weston at-spi2-core 2>/dev/null || true"
         )
         proc = await asyncio.to_thread(self._guest_exec, cmd, timeout=15.0)
         if proc.returncode != 0:
@@ -374,16 +382,31 @@ class LimaWPEBackend:
         }
 
     async def _run_input_action(self, action: str, payload: dict[str, Any]) -> dict[str, Any]:
+        acknowledgement_fields = {
+            'click': ('clicked',), 'key': ('key',),
+            'type_text': ('typed_len',), 'scroll': ('dx', 'dy'),
+        }
+        if action not in acknowledgement_fields:
+            raise RuntimeError('backend_unavailable_fail_closed')
+        expected = {field: deepcopy(payload[field]) for field in acknowledgement_fields[action]}
         if self._input_runner is not None:
-            res = self._input_runner(action, payload)
+            res = self._input_runner(action, deepcopy(payload))
             if asyncio.iscoroutine(res) or hasattr(res, '__await__'):
                 res = await res
             if not isinstance(res, Mapping):
                 raise RuntimeError('backend_unavailable_fail_closed')
-            return dict(res)
+            if res.get('ok', True) is not True or res.get('status', 'CONFIRMED') != 'CONFIRMED' or res.get('error'):
+                raise RuntimeError('wpe_input_unconfirmed')
+            if any(field not in res or type(res[field]) is not type(value) or res[field] != value
+                   for field, value in expected.items()):
+                raise RuntimeError('wpe_input_unconfirmed')
+            result = dict(res)
+            if action == 'type_text':
+                result.pop('text', None)
+            return result
         if _is_production_wpe_mode(production=self._production, require_real_backend=self._require_real_backend):
             raise RuntimeError('backend_unavailable_fail_closed')
-        return payload
+        return expected
 
     async def move(self, x: float, y: float) -> dict[str, Any]:
         return await self._run_input_action('move', {'moved': [x, y]})
@@ -404,7 +427,7 @@ class LimaWPEBackend:
         return await self._run_input_action('key', {'key': key})
 
     async def type_text(self, text: str) -> dict[str, Any]:
-        return await self._run_input_action('type_text', {'typed_len': len(text)})
+        return await self._run_input_action('type_text', {'text': text, 'typed_len': len(text)})
 
     async def scroll(self, dx: int, dy: int) -> dict[str, Any]:
         return await self._run_input_action('scroll', {'dx': dx, 'dy': dy})
@@ -721,6 +744,7 @@ class WPENativeDriver:
             frame_width=int(self.viewport.get('width', 1280)),
             frame_height=int(self.viewport.get('height', 800)),
             atspi_available=bool(tree.get('atspi_available', True)),
+            observation_source=tree.get('observation_source'),
             engine_family=WPE_ENGINE_FAMILY,
         )
         self._last_snapshot = snap
@@ -961,8 +985,16 @@ class WPENativeDriver:
         if not isinstance(key, str) or not key or len(key) > 128 or '\x00' in key:
             raise ValueError('invalid key')
         try:
+            key_actions(key)
+        except InputRejected:
+            raise EnvironmentTransportError(400, 'WPE_OPERATION_UNSUPPORTED', 'unsupported key') from None
+        try:
             await self._backend.key(key)
         except Exception as exc:
+            if (isinstance(exc, EnvironmentTransportError) and exc.status == 400
+                    and exc.code == 'WPE_OPERATION_UNSUPPORTED'):
+                # Explicit pre-I/O rejection; execution errors use UNKNOWN.
+                raise
             self._unknown = True
             raise EnvironmentTransportError(503, 'COMMIT_UNKNOWN', f'key unconfirmed: {exc}') from exc
         self._scene_generation += 1

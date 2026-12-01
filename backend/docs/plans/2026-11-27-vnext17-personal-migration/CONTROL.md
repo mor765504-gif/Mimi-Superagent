@@ -5,7 +5,7 @@
 ## 收敛目标与非目标
 
 P0：
-1. 实际在用 Agent、MCP、Skills、项目指令、模型服务、成果、可迁移历史和持续委托有完整盘点、明确去向；逐项区分已发现、可导入、已配置、已授权、探测可用、真实任务通过、无法迁移。目标是实际使用能力 100% 有去向且通过验证，不是插件数量；不可导入的专有能力保留在缺口中，等效替代必须由用户确认并验收。
+1. 实际在用 Agent、MCP、Skills、项目指令、模型服务、成果、可迁移历史和持续委托有完整盘点、明确去向；逐项区分已发现、可导入、已配置、已授权、探测可用、真实任务通过、无法迁移。目标是实际使用能力 100% 有去向且通过验证，不是插件数量；不可导入的专有能力保留在缺口中，等效替代必须由用户确认并验收。（VNext18 2026-12-01 补充选型与入口放置，`PLANNED / NOT_IMPLEMENTED / NOT_RUN`：Agent 环境迁移与增量同步复用固定版本上游 **Hermes Agent Importers**；ChatGPT/Claude 历史复用 **LibreChat** 原生解析器，Gemini 补 **Google Takeout** 解析器；快速记忆导入负责文本提取与分类，迁移控制/去重/回滚继续由本 V17M 承担；四向去向路由为对话→`Chat History`、附件→`Library`（接 DSH 预览）、长期记忆→`Memory Management`（Mimi 四层记忆）、Skills/MCP→`Capability Center`；规范主入口 `Settings > Personalization > Import and Migration`〔`Custom Instructions` → `Memory` → `Import and Migration`（副标题 `ChatGPT, Claude, Gemini and other agents`） → `Interaction Preferences`〕及仅两快捷入口〔首次启动模型与执行环境配置之后、记忆管理「导入现有记忆」〕复用同一组件，废止此前单独「数据管理」入口，能力中心与资料库禁止设导入入口，不新增一级导航且不改冻结 R2 布局；固定上游版本、核验 LICENSE 并保留归属，不引入第二套数据库。）
 2. 现有 Plugin Gateway 可供主聊天、CLI、桌面实际调用；原生执行器在其真实支持的范围内可启动、续接、停止、交接。MCP-first，保留已有 Hermes、DSH/Cordis、OAR、Cua Driver、EgoLite、VM 等边界。
 3. 语言与直接操作共同推进同一对象。普通发送、按钮动作、入队、引导携带经过权威校验的对象/版本/状态，草稿不冒充已确认；支持断线和跨端读回。
 4. 同一内容生成视觉与可读文本，来源、数值、选择、文件身份可用于下一轮及委派。扩展高价值 GenUI 布局、输入、图表与受限数据组合，按真实场景评估生成质量，不复制私有运行时代码。

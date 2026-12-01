@@ -825,7 +825,7 @@ class MimiPrivacyHook:
             elif isinstance(content, list):
                 masked_parts = []
                 for part in content:
-                    if not isinstance(part, dict) or part.get("type") != "text" or not isinstance(part.get("text"), str):
+                    if not isinstance(part, dict) or part.get("type") not in ("text", "input_text", "output_text") or not isinstance(part.get("text"), str):
                         raise PrivacyRefusal("non-text content not supported")
                     part_copy = dict(part)
                     part_copy["text"] = await self._mask_string(gw, state, generation, part["text"], seen_tokens)

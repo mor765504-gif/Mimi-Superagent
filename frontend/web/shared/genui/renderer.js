@@ -3,6 +3,8 @@ import { GU_CAT, V17M_EXTENSION_TAGS, GENUI_BUDGETS } from './catalog.js';
 import { safeHref, safeMediaUrl } from './markdown.js';
 import { projectNodePlainLines, redactSecrets, isSecretKey } from './plain-projector.js';
 import { renderIconHTML } from '../icons/resolve.js';
+import { getCachedSiteFavicon, enqueueSiteFaviconResolution } from '../icons/site-favicon-client.js';
+import { websiteHostname } from '../icons/site-identity.js';
 import { renderCommercePaymentBlock } from './templates/commerce-payment.js';
 
 export const esc = v => String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -643,6 +645,12 @@ const GU_R={
    return `<span class="gu-cite gu-cite-unverified" data-render-key="${esc(renderKeyOf(n,X))}" data-k="${n.key}" data-ref="${esc(ref)}" data-ref-status="unverified">[${esc(label)}]</span>`;
   }
   const sourceUrl=safeHref(resolved.source_url||resolved.url||'');
+  if(sourceUrl){
+   const host=websiteHostname(sourceUrl);
+   if(host&&!resolved.cached_favicon_url){
+    enqueueSiteFaviconResolution([{host,source_url:sourceUrl,source_ref:ref}],{doc:globalThis.document,fetchFn:X.fetchFn,sessionId:X.identity?.session_id});
+   }
+  }
   return `<button type="button" class="gu-cite" data-render-key="${esc(renderKeyOf(n,X))}" data-k="${n.key}" data-ref="${esc(ref)}" data-ref-status="verified" data-mimi-sources-open="true" data-session-id="${esc(X.identity.session_id||'')}" data-message-id="${esc(X.identity.message_id||'')}"${sourceUrl?` data-source-url="${esc(sourceUrl)}"`:''}>${esc(label)}</button>`;
  },
  Sources:(n,X)=>{
@@ -658,18 +666,27 @@ const GU_R={
   if(typeof leaf==='function'){
    try{ const out=leaf(props,leafCtxOf(n,X)); if(typeof out==='string'&&out.trim()) return wrapLeafHTML(out,n,X,'gu-sources'); }catch{}
   }
-  const sourceIc=(resolved)=>{
+  const pendingFavicons=[];
+  const sourceIc=(resolved,ref)=>{
    const url=safeHref(resolved?.source_url||resolved?.url||'');
-   let host='';
-   if(url){try{host=new URL(url).hostname;}catch{}}
-   return renderIconHTML({id:host||'docs',url:url||undefined,domain:host||undefined,alt:''},{size:14,className:'gu-source-ic'});
+   const host=websiteHostname(url||'');
+   const clientCached=(!resolved?.cached_favicon_url&&host)?getCachedSiteFavicon(host):null;
+   const html=renderIconHTML({id:host||'source',kind:'source',url:url||undefined,domain:host||undefined,cached_favicon_url:clientCached?clientCached.cached_favicon_url:resolved?.cached_favicon_url,favicon_host:clientCached?clientCached.favicon_host:resolved?.favicon_host,alt:''},{size:14,className:'gu-source-ic'});
+   if(host&&url&&html.includes('data-icon-source="system_fallback"')){
+    pendingFavicons.push({host,source_url:url,source_ref:ref});
+   }
+   return html;
   };
-  return `<section class="gu-sources" data-render-key="${esc(renderKeyOf(n,X))}" data-k="${n.key}"><header class="gu-sources-h"><b>${esc(title)}</b><button type="button" class="gu-sources-open" data-mimi-sources-open="true" data-refs="${esc(refList.join(','))}" data-session-id="${esc(X.identity.session_id||'')}" data-message-id="${esc(X.identity.message_id||'')}">查看全部</button></header><ul class="gu-sources-list">${entries.map(({ref,verified,resolved})=>{
+  const listHtml=entries.map(({ref,verified,resolved})=>{
    if(!verified) return `<li class="gu-source-item gu-source-unverified" data-ref="${esc(ref)}" data-ref-status="unverified">${renderIconHTML({id:'docs',alt:''},{size:14,className:'gu-source-ic'})}<span>${esc(ref)}（未核实）</span></li>`;
    const url=safeHref(resolved.source_url||resolved.url||'');
    const name=resolved.title||resolved.source_title||ref;
-   return `<li class="gu-source-item" data-ref="${esc(ref)}" data-ref-status="verified">${sourceIc(resolved)}${url?`<a class="md-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(name)}</a>`:`<span>${esc(name)}</span>`}${resolved.read_depth?` <small>${esc(resolved.read_depth)}</small>`:''}</li>`;
-  }).join('')}</ul>${guPend(n)}</section>`;
+   return `<li class="gu-source-item" data-ref="${esc(ref)}" data-ref-status="verified">${sourceIc(resolved,ref)}${url?`<a class="md-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(name)}</a>`:`<span>${esc(name)}</span>`}${resolved.read_depth?` <small>${esc(resolved.read_depth)}</small>`:''}</li>`;
+  }).join('');
+  if(pendingFavicons.length>0){
+   enqueueSiteFaviconResolution(pendingFavicons,{doc:globalThis.document,fetchFn:X.fetchFn,sessionId:X.identity?.session_id});
+  }
+  return `<section class="gu-sources" data-render-key="${esc(renderKeyOf(n,X))}" data-k="${n.key}"><header class="gu-sources-h"><b>${esc(title)}</b><button type="button" class="gu-sources-open" data-mimi-sources-open="true" data-refs="${esc(refList.join(','))}" data-session-id="${esc(X.identity.session_id||'')}" data-message-id="${esc(X.identity.message_id||'')}">查看全部</button></header><ul class="gu-sources-list">${listHtml}</ul>${guPend(n)}</section>`;
  },
  Artifact:(n,X)=>{
   const ref=evalOptStr(n.a.ref,X);
@@ -1019,7 +1036,7 @@ function guBuild(m){
  const leaves=m.ui.leaves?{...globalLeaves,...m.ui.leaves}:globalLeaves;
  const resolveRef=typeof m.ui.resolveRef==='function'?m.ui.resolveRef:globalResolveRef;
  const renderRevision=`${globalLeavesVersion}:${idOf(m.ui.leaves)}:${idOf(resolveRef)}:${m.ui.refVersion||0}:${idOf(catalog)}`;
- const X={mid:esc(m.id),identity:m,S:m.ui.S,scope:guScope(m.ui.S),errs:new Set(),acts:{},live:!m.ui.done,controls:m.ui.controls||{},catalog,leaves,resolveRef,emit:m.ui.emit||null,renderRevision};
+ const X={mid:esc(m.id),identity:m,S:m.ui.S,scope:guScope(m.ui.S),errs:new Set(),acts:{},live:!m.ui.done,controls:m.ui.controls||{},catalog,leaves,resolveRef,emit:m.ui.emit||null,fetchFn:m.ui.fetchFn||null,renderRevision};
  return {root:built.root,X,D:[...built.D]};
 }
 export function guDependencyValues(n,scope){return dependencies(n).map(name=>[name,scope[name]]);}

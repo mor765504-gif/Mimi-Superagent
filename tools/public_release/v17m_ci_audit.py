@@ -1571,6 +1571,54 @@ def is_known_independent_release_path(paired_rel: str) -> bool:
     return any(norm.startswith(prefix) for prefix in KNOWN_INDEPENDENT_RELEASE_PREFIXES)
 
 
+def _is_checkout_worktree_gitfile(root: Path) -> bool:
+    """Recognize only a linked worktree's own, reciprocal administration marker.
+
+    A copied gitfile (even one pointing at a real repository) is source content.
+    Do not trust Git discovery alone: it accepts such copied markers too.
+    """
+    try:
+        root = root.resolve()
+        marker = root / ".git"
+        if marker.is_symlink() or not marker.is_file():
+            return False
+        match = re.fullmatch(r"gitdir: ([^\r\n]+)\n?", marker.read_text(encoding="utf-8"))
+        if match is None:
+            return False
+        raw_gitdir = root / match[1]
+        if _has_symlink_component(raw_gitdir):
+            return False
+        gitdir = raw_gitdir.resolve(strict=True)
+        backlink = gitdir / "gitdir"
+        common = gitdir / "commondir"
+        if any(p.is_symlink() or not p.is_file() for p in (backlink, common)):
+            return False
+        if (gitdir / backlink.read_text(encoding="utf-8").strip()).resolve() != marker:
+            return False
+        raw_common = gitdir / common.read_text(encoding="utf-8").strip()
+        if _has_symlink_component(raw_common):
+            return False
+        common_dir = raw_common.resolve(strict=True)
+        if not common_dir.is_dir() or common_dir == gitdir:
+            return False
+        # Ignore inherited Git routing overrides; probe only this checkout, read-only.
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+                   GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0", GIT_ALLOW_PROTOCOL="")
+        probe = subprocess.run(
+            ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(root),
+             "rev-parse", "--path-format=absolute", "--show-toplevel",
+             "--absolute-git-dir", "--git-common-dir"],
+            env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+            timeout=10, check=False,
+        )
+        return probe.returncode == 0 and probe.stdout.splitlines() == [
+            str(root), str(gitdir), str(common_dir),
+        ]
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        return False
+
+
 def _walk_tree_entries(
     root: Path,
     *,
@@ -1582,12 +1630,16 @@ def _walk_tree_entries(
     files: dict[str, Path] = {}
     symlink_errors: list[str] = []
     allowed_symlinks: dict[str, str] = {}
+    own_worktree_gitfile = _is_checkout_worktree_gitfile(root)
     for cur_dir, dirs, filenames in os.walk(root, topdown=True, followlinks=False):
         cur_path = Path(cur_dir)
         kept_dirs: list[str] = []
         for d in sorted(dirs):
             d_path = cur_path / d
             rel_d = d_path.relative_to(root).as_posix()
+            if d == ".git" and d_path.is_symlink():
+                symlink_errors.append(rel_d)
+                continue
             if d in (".git", "__pycache__", "node_modules", ".pytest_cache", ".venv", "venv", ".build"):
                 continue
             if skip_private_prefixes and any(f"{rel_d}/".startswith(priv) for priv in CANONICAL_PRIVATE_PREFIXES):
@@ -1628,6 +1680,8 @@ def _walk_tree_entries(
                 continue
             f_path = cur_path / fname
             rel_f = f_path.relative_to(root).as_posix()
+            if rel_f == ".git" and own_worktree_gitfile:
+                continue
             if f_path.is_symlink():
                 if allow_frontend_backend_link and rel_f == "frontend/.local/backend":
                     target = (f_path.parent / os.readlink(f_path)).resolve()

@@ -37,10 +37,15 @@ class ProductRuntime:
         self.personal_migration = None
         self.routine_close_result = None
         self.genui_repository = None
+        self.privacy_hook = None
+        self.privacy_settings = None
+        self.privacy_controller = None
+        self.privacy_egress_uninstall = None
         self.alive = False
         self.mcp_started = False
         self.environment = {}
         self.path_before = None
+        self._browser_sources_lease = None
 
     def _private(self, path):
         st = path.stat()
@@ -68,6 +73,23 @@ class ProductRuntime:
         return asyncio.run_coroutine_threadsafe(coroutine, self.loop).result(timeout=90)
 
     def start(self):
+        if self.core is not None or self._browser_sources_lease is not None:
+            raise RuntimeError('product_already_started')
+        try:
+            return self._start_owned()
+        except BaseException:
+            # Early validation/projection failures have no running services to
+            # drain. Release only our lease; do not stop unrelated daemons.
+            if self.path_before is None:
+                if self._browser_sources_lease is not None:
+                    self._browser_sources_lease.__exit__(None, None, None)
+                    self._browser_sources_lease = None
+            else:
+                try: self.close()
+                except Exception: pass
+            raise
+
+    def _start_owned(self):
         if self.core is not None:
             raise RuntimeError('product_already_started')
         root = self.state
@@ -89,6 +111,12 @@ class ProductRuntime:
         kernel, tools = (root/'kernel').resolve(), (root/'native-tools').resolve()
         if not (kernel/'run_agent.py').is_file() or not (tools/'native-prepared.json').is_file():
             raise ValueError('prepared_kernel_required')
+        # Upgrade the setup-owned source copy before any native imports or
+        # operator configuration projection. Retain the read fence for lazy imports.
+        from .mimi_kernel import owned_web_turn_browser_sources
+        lease = owned_web_turn_browser_sources(root)
+        lease.__enter__()
+        self._browser_sources_lease = lease
         auth = root/'authority'
         bearer = self._private(auth/'native-bearer')
         self._private(auth/'issuer.key'); self._private(auth/'local-password')
@@ -236,7 +264,7 @@ class ProductRuntime:
                 else: managed_mm = False
             if getattr(self.core, 'schedule_worker', None) is None and getattr(self.core, '_host_sock_server', None) is not None:
                 from adapters.notify.ui26_notifications import NotificationService, NotificationSources, ReservedOutbox, TrustedChannels
-                from adapters.ui26_connections import ScopedFeed
+                from .ui26_host import ScopedFeed
                 from deploy.mimi_cli.ui26_connections import compose as _compose_conns
                 _sched_identity = lambda selector: {'authenticated': True, 'principal': 'owner', 'profile': 'default'} if selector == 'live-owner' else None
                 _sched_conns = _compose_conns(self.core.store, sources={}, grants={})
@@ -292,6 +320,51 @@ class ProductRuntime:
             discovered = discover_mcp_tools(['assisthub-core'])
             if not any(name.endswith('get_tasks') for name in discovered):
                 raise RuntimeError('owned_core_mcp_discovery_failed')
+            from deploy.hermes.privacy_gateway.egress import (
+                ProductPrivacyController,
+                build_product_privacy_hook,
+                install_outbound_provider_privacy_guard,
+            )
+            from server.features.preferences.feature import PrivacyGatewaySettingsStore
+            pg_cfg = config.get('privacy_gateway') if isinstance(config.get('privacy_gateway'), dict) else {}
+            env_pg = str(os.environ.get('MIMI_PRIVACY_GATEWAY', '')).strip().lower()
+            privacy_required = bool(
+                pg_cfg.get('mode') == 'required'
+                or pg_cfg.get('required') is True
+                or env_pg in ('1', 'true', 'yes', 'required')
+            )
+            if privacy_required:
+                privacy_default_enabled = True
+            elif pg_cfg.get('enabled') is False or env_pg in ('0', 'false', 'no', 'off'):
+                privacy_default_enabled = False
+            else:
+                # Default-safe: actual product entry protects outbound T0/auxiliary requests unless explicitly opted out.
+                privacy_default_enabled = True
+            self.privacy_hook = build_product_privacy_hook(vault_dir=root / 'privacy-vault')
+            self.privacy_settings = PrivacyGatewaySettingsStore(
+                hook=self.privacy_hook,
+                default_enabled=privacy_default_enabled,
+                required=privacy_required,
+                state_path=root / 'privacy-settings.json',
+            )
+            def _default_privacy_scope():
+                st = self.privacy_settings.get('owner', 'default')
+                if not st.get('enabled'):
+                    return None
+                return {
+                    'principal': 'owner',
+                    'profile': 'default',
+                    'account': account,
+                    'lineage': 'product-runtime',
+                    'auth_generation': str(st.get('generation', 1)),
+                }
+            self.privacy_controller = ProductPrivacyController(
+                hook=self.privacy_hook,
+                settings_store=self.privacy_settings,
+                required=privacy_required,
+                default_scope_provider=_default_privacy_scope,
+            )
+            self.privacy_egress_uninstall = install_outbound_provider_privacy_guard(self.privacy_controller)
             self.loop = asyncio.new_event_loop()
             self.thread = threading.Thread(target=self.loop.run_forever, name='mimi-kernel', daemon=True)
             self.thread.start()
@@ -301,7 +374,8 @@ class ProductRuntime:
                 core_socket=root/'turn.sock', lineage_socket=root/'lineage.sock', socket_recovery=recovery,
                 execution_catalog=execution_catalog,
                 execution_authorize=authority_gate(self.core.tool_authority, self.invocation.reference),
-                restore_heartbeat=True)
+                restore_heartbeat=True,
+                privacy_controller=self.privacy_controller)
             self._async(self.kernel.start())
             from server.live_factory import build
             origin = 'http://127.0.0.1:'+str(port)
@@ -389,11 +463,46 @@ class ProductRuntime:
             self.personal_migration = PersonalMigrationManager(gateway=self.plugin_gateway)
             if getattr(self.kernel, 'runner', None) is not None:
                 self.kernel.runner._mimi_plugin_chat_tool_bridge = self.plugin_chat_tools
+            v18_state_root = root / 'v18-state'
+            v18_state_root.mkdir(mode=0o700, exist_ok=True)
+            try:
+                os.chmod(v18_state_root, 0o700)
+            except OSError:
+                pass
+            def _workspace_root_for_session(auth_info, session_id):
+                if not isinstance(auth_info, dict) or auth_info.get('authenticated') is not True:
+                    return None
+                if (auth_info.get('principal'), auth_info.get('profile')) != scope:
+                    return None
+                allowed = auth_info.get('allowed_sessions') or []
+                if isinstance(allowed, list) and session_id not in allowed:
+                    return None
+                return workspace
+            options['services']['v18_state_root'] = v18_state_root
+            options['services']['workspace_roots'] = _workspace_root_for_session
             options['services']['plugin_gateway'] = self.plugin_gateway
             options['services']['plugin_chat_tools'] = self.plugin_chat_tools
             options['services']['personal_migration'] = self.personal_migration
+            options['services']['privacy_gateway'] = self.privacy_hook
+            options['services']['privacy_gateway_settings'] = self.privacy_settings
+            options['services']['privacy_controller'] = self.privacy_controller
             app, self.ui_cleanup = build(self.core.services, self.frontend, root, config=cfg,
                 application_options=options, application_options_factory=personal_options, current_identity=live_identity)
+            if self.ui_cleanup is not None:
+                _v18_prior_cleanup = self.ui_cleanup
+                def _cleanup_v18_stores():
+                    for _svc_name in ('providers_store', 'environments_store', 'account_auth', 'ota_client'):
+                        _svc_obj = app.services.get(_svc_name)
+                        _closer = getattr(_svc_obj, 'close', None)
+                        if callable(_closer):
+                            try:
+                                _closer()
+                            except Exception:
+                                pass
+                    _v18_prior_cleanup()
+                self.ui_cleanup = _cleanup_v18_stores
+            if app.services.get('approval') is not None and getattr(self.plugin_gateway, 'revocation_fence', None) is not None:
+                app.services['approval'].revocation_fence = self.plugin_gateway.revocation_fence
             self.genui_repository = app.services['gu_renderer']
             if personal_cleanup is not None:
                 prior_cleanup = self.ui_cleanup
@@ -638,7 +747,7 @@ class ProductRuntime:
             enterprise_service.register_original = register_c1_original
             language = FinanceLanguage(store=self.core.store, session_context=self.enterprise.bindings.session_context,
                 finance_key=enterprise_service.finance_key, revision_authorized=enterprise_service._revision_authorized,
-                model=HermesSelectionModel())
+                model=HermesSelectionModel(privacy_controller=self.privacy_controller))
             coordinator = LanguageCoordinator(language)
             lexical_selector, lexical_answerer = enterprise_service.finance_selector, enterprise_service.finance_answerer
             def finance_selector(customer, principal, question, revision):
@@ -708,12 +817,9 @@ class ProductRuntime:
                     return True
                 except Exception:
                     return False
-            from adapters.browser_runtime.engine import discover_executable
-            browser_executable = discover_executable()
-            if browser_executable is None:
-                chrome = Path('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
-                browser_executable = str(chrome) if chrome.is_file() else None
-            browser = OwnedBrowser(authorize_browser, executable=browser_executable)
+            browser = OwnedBrowser(authorize_browser,
+                instance_name=os.environ.get('MIMI_WPE_LIMA_INSTANCE', 'mimi-v18-guest'),
+                state_dir=root/'browser-runtime')
             app.services['browser_runtime'] = browser
             browser_prior_cleanup = self.ui_cleanup
             def cleanup_browser():
@@ -858,6 +964,14 @@ class ProductRuntime:
             self.enterprise.close(); self.enterprise = None
         if self.kernel is not None:
             self._async(self.kernel.close()); self.kernel = None
+        if self.privacy_egress_uninstall is not None:
+            try:
+                self.privacy_egress_uninstall()
+            finally:
+                self.privacy_egress_uninstall = None
+        self.privacy_controller = None
+        self.privacy_settings = None
+        self.privacy_hook = None
         if self.skills is not None:
             self.skills.close(); self.skills = None
         if self.loop is not None:
@@ -886,3 +1000,6 @@ class ProductRuntime:
         self.environment.clear()
         if self.path_before is not None:
             sys.path[:] = self.path_before; self.path_before = None
+        if self._browser_sources_lease is not None:
+            self._browser_sources_lease.__exit__(None, None, None)
+            self._browser_sources_lease = None

@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import tempfile
 
 PROFILES = ('default', 'ai-daily')
@@ -16,6 +17,8 @@ PLUGINS = ('mimi_memory', 'mimi_tavern', 'mimi_capabilities', 'mimi_search_strat
 
 def component_hash(directory):
     root = Path(directory)
+    if root.is_symlink():
+        raise ValueError('plugin_symlink_not_allowed')
     h = hashlib.sha256()
     for path in sorted(root.rglob('*')):
         if path.is_symlink():
@@ -27,6 +30,46 @@ def component_hash(directory):
     return h.hexdigest()
 
 
+def _owned_paths(root, *, recursive=False):
+    """Check the whole mutation boundary before changing any permissions."""
+    paths = [Path(root)]
+    for path in paths:
+        info = path.lstat()
+        if stat.S_ISLNK(info.st_mode):
+            raise ValueError('plugin_symlink_not_allowed')
+        if info.st_uid != os.geteuid():
+            raise ValueError('plugin_not_owned')
+        if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+            raise ValueError('plugin_special_file_not_allowed')
+        if recursive and stat.S_ISDIR(info.st_mode):
+            paths.extend(sorted(path.iterdir()))
+    return paths
+
+
+def _writable_plugin_directories(root):
+    # copytree preserves signed resource directory modes (often 0555). Only
+    # authenticated runtime copies/staging belong here, never the source app.
+    # File modes/bytes are left alone, including hard-linked regular files.
+    paths = _owned_paths(root, recursive=True)
+    for path in paths:
+        if path.is_dir():
+            fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                info = os.fstat(fd)
+                if info.st_uid != os.geteuid():
+                    raise ValueError('plugin_not_owned')
+                mode = stat.S_IMODE(info.st_mode)
+                if mode & 0o700 != 0o700:
+                    os.fchmod(fd, mode | 0o700)
+            finally:
+                os.close(fd)
+
+
+def _remove_plugin_tree(root):
+    _writable_plugin_directories(root)
+    shutil.rmtree(root)
+
+
 def install_plugins(home, source, *, names=PLUGINS):
     """Install managed plugins, refusing to overwrite unrecorded user changes.
 
@@ -35,9 +78,16 @@ def install_plugins(home, source, *, names=PLUGINS):
     these are disk observations, not proof of Python imports.
     """
     home, source = Path(home), Path(source)
+    if home.exists() or home.is_symlink():
+        _owned_paths(home)
     plugins = home / 'plugins'
+    if plugins.exists() or plugins.is_symlink():
+        _owned_paths(plugins)
     plugins.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _owned_paths(home)
     manifest_path = home / 'mimi-context-plugin-hashes.json'
+    if manifest_path.exists() or manifest_path.is_symlink():
+        _owned_paths(manifest_path)
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
     if not isinstance(manifest, dict):
         raise ValueError('plugin_manifest_invalid')
@@ -52,14 +102,20 @@ def install_plugins(home, source, *, names=PLUGINS):
         if target.is_symlink():
             raise ValueError('plugin_symlink_not_allowed')
         if target.exists():
+            _owned_paths(target, recursive=True)
             actual = component_hash(target)
             if actual != desired[name] and actual != manifest.get(name):
                 raise ValueError('plugin_local_changes:' + name)
     backup_root = home / 'mimi-context-plugin-backups'
+    if backup_root.exists() or backup_root.is_symlink():
+        _owned_paths(backup_root)
     backup_root.mkdir(mode=0o700, exist_ok=True)
     for name in names:
         target = plugins / name
         if target.exists() and component_hash(target) == desired[name]:
+            # Heal identical legacy copies too, before a retained predecessor
+            # needs to remove them during a same-home rollback.
+            _writable_plugin_directories(target)
             continue
         stage = Path(tempfile.mkdtemp(prefix='.' + name + '-', dir=plugins))
         backup = None
@@ -68,22 +124,30 @@ def install_plugins(home, source, *, names=PLUGINS):
                             ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
             if component_hash(stage) != desired[name]:
                 raise ValueError('plugin_copy_mismatch')
+            _writable_plugin_directories(stage)
             if target.exists():
                 backup = backup_root / (name + '-' + component_hash(target))
+                if backup.is_symlink():
+                    raise ValueError('plugin_symlink_not_allowed')
                 if backup.exists():
+                    _owned_paths(backup, recursive=True)
                     if component_hash(backup) != component_hash(target):
                         raise ValueError('plugin_backup_conflict')
-                    shutil.rmtree(target)
+                    _remove_plugin_tree(target)
                 else:
+                    # macOS also needs directory write permission to rename a
+                    # legacy 0555 tree across parents (its '..' changes).
+                    _writable_plugin_directories(target)
                     os.rename(target, backup)
             try:
                 os.rename(stage, target)
             except BaseException:
                 if not target.exists() and backup is not None and backup.exists():
                     shutil.copytree(backup, target)
+                    _writable_plugin_directories(target)
                 raise
         finally:
-            if stage.exists(): shutil.rmtree(stage)
+            if stage.exists(): _remove_plugin_tree(stage)
     observed = {name: component_hash(plugins / name) for name in names}
     fd, temp = tempfile.mkstemp(prefix='.mimi-context-', dir=home)
     try:

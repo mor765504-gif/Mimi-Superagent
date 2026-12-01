@@ -121,12 +121,36 @@ class MediaEvidenceProjector:
         hmac_key: bytes | None = None,
         current_authority: Callable[[RefScope], bool] | None = None,
         material_exists: Callable[[Any], bool] | None = None,
+        site_icon_resolver: Any | None = None,
     ) -> None:
         self.registry = registry if registry is not None else ScopedRefRegistry(
             hmac_key=hmac_key,
             current_authority=current_authority,
             material_exists=material_exists,
         )
+        self.site_icon_resolver = site_icon_resolver
+
+    def _enrich_source_presentation(self, rec: Mapping[str, Any], scope: RefScope) -> dict[str, Any]:
+        out = dict(rec)
+        if self.site_icon_resolver is None or out.get('kind') != 'source':
+            return out
+        ref_id = out.get('ref')
+        if not isinstance(ref_id, str) or not ref_id:
+            return out
+        try:
+            pres = None
+            if callable(getattr(self.site_icon_resolver, 'for_presentation', None)):
+                pres = self.site_icon_resolver.for_presentation(ref_id, scope=scope)
+            elif callable(getattr(self.site_icon_resolver, 'resolve', None)):
+                pres = self.site_icon_resolver.resolve(ref_id, scope=scope)
+            if isinstance(pres, Mapping):
+                if isinstance(pres.get('favicon_host'), str) and pres['favicon_host']:
+                    out['favicon_host'] = pres['favicon_host']
+                if isinstance(pres.get('cached_favicon_url'), str) and pres['cached_favicon_url']:
+                    out['cached_favicon_url'] = pres['cached_favicon_url']
+        except Exception:
+            pass
+        return out
 
     def _bind_web_search_items(self, payload: Any, scope: RefScope, *, query: str = '') -> list[dict[str, Any]]:
         inner = _unwrap_capability_data(payload)
@@ -515,6 +539,11 @@ class MediaEvidenceProjector:
         out_result = json.dumps(annotated, ensure_ascii=False) if was_json_str and isinstance(annotated, (dict, list)) else annotated
 
         all_issued = src_refs + img_refs + evd_refs
+        presentation_sources = [self._enrich_source_presentation(r, sc) for r in src_refs]
+        presentation_bindings = {
+            r['ref']: (self._enrich_source_presentation(r, sc) if r.get('kind') == 'source' else r)
+            for r in all_issued
+        }
         # Canonical mimi-ui/1 tool.status event compatible with mimi-ui-events.js.
         event = {
             'contract': UI_CONTRACT,
@@ -532,8 +561,10 @@ class MediaEvidenceProjector:
                     'title': r.get('title', ''),
                     'read_depth': r['read_depth'],
                     'is_candidate': r.get('is_candidate', False),
+                    **({'favicon_host': r['favicon_host']} if r.get('favicon_host') else {}),
+                    **({'cached_favicon_url': r['cached_favicon_url']} if r.get('cached_favicon_url') else {}),
                 }
-                for r in src_refs
+                for r in presentation_sources
             ],
             'search': {
                 'tool': canon_tool,
@@ -542,7 +573,7 @@ class MediaEvidenceProjector:
                 'image_refs': [r['ref'] for r in img_refs],
                 'evidence_refs': [r['ref'] for r in evd_refs],
                 'candidate_refs': [r['ref'] for r in cand_refs],
-                'bindings': {r['ref']: r for r in all_issued},
+                'bindings': presentation_bindings,
             },
         }
         return {
@@ -622,6 +653,12 @@ class MediaEvidenceProjector:
             media_refs=media_refs,
             candidate_refs=candidate_refs,
         )
+        if self.site_icon_resolver is not None and isinstance(exported.get('bindings'), dict):
+            exported = dict(exported)
+            exported['bindings'] = {
+                k: (self._enrich_source_presentation(v, sc) if isinstance(v, Mapping) and v.get('kind') == 'source' else v)
+                for k, v in exported['bindings'].items()
+            }
 
         event = {
             'contract': UI_CONTRACT,
@@ -804,6 +841,9 @@ class MediaEvidenceProjector:
                             'scope_mismatch': True,
                             'reason': 'scope_mismatch',
                         }
-            return self.registry.resolve_ref(ref_id, scope=bound_scope, return_unverified=True)
+            resolved = self.registry.resolve_ref(ref_id, scope=bound_scope, return_unverified=True)
+            if isinstance(resolved, Mapping) and resolved.get('kind') == 'source' and resolved.get('verified') is True:
+                return self._enrich_source_presentation(resolved, bound_scope)
+            return resolved
 
         return _resolve

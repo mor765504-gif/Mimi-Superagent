@@ -1,6 +1,7 @@
 import {translator} from '../../shared/i18n.js';
+import {mountPersonalMigrationView} from '../personal_migration/index.js';
 const t=translator({
- refreshed:['记忆已从当前权威刷新','Memory refreshed from the current authority'],loading:['正在读取记忆…','Loading memory…'],scope:['记入范围','Save to scope'],readonly:['当前范围不可写','Current scope is not writable'],refresh:['刷新记忆','Refresh memory'],title:['秘秘记得的事','What Mimi remembers'],hint:['不对的就删掉，她以后不会再用。','Delete anything incorrect so Mimi will no longer use it.'],empty:['暂时没有。','No memories yet.'],add:['让秘秘记一条','Add a memory'],remove:['删掉这条','Delete this memory'],saved:['记下','Saved'],prefix:['记住：','Remember: '],
+ refreshed:['记忆已从当前权威刷新','Memory refreshed from the current authority'],loading:['正在读取记忆…','Loading memory…'],scope:['记入范围','Save to scope'],readonly:['当前范围不可写','Current scope is not writable'],refresh:['刷新记忆','Refresh memory'],importMemories:['导入现有记忆','Import existing memories'],closeImport:['收起导入','Close import'],title:['秘秘记得的事','What Mimi remembers'],hint:['不对的就删掉，她以后不会再用。','Delete anything incorrect so Mimi will no longer use it.'],empty:['暂时没有。','No memories yet.'],add:['让秘秘记一条','Add a memory'],remove:['删掉这条','Delete this memory'],saved:['记下','Saved'],prefix:['记住：','Remember: '],
  busy:['上一条记忆操作仍在处理中','A memory operation is still in progress'],needRead:['请先刷新可读记忆范围','Refresh readable memory scopes first'],badLength:['记忆内容需为 1–500 个字符','Memory must be 1–500 characters'],changed:['该记忆已变化，请刷新后再删除','This memory changed; refresh before deleting'],noScope:['当前身份没有可写记忆范围','This identity has no writable memory scope'],deleted:['已删除，当前范围已刷新','Deleted; the current scope has been refreshed'],remembered:['已记住，当前范围已刷新','Saved; the current scope has been refreshed'],submitted:['操作已提交；当前读回不可用，请刷新确认','Submitted; current readback is unavailable. Refresh to confirm'],unknown:['操作结果未知，保留原请求；请刷新确认后重试','Outcome unknown; original request retained. Refresh before retrying'],readError:['当前记忆不可读取：','Memory is unavailable: '],notApplied:['操作未应用：','Not applied: '],uncertain:['操作结果未知：','Outcome unknown: '],retained:['；已保留输入，请核对当前记忆后重试','; input retained. Check current memory and retry'],retainedRefresh:['；保留输入，请刷新确认','; input retained. Refresh to confirm']
 });
 function statusCopy(value) {
@@ -22,6 +23,7 @@ const key = () => globalThis.crypto.randomUUID();
 export function createMemoryController(ctx) {
   let scopes = [], snapshots = new Map(), status = '', loaded = false, busy = false;
   let selected = '', pending = null, composing = false, generation = 0;
+  let importOpen = false, importHandle = null;
   const prototype = ctx.prototype;
   const originalRender = prototype.get('renderPanel');
   const settingsPanel = prototype.get('settingsPanel');
@@ -52,7 +54,25 @@ export function createMemoryController(ctx) {
     element.insertAdjacentHTML('afterbegin', `<p class="d-p" role="status" data-memory-status>${escapeHTML(status ? statusCopy(status) : t(loaded?'refreshed':'loading'))}</p>` +
       `<p class="d-p">${[...snapshots.values()].map(s => `${escapeHTML(s.scope)} · scope_revision ${escapeHTML(s.scope_revision)}`).join('<br>')}</p>` +
       (writable.length ? `<label class="d-p"><span data-memory-label>${t('scope')}</span> <select data-memory-scope>${writable.map(s => `<option value="${escapeHTML(s.scope)}"${selected === s.scope ? ' selected' : ''}>${escapeHTML(s.scope)}</option>`).join('')}</select></label>` : `<p class="d-p" data-memory-readonly>${t('readonly')}</p>`) +
-      `<button class="ghost" data-act="memory:refresh">${t('refresh')}</button>`);
+      `<div class="t-foot" style="display:flex;gap:8px;flex-wrap:wrap">` +
+      `<button class="ghost" data-act="memory:refresh">${t('refresh')}</button>` +
+      `<button type="button" class="ghost" data-act="memory:import" data-memory-import-trigger aria-expanded="${String(importOpen)}">${t(importOpen ? 'closeImport' : 'importMemories')}</button>` +
+      `</div>`);
+    if (importOpen) {
+      element.insertAdjacentHTML('beforeend', `<div data-memory-import-host></div>`);
+      const importHost = element.querySelector?.('[data-memory-import-host]');
+      if (importHost) {
+        importHandle?.dispose?.();
+        importHandle = mountPersonalMigrationView(ctx, importHost, {
+          embedded: true,
+          entrySource: 'memory_management',
+          defaultSourceType: 'quick-memory',
+        });
+      }
+    } else if (importHandle) {
+      importHandle.dispose?.();
+      importHandle = null;
+    }
     localize();
     // Controls stay present; permission errors remain real action responses.
   }
@@ -64,6 +84,7 @@ export function createMemoryController(ctx) {
     const set=(selector,text)=>{const node=el.querySelector?.(selector);if(node)node.textContent=text;};
     set('[data-memory-status]',status ? statusCopy(status) : t(loaded?'refreshed':'loading'));
     set('[data-memory-label]',t('scope'));set('[data-memory-readonly]',t('readonly'));set('[data-act="memory:refresh"]',t('refresh'));
+    set('[data-memory-import-trigger]', t(importOpen ? 'closeImport' : 'importMemories'));
     set('[data-act="add-mem"]',t('add'));
     const title=ctx.slots?.['p-title']; if(title)title.textContent=t('title');
     for(const button of el.querySelectorAll?.('[data-act="del-mem"]')||[]) button.setAttribute('aria-label',t('remove'));
@@ -199,7 +220,20 @@ export function createMemoryController(ctx) {
       }
     }).catch(error => ctx.ui.toast(error.message));
   }
+  function toggleImport(force) {
+    importOpen = typeof force === 'boolean' ? force : !importOpen;
+    if (prototype.get('panelSub') !== 'memory') {
+      prototype.set('panelSub', 'memory');
+    }
+    paint();
+    return importHandle;
+  }
+
   function change(event) { if (event.target.matches?.('[data-memory-scope]')) selected = event.target.value; }
+  function handleClick(event) {
+    const btn = event?.target?.closest?.('[data-memory-import-trigger]');
+    if (btn) toggleImport();
+  }
   const invalidateAuth = () => {
     ++generation;
     scopes = []; snapshots.clear(); selected = ''; pending = null; loaded = false;
@@ -213,19 +247,24 @@ export function createMemoryController(ctx) {
     ctx.on?.('auth:retired', invalidateAuth),
     ctx.on?.('shell:view', resetComposing),
     ctx.on?.('chat:session', resetComposing),
+    ctx.on?.('migration:applied', () => { if (loaded) void refresh().catch(() => {}); }),
   ].filter(Boolean);
   prototype.set('MEMORY', []);
   prototype.set('renderPanel', render);
   ctx.root.addEventListener('submit', submit, true);
   ctx.root.addEventListener('change', change);
+  ctx.root.addEventListener('click', handleClick);
   const doc=ctx.root.ownerDocument, onLanguage=()=>localize();
   doc?.addEventListener?.('mimi:language',onLanguage);
-  return {open, add, remember, forget, refresh,
+  return {open, add, remember, forget, refresh, toggleImport,
     dispose() {
       offAuth.forEach(fn => fn());
+      importHandle?.dispose?.();
+      importHandle = null;
       doc?.removeEventListener?.('mimi:language',onLanguage);
       ++generation;
       ctx.root.removeEventListener('submit', submit, true); ctx.root.removeEventListener('change', change);
+      ctx.root.removeEventListener('click', handleClick);
       if (prototype.get('renderPanel') === render) prototype.set('renderPanel', originalRender);
     }};
 }
@@ -239,5 +278,6 @@ export default {
     'del-mem': (payload, ctx) => instances.get(ctx).forget(payload.id ?? payload.args?.[0]),
     'memory:refresh': (_, ctx) => instances.get(ctx).refresh(),
     'memory:remember': (payload, ctx) => instances.get(ctx).remember(payload.summary, payload.scope),
+    'memory:import': (payload, ctx) => instances.get(ctx).toggleImport(payload?.open),
   },
 };

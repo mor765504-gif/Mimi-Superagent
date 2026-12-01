@@ -289,7 +289,7 @@ export function normalizeSourceItem(item) {
     };
   }
   if (typeof item !== 'object') return null;
-  const url = sanitizeUrl(item.url || item.href || '');
+  const url = sanitizeUrl(item.source_url || item.url || item.href || '');
   const domain = extractDomain(item.domain || item.host || url || '');
   const rawTitle = typeof item.title === 'string' && item.title.trim()
     ? item.title.trim()
@@ -299,12 +299,14 @@ export function normalizeSourceItem(item) {
   const snippet = typeof item.snippet === 'string'
     ? item.snippet
     : (typeof item.summary === 'string' ? item.summary : '');
-  const cachedFavicon = sanitizeIconSrc(item.cached_favicon_url || item.favicon || '');
+  const rawFavicon=item.cached_favicon_url;
+  const cachedFavicon=typeof rawFavicon==='string' && rawFavicon.length<=90000 && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(rawFavicon)?rawFavicon:sanitizeIconSrc(rawFavicon || item.favicon || '');
   return {
     title,
     domain: domain || title,
     url,
     snippet,
     cached_favicon_url: cachedFavicon,
+    favicon_host: typeof item.favicon_host==='string'?item.favicon_host:null,
   };
 }

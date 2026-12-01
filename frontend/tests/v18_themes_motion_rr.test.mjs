@@ -232,7 +232,8 @@ test('W23 CSS Dual Theme & MO01-MO09 Motion Rules: Mist Blue #5C7CF6, Quiet Viol
   assert.match(actCss, /--act-accent:\s*var\(--gold-ink,/);
 
   const protoJs = fs.readFileSync(path.join(FRONTEND_DIR, 'web/shell/prototype.js'), 'utf8');
-  assert.match(protoJs, /titleEl\.textContent='Mimi'/);
+  assert.match(protoJs, /const brandName=en\?'Mimi':'秘秘';/);
+  assert.match(protoJs, /titleEl\.textContent=brandName;/);
   assert.match(protoJs, /data-helper-mode-pick/);
   assert.match(protoJs, /hasActiveThreadMessages/);
 

@@ -1,0 +1,8 @@
+Mimi Android Phone Agent Host
+Copyright 2026 Mimi Contributors
+
+This module references architectural patterns from:
+Mika
+Copyright 2026 wangzan101
+Licensed under the Apache License, Version 2.0 (https://github.com/wangzan101/Mika, pinned commit 834f331afdd5f4d3e063da2fb49d13a3dac8fac7).
+See android/UPSTREAM_REFERENCE.md for referenced scope and deliberate exclusions.

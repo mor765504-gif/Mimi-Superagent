@@ -161,8 +161,11 @@ test('W09 SEAM-04 Capability Center lifecycle: zero startup fetches, on-demand o
     // Opening triggers lazy on-demand catalog fetch (plus embedded plugins/ext-apps panel reads)
     center.open('cn');
     await new Promise(r => setImmediate(r));
-    assert.equal(httpCalls.filter(c => c.path.startsWith('/api/features/capabilities/catalog')).length, 1);
-    assert.equal(httpCalls.every(c => c.path.startsWith('/api/features/capabilities/catalog') || c.path.startsWith('/api/features/plugins/')), true);
+    const requests = httpCalls.map(call => call.path);
+    assert.deepEqual(requests.filter(path => path.startsWith('/api/features/capabilities/')), [
+      '/api/features/capabilities/catalog?preset=cn',
+    ]);
+    assert.equal(requests.every(path => path === '/api/features/capabilities/catalog?preset=cn' || path.startsWith('/api/features/plugins/')), true);
     assert.equal(center.snapshot().entries.find(e => e.id === 'wecom').availability, 'READY');
     assert.equal(center.snapshot().entries.find(e => e.id === 'tencent_docs').availability, 'UNVERIFIED');
 

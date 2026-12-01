@@ -30,6 +30,12 @@ import weakref
 from adapters.plugin_gateway.contracts import PluginContractError
 from adapters.plugin_gateway.contracts.store_layout import assert_no_second_sqlite_db
 
+from .destination_router import (
+    is_direct_destination_item,
+    retrieve_four_layer_memories,
+    rollback_routed_destinations,
+    route_item_to_destination,
+)
 from .models import (
     CoverageSummary,
     MIGRATION_CONTRACT_VERSION,
@@ -42,6 +48,7 @@ from .models import (
     is_valid_credential_ref,
     normalize_semver_or_default,
     resolve_caller_identity,
+    resolve_destination_route,
     utc_now_iso,
 )
 from .planner import MigrationPlan, PlanConflict, PlannedOperation, ReauthGroup, plan_migration
@@ -146,6 +153,9 @@ class RollbackReceipt:
     removed_routine_ids: tuple[str, ...]
     preserved_routine_ids: tuple[str, ...]
     errors: tuple[dict[str, Any], ...] = ()
+    removed_session_ids: tuple[str, ...] = ()
+    removed_attachment_ids: tuple[str, ...] = ()
+    removed_memory_keys: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -157,6 +167,9 @@ class RollbackReceipt:
             "preserved_pre_existing_ids": list(self.preserved_pre_existing_ids),
             "removed_routine_ids": list(self.removed_routine_ids),
             "preserved_routine_ids": list(self.preserved_routine_ids),
+            "removed_session_ids": list(self.removed_session_ids),
+            "removed_attachment_ids": list(self.removed_attachment_ids),
+            "removed_memory_keys": list(self.removed_memory_keys),
             "errors": [dict(e) for e in self.errors],
         }
 
@@ -169,6 +182,9 @@ class RollbackReceipt:
             preserved_pre_existing_ids=tuple(str(x) for x in (payload.get("preserved_pre_existing_ids") or ())),
             removed_routine_ids=tuple(str(x) for x in (payload.get("removed_routine_ids") or ())),
             preserved_routine_ids=tuple(str(x) for x in (payload.get("preserved_routine_ids") or ())),
+            removed_session_ids=tuple(str(x) for x in (payload.get("removed_session_ids") or ())),
+            removed_attachment_ids=tuple(str(x) for x in (payload.get("removed_attachment_ids") or ())),
+            removed_memory_keys=tuple(str(x) for x in (payload.get("removed_memory_keys") or ())),
             errors=tuple(dict(e) for e in (payload.get("errors") or ()) if isinstance(e, Mapping)),
         )
 
@@ -193,6 +209,7 @@ class MigrationReceipt:
     rolled_back: bool = False
     rollback_receipt: RollbackReceipt | None = None
     error: dict[str, Any] | None = None
+    destination_routing: dict[str, Any] = field(default_factory=dict)
 
     def with_replay(self) -> "MigrationReceipt":
         return MigrationReceipt(
@@ -214,6 +231,7 @@ class MigrationReceipt:
             rolled_back=self.rolled_back,
             rollback_receipt=self.rollback_receipt,
             error=dict(self.error) if isinstance(self.error, Mapping) else None,
+            destination_routing=dict(self.destination_routing),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -234,6 +252,7 @@ class MigrationReceipt:
             "reauth_groups": [g.to_dict() for g in self.reauth_groups],
             "routine_handoffs": [r.to_dict() for r in self.routine_handoffs],
             "coverage": self.coverage.to_dict(),
+            "destination_routing": dict(self.destination_routing),
             "rolled_back": self.rolled_back,
             "rollback_receipt": self.rollback_receipt.to_dict() if self.rollback_receipt else None,
             "error": dict(self.error) if isinstance(self.error, Mapping) else None,
@@ -306,6 +325,7 @@ class MigrationReceipt:
             rolled_back=bool(payload.get("rolled_back", False)),
             rollback_receipt=RollbackReceipt.from_dict(rb_raw) if isinstance(rb_raw, Mapping) else None,
             error=dict(payload["error"]) if isinstance(payload.get("error"), Mapping) else None,
+            destination_routing=dict(payload.get("destination_routing") or {}),
         )
 
 
@@ -378,6 +398,8 @@ class PersonalMigrationManager:
         self._routines_by_scope: dict[str, dict[str, RoutineHandoffRecord]] = {}
         self._plugin_origins_by_scope: dict[str, dict[str, dict[str, Any]]] = {}
         self._retired_plugin_counts: dict[str, int] = {}
+        self._routed_by_scope: dict[str, dict[str, dict[str, Any]]] = {}
+        self._sync_manifest_by_scope: dict[str, dict[str, dict[str, Any]]] = {}
         if self._state_path is not None:
             self._load_state()
 
@@ -417,6 +439,18 @@ class PersonalMigrationManager:
                 }
         for pid, cnt in (doc.get("retired_plugin_counts") or {}).items():
             self._retired_plugin_counts[str(pid)] = int(cnt)
+        for ik, routed in (doc.get("routed_by_scope") or {}).items():
+            if isinstance(routed, Mapping):
+                self._routed_by_scope[str(ik)] = {
+                    str(dest): {str(k): dict(v) for k, v in dmap.items() if isinstance(v, Mapping)}
+                    for dest, dmap in routed.items()
+                    if isinstance(dmap, Mapping)
+                }
+        for ik, smap in (doc.get("sync_manifest_by_scope") or {}).items():
+            if isinstance(smap, Mapping):
+                self._sync_manifest_by_scope[str(ik)] = {
+                    str(agent): dict(entry) for agent, entry in smap.items() if isinstance(entry, Mapping)
+                }
 
     def _persist_state(self) -> None:
         path = self._state_path
@@ -442,6 +476,17 @@ class PersonalMigrationManager:
                 for ik, origins in self._plugin_origins_by_scope.items()
             },
             "retired_plugin_counts": {pid: int(cnt) for pid, cnt in self._retired_plugin_counts.items()},
+            "routed_by_scope": {
+                ik: {
+                    dest: {k: dict(v) for k, v in dmap.items()}
+                    for dest, dmap in routed.items()
+                }
+                for ik, routed in self._routed_by_scope.items()
+            },
+            "sync_manifest_by_scope": {
+                ik: {agent: dict(entry) for agent, entry in smap.items()}
+                for ik, smap in self._sync_manifest_by_scope.items()
+            },
         }
         assert_zero_secrets(payload, "$.personal_migration_state")
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -583,6 +628,86 @@ class PersonalMigrationManager:
             self._persist_state()
         return updated
 
+    def get_routed_bucket(self, identity_key: str) -> dict[str, dict[str, Any]]:
+        with self._lock:
+            return self._routed_by_scope.setdefault(identity_key, {
+                "chat_history": {},
+                "library": {},
+                "memory_management": {},
+            })
+
+    def list_destinations(self, identity: Any, *, gateway: Any | None = None) -> dict[str, Any]:
+        ident = resolve_caller_identity(identity)
+        ik = ident["identity_key"]
+        eff_gw = gateway or self.gateway
+        gw_status = eff_gw.get_status(identity) if eff_gw is not None and hasattr(eff_gw, "get_status") else {"plugins": []}
+        with self._lock:
+            bucket = self._routed_by_scope.get(ik) or {}
+            chat_sessions = [dict(v) for v in (bucket.get("chat_history") or {}).values()]
+            lib_atts = [dict(v) for v in (bucket.get("library") or {}).values()]
+            memories = [dict(v) for v in (bucket.get("memory_management") or {}).values()]
+        cap_plugins = [
+            dict(p)
+            for p in (gw_status.get("plugins") or ())
+            if isinstance(p, Mapping) and str(p.get("plugin_id") or "").startswith("mig.")
+        ]
+        return {
+            "chat_history": chat_sessions,
+            "library": lib_atts,
+            "memory_management": memories,
+            "capability_center": cap_plugins,
+        }
+
+    def search_memories(
+        self,
+        identity: Any,
+        *,
+        query: str = "",
+        layer: str | None = None,
+        mimi_memory: Any | None = None,
+    ) -> dict[str, Any]:
+        ident = resolve_caller_identity(identity)
+        ik = ident["identity_key"]
+        with self._lock:
+            bucket = dict(self._routed_by_scope.get(ik) or {})
+        return retrieve_four_layer_memories(
+            bucket,
+            identity=identity,
+            query=query,
+            layer=layer,
+            mimi_memory=mimi_memory,
+        )
+
+    def get_sync_manifest(self, identity: Any) -> dict[str, dict[str, Any]]:
+        ident = resolve_caller_identity(identity)
+        ik = ident["identity_key"]
+        with self._lock:
+            return {k: dict(v) for k, v in (self._sync_manifest_by_scope.get(ik) or {}).items()}
+
+    def update_sync_entry(
+        self,
+        identity: Any,
+        *,
+        agent_type: str,
+        source_root: str,
+        source_digest: str,
+        migration_id: str | None = None,
+    ) -> dict[str, Any]:
+        ident = resolve_caller_identity(identity)
+        ik = ident["identity_key"]
+        with self._lock:
+            smap = self._sync_manifest_by_scope.setdefault(ik, {})
+            entry = {
+                "agent_type": str(agent_type),
+                "source_root": str(source_root),
+                "digest": str(source_digest),
+                "last_synced_at": utc_now_iso(),
+                "migration_id": migration_id,
+            }
+            smap[str(agent_type)] = entry
+            self._persist_state()
+            return dict(entry)
+
     def get_status(self, identity: Any, *, gateway: Any | None = None) -> dict[str, Any]:
         ident = resolve_caller_identity(identity)
         ik = ident["identity_key"]
@@ -600,6 +725,8 @@ class PersonalMigrationManager:
                 r.to_dict()
                 for r in (self._routines_by_scope.get(ik) or {}).values()
             ]
+            sync_manifest = {k: dict(v) for k, v in (self._sync_manifest_by_scope.get(ik) or {}).items()}
+        destinations = self.list_destinations(identity, gateway=eff_gw)
         return {
             "contract_version": MIGRATION_CONTRACT_VERSION,
             "identity": ident,
@@ -608,6 +735,8 @@ class PersonalMigrationManager:
             "migrations": receipts,
             "routines": routines,
             "gateway_plugins": gw_status.get("plugins", []),
+            "destinations": destinations,
+            "sync_manifest": sync_manifest,
         }
 
 
@@ -743,6 +872,7 @@ def apply_migration(
     source_quiesced_routines: Sequence[str] = (),
     rollback_on_failure: bool = True,
     manager: PersonalMigrationManager | None = None,
+    destination_services: Mapping[str, Any] | None = None,
 ) -> MigrationReceipt:
     """Apply an approved `MigrationPlan` strictly through W01's public `UnifiedPluginGateway` ports.
 
@@ -819,6 +949,21 @@ def apply_migration(
     applied_records: list[AppliedItemRecord] = []
     final_items_by_id: dict[str, MigrationItem] = {}
     final_routines: list[RoutineHandoffRecord] = []
+    dest_routing_summary: dict[str, Any] = {
+        "chat_history": {"created_session_ids": [], "deduplicated": 0},
+        "library": {"created_attachment_ids": [], "dsh_preview_refs": [], "deduplicated": 0},
+        "memory_management": {
+            "created_memory_keys": [],
+            "deduplicated": 0,
+            "layer_counts": {
+                "layer_a_source": 0,
+                "layer_b_reading_record": 0,
+                "layer_c_derived_knowledge": 0,
+                "layer_d_published_skill": 0,
+            },
+        },
+        "capability_center": {"created_plugin_ids": [], "reused_or_dedup": 0},
+    }
 
     quiesced_set = {str(r) for r in (source_quiesced_routines or ())}
     mig_seed = canonical_json_sha256({"identity": identity_key, "idem": eff_idem, "plan": plan_obj.plan_digest})
@@ -840,6 +985,8 @@ def apply_migration(
                 eff_status = "configured" if op.action in ("noop_existing", "deduplicate") else "importable"
                 if snap_item is not None:
                     final_items_by_id[op.item_id] = snap_item.with_status(eff_status)
+                if op.action in ("noop_existing", "deduplicate"):
+                    dest_routing_summary["capability_center"]["reused_or_dedup"] += 1
                 applied_records.append(
                     AppliedItemRecord(
                         item_id=op.item_id,
@@ -854,6 +1001,55 @@ def apply_migration(
                             else None
                         ),
                         pre_existing=bool(op.target_plugin_id and op.target_plugin_id in pre_existing_map),
+                    )
+                )
+                continue
+
+            if op.action == "create" and snap_item is not None and is_direct_destination_item(snap_item):
+                with mgr._lock:
+                    routed_bucket = mgr.get_routed_bucket(identity_key)
+                route_res = route_item_to_destination(
+                    item=snap_item,
+                    identity=norm_identity,
+                    migration_id=migration_id,
+                    idempotency_key=eff_idem,
+                    routed_bucket=routed_bucket,
+                    destination_services=destination_services,
+                )
+                route_name = route_res["destination_route"]
+                act = route_res["action_taken"]
+                if route_name == "chat_history":
+                    if act == "created" and route_res.get("target_ref"):
+                        dest_routing_summary["chat_history"]["created_session_ids"].append(route_res["target_ref"])
+                    elif act == "deduplicated":
+                        dest_routing_summary["chat_history"]["deduplicated"] += 1
+                elif route_name == "library":
+                    if act == "created" and route_res.get("target_ref"):
+                        dest_routing_summary["library"]["created_attachment_ids"].append(route_res["target_ref"])
+                        if route_res.get("dsh_preview_ref"):
+                            dest_routing_summary["library"]["dsh_preview_refs"].append(route_res["dsh_preview_ref"])
+                    elif act == "deduplicated":
+                        dest_routing_summary["library"]["deduplicated"] += 1
+                        if route_res.get("dsh_preview_ref"):
+                            dest_routing_summary["library"]["dsh_preview_refs"].append(route_res["dsh_preview_ref"])
+                elif route_name == "memory_management":
+                    dest_routing_summary["memory_management"]["created_memory_keys"].extend(route_res.get("created_keys") or ())
+                    dest_routing_summary["memory_management"]["deduplicated"] += len(route_res.get("deduplicated_keys") or ())
+                    for lk, cnt in (route_res.get("layer_counts") or {}).items():
+                        dest_routing_summary["memory_management"]["layer_counts"][lk] = (
+                            dest_routing_summary["memory_management"]["layer_counts"].get(lk, 0) + int(cnt)
+                        )
+                final_items_by_id[op.item_id] = snap_item.with_status("verified")
+                applied_records.append(
+                    AppliedItemRecord(
+                        item_id=op.item_id,
+                        target_plugin_id=None,
+                        action_taken=act,
+                        status="verified",
+                        auth_requirement=op.auth_requirement,
+                        credential_ref=op.credential_ref,
+                        generation=None,
+                        pre_existing=False,
                     )
                 )
                 continue
@@ -1153,11 +1349,19 @@ def apply_migration(
             routine_handoffs=tuple(final_routines),
             coverage=updated_coverage,
             rolled_back=False,
+            rollback_receipt=None,
             error=err_dict,
+            destination_routing=dest_routing_summary,
         )
         mgr.save_receipt(identity_key, partial_receipt)
         if rollback_on_failure:
-            rb = rollback_migration(gateway, identity, partial_receipt, manager=mgr)
+            rb = rollback_migration(
+                gateway,
+                identity,
+                partial_receipt,
+                manager=mgr,
+                destination_services=destination_services,
+            )
             return mgr.get_receipt(identity, migration_id)
         return partial_receipt
 
@@ -1166,6 +1370,8 @@ def apply_migration(
         scope_rt = mgr._routines_by_scope.setdefault(identity_key, {})
         for r in final_routines:
             scope_rt[r.routine_id] = r
+
+    dest_routing_summary["capability_center"]["created_plugin_ids"] = list(created_plugin_ids)
 
     receipt = MigrationReceipt(
         migration_id=migration_id,
@@ -1183,6 +1389,7 @@ def apply_migration(
         reauth_groups=tuple(remaining_reauth),
         routine_handoffs=tuple(final_routines),
         coverage=updated_coverage,
+        destination_routing=dest_routing_summary,
     )
     mgr.save_receipt(identity_key, receipt)
     return receipt
@@ -1194,6 +1401,7 @@ def rollback_migration(
     receipt_or_id: MigrationReceipt | Mapping[str, Any] | str,
     *,
     manager: PersonalMigrationManager | None = None,
+    destination_services: Mapping[str, Any] | None = None,
 ) -> RollbackReceipt:
     """Safely remove ONLY newly created bindings from `receipt_or_id` while leaving pre-existing connections/grants intact."""
     if gateway is None or not all(hasattr(gateway, m) for m in ("plan", "apply", "get_status")):
@@ -1303,6 +1511,14 @@ def rollback_migration(
                 scope_routines[rh.routine_id] = rolled
                 preserved_routines.append(rh.routine_id)
 
+        routed_bucket = mgr.get_routed_bucket(identity_key)
+        routed_rb = rollback_routed_destinations(
+            routed_bucket=routed_bucket,
+            identity=norm_identity,
+            migration_id=receipt.migration_id,
+            destination_services=destination_services,
+        )
+
     rb_receipt = RollbackReceipt(
         migration_id=receipt.migration_id,
         rolled_back_at=utc_now_iso(),
@@ -1310,6 +1526,9 @@ def rollback_migration(
         preserved_pre_existing_ids=receipt.pre_existing_plugin_ids,
         removed_routine_ids=tuple(removed_routines),
         preserved_routine_ids=tuple(preserved_routines),
+        removed_session_ids=tuple(routed_rb.get("removed_session_ids") or ()),
+        removed_attachment_ids=tuple(routed_rb.get("removed_attachment_ids") or ()),
+        removed_memory_keys=tuple(routed_rb.get("removed_memory_keys") or ()),
         errors=tuple(errors),
     )
     mgr.mark_rolled_back(identity_key, receipt, rb_receipt)

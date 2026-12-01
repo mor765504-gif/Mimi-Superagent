@@ -396,11 +396,74 @@ function createStatefulMigrationBackend() {
         pre_existing_plugin_ids: [...preExistingIds],
         reauth_groups: credRefs['item:claude:user:mcp_server:notion:0001'] ? [] : (plan?.reauth_groups || []),
         routine_handoffs: plan?.routine_handoffs || [],
+        destination_routing: {
+          chat_history: { created_session_ids: ['mig-chat-chatgpt-01'], deduplicated: 0 },
+          library: {
+            created_attachment_ids: ['lib-att-spec-01'],
+            dsh_preview_refs: ['mimi-resource://file/lib-att-spec-01/spec.pdf'],
+            deduplicated: 0,
+          },
+          memory_management: {
+            created_memory_keys: ['mig:codex:layer_c_derived_knowledge:01'],
+            deduplicated: 0,
+            layer_counts: {
+              layer_a_source: 0,
+              layer_b_reading_record: 0,
+              layer_c_derived_knowledge: 1,
+              layer_d_published_skill: 0,
+            },
+          },
+          capability_center: { created_plugin_ids: [...createdIds], reused_or_dedup: 0 },
+        },
         coverage,
         rolled_back: false,
       };
       appliedIdempotency.set(idem, receipt);
       return receipt;
+    }
+
+    if (urlPath === '/api/features/migration/parse-import') {
+      return {
+        contract_version: MIGRATION_CONTRACT_VERSION,
+        scan_id: 'scan-parsed-001',
+        scanned_at: '2026-12-01T00:00:00Z',
+        host_label: 'local-host',
+        allowed_roots: [],
+        items: sampleItems,
+        blocked_paths: [],
+        coverage,
+      };
+    }
+
+    if (urlPath === '/api/features/migration/sync') {
+      return {
+        ok: true,
+        changed: true,
+        scan_report: {
+          contract_version: MIGRATION_CONTRACT_VERSION,
+          scan_id: 'scan-sync-001',
+          scanned_at: '2026-12-01T00:00:00Z',
+          host_label: 'local-host',
+          allowed_roots: ['/tmp/allowed-workspace'],
+          items: sampleItems,
+          blocked_paths: [],
+          coverage,
+        },
+      };
+    }
+
+    if (urlPath.startsWith('/api/features/migration/memories/search')) {
+      return {
+        query: 'pytest',
+        count: 1,
+        items: [
+          {
+            subject_key: 'mig:codex:layer_c_derived_knowledge:01',
+            layer: 'layer_c_derived_knowledge',
+            summary: 'Prefer pytest -v for migration verification',
+          },
+        ],
+      };
     }
 
     if (urlPath === '/api/features/migration/rollback') {
@@ -415,6 +478,9 @@ function createStatefulMigrationBackend() {
         preserved_pre_existing_ids: [...preExistingIds],
         removed_routine_ids: ['routine:claude:user:daily-brief'],
         preserved_routine_ids: [],
+        removed_session_ids: ['mig-chat-chatgpt-01'],
+        removed_attachment_ids: ['lib-att-spec-01'],
+        removed_memory_keys: ['mig:codex:layer_c_derived_knowledge:01'],
         errors: [],
       };
     }
@@ -560,7 +626,28 @@ test('W02 full wizard DOM lifecycle: scan -> coverage honesty & history distinct
     assert.equal(replayRes.idempotent_replay, true);
     assert.ok(dom.pluginSlot.querySelector('[data-pmig-idempotent-replay="true"]'));
 
-    // 3. Safe Rollback -> removes newly created items while preserving pre-existing `mcp.preexisting.github`
+    // Verify 4-Way Destination Routing cards, DSH mimi-resource:// preview trigger, and 4-layer memory search
+    assert.ok(dom.pluginSlot.querySelector('[data-pmig-destination-routing]'));
+    assert.equal(dom.pluginSlot.querySelector('[data-pmig-dest="chat_history"] strong').textContent, '1');
+    assert.equal(dom.pluginSlot.querySelector('[data-pmig-dest="library"] strong').textContent, '1');
+    assert.equal(dom.pluginSlot.querySelector('[data-pmig-dest="memory_management"] strong').textContent, '1');
+    assert.ok(dom.pluginSlot.querySelector('[data-pmig-dest="capability_center"]'));
+
+    const dshBtn = dom.pluginSlot.querySelector('[data-pmig-act="preview-dsh"]');
+    assert.ok(dshBtn, 'DSH mimi-resource:// preview button rendered');
+    assert.match(dshBtn.getAttribute('data-dsh-ref'), /^mimi-resource:\/\/file\//);
+    dshBtn.click();
+    assert.ok(events.some(e => e.name === 'dsh:document-preview' && String(e.payload?.ref || '').startsWith('mimi-resource://')));
+    assert.ok(dom.pluginSlot.querySelector('[data-pmig-dsh-preview][data-preview-component="ui-sidebar-documentpreview"]'));
+
+    dom.pluginSlot.querySelector('[data-pmig-memory-search-input]').value = 'pytest';
+    dom.pluginSlot.querySelector('[data-pmig-act="search-memories"]').click();
+    await flush();
+    const memHit = dom.pluginSlot.querySelector('[data-pmig-memory-hit]');
+    assert.ok(memHit);
+    assert.equal(memHit.getAttribute('data-memory-layer'), 'layer_c_derived_knowledge');
+
+    // 3. Safe Rollback -> removes newly created items across all 4 destinations while preserving pre-existing `mcp.preexisting.github`
     dom.pluginSlot.querySelector('[data-pmig-act="rollback"]').click();
     await flush();
 
@@ -568,7 +655,43 @@ test('W02 full wizard DOM lifecycle: scan -> coverage honesty & history distinct
     const rbSummary = dom.pluginSlot.querySelector('[data-pmig-rollback-summary]');
     assert.ok(rbSummary);
     assert.match(rbSummary.textContent, /mcp\.preexisting\.github/);
+    assert.match(rbSummary.textContent, /mig-chat-chatgpt-01/);
+    assert.match(rbSummary.textContent, /lib-att-spec-01/);
     assert.ok(events.some(e => e.name === 'migration:rolled-back'));
+  } finally {
+    view.dispose();
+  }
+});
+
+test('W02 VNext18 source types (Hermes/LibreChat/Takeout/QuickMemory), parse-import, and incremental sync triggers', async () => {
+  const dom = createTestDom({ lang: 'en', theme: 'light', viewportWidth: 1280 });
+  const backend = createStatefulMigrationBackend();
+  const view = mountPersonalMigrationView(
+    { root: dom.root, http: backend.http, on: () => () => {}, emit: () => {}, ui: { toast() {} } },
+    dom.pluginSlot,
+    { allowedRoots: ['/tmp/allowed-workspace'] },
+  );
+
+  try {
+    assert.match(dom.pluginSlot.textContent, /Import and Migration/);
+    assert.match(dom.pluginSlot.textContent, /ChatGPT, Claude, Gemini and other agents/);
+
+    const sourceSelect = dom.pluginSlot.querySelector('[data-pmig-source-type]');
+    assert.ok(sourceSelect);
+    for (const expectedSource of ['openclaw', 'claude-code', 'codex', 'cursor', 'grok-bot', 'chatgpt', 'claude', 'gemini', 'quick-memory']) {
+      assert.ok(sourceSelect.querySelector(`option[value="${expectedSource}"]`), `Missing source option ${expectedSource}`);
+    }
+
+    // Parse-import (ChatGPT / Gemini / Quick Memory)
+    dom.pluginSlot.querySelector('[data-pmig-import-payload]').value = 'Prefer pytest -v for verification.';
+    dom.pluginSlot.querySelector('[data-pmig-act="parse-import"]').click();
+    await flush();
+    assert.ok(backend.requestsLog.some(r => r.path === '/api/features/migration/parse-import'));
+
+    // Incremental sync trigger
+    dom.pluginSlot.querySelector('[data-pmig-act="sync"]').click();
+    await flush();
+    assert.ok(backend.requestsLog.some(r => r.path === '/api/features/migration/sync'));
   } finally {
     view.dispose();
   }
@@ -596,7 +719,8 @@ test('W02 responsive layout (1280px desktop & 390px mobile), OLED dark theme (#0
   await view.scan();
   const rootEl = dom.pluginSlot.querySelector('[data-personal-migration]');
   assert.equal(rootEl.getAttribute('data-theme'), 'dark');
-  assert.match(dom.pluginSlot.textContent, /个人 AI 工作环境迁移向导/);
+  assert.match(dom.pluginSlot.textContent, /导入与迁移/);
+  assert.match(dom.pluginSlot.textContent, /ChatGPT、Claude、Gemini 及其他智能体/);
   assert.match(dom.pluginSlot.textContent, /不可迁移专属能力与未识别项/);
   view.dispose();
 

@@ -570,6 +570,23 @@ def _epoch_from_iso(value):
         return None
 
 
+def observed_connection_state(status):
+    reason = str(status.get('reason') or '')
+    if reason == 'source_permission_denied':
+        return 'AUTH_REQUIRED'
+    if status.get('full_ready') is True:
+        return 'AUTHORIZED'
+    if 'revoked' in reason:
+        return 'REVOKED'
+    if 'expired' in reason:
+        return 'EXPIRED'
+    if status.get('configured') is not True:
+        return 'UNCONFIGURED'
+    if status.get('authorized') is not True:
+        return 'AUTH_REQUIRED'
+    return 'ERROR'
+
+
 def get_connection_status(
     provider_id,
     *,
@@ -609,22 +626,9 @@ def get_connection_status(
             with service.store._lock:
                 status = service._status(scope, provider_id)
             ts = _epoch_from_iso(status.get('last_verified'))
-            reason = str(status.get('reason') or '')
-            if status.get('full_ready') is True:
-                state = 'AUTHORIZED'
-            elif 'revoked' in reason:
-                state = 'REVOKED'
-            elif 'expired' in reason:
-                state = 'EXPIRED'
-            elif status.get('configured') is not True:
-                state = 'UNCONFIGURED'
-            elif status.get('authorized') is not True:
-                state = 'AUTH_REQUIRED'
-            else:
-                state = 'ERROR'
             return {
                 'provider_id': provider_id,
-                'state': state,
+                'state': observed_connection_state(status),
                 'receipt_ref': receipt_ref or status.get('binding_target'),
                 'manual_fallback_url': fallback,
                 'last_verified_at': ts if ts is not None else last_verified_at,

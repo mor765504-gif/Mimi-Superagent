@@ -24,6 +24,8 @@ import {
   sanitizeInlineSvg,
   stableActivityKey,
 } from './sanitize.js';
+import { getCachedSiteFavicon, enqueueSiteFaviconResolution } from '../icons/site-favicon-client.js';
+import { websiteHostname } from '../icons/site-identity.js';
 
 export { ACTIVITY_STATUSES, normalizeStatus, getStatusLabel, formatElapsed, extractVisibleSummaryText };
 
@@ -157,7 +159,7 @@ function setIconSlot(doc, slot, { identity, fallbackType, resolveIcon, theme, si
       slot.innerHTML = cleanSvg;
       return;
     }
-    const cleanSrc = sanitizeIconSrc(resolved.src);
+    const cleanSrc = resolved.source==='cached_favicon' && typeof resolved.src==='string' && resolved.src.length<=90000 && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(resolved.src) ? resolved.src : sanitizeIconSrc(resolved.src);
     if (cleanSrc) {
       const attrs = {
         src: cleanSrc,
@@ -248,7 +250,31 @@ function renderStatusPill(doc, pillEl, status, type, lang) {
   pillEl.append(iconWrap, labelEl);
 }
 
-function renderSourcePillsRow(doc, rowEl, sources, { resolveIcon, theme }) {
+function bindSourceFaviconSlot(doc, favSlot, src, { resolveIcon, theme, size, pendingFavicons }) {
+  const host = websiteHostname(src.url || '') || websiteHostname(src.domain || '', { domainOnly: true });
+  const clientCached = !src.cached_favicon_url && host ? getCachedSiteFavicon(host) : null;
+  setIconSlot(doc, favSlot, {
+    identity: {
+      id: src.domain || 'source',
+      name: src.domain || src.title,
+      kind: 'source',
+      domain: src.domain,
+      url: src.url,
+      favicon_host: clientCached ? clientCached.favicon_host : src.favicon_host,
+      cached_favicon_url: clientCached ? clientCached.cached_favicon_url : src.cached_favicon_url,
+    },
+    fallbackType: 'globe',
+    resolveIcon,
+    theme,
+    size,
+  });
+  if (host && src.url && favSlot.getAttribute?.('data-icon-source') === 'system_fallback') {
+    favSlot.setAttribute('data-site-favicon-host', host);
+    pendingFavicons.push({ host, source_url: src.url, source_ref: src.ref, element: favSlot });
+  }
+}
+
+function renderSourcePillsRow(doc, rowEl, sources, { resolveIcon, theme, fetchFn, sessionId }) {
   rowEl.innerHTML = '';
   if (!sources.length) {
     rowEl.setAttribute('data-empty', 'true');
@@ -257,6 +283,7 @@ function renderSourcePillsRow(doc, rowEl, sources, { resolveIcon, theme }) {
   rowEl.removeAttribute('data-empty');
 
   const seenDomains = new Set();
+  const pendingFavicons = [];
   let staggerIndex = 0;
 
   for (const src of sources) {
@@ -289,19 +316,7 @@ function renderSourcePillsRow(doc, rowEl, sources, { resolveIcon, theme }) {
     staggerIndex += 1;
 
     const favSlot = el(doc, 'span', 'act-source-favicon', { 'aria-hidden': 'true' });
-    setIconSlot(doc, favSlot, {
-      identity: {
-        id: src.domain || 'source',
-        name: src.domain || src.title,
-        kind: 'source',
-        domain: src.domain,
-        cached_favicon_url: src.cached_favicon_url,
-      },
-      fallbackType: 'globe',
-      resolveIcon,
-      theme,
-      size: 13,
-    });
+    bindSourceFaviconSlot(doc, favSlot, src, { resolveIcon, theme, size: 13, pendingFavicons });
 
     const text = el(doc, 'span', 'act-source-domain');
     text.textContent = label;
@@ -309,10 +324,15 @@ function renderSourcePillsRow(doc, rowEl, sources, { resolveIcon, theme }) {
     pill.append(favSlot, text);
     rowEl.append(pill);
   }
+
+  if (pendingFavicons.length > 0) {
+    enqueueSiteFaviconResolution(pendingFavicons, { doc, root: rowEl, fetchFn, sessionId });
+  }
 }
 
-function renderSourcesList(doc, listEl, sources, { resolveIcon, theme }) {
+function renderSourcesList(doc, listEl, sources, { resolveIcon, theme, fetchFn, sessionId }) {
   listEl.innerHTML = '';
+  const pendingFavicons = [];
   for (let i = 0; i < sources.length; i += 1) {
     const src = sources[i];
     const item = el(doc, 'li', 'act-source-item');
@@ -331,19 +351,7 @@ function renderSourcesList(doc, listEl, sources, { resolveIcon, theme }) {
       : el(doc, 'span', 'act-source-link act-source-link-static');
 
     const favSlot = el(doc, 'span', 'act-source-favicon', { 'aria-hidden': 'true' });
-    setIconSlot(doc, favSlot, {
-      identity: {
-        id: src.domain || 'source',
-        name: src.domain || src.title,
-        kind: 'source',
-        domain: src.domain,
-        cached_favicon_url: src.cached_favicon_url,
-      },
-      fallbackType: 'globe',
-      resolveIcon,
-      theme,
-      size: 14,
-    });
+    bindSourceFaviconSlot(doc, favSlot, src, { resolveIcon, theme, size: 14, pendingFavicons });
 
     const meta = el(doc, 'span', 'act-source-meta');
     const titleEl = el(doc, 'span', 'act-source-title');
@@ -373,9 +381,13 @@ function renderSourcesList(doc, listEl, sources, { resolveIcon, theme }) {
 
     listEl.append(item);
   }
+
+  if (pendingFavicons.length > 0) {
+    enqueueSiteFaviconResolution(pendingFavicons, { doc, root: listEl, fetchFn, sessionId });
+  }
 }
 
-function renderStepsList(doc, listEl, steps, parentStatus, { resolveIcon, theme, lang }) {
+function renderStepsList(doc, listEl, steps, parentStatus, { resolveIcon, theme, lang, fetchFn, sessionId }) {
   const existingByKey = new Map();
   for (const child of Array.from(listEl.children || [])) {
     const k = child.getAttribute?.('data-step-key');
@@ -479,7 +491,7 @@ function renderStepsList(doc, listEl, steps, parentStatus, { resolveIcon, theme,
     const stepSources = Array.isArray(raw.sources)
       ? raw.sources.map(normalizeSourceItem).filter(Boolean)
       : [];
-    renderSourcePillsRow(doc, subSourcesNode, stepSources, { resolveIcon, theme });
+    renderSourcePillsRow(doc, subSourcesNode, stepSources, { resolveIcon, theme, fetchFn, sessionId });
 
     nextNodes.push(li);
   }
@@ -872,6 +884,8 @@ export function renderActivity(activity, container, options = {}) {
       renderSourcePillsRow(doc, topSourcesBar, sources, {
         resolveIcon: options.resolveIcon,
         theme: options.theme,
+        fetchFn: options.fetchFn,
+        sessionId: item.session_id,
       });
     } else {
       topSourcesBar.innerHTML = '';
@@ -905,6 +919,8 @@ export function renderActivity(activity, container, options = {}) {
         resolveIcon: options.resolveIcon,
         theme: options.theme,
         lang,
+        fetchFn: options.fetchFn,
+        sessionId: item.session_id,
       });
     } else {
       stepsListEl.innerHTML = '';
@@ -917,6 +933,8 @@ export function renderActivity(activity, container, options = {}) {
       renderSourcesList(doc, sourcesListEl, sources, {
         resolveIcon: options.resolveIcon,
         theme: options.theme,
+        fetchFn: options.fetchFn,
+        sessionId: item.session_id,
       });
     } else {
       sourcesListEl.innerHTML = '';

@@ -2,6 +2,19 @@ import { language, mapUserError, PRODUCT_NOTICES, isAppStoreChannel } from '../.
 import { createAuthState, renderAuthPanelHTML, bindAuthActions, refreshAuthState } from '../account_auth/feature.js';
 import { createCommercialState, renderCommercialSettingsHTML, bindCommercialActions, refreshCommercialState } from '../commercial/feature.js';
 import { createOtaState, renderOtaPanelHTML, bindOtaActions, refreshOtaState } from '../ota/feature.js';
+import {
+  PERSONALIZATION_SLOT_ID,
+  bindSettingsCenterActions,
+  createSettingsCenterState,
+  ensureSettingsStylesheet,
+  mountPersonalizationSlot,
+  refreshSettingsCenterState,
+  registerPersonalizationMountHook,
+  renderSettingsCenterHTML,
+} from '../settings_center/index.js';
+import { mountPersonalizationPanel } from '../personalization/index.js';
+export { PERSONALIZATION_SLOT_ID, registerPersonalizationMountHook };
+registerPersonalizationMountHook((hookCtx, slot) => mountPersonalizationPanel(hookCtx, slot));
 const say = (zh, en) => language() === 'en' ? en : zh;
 // Original renderers, markup, mascot and responsive shell remain the UI.
 export const HABITS = Object.freeze({
@@ -70,6 +83,8 @@ function state(ctx) {
       }),
       commercialState: createCommercialState(),
       otaState: createOtaState({ current_version: PRODUCT_VERSION }),
+      settingsCenterState: createSettingsCenterState(),
+      connectionsSummary: null,
       privacyState: {
         loaded: false,
         pending: false,
@@ -84,7 +99,7 @@ function state(ctx) {
         unavailableReason: null,
         error: null,
       },
-      enhancementsLoaded: { auth: false, commercial: false, ota: false, privacy: false },
+      enhancementsLoaded: { auth: false, commercial: false, ota: false, privacy: false, settingsCenter: false },
       bindings: null,
     });
   }
@@ -336,37 +351,12 @@ function renderSettingsEnhancements(ctx) {
   const themeMode = normalizeThemeMode(doc.documentElement?.dataset?.themeMode ?? (dark ? 'dark' : 'light'));
   const langCode = en ? 'en' : 'zh';
   const displayVersion = (s.otaState?.loaded && s.otaState?.current_version) ? s.otaState.current_version : PRODUCT_VERSION;
+  ensureSettingsStylesheet(doc);
   const authHtml = renderAuthPanelHTML(s.authState, { doc, lang: langCode });
+  const privacyHtml = renderPrivacyGatewayHTML(ctx, en);
   const commercialHtml = renderCommercialSettingsHTML(s.commercialState, { doc, lang: langCode, surface: 'model_settings_balance' });
   const otaHtml = renderOtaPanelHTML(s.otaState, { doc, lang: langCode });
-  const html = `
-    <div class="d-h" style="margin-top:6px">${t('外观与配色', 'Appearance & Color Theme')}</div>
-    <div class="v18-settings-group" data-v18-theme-controls>
-      <div class="v18-seg-row v18-seg-3" role="group" aria-label="${t('明暗外观', 'Appearance')}">
-        <button type="button" class="v18-choice-btn" data-v18-act="theme-mode" data-value="system" aria-pressed="${String(themeMode === 'system')}">${t('跟随系统', 'System')}</button>
-        <button type="button" class="v18-choice-btn" data-v18-act="theme-mode" data-value="light" aria-pressed="${String(themeMode === 'light')}">${t('浅色', 'Light')}</button>
-        <button type="button" class="v18-choice-btn" data-v18-act="theme-mode" data-value="dark" aria-pressed="${String(themeMode === 'dark')}">${t('深色 (OLED)', 'Dark (OLED)')}</button>
-      </div>
-      <div class="v18-seg-row" role="group" aria-label="${t('主题色', 'Color theme')}">
-        <button type="button" class="v18-choice-btn" data-v18-act="color-theme" data-value="mist-blue" aria-pressed="${String(colorTheme === 'mist-blue')}"><span class="v18-swatch" data-swatch="mist-blue" aria-hidden="true"></span><span>${t('雾霾蓝', 'Mist Blue')}</span></button>
-        <button type="button" class="v18-choice-btn" data-v18-act="color-theme" data-value="quiet-violet" aria-pressed="${String(colorTheme === 'quiet-violet')}"><span class="v18-swatch" data-swatch="quiet-violet" aria-hidden="true"></span><span>${t('静谧紫', 'Quiet Violet')}</span></button>
-      </div>
-    </div>
-    <div class="d-h">${t('画面与性能', 'Display & Performance')}</div>
-    <div class="v18-settings-group" data-v18-presentation-mode>
-      <div class="v18-seg-row" role="group" aria-label="${t('显示模式', 'Presentation mode')}">
-        <button type="button" class="v18-choice-btn" data-v18-act="presentation-mode" data-value="normal" aria-pressed="${String(presMode === 'normal')}">${t('普通模式', 'Normal')}</button>
-        <button type="button" class="v18-choice-btn" data-v18-act="presentation-mode" data-value="performance" aria-pressed="${String(presMode === 'performance')}">${t('性能模式', 'Performance')}</button>
-      </div>
-    </div>
-    <div class="d-h">${t('隐私与出网边界', 'Privacy & Outbound Boundary')}</div>
-    <div class="v18-settings-group" data-v18-privacy-section>${renderPrivacyGatewayHTML(ctx, en)}</div>
-    <div class="d-h">${t('账号与登录', 'Account & Sign-In')}</div>
-    <div class="v18-settings-group" data-v18-auth-section>${authHtml}</div>
-    <div class="d-h">${t('官方服务、账单与纯净模式', 'Official Service, Billing & Pure Mode')}</div>
-    <div class="v18-settings-group" data-v18-commercial-section>${commercialHtml}</div>
-    <div class="d-h">${t('软件更新', 'Software Update')}</div>
-    <div class="v18-settings-group" data-v18-ota-section>${otaHtml}</div>
+  const aboutHtml = `
     <div class="d-h">${t('关于 Mimi', 'About Mimi')}</div>
     <div class="v18-about-card" data-v18-about-mimi>
       <div>
@@ -382,10 +372,23 @@ function renderSettingsEnhancements(ctx) {
       </div>
       ${activeTopic ? `<div class="v18-notice-box" data-v18-about-detail style="margin:0"><b style="color:var(--ink)">${en ? activeTopic.enTitle : activeTopic.zhTitle}</b><p style="margin:0">${en ? activeTopic.enBody : activeTopic.zhBody}</p></div>` : ''}
     </div>`;
+  const html = renderSettingsCenterHTML(s.settingsCenterState, {
+    en,
+    authHtml,
+    privacyHtml,
+    commercialHtml,
+    otaHtml,
+    aboutHtml,
+    connectionsSummary: s.connectionsSummary,
+    themeMode,
+    colorTheme,
+    presMode,
+  });
   // Compare raw source template instead of browser-normalized host.innerHTML to avoid MutationObserver loops.
   if (host._v18RenderedHtml !== html) {
     host._v18RenderedHtml = html;
     host.innerHTML = html;
+    mountPersonalizationSlot(ctx, host);
   }
 }
 function loadSettingsEnhancementsOnDemand(ctx) {
@@ -407,6 +410,10 @@ function loadSettingsEnhancementsOnDemand(ctx) {
   if (!s.enhancementsLoaded.privacy) {
     s.enhancementsLoaded.privacy = true;
     void refreshPrivacyState(ctx);
+  }
+  if (!s.enhancementsLoaded.settingsCenter && (features.includes('providers_env') || features.includes('settings_ia'))) {
+    s.enhancementsLoaded.settingsCenter = true;
+    void refreshSettingsCenterState(ctx, s.settingsCenterState, rerender);
   }
 }
 function paintStatus(ctx) {
@@ -519,6 +526,7 @@ export default {
       auth: bindAuthActions(null, ctx, s.authState, rerenderSettings),
       commercial: bindCommercialActions(null, ctx, s.commercialState, rerenderSettings),
       ota: bindOtaActions(null, ctx, s.otaState, rerenderSettings),
+      settingsCenter: bindSettingsCenterActions(doc?.getElementById?.('p-body'), ctx, s.settingsCenterState, rerenderSettings),
     };
     const isInsideSettings = target => {
       const root = doc?.getElementById?.('p-body')?.querySelector?.('[data-v18-settings-root]');
@@ -559,12 +567,14 @@ export default {
         return;
       }
       if (!isInsideSettings(event?.target)) return;
+      void s.bindings?.settingsCenter?.handleClick(event);
       void s.bindings?.auth?.handleClick(event);
       void s.bindings?.commercial?.handleClick(event);
       void s.bindings?.ota?.handleClick(event);
     };
     const onSettingsSubmit = event => {
       if (!isInsideSettings(event?.target)) return;
+      void s.bindings?.settingsCenter?.handleSubmit(event);
       void s.bindings?.commercial?.handleSubmit(event);
     };
     const onSettingsChange = event => {
@@ -596,6 +606,10 @@ export default {
       ctx.on('ota:version-updated', () => {
         renderSettingsEnhancements(ctx);
       }),
+      ctx.on('connections:status', result => {
+        s.connectionsSummary = result;
+        renderSettingsEnhancements(ctx);
+      }),
       ctx.on('auth:stale', () => invalidateAuth('AUTH_STALE')),
       ctx.on('auth:retired', () => invalidateAuth('AUTH_RETIRED')),
     ];
@@ -608,6 +622,7 @@ export default {
       s.bindings?.auth?.dispose?.();
       s.bindings?.commercial?.dispose?.();
       s.bindings?.ota?.dispose?.();
+      s.bindings?.settingsCenter?.dispose?.();
       observer?.disconnect();
       unsubs.forEach(fn => fn?.());
       states.delete(ctx);

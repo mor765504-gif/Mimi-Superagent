@@ -9,8 +9,8 @@
 | Gmail、Drive、Calendar、Contacts、Outlook、Notion、GitHub、Neon、Adobe、Canva、Zotero 等候选应用 | 先实际盘点、官方/兼容 MCP 优先，受支持 API 适配，原生应用 UI 或 GUI 作为有记录的替代；重新授权原账号，不使用平台私有凭据 | W01/W02 |
 | 本机/远程 MCP | stdio/HTTP，保持 provider/server/tool 原名、scope、version、认证及运行 owner；去重仅在身份/账户/配置/状态相容时 | W01/W02 |
 | DSH/Cordis 插件 | V17P pinned 上游与兼容宿主、安装器/生命周期；非测试通过的兼容范围明确列缺口 | W01 |
-| Skills、项目配置、AGENTS/CLAUDE 等原始指令 | 非敏感可导出配置与受许可文件，原脚本/依赖/作用域保留；默认不执行导入脚本 | W02/W03 |
-| 原项目、历史与长期偏好 | 材料引用、授权导出、时间和版本、来源及用户修订；会话恢复与历史文件导入分开；仅稳定获准偏好进入现有 memory | W02/W04/W10 |
+| Skills、项目配置、AGENTS/CLAUDE 等原始指令 | 非敏感可导出配置与受许可文件，原脚本/依赖/作用域保留；默认不执行导入脚本；VNext18 起 Agent 工作环境迁移与增量同步复用固定版本上游 **Hermes Agent Importers**（实测 OpenClaw/Claude Code/Codex/Cursor/Grok Bot 等真实支持范围，`PLANNED / NOT_RUN`） | W02/W03 |
+| 原项目、历史与长期偏好 | 材料引用、授权导出、时间和版本、来源及用户修订；会话恢复与历史文件导入分开；仅稳定获准偏好进入现有 memory；VNext18 起 ChatGPT/Claude 历史复用 **LibreChat** 原生解析器、Gemini 补 **Google Takeout** 解析器、快速记忆导入做文本提取与分类；去重/回滚由本 V17M 承担；**四向去向**：导入对话→`Chat History`、附件→`Library`（DSH 预览）、长期记忆→`Memory Management`（Mimi 四层记忆，单库无第二 DB）、Skills/MCP→`Capability Center`；**入口约束**：规范主入口 `Settings > Personalization > Import and Migration`（排序 `Custom Instructions` → `Memory` → `Import and Migration`〔副标题 `ChatGPT, Claude, Gemini and other agents`〕 → `Interaction Preferences`）+ 仅两个快捷入口（首次启动模型/执行环境配置后、记忆管理「导入现有记忆」），三入口复用同一组件并**废止单独「数据管理」入口**；能力中心与资料库禁止设导入入口，不新增一级导航，不改冻结 R2 布局（`PLANNED / NOT_IMPLEMENTED / NOT_RUN`） | W02/W04/W10 |
 | 持续委托 | 原触发器/周期/条件/期限/最近状态映射现有任务；明确唯一 scheduler owner，迁移计划不得自动启用重复执行 | W02/W03/C0 |
 | GenUI、文件、研究记录 | 原生组件与可读投影，真实引用/版本、普通续问、后续委派 | W04–W07 |
 | 学习/脑爆 | 共用现有主对话、上下文和工具；教学证据与探索分支各自业务语义 | W09/W10 |

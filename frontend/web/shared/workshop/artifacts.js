@@ -1,4 +1,13 @@
 import {language} from '../i18n.js';
+import {
+  buildStaticHtmlSrcdoc,
+  buildIsolatedInteractiveHtmlSrcdoc,
+  highlightCodeLines,
+  parseDelimitedRows,
+  renderMarkdownHtml,
+  renderNumberedTextLines,
+  renderDocumentPreview,
+} from '../dsh_resources/document-preview.js';
 const tr=(doc,zh,en)=>language(doc)==='en'?en:zh;
 // U20 read-only output/evidence projection. No in-memory ARTS fallback.
 export const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -50,6 +59,27 @@ export function classifyArtifactMime(mime) {
   }
   if (HTML_PREVIEW_MIME_RE.test(normalized)) {
     return { category: 'html', badge: 'HTML', previewable: true, mime: normalized };
+  }
+  if (normalized === 'text/markdown' || normalized === 'text/x-markdown') {
+    return { category: 'markdown', badge: 'MD', previewable: true, mime: normalized };
+  }
+  if (normalized === 'text/csv' || normalized === 'text/tab-separated-values') {
+    return { category: 'delimited', badge: 'CSV', previewable: true, mime: normalized };
+  }
+  if (/^audio\//i.test(normalized)) {
+    return { category: 'audio', badge: 'AUDIO', previewable: true, mime: normalized };
+  }
+  if (/^video\//i.test(normalized)) {
+    return { category: 'video', badge: 'VIDEO', previewable: true, mime: normalized };
+  }
+  if (normalized === 'application/zip' || normalized === 'application/x-tar' || normalized === 'application/gzip') {
+    return { category: 'archive', badge: 'ZIP', previewable: true, mime: normalized };
+  }
+  if (normalized === 'application/epub+zip') {
+    return { category: 'epub', badge: 'EPUB', previewable: true, mime: normalized };
+  }
+  if (/^font\//i.test(normalized)) {
+    return { category: 'font', badge: 'FONT', previewable: true, mime: normalized };
   }
   if (/^application\/(json|ld\+json)$|\+json$/i.test(normalized)) {
     return { category: 'json', badge: 'JSON', previewable: true, mime: normalized };
@@ -850,8 +880,7 @@ export function createRichArtifactPreview(data, { doc, sandboxHtml = false, veri
     if (info.category === 'html') {
       const rawHtml = new TextDecoder().decode(bytes);
       if (sandboxHtml) {
-        const cleanedHtml = rawHtml.replace(/<meta\b[^>]*http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>/gi, '');
-        const cspDoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:"></head><body>${cleanedHtml}</body></html>`;
+        const cspDoc = buildIsolatedInteractiveHtmlSrcdoc(rawHtml);
         return {
           category: 'html',
           mime: info.mime,
@@ -865,7 +894,31 @@ export function createRichArtifactPreview(data, { doc, sandboxHtml = false, veri
         mime: info.mime,
         bytes: bytes.length,
         sha256: computedSha256,
-        html: `<pre class="gu-art-pre gu-art-code"><code>${e(rawHtml)}</code></pre>`,
+        html: `<div class="dsh-code-viewport">${highlightCodeLines(rawHtml, 'html')}</div>`,
+      };
+    }
+    if (info.category === 'markdown') {
+      const mdText = new TextDecoder().decode(bytes);
+      return {
+        category: 'markdown',
+        mime: info.mime,
+        bytes: bytes.length,
+        sha256: computedSha256,
+        html: `<article class="dsh-markdown-body">${renderMarkdownHtml(mdText)}</article>`,
+      };
+    }
+    if (info.category === 'delimited') {
+      const rawText = new TextDecoder().decode(bytes);
+      const delim = info.mime === 'text/tab-separated-values' ? '\t' : ',';
+      const { rows } = parseDelimitedRows(rawText, delim);
+      const head = rows[0] || [];
+      const bodyRows = rows.slice(1);
+      return {
+        category: 'delimited',
+        mime: info.mime,
+        bytes: bytes.length,
+        sha256: computedSha256,
+        html: `<div class="dsh-table-wrap"><table class="dsh-table"><thead><tr>${head.map(c => `<th>${e(c)}</th>`).join('')}</tr></thead><tbody>${bodyRows.map(r => `<tr>${r.map(c => `<td>${e(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`,
       };
     }
     if (info.category === 'text' || info.category === 'code') {
@@ -875,7 +928,9 @@ export function createRichArtifactPreview(data, { doc, sandboxHtml = false, veri
         mime: info.mime,
         bytes: bytes.length,
         sha256: computedSha256,
-        html: `<pre class="gu-art-pre${info.category === 'code' ? ' gu-art-code' : ''}"><code>${e(text)}</code></pre>`,
+        html: info.category === 'code'
+          ? `<div class="dsh-code-viewport">${highlightCodeLines(text, '')}</div>`
+          : `<div class="dsh-code-viewport">${renderNumberedTextLines(text)}</div>`,
       };
     }
     const blobUrl = URL.createObjectURL(new Blob([bytes], { type: info.mime || 'application/octet-stream' }));
@@ -886,6 +941,26 @@ export function createRichArtifactPreview(data, { doc, sandboxHtml = false, veri
         bytes: bytes.length,
         sha256: computedSha256,
         html: `<div class="gu-art-media"><img class="gu-art-img" src="${blobUrl}" alt="${e(name)}" loading="lazy"></div>`,
+        dispose: () => URL.revokeObjectURL(blobUrl),
+      };
+    }
+    if (info.category === 'audio') {
+      return {
+        category: 'audio',
+        mime: info.mime,
+        bytes: bytes.length,
+        sha256: computedSha256,
+        html: `<div class="dsh-media-card"><audio class="dsh-audio-player" controls preload="metadata" src="${blobUrl}"></audio></div>`,
+        dispose: () => URL.revokeObjectURL(blobUrl),
+      };
+    }
+    if (info.category === 'video') {
+      return {
+        category: 'video',
+        mime: info.mime,
+        bytes: bytes.length,
+        sha256: computedSha256,
+        html: `<div class="dsh-media-card"><video class="dsh-video-player" controls playsinline preload="metadata" src="${blobUrl}"></video></div>`,
         dispose: () => URL.revokeObjectURL(blobUrl),
       };
     }
@@ -936,14 +1011,22 @@ export function createRichArtifactPreview(data, { doc, sandboxHtml = false, veri
       };
     }
     if (info.category === 'html' && sandboxHtml) {
-      const cleanedHtml = inlineText.replace(/<meta\b[^>]*http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>/gi, '');
-      const cspDoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:"></head><body>${cleanedHtml}</body></html>`;
+      const cspDoc = buildIsolatedInteractiveHtmlSrcdoc(inlineText);
       return {
         category: 'html',
         mime: info.mime || 'text/html',
         bytes: encoded.length,
         sha256: computedSha256,
         html: `<iframe class="gu-art-html-frame" title="${e(name)}" sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${e(cspDoc)}"></iframe>`,
+      };
+    }
+    if (info.category === 'markdown') {
+      return {
+        category: 'markdown',
+        mime: info.mime || 'text/markdown',
+        bytes: encoded.length,
+        sha256: computedSha256,
+        html: `<article class="dsh-markdown-body">${renderMarkdownHtml(inlineText)}</article>`,
       };
     }
     return {
@@ -988,4 +1071,38 @@ export function createRichArtifactPreview(data, { doc, sandboxHtml = false, veri
     new Error(tr(doc || globalThis.document, '授权预览未提供可读取内容', 'Authorized preview has no readable content')),
     { code: 'PREVIEW_UNAVAILABLE' },
   );
+}
+
+/** Async unified preview entrypoint backed directly by DSH document-preview renderers. */
+export async function createUnifiedArtifactPreview(data, { doc, sandboxHtml = false, verifySha256, viewMode = null } = {}) {
+  const mime = data?.material_ref?.mime || data?.mime || '';
+  const name = data?.material_ref?.original_name || data?.name || 'artifact';
+  const expectedSha = expectedArtifactSha256(data);
+  let bytes = null;
+  let text = null;
+  let computedSha256 = expectedSha;
+
+  if (typeof data?.content_base64 === 'string') {
+    bytes = decodeBase64Bytes(data.content_base64, data.bytes, doc, expectedSha);
+    computedSha256 = verifyArtifactIntegrity(bytes, { expectedBytes: data.bytes, expectedSha256: expectedSha, verifySha256, doc });
+  } else if (typeof data?.content === 'string' || typeof data?.text === 'string' || typeof data?.result_capsule?.body === 'string') {
+    text = data.content ?? data.text ?? data.result_capsule.body;
+    computedSha256 = verifyArtifactIntegrity(new TextEncoder().encode(text), { expectedBytes: data.bytes, expectedSha256: expectedSha, verifySha256, doc });
+  }
+
+  const effectiveMode = viewMode || (mime === 'text/html' ? (sandboxHtml ? 'interactive' : 'source') : null);
+  const rendered = await renderDocumentPreview({
+    doc,
+    name,
+    mime,
+    bytes,
+    text,
+    url: isSafeApiUrl(data?.preview_url || data?.url) ? (data.preview_url || data.url) : null,
+    viewMode: effectiveMode,
+  });
+  return {
+    ...rendered,
+    sha256: computedSha256,
+    bytes: bytes?.length ?? (text !== null ? new TextEncoder().encode(text).length : data?.bytes ?? null),
+  };
 }

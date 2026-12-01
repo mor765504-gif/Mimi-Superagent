@@ -5,8 +5,167 @@ native modules. This object owns only the runtime it starts, never a gateway
 installation or a Core Store.
 """
 import asyncio
+from contextlib import contextmanager
+import fcntl
 import inspect
 import os
+from pathlib import Path
+import stat
+import sys
+import tempfile
+
+
+def web_turn_tool_kwargs(agent_kwargs):
+    """Select the owned browser on Mimi's ordinary API surface only.
+
+    Keep the bridge's registered handler/schema and all unrelated selections.
+    Subtract the browser toolset at tool-name resolution, since composite
+    Hermes bundles can otherwise reintroduce the old browser tools.
+    """
+    from .native_browser_bridge import TOOLSET
+    enabled = list(agent_kwargs['enabled_toolsets'])
+    disabled = list(agent_kwargs.get('disabled_toolsets') or ())
+    if TOOLSET not in enabled:
+        enabled.append(TOOLSET)
+    if 'browser' not in disabled:
+        disabled.append('browser')
+    return dict(enabled_toolsets=enabled, disabled_toolsets=disabled)
+
+
+def preserve_web_browser_definition(assembled, selected):
+    """Keep the existing selected built-in schema direct after Tool Search.
+
+    Selection and registry availability have already run. Never introduce a
+    tool that was absent there, or manufacture a schema/handler substitute.
+    """
+    from .native_browser_bridge import TOOL_NAME
+    if any(td['function']['name'] == TOOL_NAME for td in assembled):
+        return assembled
+    browser = [td for td in selected if td['function']['name'] == TOOL_NAME]
+    return [*assembled, *browser] if browser else assembled
+
+
+_WEB_BROWSER_API_ANCHOR = '        from ui26_native_turn import factory_kwargs  # ui26-native-turn-v1\n'
+_WEB_BROWSER_API_INSERTION = (
+    '        # mimi-web-browser-v18: ordinary API turns use the owned browser.\n'
+    '        if room_dispatch is None:\n'
+    '            from deploy.mimi_cli.mimi_kernel import web_turn_tool_kwargs\n'
+    '            agent_kwargs.update(web_turn_tool_kwargs(agent_kwargs))\n')
+
+
+def unpatch_web_turn_browser_api(source):
+    """Remove only our exact bytes before the upstream composed-hash check."""
+    if 'mimi-web-browser-v18' not in source:
+        return source
+    if source.count(_WEB_BROWSER_API_INSERTION + _WEB_BROWSER_API_ANCHOR) != 1:
+        raise ValueError('changed_native_browser_patch:mimi-web-browser-v18')
+    return source.replace(_WEB_BROWSER_API_INSERTION, '', 1)
+
+
+def patch_web_turn_browser_sources(api_source, model_tools_source):
+    """Plan guarded, idempotent edits for an owned disposable kernel copy."""
+    edits = (
+        (api_source,
+         _WEB_BROWSER_API_ANCHOR, _WEB_BROWSER_API_INSERTION,
+         'mimi-web-browser-v18'),
+        (model_tools_source,
+         '            filtered_tools = assembly.tool_defs\n',
+         '            # mimi-web-browser-direct-v18: retain the selected built-in schema.\n'
+         '            from deploy.mimi_cli.mimi_kernel import preserve_web_browser_definition\n'
+         '            assembly.tool_defs = preserve_web_browser_definition(assembly.tool_defs, filtered_tools)\n',
+         'mimi-web-browser-direct-v18'),
+    )
+    result = []
+    for source, anchor, insertion, marker in edits:
+        if marker in source:
+            if source.count(insertion + anchor) != 1 or source.count(marker) != 1:
+                raise ValueError('changed_native_browser_patch:' + marker)
+        else:
+            if source.count(anchor) != 1:
+                raise ValueError('missing_native_browser_seam:' + marker)
+            source = source.replace(anchor, insertion + anchor, 1)
+        result.append(source)
+    return tuple(result)
+
+
+@contextmanager
+def owned_web_turn_browser_sources(state_root):
+    """Upgrade only the setup-owned copy, before imports, and fence its readers.
+
+    Keep the lease until ProductRuntime closes (native imports may be lazy).
+    Both edits are planned/compiled and staged before either atomic replacement.
+    A crash between replacements is repaired by the same idempotent planner on
+    next entry; no configuration projection or whole-kernel reprepare is needed.
+    """
+    root = Path(state_root).absolute()
+
+    def owned(path, directory=False):
+        info = path.lstat()
+        expected = stat.S_ISDIR if directory else stat.S_ISREG
+        if (not expected(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_mode & 0o022 or (not directory and info.st_nlink != 1)):
+            raise ValueError('owned_browser_kernel_path_required: ' + str(path))
+        return info
+
+    owned(root, True)
+    kernel = root/'kernel'
+    owned(kernel, True)
+    # Lock the directory inode, without creating a symlinkable lock path. All
+    # ordinary product entries hold this exclusive lease through shutdown.
+    fd = os.open(kernel, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    staged = []
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if os.fstat(fd).st_ino != kernel.stat().st_ino:
+            raise ValueError('owned_browser_kernel_changed')
+        marker = kernel/'.ui26-isolated-native'
+        owned(marker)
+        if marker.read_bytes() != b'mimi-owned\n':
+            raise ValueError('product_owned_browser_kernel_marker_required')
+        for directory in (kernel/'gateway', kernel/'gateway/platforms'):
+            owned(directory, True)
+        targets = (kernel/'gateway/platforms/api_server.py', kernel/'model_tools.py')
+        modes = [stat.S_IMODE(owned(path).st_mode) for path in targets]
+        before = [path.read_bytes() for path in targets]
+        planned = patch_web_turn_browser_sources(*(data.decode('utf-8') for data in before))
+        for path, source in zip(targets, planned):
+            compile(source, str(path), 'exec')
+        changes = [(path, old, source.encode('utf-8'), mode)
+                   for path, old, source, mode in zip(targets, before, planned, modes)
+                   if old != source.encode('utf-8')]
+        if changes:
+            for name in ('gateway.platforms.api_server', 'model_tools'):
+                module = sys.modules.get(name)
+                if module is not None:
+                    raise ValueError('browser_kernel_upgrade_requires_fresh_imports: ' + name)
+        for path, old, data, mode in changes:
+            temp_fd, temp_name = tempfile.mkstemp(prefix='.mimi-browser-', dir=path.parent)
+            staged.append((path, Path(temp_name)))
+            with os.fdopen(temp_fd, 'wb') as stream:
+                os.fchmod(stream.fileno(), mode)
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+        # Recheck the full pair before publishing. Never overwrite a concurrent
+        # operator edit made while staging, even outside our cooperating lease.
+        for path, old in zip(targets, before):
+            owned(path)
+            if path.read_bytes() != old:
+                raise ValueError('browser_kernel_source_changed_retry')
+        for path, temporary in staged:
+            os.replace(temporary, path)
+            parent_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(parent_fd)
+            finally:
+                os.close(parent_fd)
+        yield kernel
+    finally:
+        try:
+            for _, temporary in staged:
+                temporary.unlink(missing_ok=True)
+        finally:
+            os.close(fd)
 
 
 async def _maybe_await(value):
@@ -17,7 +176,8 @@ async def _maybe_await(value):
 
 class MimiKernel:
     def __init__(self, *, host, port, api_key, owner, core_socket, lineage_socket, socket_recovery=None,
-                 execution_catalog=None, execution_authorize=None, restore_heartbeat=True):
+                 execution_catalog=None, execution_authorize=None, restore_heartbeat=True,
+                 privacy_controller=None):
         if host != '127.0.0.1' or type(port) is not int or not 1 <= port <= 65535:
             raise ValueError('kernel_loopback_listener_required')
         if not isinstance(api_key, str) or len(api_key) < 32 or not owner:
@@ -32,6 +192,7 @@ class MimiKernel:
             raise ValueError('execution_catalog_requires_current_authorizer')
         self.execution_catalog, self.execution_authorize = execution_catalog, execution_authorize
         self.restore_heartbeat = restore_heartbeat
+        self.privacy_controller = privacy_controller
         self._heartbeat_started = False
 
     def _bind_api_adapter(self):
@@ -318,6 +479,7 @@ class MimiKernel:
             self.runner._primary_profile_name = 'default'
             self.runner._mimi_execution_catalog = self.execution_catalog
             self.runner._mimi_execution_authorize = self.execution_authorize
+            self.runner._mimi_privacy_controller = self.privacy_controller
             if self.runner._session_db is None:
                 raise RuntimeError('kernel_session_database_unavailable')
             from .mimi_context_features import session_dbs

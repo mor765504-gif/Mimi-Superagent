@@ -300,11 +300,19 @@ for frameIdx in 0..<60 {
             }
             if let grad = CGGradient(colorSpace: cs, colorComponents: comps, locations: stops, count: 7) {
                 ctx.saveGState()
-                if spec.blur > 0.01 {
-                    ctx.setShadow(offset: .zero, blur: spec.blur * 2.0, color: CGColor(colorSpace: cs, components: [base.0/255, base.1/255, base.2/255, spec.alpha]))
+                let bbox = path.boundingBoxOfPath
+                if spec.blur > 0.01 && !bbox.isNull && !bbox.isEmpty {
+                    let pad = ceil(spec.blur * 4.0) + 4.0
+                    let layerBox = bbox.insetBy(dx: -pad, dy: -pad)
+                    ctx.setShadow(offset: .zero, blur: spec.blur * 2.0, color: CGColor(colorSpace: cs, components: [base.0/255, base.1/255, base.2/255, 1.0]))
+                    ctx.beginTransparencyLayer(in: layerBox, auxiliaryInfo: nil)
+                    ctx.addPath(path); ctx.clip()
+                    ctx.drawLinearGradient(grad, start: CGPoint(x: ptA.x, y: ptA.y), end: CGPoint(x: ptB.x, y: ptB.y), options: [])
+                    ctx.endTransparencyLayer()
+                } else {
+                    ctx.addPath(path); ctx.clip()
+                    ctx.drawLinearGradient(grad, start: CGPoint(x: ptA.x, y: ptA.y), end: CGPoint(x: ptB.x, y: ptB.y), options: [])
                 }
-                ctx.addPath(path); ctx.clip()
-                ctx.drawLinearGradient(grad, start: CGPoint(x: ptA.x, y: ptA.y), end: CGPoint(x: ptB.x, y: ptB.y), options: [])
                 ctx.restoreGState()
             }
         }

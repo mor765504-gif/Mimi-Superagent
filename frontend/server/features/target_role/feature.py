@@ -83,6 +83,89 @@ class ChatService:
         except TurnContextError as error:
             raise ApiError(error.status, error.code, str(error), error.details) from error
 
+    def _privacy_controller(self):
+        app = self.app
+        services = app.services if app is not None else {}
+        existing = services.get('privacy_controller')
+        if existing is not None:
+            return existing
+        required = self.config.get('privacy_mode') == 'required'
+        settings = services.get('privacy_gateway_settings') or services.get('_privacy_gateway_settings')
+        hook = services.get('privacy_gateway')
+        if not required and settings is None and hook is None:
+            return None
+        cached = services.get('_privacy_controller')
+        if cached is not None and cached.hook is hook and cached._settings_store is settings and cached.required == required:
+            return cached
+        try:
+            from deploy.hermes.privacy_gateway.egress import ProductPrivacyController, build_product_privacy_hook
+            from deploy.hermes.privacy_gateway.gateway import PrivacyRefusal
+        except Exception as exc:
+            raise ApiError(503, 'PRIVACY_GATEWAY_UNAVAILABLE', 'Privacy gateway module unavailable') from exc
+        if hook is None:
+            needs_hook = required
+            if not needs_hook and settings is not None:
+                with settings._lock:
+                    needs_hook = any(
+                        bool(rec.get('enabled')) or bool(rec.get('revoked'))
+                        for rec in settings._records.values()
+                    )
+            if not needs_hook:
+                return None
+            try:
+                hook = build_product_privacy_hook()
+            except PrivacyRefusal as exc:
+                raise ApiError(503, 'PRIVACY_GATEWAY_UNAVAILABLE', str(exc)) from exc
+            if app is not None:
+                services['privacy_gateway'] = hook
+        try:
+            controller = ProductPrivacyController(
+                hook=hook,
+                settings_store=settings,
+                required=required,
+            )
+        except PrivacyRefusal as exc:
+            raise ApiError(503, 'PRIVACY_GATEWAY_UNAVAILABLE', str(exc)) from exc
+        if app is not None:
+            services['_privacy_controller'] = controller
+        return controller
+
+    def _privacy_call(self, fn, *args, **kwargs):
+        from deploy.hermes.privacy_gateway.gateway import PrivacyRefusal
+        try:
+            return fn(*args, **kwargs)
+        except PrivacyRefusal as exc:
+            msg = str(exc).lower()
+            status = 422 if any(k in msg for k in ('secret', 'unsupported', 'binary', 'non-text', 'invalid', 'malformed')) else 503
+            raise ApiError(status, 'PRIVACY_GATEWAY_REFUSED', str(exc)) from exc
+
+    def _apply_turn_approval_policy(self, auth, sid, message, resolved_tc, native=None, *, run_id=None):
+        try:
+            from deploy.hermes.patch_hermes_approval import derive_turn_approval_policy
+        except Exception:
+            return None
+        policy = derive_turn_approval_policy(message, turn_context=resolved_tc)
+        if policy is None:
+            return None
+        approval = self.app.services.get('approval') if self.app is not None else None
+        if approval is not None and callable(getattr(approval, 'set_session_policy', None)):
+            approval.set_session_policy(
+                auth,
+                sid,
+                require_explicit_file_write=True,
+                forbid_auto_grant=bool(policy.get('forbid_auto_grant', True)),
+                source=policy.get('source', 'turn_policy'),
+                run_id=run_id,
+            )
+        if isinstance(native, dict):
+            notice = (
+                '[mimi-approval-policy]\n'
+                'Explicit host approval is enforced before any file write or filesystem mutation in this turn.\n'
+                '[/mimi-approval-policy]'
+            )
+            native['instructions'] = (native['instructions'] + '\n\n' + notice) if native.get('instructions') else notice
+        return policy
+
     def _queue_scope(self, auth, sid):
         return (str(auth.get('principal') or ''), str(auth.get('profile') or ''), str(sid))
 
@@ -144,7 +227,11 @@ class ChatService:
         # Native messages return effective (possibly rotated) session identity.
         result=self.client(auth).open('GET','/api/sessions/'+escaped(sid)+'/messages')
         dispatcher=self.config.get('dispatcher')
-        return dispatcher.project_history(auth,result) if dispatcher else result
+        projected=dispatcher.project_history(auth,result) if dispatcher else result
+        privacy_ctrl=self._privacy_controller()
+        if privacy_ctrl is not None:
+            projected=privacy_ctrl.restore_history_response(auth,sid,projected)
+        return projected
 
     def run(self,request,sid,rid):
         auth=self.session(request,sid);client=self.client(auth,sid)
@@ -216,6 +303,17 @@ class ChatService:
                 session_id=sid,
                 config=self.config,
                 app=self.app,
+            )
+        self._apply_turn_approval_policy(auth,sid,text,resolved_tc,run_id=rid)
+        privacy_ctrl=self._privacy_controller()
+        if privacy_ctrl is not None:
+            text,resolved_tc,_privacy_ctx=self._privacy_call(
+                privacy_ctrl.redact_steer_payload,
+                auth,
+                sid,
+                text,
+                turn_context=resolved_tc,
+                lineage=f'steer:{sid}:{rid}',
             )
         return self._rc_call(
             self.run_control.steer_run,
@@ -584,6 +682,18 @@ class ChatService:
                 raise ApiError(403,'GENUI_SESSION_FORBIDDEN',str(error)) from error
             except ValueError as error:
                 raise ApiError(503,'GENUI_CAPABILITY_INVALID',str(error)) from error
+        turn_approval_policy=self._apply_turn_approval_policy(auth,sid,message,resolved_tc,native)
+        privacy_ctrl=self._privacy_controller()
+        privacy_ctx=None
+        if privacy_ctrl is not None:
+            native,privacy_ctx=self._privacy_call(
+                privacy_ctrl.redact_chat_payload,
+                auth,
+                sid,
+                native,
+                transport='openai_chat_completions',
+                lineage=f'session:{sid}',
+            )
         before=client.open('GET','/api/sessions/'+escaped(sid)+'/messages')
         key=(client.base_url,str(auth.get('profile')),before['session_id'])
         q_scope=self._queue_scope(auth,sid)
@@ -636,6 +746,8 @@ class ChatService:
             with self.guard:self.locks.discard(key)
         if not stream:
             try:
+                if privacy_ctrl is not None and privacy_ctx is not None:
+                    upstream=self._privacy_call(privacy_ctrl.restore_sync_response,upstream,privacy_ctx)
                 # Native synchronous completion publishes its own committed-row
                 # link. No history search or text/order matching is permitted.
                 observer.completion(upstream)
@@ -648,6 +760,20 @@ class ChatService:
                     self._schedule_queue_drain(auth_copy,sid)
         def on_run_id(managed_run, rid):
             self.run_control.bind_run_id(managed_run, rid)
+            if turn_approval_policy is not None:
+                approval=self.app.services.get('approval') if self.app is not None else None
+                if approval is not None and callable(getattr(approval,'set_session_policy',None)):
+                    try:
+                        approval.set_session_policy(
+                            auth_copy,
+                            sid,
+                            require_explicit_file_write=True,
+                            forbid_auto_grant=bool(turn_approval_policy.get('forbid_auto_grant',True)),
+                            source=turn_approval_policy.get('source','turn_policy'),
+                            run_id=rid,
+                        )
+                    except Exception:
+                        pass
             if queue_item_id is not None:
                 self.run_control.queues.mark_dispatched_run(q_scope, queue_item_id, rid)
             pending_interrupt=getattr(managed_run,'interrupt_request',None)
@@ -688,6 +814,11 @@ class ChatService:
                     self.run_control.queues.clear_waiting_reconcile(q_scope)
                 if self.run_control.queues.pending_count(q_scope) > 0:
                     self._schedule_queue_drain(auth_copy, sid)
+        frame_transformer=(
+            privacy_ctrl.create_sse_frame_restorer(privacy_ctx)
+            if (privacy_ctrl is not None and privacy_ctx is not None)
+            else None
+        )
         managed=ManagedRun(
             origin_session_id=sid,
             session_scope_key=key,
@@ -699,6 +830,7 @@ class ChatService:
             on_release=on_release,
             on_run_id=on_run_id,
             on_reconciled=on_reconciled,
+            frame_transformer=frame_transformer,
         )
         with self.guard:
             self.run_control.register_run(managed)
@@ -986,3 +1118,77 @@ def register(app):
             session_id=sid,
             task_id=request.query.get('task_id', [None])[0],
         )
+
+
+def import_chat_history(app_or_services, identity, conversations, *, migration_id):
+    """Append imported conversations into the existing target_role session store (single store, deduplicated).
+
+    When a native `HermesClient` is configured in `app_or_services['target_role']`, attempts to project
+    or record alongside the host's session mapping; always maintains a single-store projection under
+    `target_role_imported_sessions` (no second database) keyed by `(principal, profile)`.
+    """
+    services = getattr(app_or_services, 'services', app_or_services)
+    if not isinstance(services, dict):
+        services = {}
+    principal = str((identity or {}).get('principal') or '').strip()
+    profile = str((identity or {}).get('profile') or '').strip()
+    if not principal or not profile:
+        raise ApiError(401, 'AUTH_REQUIRED', 'Trusted host principal required')
+    scope_key = (principal, profile)
+    store = services.setdefault('target_role_imported_sessions', {})
+    bucket = store.setdefault(scope_key, {})
+
+    imported = []
+    deduplicated = []
+    for conv in conversations or ():
+        if not isinstance(conv, dict):
+            continue
+        source_client = str(conv.get('source_client') or 'chatgpt')
+        ext_id = str(conv.get('external_id') or conv.get('item_id') or '')
+        if not ext_id:
+            continue
+        dedup_key = f'{source_client}:{ext_id}'
+        if any(s.get('dedup_key') == dedup_key for s in bucket.values()):
+            deduplicated.append(dedup_key)
+            continue
+        session_id = f'mig-chat-{source_client}-{ext_id}'[:96]
+        record = {
+            'session_id': session_id,
+            'dedup_key': dedup_key,
+            'source_client': source_client,
+            'external_id': ext_id,
+            'title': str(conv.get('title') or 'Imported Conversation'),
+            'created_at': conv.get('created_at'),
+            'messages': list(conv.get('messages') or ()),
+            'message_count': len(conv.get('messages') or ()),
+            'migration_id': migration_id,
+            'history_mode': 'readonly_artifact_summary',
+            'destination_route': 'chat_history',
+        }
+        bucket[session_id] = record
+        imported.append(record)
+    return {'imported': imported, 'deduplicated': deduplicated}
+
+
+def list_imported_chat_history(app_or_services, identity):
+    services = getattr(app_or_services, 'services', app_or_services)
+    if not isinstance(services, dict):
+        return []
+    scope_key = (str((identity or {}).get('principal') or ''), str((identity or {}).get('profile') or ''))
+    bucket = (services.get('target_role_imported_sessions') or {}).get(scope_key) or {}
+    return [deepcopy(rec) for rec in bucket.values()]
+
+
+def rollback_imported_chat_history(app_or_services, identity, session_ids, *, migration_id):
+    services = getattr(app_or_services, 'services', app_or_services)
+    if not isinstance(services, dict):
+        return {'removed_session_ids': []}
+    scope_key = (str((identity or {}).get('principal') or ''), str((identity or {}).get('profile') or ''))
+    bucket = (services.get('target_role_imported_sessions') or {}).get(scope_key) or {}
+    removed = []
+    for sid in session_ids or ():
+        rec = bucket.get(sid)
+        if rec and rec.get('migration_id') == migration_id:
+            bucket.pop(sid, None)
+            removed.append(sid)
+    return {'removed_session_ids': removed}

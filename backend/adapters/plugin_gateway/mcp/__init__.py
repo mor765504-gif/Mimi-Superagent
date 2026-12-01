@@ -35,17 +35,31 @@ from .models import (
     build_scrubbed_env,
     validate_raw_id,
 )
+from .parallel_audit import (
+    BoundedMcpServerTarget,
+    BoundedParallelMcpAuditor,
+    DEFAULT_AUDIT_CONCURRENCY,
+    MAX_AUDIT_CONCURRENCY,
+    MCP_AUDIT_STATES,
+    ReadbackVerification,
+    audit_277_official_mcp_candidates,
+)
 from .stdio_transport import StdioMcpTransport
 from .streamable_http_transport import StreamableHttpMcpTransport
 
 __all__ = [
     "AuthCheckRequest",
+    "BoundedMcpServerTarget",
+    "BoundedParallelMcpAuditor",
     "CancelToken",
     "CanonicalMcpManager",
+    "DEFAULT_AUDIT_CONCURRENCY",
     "DEFAULT_ENV_ALLOWLIST",
     "DEFAULT_PROTOCOL_VERSION",
+    "MAX_AUDIT_CONCURRENCY",
     "MAX_MCP_FRAME_BYTES",
     "MCP_APPS_MIME_TYPE",
+    "MCP_AUDIT_STATES",
     "McpCloseResult",
     "McpInvocationContext",
     "McpProbeResult",
@@ -56,6 +70,7 @@ __all__ = [
     "McpToolInfo",
     "OwnerKey",
     "RawCapabilityIdentity",
+    "ReadbackVerification",
     "ReconnectPolicy",
     "SCRUBBED_ENV_PREFIXES",
     "SUPPORTED_MCP_PROTOCOL_VERSIONS",
@@ -65,6 +80,7 @@ __all__ = [
     "StreamableHttpMcpTransport",
     "TransportCounters",
     "TransportStats",
+    "audit_277_official_mcp_candidates",
     "build_scrubbed_env",
     "validate_raw_id",
 ]

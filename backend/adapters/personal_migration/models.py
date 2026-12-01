@@ -48,19 +48,69 @@ AUTH_REQUIREMENTS = frozenset(("none", "reauth_required", "credential_ref"))
 
 HISTORY_MODES = frozenset(("none", "resumable_native", "readonly_artifact_summary"))
 
+DESTINATION_ROUTES = frozenset((
+    "chat_history",
+    "library",
+    "memory_management",
+    "capability_center",
+))
+
+MEMORY_LAYERS = frozenset((
+    "layer_a_source",
+    "layer_b_reading_record",
+    "layer_c_derived_knowledge",
+    "layer_d_published_skill",
+))
+
 ITEM_KINDS = frozenset((
     "mcp_server",
     "skill",
     "instruction",
+    "memory_entry",
     "model_profile",
     "agent_harness",
     "agent_history",
     "workspace_material",
+    "attachment",
     "routine",
     "proprietary_capability",
     "plugin",
     "unknown_config",
 ))
+
+
+def resolve_destination_route(kind: str, sanitized_config: Mapping[str, Any] | None = None) -> str:
+    """Resolve the canonical 4-way destination route for an item without altering legacy defaults."""
+    if isinstance(sanitized_config, Mapping):
+        explicit = sanitized_config.get("destination_route")
+        if isinstance(explicit, str) and explicit in DESTINATION_ROUTES:
+            return explicit
+    if kind in ("memory_entry",):
+        return "memory_management"
+    if kind in ("attachment",):
+        return "library"
+    if kind == "agent_history" and isinstance(sanitized_config, Mapping) and isinstance(sanitized_config.get("messages"), list):
+        return "chat_history"
+    if kind == "instruction" and isinstance(sanitized_config, Mapping) and sanitized_config.get("memory_entries"):
+        return "memory_management"
+    return "capability_center"
+
+
+def build_dsh_resource_ref(
+    resource_kind: str,
+    identifier: str,
+    filename: str,
+) -> str:
+    """Emit a canonical DSH preview URI (`mimi-resource://file/...` or `mimi-resource://artifact/...`)."""
+    kind_seg = "artifact" if resource_kind == "artifact" else "file"
+    safe_id = re.sub(r"[^A-Za-z0-9._-]+", "-", str(identifier or "item")).strip("-") or "item"
+    safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", Path_name_only(filename)).strip("._") or "attachment"
+    return f"mimi-resource://{kind_seg}/{safe_id}/{safe_name}"
+
+
+def Path_name_only(raw: str) -> str:
+    text = str(raw or "").replace("\\", "/")
+    return text.rsplit("/", 1)[-1] or "attachment"
 
 _EXTRA_SECRET_KEY_SUFFIXES = (
     "_key",
@@ -87,6 +137,8 @@ _SAFE_KEY_ALLOWLIST = frozenset((
     "idempotency_key",
     "identity_key",
     "dedup_tuple_key",
+    "dedup_key",
+    "subject_key",
     "group_key",
     "tool_key",
     "owner_key",

@@ -200,11 +200,12 @@ def prepare_native_sources(root):
     from deploy.hermes import patch_hermes_memory_prompt as memory
     from deploy.hermes import patch_hermes_approval as approval
     from deploy.hermes import ui26_connections_bridge as connections
+    from .mimi_kernel import unpatch_web_turn_browser_api
     root = Path(root).resolve()
     if not (root/'.ui26-isolated-native').is_file():
         raise ValueError('explicit_isolated_native_source_marker_required')
     paths = ('gateway/platforms/api_server.py', 'agent/turn_finalizer.py', 'agent/turn_context.py')
-    planned = identity.patched_sources({path: native_turn.unpatch((root/path).read_text()) if path.endswith('api_server.py') else (root/path).read_text() for path in paths})
+    planned = identity.patched_sources({path: native_turn.unpatch(unpatch_web_turn_browser_api((root/path).read_text())) if path.endswith('api_server.py') else (root/path).read_text() for path in paths})
     planned['gateway/platforms/api_server.py'] = approval.patch_native_session_source(planned['gateway/platforms/api_server.py'])
     planned['agent/turn_context.py'] = memory.patched_source(planned['agent/turn_context.py'])
     from deploy.hermes.patch_hermes_orchestration_input import EDITS as INPUT_EDITS
@@ -279,6 +280,9 @@ def prepare_native_sources(root):
     planned['gateway/platforms/api_server_runs.py'] = native_turn.patched_runs_source(planned['gateway/platforms/api_server_runs.py'])
     planned['agent/memory_manager.py'] = native_turn.patch_memory_manager((root/'agent/memory_manager.py').read_text())
     planned['ui26_native_turn.py'] = Path(native_turn.__file__).with_name('ui26_native_turn.py').read_text()
+    from .mimi_kernel import patch_web_turn_browser_sources
+    planned['gateway/platforms/api_server.py'], planned['model_tools.py'] = patch_web_turn_browser_sources(
+        planned['gateway/platforms/api_server.py'], (root/'model_tools.py').read_text())
     from deploy.hermes import patch_hermes_v17r_reliability as v17r_reliability
     for rel_path in v17r_reliability.PATCHERS:
         base_source = planned[rel_path] if rel_path in planned else (root/rel_path).read_text()

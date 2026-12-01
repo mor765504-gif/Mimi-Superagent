@@ -509,10 +509,10 @@ test('3. 4-Layer Sidebar Hierarchy & Keyed Incremental renderList (NAVIGATION.md
     const pinnedOrder = [...listEl.querySelectorAll('.rs-pin-list > [data-list-key]')].map((el) => el.dataset.listKey);
     assert.deepEqual(pinnedOrder, ['pin:s1', 'pin:s3']);
 
-    // Brand unified as "Mimi" with click-to-scroll-top interaction (brand-top)
+    // Brand unified as "秘秘" (zh default) / "Mimi" (en) with click-to-scroll-top interaction (brand-top)
     const brandBtn = env.document.querySelector('.brand .me-brand');
     assert.ok(brandBtn, 'Brand button rendered');
-    assert.equal(brandBtn.querySelector('b')?.textContent?.trim(), 'Mimi', 'Sidebar top-left unified as Mimi');
+    assert.equal(brandBtn.querySelector('b')?.textContent?.trim(), '秘秘', 'Sidebar top-left unified as localized brand 秘秘');
     assert.equal(brandBtn.querySelector('.mimi-emblem'), null, 'Top-left brand omits miniature duplicate emblem');
     assert.equal(brandBtn.dataset.act, 'brand-top', 'Brand click triggers brand-top scroll-to-top');
     const scrollEl = env.document.getElementById('scroll');

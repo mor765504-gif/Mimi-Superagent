@@ -8,7 +8,7 @@ if [ -n "$TEST_HOME" ]; then case "$TEST_HOME" in /*) ;; *) echo "Test home must
 APP="$DEST/Mimi.app"
 if [ -e "$APP" ]; then echo 'Destination already exists' >&2; exit 1; fi
 mkdir -p "$APP/Contents/MacOS"
-xcrun swiftc -target arm64-apple-macos12.0 -O -framework Cocoa -framework WebKit "$(dirname "$0")/Mimi.swift" -o "$APP/Contents/MacOS/Mimi"
+xcrun swiftc -target arm64-apple-macos12.0 -O -framework Cocoa -framework WebKit -framework Quartz "$(dirname "$0")/Mimi.swift" -o "$APP/Contents/MacOS/Mimi"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -38,7 +38,7 @@ if [ -n "$SOURCE" ]; then
   { [ -f "$SOURCE/backend/deploy/mimi_cli/mimi_harness.py" ] || [ -f "$SOURCE/deploy/mimi_cli/mimi_harness.py" ]; } && [ -f "$SOURCE/frontend/server/app.py" ] || { echo 'Missing Mimi harness or frontend' >&2; exit 1; }
   if find "$SOURCE" -name .git -print -quit | grep -q .; then echo 'Refusing source with Git metadata' >&2; exit 1; fi
   mkdir -p "$APP/Contents/Resources"
-  ditto "$SOURCE" "$APP/Contents/Resources/source"
+  "${MIMI_BUILD_PYTHON:-python3}" "$(dirname "$0")/release.py" export-source --source "$SOURCE" --output "$APP/Contents/Resources/source"
   chmod -R a-w "$APP/Contents/Resources/source"
 fi
 codesign --force --sign - --timestamp=none "$APP"

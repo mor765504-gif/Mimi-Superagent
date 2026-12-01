@@ -167,6 +167,7 @@ class PerceptionSnapshot:
     atspi_available: bool = False
     engine_family: str = 'wpe-webkit'
     captured_at: float = field(default_factory=time.time)
+    observation_source: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -182,6 +183,7 @@ class PerceptionSnapshot:
             'frame_width': self.frame_width,
             'frame_height': self.frame_height,
             'atspi_available': self.atspi_available,
+            'observation_source': self.observation_source,
             'engine_family': self.engine_family,
             'captured_at': self.captured_at,
         }
@@ -213,6 +215,7 @@ def normalize_atspi_tree(
     frame_width: int = 0,
     frame_height: int = 0,
     atspi_available: bool = True,
+    observation_source: str | None = None,
     engine_family: str = 'wpe-webkit',
 ) -> PerceptionSnapshot:
     """Flatten & redact raw AT-SPI2 / WPE accessibility nodes into a PerceptionSnapshot."""
@@ -271,6 +274,7 @@ def normalize_atspi_tree(
         frame_width=frame_width,
         frame_height=frame_height,
         atspi_available=atspi_available,
+        observation_source=observation_source,
         engine_family=engine_family,
     )
 

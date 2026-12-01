@@ -381,3 +381,26 @@ def register(app):
             200,
             {"Set-Cookie": clear_cookie},
         )
+
+    @app.route("GET", "/api/features/auth/identity-scope")
+    def identity_scope(request):
+        authority = _resolve_authority()
+        token = _extract_session_token(request)
+        signed_in = False
+        account_dict = None
+        if token:
+            try:
+                _sess, account = authority.verify_session_token(token)
+                signed_in = True
+                account_dict = account.to_dict()
+            except AccountAuthError:
+                signed_in = False
+        return {
+            "decoupled": True,
+            "mimi_account_required_for_byok": False,
+            "mimi_account_required_for_cloud_pc": False,
+            "mimi_account": {
+                "signed_in": signed_in,
+                "account": account_dict,
+            },
+        }

@@ -14,7 +14,7 @@ import {
 } from '../../../web/shared/capabilities/catalog.js';
 import { mountCapabilityCenter } from '../../../web/shell/capability-center.js';
 
-const REPO_ROOT = path.resolve(import.meta.dir, '../../../..');
+const REPO_ROOT = path.resolve(import.meta.dirname ?? import.meta.dir, '../../../..');
 const ICONS_ROOT = path.join(REPO_ROOT, 'frontend/web/assets/icons');
 const CAP_CSS_PATH = path.join(REPO_ROOT, 'frontend/web/shared/capabilities/capability-center.css');
 

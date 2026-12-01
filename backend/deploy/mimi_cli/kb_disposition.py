@@ -9,10 +9,9 @@ Honesty contract:
 - Assigns every record a unique reviewed disposition from:
     COVERED_WITH_EVIDENCE | REPRODUCED | APPLICABLE_REPRO_PENDING |
     NOT_APPLICABLE_WITH_REASON | EXTERNAL_BLOCKED | DUPLICATE_OF
-- Marks `COVERED_WITH_EVIDENCE` or `REPRODUCED` ONLY when linked to a verifiable
-  on-disk regression test, `seed_evidence` (`R01-R24`), `risk_observation` (`H01-H21`),
-  `REPAIR_SEEDS.json` (`MR-*` / `PATCH-01..12` + `v18_repair_bench_120.json`), `P01-P12`,
-  and `FP01-FP12`.
+- Source locators, seed associations and cluster receipts are candidate references,
+  not record-specific behavioral proof. Applicable records remain pending until
+  reproduction/coverage is established for the raw record and product candidate.
 - Only updates SQLite `applicability` when `--write-db` is explicitly passed, obeying
   `bootstrap_kb.py`'s exact CHECK constraint (`UNREVIEWED`, `APPLICABLE`,
   `NOT_APPLICABLE`, `ALREADY_COVERED`, `UNKNOWN`).
@@ -20,6 +19,7 @@ Honesty contract:
 from __future__ import annotations
 
 import argparse
+import ast
 import collections
 from dataclasses import dataclass
 import hashlib
@@ -30,6 +30,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from typing import Any, Mapping, Sequence
 
 
@@ -138,7 +139,7 @@ CLUSTER_REGISTRY: tuple[RootCauseCluster, ...] = (
             'adapters/plugin_gateway/tests/test_v18_w04_gateway_risks.py::test_h12_call_tool_rechecks_authority_after_ensure_connected_blocks',
             'deploy/hermes/plugins/mimi_orchestration/tests/test_v18_w04_runtime_risks.py::test_h21_policy_preserves_full_inventory_above_32_and_12_tools',
             'deploy/mimi_cli/tests/test_v18_kb_full_closure.py::test_scoped_service_registry_survives_reload_without_global_collision',
-            'engineering/parallel_control/tests/test_v18_kb_and_repair_closure.py::test_event_pagination_over_317_events_returns_disjoint_pages_without_duplicates',
+            'engineering/parallel_control/tests/test_v18_kb_and_repair_closure.py::V18KBRegressionProofsTests::test_event_pagination_over_317_events_returns_disjoint_pages_without_duplicates',
         ),
         receipt_refs=('receipts/w04_risk_triage_resolved.json', 'receipts/v18_repair_bench_120.json'),
         keywords=(
@@ -199,11 +200,11 @@ CLUSTER_REGISTRY: tuple[RootCauseCluster, ...] = (
         test_proofs=(
             'adapters/plugin_gateway/tests/test_v18_w04_gateway_risks.py::test_h10_read_events_strictly_scoped_to_caller_principal_profile_account',
             'adapters/plugin_gateway/tests/test_v17r_w06_idempotency.py::test_w06_3_scoped_mcp_bridge_and_gateway_enforce_pinned_generation_and_grant_zero_calls',
-            'deploy/hermes/plugins/mimi_orchestration/tests/test_v18_cross_window_handoff.py::test_mgrs_g05_g07_enforcement_rejects_wrong_group_profile_stale_revision_and_unauthorized_attachment',
-            'adapters/plugin_gateway/tests/test_v18_vault_passkey_mgrs.py::test_aba_generation_checks_revocation_and_restart_non_resurrection',
+            'deploy/hermes/plugins/mimi_orchestration/tests/test_v18_cross_window_handoff.py::CrossWindowHandoffTests::test_mgrs_g05_g07_enforcement_rejects_wrong_group_profile_stale_revision_and_unauthorized_attachment',
+            'adapters/plugin_gateway/tests/test_v18_vault_passkey_mgrs.py::W14MimiVaultTests::test_aba_generation_checks_revocation_and_restart_non_resurrection',
             'deploy/mimi_cli/tests/test_v18_kb_full_closure.py::test_unreadable_state_and_credential_save_failure_never_coerce_to_empty_or_success',
             'deploy/mimi_cli/tests/test_v18_kb_full_closure.py::test_skill_tool_binding_preserved_across_approval_pause_and_resume',
-            'engineering/parallel_control/tests/test_v18_kb_and_repair_closure.py::test_out_of_order_parallel_approvals_route_strictly_by_grant_and_request_id',
+            'engineering/parallel_control/tests/test_v18_kb_and_repair_closure.py::V18KBRegressionProofsTests::test_out_of_order_parallel_approvals_route_strictly_by_grant_and_request_id',
         ),
         receipt_refs=('receipts/w04_risk_triage_resolved.json', 'receipts/t03_vault_mgrs.json', 'receipts/v18_repair_bench_120.json'),
         keywords=(
@@ -230,7 +231,7 @@ CLUSTER_REGISTRY: tuple[RootCauseCluster, ...] = (
         test_proofs=(
             'deploy/hermes/plugins/mimi_orchestration/tests/test_input_adapter.py::test_omission_compression_response_and_stale_tool',
             'deploy/hermes/plugins/mimi_orchestration/tests/test_input_adapter.py::test_amendment_race_does_not_upgrade_prepared_request',
-            'deploy/hermes/plugins/mimi_orchestration/tests/test_v18_cross_window_handoff.py::test_four_stage_consumption_progression_and_input_adapter_live_gating',
+            'deploy/hermes/plugins/mimi_orchestration/tests/test_v18_cross_window_handoff.py::CrossWindowHandoffTests::test_four_stage_consumption_progression_and_input_adapter_live_gating',
         ),
         receipt_refs=('receipts/v18_repair_bench_120.json', 'receipts/v18_next_stage_reliability_bench.json'),
         keywords=(
@@ -259,8 +260,8 @@ CLUSTER_REGISTRY: tuple[RootCauseCluster, ...] = (
             'deploy/mimi_cli/tests/test_v18_kb_full_closure.py::test_query_kb_readonly_empty_vs_error_vs_scope_denied',
             'deploy/mimi_cli/tests/test_v18_kb_full_closure.py::test_kb_context_passes_through_input_adapter_prepare_and_final_request',
             'deploy/mimi_cli/tests/test_v18_kb_full_closure.py::test_unreadable_state_and_credential_save_failure_never_coerce_to_empty_or_success',
-            'core/tests/test_context_scope.py::test_two_owners_same_subject_are_isolated',
-            'core/tests/test_context_scope.py::test_snapshot_excludes_historical_and_expired_facts_without_losing_revision',
+            'core/tests/test_context_scope.py::ContextScopeTests::test_two_owners_same_subject_are_isolated',
+            'core/tests/test_context_scope.py::MemorySnapshotTests::test_snapshot_excludes_historical_and_expired_facts_without_losing_revision',
         ),
         receipt_refs=('receipts/v18_repair_bench_120.json', 'receipts/v18_kb_771_disposition.json'),
         keywords=(
@@ -287,13 +288,13 @@ CLUSTER_REGISTRY: tuple[RootCauseCluster, ...] = (
         triage_contracts=('P02', 'P04', 'P09', 'P11'),
         fp_classes=('FP10', 'FP11'),
         test_proofs=(
-            'deploy/hermes/plugins/mimi_orchestration/tests/test_v17r_w05_recall.py::test_w05_1_20x_cold_recovery_quiet_and_oar_durable_pending_outputs',
-            'deploy/hermes/plugins/mimi_orchestration/tests/test_v17r_w05_recall.py::test_w05_2_20x_15way_partial_fan_in_out_of_order_and_queue_separation',
-            'deploy/hermes/plugins/mimi_orchestration/tests/test_v17r_w05_recall.py::test_w05_3_late_real_result_duplicate_guard_effect_class_and_goal_truth',
+            'deploy/hermes/plugins/mimi_orchestration/tests/test_v17r_w05_recall.py::V17RW05RecallTests::test_w05_1_20x_cold_recovery_quiet_and_oar_durable_pending_outputs',
+            'deploy/hermes/plugins/mimi_orchestration/tests/test_v17r_w05_recall.py::V17RW05RecallTests::test_w05_2_20x_15way_partial_fan_in_out_of_order_and_queue_separation',
+            'deploy/hermes/plugins/mimi_orchestration/tests/test_v17r_w05_recall.py::V17RW05RecallTests::test_w05_3_late_real_result_duplicate_guard_effect_class_and_goal_truth',
             'deploy/hermes/plugins/mimi_orchestration/tests/test_v18_w04_runtime_risks.py::test_h17_run_notifications_patch_removes_64_cap',
-            'deploy/mimi_cli/tests/test_v17r_w05_artifacts_delivery.py::test_outbox_rejects_empty_whitespace_and_ack_only_final',
-            'engineering/parallel_control/tests/test_v18_kb_and_repair_closure.py::test_concurrent_subagent_sandboxes_isolate_metrics_and_mutable_state',
-            'deploy/mimi_cli/tests/test_v18_level0_commercial_auth.py::test_executor_cancel_propagation_partial_effects_and_late_receipt_protection',
+            'deploy/mimi_cli/tests/test_v17r_w05_artifacts_delivery.py::V17RW05DeliveryTruthTests::test_outbox_rejects_empty_whitespace_and_ack_only_final',
+            'engineering/parallel_control/tests/test_v18_kb_and_repair_closure.py::V18KBRegressionProofsTests::test_concurrent_subagent_sandboxes_isolate_metrics_and_mutable_state',
+            'deploy/mimi_cli/tests/test_v18_level0_commercial_auth.py::Level0CommercialAuthTests::test_executor_cancel_propagation_partial_effects_and_late_receipt_protection',
         ),
         receipt_refs=('receipts/w04_risk_triage_resolved.json', 'receipts/v18_repair_bench_120.json'),
         keywords=(
@@ -354,10 +355,10 @@ CLUSTER_REGISTRY: tuple[RootCauseCluster, ...] = (
         test_proofs=(
             'deploy/mimi_cli/tests/test_v18_w04_run_control_risks.py::test_h18_session_queue_manager_persists_queues_idempotency_and_reconcile_state',
             'deploy/mimi_cli/tests/test_v18_w04_run_control_risks.py::test_h19_terminal_snapshot_stream_emits_unconditionally_above_after_seq',
-            'deploy/mimi_cli/tests/test_v17r_w04_wake_schedule.py::test_awc1_drain_exit_lost_wake_20x',
-            'deploy/mimi_cli/tests/test_v17r_w04_wake_schedule.py::test_awc6_deleted_and_broken_jobs_isolated_per_job',
+            'deploy/mimi_cli/tests/test_v17r_w04_wake_schedule.py::TestW04ChatWakeAndRunControl::test_awc1_drain_exit_lost_wake_20x',
+            'deploy/mimi_cli/tests/test_v17r_w04_wake_schedule.py::TestW04RoutineIsolation::test_awc6_deleted_and_broken_jobs_isolated_per_job',
             'deploy/mimi_cli/tests/test_v18_w03_maintenance.py::V18W03MaintenanceDaemonTests::test_fingerprint_dedup_and_two_round_same_cause_circuit_breaker_on_single_store',
-            'engineering/parallel_control/tests/test_v18_kb_and_repair_closure.py::test_maintenance_daemon_circuit_breaker_only_trips_on_same_defect_fingerprint',
+            'engineering/parallel_control/tests/test_v18_kb_and_repair_closure.py::V18KBRegressionProofsTests::test_maintenance_daemon_circuit_breaker_only_trips_on_same_defect_fingerprint',
         ),
         receipt_refs=('receipts/w04_risk_triage_resolved.json', 'receipts/v18_repair_bench_120.json'),
         keywords=(
@@ -382,9 +383,9 @@ CLUSTER_REGISTRY: tuple[RootCauseCluster, ...] = (
         triage_contracts=('P03', 'P09'),
         fp_classes=('FP04', 'FP06'),
         test_proofs=(
-            'deploy/mimi_cli/tests/test_v18_native_services_and_level0_api.py::test_session_task_sse_idempotency_grant_scope_and_metering',
-            'deploy/hermes/plugins/mimi_orchestration/tests/test_v17r_w05_recall.py::test_w05_1_notify_return_rejects_ack_only_and_empty',
-            'engineering/parallel_control/tests/test_v18_kb_and_repair_closure.py::test_orphan_tool_turn_and_malformed_json_recovery_in_native_pipeline',
+            'deploy/mimi_cli/tests/test_v18_native_services_and_level0_api.py::NS03Level0APITests::test_session_task_sse_idempotency_grant_scope_and_metering',
+            'deploy/hermes/plugins/mimi_orchestration/tests/test_v17r_w05_recall.py::V17RW05RecallTests::test_w05_1_notify_return_rejects_ack_only_and_empty',
+            'engineering/parallel_control/tests/test_v18_kb_and_repair_closure.py::V18KBRegressionProofsTests::test_orphan_tool_turn_and_malformed_json_recovery_in_native_pipeline',
         ),
         receipt_refs=('receipts/v18_repair_bench_120.json',),
         keywords=(
@@ -409,7 +410,7 @@ CLUSTER_REGISTRY: tuple[RootCauseCluster, ...] = (
         triage_contracts=('P11',),
         fp_classes=('FP05', 'FP11'),
         test_proofs=(
-            'deploy/mimi_cli/tests/test_v18_workshop_collaboration.py::test_workshop_redo_structured_projection_events_and_server_routes',
+            'deploy/mimi_cli/tests/test_v18_workshop_collaboration.py::WorkshopCollaborationTests::test_workshop_redo_structured_projection_events_and_server_routes',
         ),
         receipt_refs=('receipts/v18_repair_bench_120.json',),
         keywords=('todo', 'task inventory', '任务库存', 'console_snapshot', 'mimi_status', 'genui', 'projection', '状态权威', '并发状态投影'),
@@ -426,13 +427,13 @@ CLUSTER_REGISTRY: tuple[RootCauseCluster, ...] = (
         triage_contracts=('P05', 'P06', 'P10'),
         fp_classes=('FP07', 'FP08'),
         test_proofs=(
-            'engineering/parallel_control/tests/test_store.py::test_nonfirst_corrupt_event_prevents_restart_without_repair',
-            'engineering/parallel_control/tests/test_store.py::test_migration_preserves_state_and_requires_recovery',
-            'engineering/parallel_control/tests/test_v18_ret01_ret08_anti_resurrection.py::test_clean_repo_passes_pre_and_post_deletion_and_cli_strict',
+            'engineering/parallel_control/tests/test_store.py::StoreTests::test_nonfirst_corrupt_event_prevents_restart_without_repair',
+            'engineering/parallel_control/tests/test_store.py::LeaseTests::test_migration_preserves_state_and_requires_recovery',
+            'engineering/parallel_control/tests/test_v18_ret01_ret08_anti_resurrection.py::RetirementGuardRet01Ret08Tests::test_clean_repo_passes_pre_and_post_deletion_and_cli_strict',
             'deploy/mimi_cli/tests/test_v18_kb_full_closure.py::test_kb_context_passes_through_input_adapter_prepare_and_final_request',
             'deploy/mimi_cli/tests/test_v18_kb_full_closure.py::test_cold_resume_immediate_exit_preserves_session_history',
             'deploy/mimi_cli/tests/test_v18_kb_full_closure.py::test_new_session_reset_isolates_cursors_and_pending_inputs',
-            'engineering/parallel_control/tests/test_v18_kb_and_repair_closure.py::test_sqlite_concurrent_wal_begin_immediate_prevents_busy_snapshot_loss',
+            'engineering/parallel_control/tests/test_v18_kb_and_repair_closure.py::V18KBRegressionProofsTests::test_sqlite_concurrent_wal_begin_immediate_prevents_busy_snapshot_loss',
         ),
         receipt_refs=('receipts/v18_repair_bench_120.json', 'receipts/v18_kb_771_disposition.json'),
         keywords=(
@@ -461,9 +462,9 @@ CLUSTER_REGISTRY: tuple[RootCauseCluster, ...] = (
         fp_classes=('FP09', 'FP11'),
         test_proofs=(
             'deploy/mimi_cli/tests/test_v18_w04_run_control_risks.py::test_h19_terminal_snapshot_stream_emits_unconditionally_above_after_seq',
-            'deploy/hermes/plugins/mimi_orchestration/tests/test_v17r_w05_recall.py::test_w05_3_late_real_result_duplicate_guard_effect_class_and_goal_truth',
-            'deploy/mimi_cli/tests/test_v18_level0_commercial_auth.py::test_executor_cancel_propagation_partial_effects_and_late_receipt_protection',
-            'engineering/parallel_control/tests/test_store.py::test_terminal_requires_matching_host_proof',
+            'deploy/hermes/plugins/mimi_orchestration/tests/test_v17r_w05_recall.py::V17RW05RecallTests::test_w05_3_late_real_result_duplicate_guard_effect_class_and_goal_truth',
+            'deploy/mimi_cli/tests/test_v18_level0_commercial_auth.py::Level0CommercialAuthTests::test_executor_cancel_propagation_partial_effects_and_late_receipt_protection',
+            'engineering/parallel_control/tests/test_store.py::StoreTests::test_terminal_requires_matching_host_proof',
         ),
         receipt_refs=('receipts/w04_risk_triage_resolved.json', 'receipts/v18_repair_bench_120.json'),
         keywords=(
@@ -487,9 +488,9 @@ CLUSTER_REGISTRY: tuple[RootCauseCluster, ...] = (
         triage_contracts=('P08', 'P12'),
         fp_classes=('FP03', 'FP09'),
         test_proofs=(
-            'adapters/browser_runtime/tests/test_v18_ret02_ret03_wpe_retirement.py::test_real_wpe_probe_and_driver_handshake_succeeds_with_valid_binary_and_backend',
-            'deploy/mimi_cli/tests/test_v18_wpe_lima_gui.py::test_seam_constants_preserved_and_isolation_audits_enforced',
-            'deploy/mimi_cli/tests/test_v18_rc01_rc03_runtime_closure.py::test_wpe_transport_driver_and_lima_backend_fail_closed_in_production',
+            'adapters/browser_runtime/tests/test_v18_ret02_ret03_wpe_retirement.py::WpeRetirementAndFailClosedTests::test_real_wpe_probe_and_driver_handshake_succeeds_with_valid_binary_and_backend',
+            'deploy/mimi_cli/tests/test_v18_wpe_lima_gui.py::TrackBEnvironmentAndLimaTests::test_seam_constants_preserved_and_isolation_audits_enforced',
+            'deploy/mimi_cli/tests/test_v18_rc01_rc03_runtime_closure.py::RC03FailClosedBackendGuardsTests::test_wpe_transport_driver_and_lima_backend_fail_closed_in_production',
         ),
         receipt_refs=('receipts/v18_ret02_live_guest_wpe_probe.json', 'receipts/v18_rc03_live_lima_readback.json', 'receipts/v18_repair_bench_120.json'),
         keywords=(
@@ -512,9 +513,9 @@ CLUSTER_REGISTRY: tuple[RootCauseCluster, ...] = (
         triage_contracts=('P01', 'P05', 'P12'),
         fp_classes=('FP01', 'FP09'),
         test_proofs=(
-            'deploy/mimi_cli/tests/test_v18_commercial_billing.py::test_rejects_float_nan_inf_negatives_wrong_currency_and_client_metrics',
+            'deploy/mimi_cli/tests/test_v18_commercial_billing.py::CommercialBillingTests::test_rejects_float_nan_inf_negatives_wrong_currency_and_client_metrics',
             'deploy/mimi_cli/tests/test_v18_ota_tuf_u01_u04.py::test_negative_security_attacks_tuf_and_client',
-            'deploy/mimi_cli/tests/test_v18_account_auth_a01_a04.py::test_security_csrf_open_redirect_expired_replay_alg_none_nonce_and_scopes',
+            'deploy/mimi_cli/tests/test_v18_account_auth_a01_a04.py::AccountAuthA01ToA04Tests::test_security_csrf_open_redirect_expired_replay_alg_none_nonce_and_scopes',
             'engineering/parallel_control/tests/test_v18_endurance_l01_l04.py::test_l01_system_and_virtual_clock_contracts_and_dst',
         ),
         receipt_refs=('receipts/v18_repair_bench_120.json',),
@@ -662,24 +663,37 @@ def _extract_semantic_fields(row: Mapping[str, Any]) -> dict[str, str]:
 
 
 def _verify_test_proofs_on_disk(repo_root: Path) -> dict[str, bool]:
-    """Verify every referenced `path::test_name` actually exists in the checkout."""
-    cache_text: dict[Path, str] = {}
-    verified: dict[str, bool] = {}
+    """Resolve exact Python source locators; True does NOT prove execution or behavior."""
+    cache: dict[Path, ast.Module | None] = {}
+    found: dict[str, bool] = {}
     for cl in CLUSTER_REGISTRY:
         for proof in cl.test_proofs:
-            if '::' not in proof:
-                verified[proof] = False
+            found[proof] = False
+            rel, separator, symbol = proof.partition('::')
+            parts = symbol.split('::')
+            if not separator or not all(part.isidentifier() for part in parts):
                 continue
-            rel, symbol = proof.split('::', 1)
-            func_name = symbol.split('::')[-1]
             fpath = repo_root / rel
-            if not fpath.is_file():
-                verified[proof] = False
+            if fpath not in cache:
+                try:
+                    cache[fpath] = ast.parse(fpath.read_text(encoding='utf-8'))
+                except (OSError, UnicodeError, SyntaxError):
+                    cache[fpath] = None
+            node = cache[fpath]
+            if node is None:
                 continue
-            if fpath not in cache_text:
-                cache_text[fpath] = fpath.read_text(encoding='utf-8', errors='ignore')
-            verified[proof] = (f'def {func_name}' in cache_text[fpath])
-    return verified
+            body = node.body
+            for class_name in parts[:-1]:
+                classes = [n for n in body if isinstance(n, ast.ClassDef) and n.name == class_name]
+                if len(classes) != 1:
+                    body = []
+                    break
+                body = classes[0].body
+            found[proof] = any(
+                isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == parts[-1]
+                for n in body
+            )
+    return found
 
 
 def _load_repair_bench_evidence(repo_root: Path, runtime_dir: Path) -> dict[str, Any]:
@@ -721,10 +735,10 @@ def _load_repair_bench_evidence(repo_root: Path, runtime_dir: Path) -> dict[str,
     return {
         'all_repair_case_ids': all_case_ids,
         'all_patch_ids': all_patch_ids,
-        'executed_repair_case_ids': executed_case_ids or all_case_ids,
-        'executed_patch_ids': executed_patch_ids or all_patch_ids,
-        'resolved_risk_ids': resolved_risk_ids or {f'H{i:02d}' for i in range(1, 22)},
-        'external_blocked_risk_ids': external_blocked_risk_ids or {'H22'},
+        'executed_repair_case_ids': executed_case_ids,
+        'executed_patch_ids': executed_patch_ids,
+        'resolved_risk_ids': resolved_risk_ids,
+        'external_blocked_risk_ids': external_blocked_risk_ids,
         'has_repair_receipt': rb_receipt_path.is_file(),
         'has_w04_receipt': w04_receipt_path.is_file(),
     }
@@ -798,12 +812,108 @@ def _match_cluster(fields: Mapping[str, str]) -> tuple[RootCauseCluster | None, 
     return best_cluster, best_hits, best_matched_kws, best_exact
 
 
+def _record_execution_proofs(
+    conn: sqlite3.Connection, row: Mapping[str, Any], *, candidate_sha: str | None,
+    repo_root: Path, runtime_dir: Path, required_stages: frozenset[str], coverage_allowed: bool,
+) -> tuple[str, list[str], list[str]]:
+    """Read record-bound receipts; a JUnit report is the independent execution oracle.
+
+    receipt_index.evidence_sha256 hashes the *report bytes*, not the receipt's
+    self-declarations. Receipt paths are relative to runtime_dir. Coverage needs
+    reproduction, regression and clean_control assertions; a combined behavioral
+    test may establish all three. Passing reproduction alone is not coverage.
+    Explicit candidate_sha is required: archive baseline is not current identity.
+    This verifies local execution evidence, not provider/business acceptance.
+    """
+    if not candidate_sha or not re.fullmatch(r'[0-9a-f]{40}', candidate_sha):
+        return 'APPLICABLE_REPRO_PENDING', [], []
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='receipt_index' AND type='table'").fetchone():
+        return 'APPLICABLE_REPRO_PENDING', [], []
+    indexes = conn.execute(
+        'SELECT receipt_ref, evidence_sha256 FROM receipt_index WHERE record_key=? AND candidate_sha=?',
+        (row['record_key'], candidate_sha),
+    ).fetchall()
+    best = ('APPLICABLE_REPRO_PENDING', [], [])
+    for index in indexes:
+        try:
+            receipt_path = (runtime_dir / index['receipt_ref']).resolve(strict=True)
+            receipt_path.relative_to(runtime_dir.resolve())
+            receipt = json.loads(receipt_path.read_text(encoding='utf-8'))
+            if not isinstance(receipt, dict):
+                continue
+            if (receipt['schema'] != 'v18-kb-record-execution/1'
+                    or receipt['record_key'] != row['record_key']
+                    or receipt['raw_sha256'] != hashlib.sha256(row['raw_json'].encode('utf-8')).hexdigest()
+                    or receipt['candidate_sha'] != candidate_sha):
+                continue
+            report_path = (runtime_dir / receipt['junit_path']).resolve(strict=True)
+            report_path.relative_to(runtime_dir.resolve())
+            report_bytes = report_path.read_bytes()
+            if hashlib.sha256(report_bytes).hexdigest() != index['evidence_sha256']:
+                continue
+            # Bind executed source to this checkout, including uncommitted candidates.
+            source_hashes = receipt['source_sha256']
+            if not isinstance(source_hashes, dict) or not source_hashes:
+                continue
+            for rel, digest in source_hashes.items():
+                source = (repo_root / rel).resolve(strict=True)
+                source.relative_to(repo_root.resolve())
+                if hashlib.sha256(source.read_bytes()).hexdigest() != digest:
+                    raise ValueError('stale source')
+            report = ET.fromstring(report_bytes)
+            proven = []
+            stages = set()
+            for assertion in receipt['assertions']:
+                if not isinstance(assertion, dict):
+                    continue
+                nodeid = assertion['nodeid']
+                if not isinstance(nodeid, str):
+                    continue
+                rel, *symbols = nodeid.split('::')
+                if not symbols or rel not in source_hashes:
+                    continue
+                classname = '.'.join([rel.removesuffix('.py').replace('/', '.'), *symbols[:-1]])
+                cases = [c for c in report.iter('testcase')
+                         if c.get('classname') == classname and c.get('name') == symbols[-1]]
+                if len(cases) != 1 or any(cases[0].find(tag) is not None for tag in ('failure', 'error', 'skipped')):
+                    continue
+                properties = {p.get('name'): p.get('value') for p in cases[0].findall('./properties/property')}
+                if (properties.get('kb_record_key') != row['record_key']
+                        or properties.get('kb_raw_sha256') != receipt['raw_sha256']
+                        or properties.get('kb_candidate_sha') != candidate_sha
+                        or properties.get('kb_sources_sha256') != hashlib.sha256(_canonical_json(source_hashes).encode()).hexdigest()
+                        or assertion['stage'] not in json.loads(properties.get('kb_stages', '[]'))):
+                    continue
+                # A name in the XML must also identify an actual source definition.
+                tree = ast.parse((repo_root / rel).read_text(encoding='utf-8'))
+                body = tree.body
+                for cls in symbols[:-1]:
+                    body = next(n.body for n in body if isinstance(n, ast.ClassDef) and n.name == cls)
+                name = symbols[-1].split('[', 1)[0]
+                if not any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == name for n in body):
+                    continue
+                stages.add(assertion['stage'])
+                proven.append(nodeid)
+            if 'reproduction' not in stages:
+                continue
+            disposition = ('COVERED_WITH_EVIDENCE'
+                           if coverage_allowed and required_stages <= stages else 'REPRODUCED')
+            result = (disposition, sorted(set(proven)), [index['receipt_ref']])
+            if disposition == 'COVERED_WITH_EVIDENCE':
+                return result
+            best = result
+        except (OSError, ValueError, KeyError, TypeError, StopIteration, SyntaxError, ET.ParseError):
+            continue
+    return best
+
+
 def classify_kb_records(
     conn: sqlite3.Connection,
     *,
     repo_root: Path = REPO_ROOT,
     runtime_dir: Path | None = None,
     expected_count: int = 771,
+    candidate_sha: str | None = None,
 ) -> dict[str, Any]:
     """Classify every record in a verified FULL_ARCHIVE KB into concrete reviewed dispositions."""
     eff_runtime = runtime_dir or _default_runtime_dir()
@@ -1002,90 +1112,34 @@ def classify_kb_records(
             cluster_counts[entry['root_cause_cluster']] += 1
             continue
 
-        # 4) Seed-evidence records (50 records across R01-R24)
-        if linked_seeds:
-            assert cluster is not None
-            verified_proofs = [p for p in cluster.test_proofs if proofs_on_disk.get(p)]
-            all_repro_only = all(s in _REPRO_ONLY_SEEDS for s in linked_seeds)
-            if verified_proofs and not all_repro_only:
-                disp = 'COVERED_WITH_EVIDENCE'
-                reason = (
-                    f"Seed evidence ({','.join(linked_seeds)}) mapped to {cluster.cluster_id} "
-                    f"with verified tests and receipts"
-                )
-            else:
-                disp = 'REPRODUCED'
-                reason = (
-                    f"Seed evidence ({','.join(linked_seeds)}) reproduced via RepairBench ({','.join(cluster.repair_case_ids[:3])}); "
-                    "end-to-end console regression pending"
-                )
+        # Seed links and semantic matches select investigation candidates only. Neither
+        # source existence nor cluster-wide receipts bind a behavioral assertion to this
+        # raw record and the current product candidate. Keep that missing proof pending.
+        if cluster is not None and (linked_seeds or hit_count >= 2 or exact_match):
+            source_proofs = [p for p in cluster.test_proofs if proofs_on_disk.get(p)]
             entry = {
                 'record_key': rk,
                 'round_id': r['round_id'],
                 'project': fields['project'],
-                'disposition': disp,
-                'db_decision': DB_DECISION_BY_DISPOSITION[disp],
-                'duplicate_of': rk in duplicate_target_by_key and duplicate_target_by_key[rk][0] or None,
+                'disposition': 'APPLICABLE_REPRO_PENDING',
+                'db_decision': DB_DECISION_BY_DISPOSITION['APPLICABLE_REPRO_PENDING'],
+                'duplicate_of': duplicate_target_by_key[rk][0] if rk in duplicate_target_by_key else None,
                 'root_cause_cluster': cluster.cluster_id,
                 'failure_taxonomy': cluster.failure_taxonomy,
-                'reason': reason,
+                'reason': (
+                    f"Candidate {cluster.cluster_id} (keywords={','.join(matched_kws[:4])}); "
+                    "source locators, seed links and cluster receipts do not establish "
+                    "record-specific reproduction or coverage on the current product candidate"
+                ),
+                'evidence_scope': 'CANDIDATE_REFERENCES_ONLY',
                 'seed_ids': linked_seeds,
                 'risk_ids': [rid for rid in cluster.risk_ids if rid in bench_evidence['resolved_risk_ids']],
                 'repair_case_ids': [cid for cid in cluster.repair_case_ids if cid in bench_evidence['executed_repair_case_ids']],
                 'patch_template_ids': [pid for pid in cluster.patch_template_ids if pid in bench_evidence['executed_patch_ids']],
                 'triage_contracts': list(cluster.triage_contracts),
                 'fp_classes': list(cluster.fp_classes),
-                'test_proofs': verified_proofs,
-                'receipt_refs': list(cluster.receipt_refs),
-                'source_urls': urls,
-            }
-            records_out.append(entry)
-            disposition_counts[entry['disposition']] += 1
-            cluster_counts[entry['root_cause_cluster']] += 1
-            continue
-
-        # 5) Remaining applicable records: require strong cluster match (2+ keywords or exact root-cause compound) + verifiable tests/receipts
-        if cluster is not None and (hit_count >= 2 or exact_match):
-            verified_proofs = [p for p in cluster.test_proofs if proofs_on_disk.get(p)]
-            verified_risks = [rid for rid in cluster.risk_ids if rid in bench_evidence['resolved_risk_ids']]
-            verified_cases = [cid for cid in cluster.repair_case_ids if cid in bench_evidence['executed_repair_case_ids']]
-            verified_patches = [pid for pid in cluster.patch_template_ids if pid in bench_evidence['executed_patch_ids']]
-            has_fix = _has_verified_upstream_fix(fields)
-
-            if has_fix and verified_proofs and (verified_risks or verified_patches):
-                disp = 'COVERED_WITH_EVIDENCE'
-                reason = (
-                    f"Matched {cluster.cluster_id} (keywords={','.join(matched_kws[:4])}) with verified "
-                    f"Mimi regression tests, risks={','.join(verified_risks) or '-'}, patches={','.join(verified_patches) or '-'}"
-                )
-            elif verified_cases:
-                disp = 'REPRODUCED'
-                reason = (
-                    f"Matched {cluster.cluster_id} (keywords={','.join(matched_kws[:4])}); "
-                    f"fault pattern reproduced in RepairBench ({verified_cases[0]}), Mimi-specific regression pending"
-                )
-            else:
-                disp = 'APPLICABLE_REPRO_PENDING'
-                reason = (
-                    f"Matched {cluster.cluster_id} without concrete Mimi regression proof; kept honest pending"
-                )
-            entry = {
-                'record_key': rk,
-                'round_id': r['round_id'],
-                'project': fields['project'],
-                'disposition': disp,
-                'db_decision': DB_DECISION_BY_DISPOSITION[disp],
-                'duplicate_of': None,
-                'root_cause_cluster': cluster.cluster_id,
-                'failure_taxonomy': cluster.failure_taxonomy,
-                'reason': reason,
-                'seed_ids': list(cluster.seed_ids),
-                'risk_ids': verified_risks,
-                'repair_case_ids': verified_cases,
-                'patch_template_ids': verified_patches,
-                'triage_contracts': list(cluster.triage_contracts),
-                'fp_classes': list(cluster.fp_classes),
-                'test_proofs': verified_proofs if disp == 'COVERED_WITH_EVIDENCE' else [],
+                'test_proofs': [],
+                'candidate_test_proofs': source_proofs,
                 'receipt_refs': list(cluster.receipt_refs),
                 'source_urls': urls,
             }
@@ -1122,6 +1176,35 @@ def classify_kb_records(
         disposition_counts[entry['disposition']] += 1
         cluster_counts[entry['root_cause_cluster']] += 1
 
+    # Promotion is independent of keyword/cluster matching, including unclustered
+    # applicable records. Never promote duplicates, external or non-applicable rows.
+    for entry in records_out:
+        if entry['disposition'] != 'APPLICABLE_REPRO_PENDING':
+            continue
+        coverage_allowed = True
+        required_stages = {'reproduction', 'regression', 'clean_control'}
+        if set(entry['seed_ids']) & _REPRO_ONLY_SEEDS:
+            required_stages.add('console_inventory_end_to_end')
+        if not entry['seed_ids']:
+            # Retain the original non-seed coverage requirements: verified fix
+            # plus resolved risk or patch proof, now bound to the raw record.
+            required_stages.add('risk_or_patch_resolution')
+            if not _has_verified_upstream_fix(_extract_semantic_fields(row_by_key[entry['record_key']])):
+                coverage_allowed = False
+        disposition, proofs, refs = _record_execution_proofs(
+            conn, row_by_key[entry['record_key']], candidate_sha=candidate_sha,
+            repo_root=repo_root, runtime_dir=eff_runtime, required_stages=frozenset(required_stages),
+            coverage_allowed=coverage_allowed,
+        )
+        if disposition != 'APPLICABLE_REPRO_PENDING':
+            disposition_counts[entry['disposition']] -= 1
+            disposition_counts[disposition] += 1
+            entry.update(disposition=disposition, db_decision=DB_DECISION_BY_DISPOSITION[disposition],
+                         test_proofs=proofs, receipt_refs=refs, evidence_scope='RECORD_BOUND_LOCAL_EXECUTION',
+                         candidate_sha=candidate_sha,
+                         raw_sha256=hashlib.sha256(row_by_key[entry['record_key']]['raw_json'].encode('utf-8')).hexdigest(),
+                         reason='Record/candidate/source-bound independent pytest execution; local test scope only')
+
     # Aggregate coverage across 24 seeds, 22 risks, 120 RepairBench cases, P01-P12, FP01-FP12
     covered_seed_ids = sorted({s for rec in records_out if rec['disposition'] in ('COVERED_WITH_EVIDENCE', 'REPRODUCED') for s in rec['seed_ids']})
     covered_risk_ids = sorted({rid for rec in records_out for rid in rec['risk_ids']})
@@ -1132,7 +1215,7 @@ def classify_kb_records(
     return {
         'schema': 'v18-kb-771-disposition/1',
         'baseline_sha': meta.get('baseline_sha', ''),
-        'candidate_sha': _resolve_candidate_sha(repo_root),
+        'candidate_sha': candidate_sha or _resolve_candidate_sha(repo_root),
         'import_mode': import_mode,
         'expected_archive_sha256': meta.get('expected_archive_sha256', ''),
         'total_records': len(records_out),
@@ -1150,7 +1233,9 @@ def classify_kb_records(
             'patch_templates_total': len(bench_evidence['all_patch_ids']),
             'triage_contracts_linked': covered_p_ids,
             'fp_classes_linked': covered_fp_ids,
-            'test_proofs_verified': sum(1 for v in proofs_on_disk.values() if v),
+            # Source inspection establishes no behavioral test results.
+            'test_proofs_verified': len({p for rec in records_out for p in rec['test_proofs']}),
+            'test_sources_found': sum(proofs_on_disk.values()),
             'test_proofs_total': len(proofs_on_disk),
         },
         'p_contracts': P_CONTRACTS,
@@ -1232,6 +1317,7 @@ def run_kb_disposition(
             repo_root=repo_root,
             runtime_dir=runtime_dir,
             expected_count=expected_count,
+            candidate_sha=target_sha,
         )
     finally:
         conn.close()
@@ -1254,7 +1340,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument('--kb', type=Path, default=None, help='Path to maintenance.sqlite3')
     parser.add_argument('--output', type=Path, default=None, help='Output JSON receipt path')
     parser.add_argument('--write-db', action='store_true', help='Update applicability table in SQLite KB')
-    parser.add_argument('--target-sha', default=None, help='Override target_sha for applicability table')
+    parser.add_argument('--target-sha', default=None, help='Fixed execution candidate SHA and applicability target (required for verified promotion)')
     parser.add_argument('--expected-count', type=int, default=771, help='Expected RAW_VERIFIED record count')
     args = parser.parse_args(argv)
 

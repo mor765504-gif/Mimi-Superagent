@@ -35,17 +35,23 @@ LEGACY_ENGINE_FAMILY = 'ego-lite'
 SCHEMA = {
     'name': TOOL_NAME,
     'description': (
-        'Navigate the current managed Mimi Browser (WPE WebKit 2.54.x native) session to a URL. '
+        'Navigate, observe, click or press a key in the current authorized Mimi Browser session. '
+        'Observe first; click/key require the returned observation_id. '
         'A user takeover or SEAM-05 handoff pauses agent control immediately. '
         'Optional environment_id must match the active execution environment (no host fallback).'
     ),
     'parameters': {
         'type': 'object',
         'properties': {
+            'operation': {'type': 'string', 'enum': ['navigate', 'observe', 'click', 'key']},
             'url': {'type': 'string'},
+            'x': {'type': 'number'},
+            'y': {'type': 'number'},
+            'key': {'type': 'string', 'maxLength': 128},
+            'observation_id': {'type': 'string'},
             'environment_id': {'type': 'string'},
         },
-        'required': ['url'],
+        'required': [],
         'additionalProperties': False,
     },
 }
@@ -623,10 +629,19 @@ class NativeBrowserBridge:
 
     def _handle(self, args, **_kwargs):
         try:
-            if type(args) is not dict or 'url' not in args or type(args['url']) is not str:
+            if self.browser.service._owner_loop():
+                raise PermissionError('off_owner_loop_required')
+            if type(args) is not dict:
                 raise ValueError('invalid_arguments')
-            if not set(args).issubset({'url', 'environment_id'}):
+            operation = args.get('operation', 'navigate')
+            fields = {'navigate': {'url'}, 'observe': set(),
+                      'click': {'x', 'y', 'observation_id'},
+                      'key': {'key', 'observation_id'}}
+            if type(operation) is not str or operation not in fields:
                 raise ValueError('invalid_arguments')
+            if set(args) - {'operation', 'environment_id'} != fields[operation]:
+                raise ValueError('invalid_arguments')
+            payload = {key: args[key] for key in fields[operation]}
             req_env_id = args.get('environment_id')
             if req_env_id is not None and (type(req_env_id) is not str or not req_env_id.strip()):
                 raise ValueError('invalid_arguments')
@@ -652,23 +667,35 @@ class NativeBrowserBridge:
                         'reason': active['reason'] if active else None,
                         'environment_id': resolved_env.environment_id if resolved_env else None,
                     }))
+                # Allocation may establish the first environment; freeze it before effects.
+                environment_frozen = [resolved_env is not None]
+                gateway = getattr(self.kernel.runner, '_mimi_orchestration', None)
                 # Validation runs again on the owner loop immediately before effects.
                 def guard():
                     current_scope, current_identity, current_descriptor, current_route = self._binding_on_owner(scope, identity, ref)
                     return (
-                        current_scope == scope
+                        not self._closed
+                        and getattr(self.kernel.runner, '_mimi_orchestration', None) is gateway
+                        and not gateway.closed
+                        and current_scope == scope
                         and current_identity == identity
                         and current_descriptor == descriptor
                         and current_route == route
+                        and (not environment_frozen[0] or
+                             self._resolve_environment(scope[2], requested_environment_id=req_env_id) == resolved_env)
                     )
                 self._guards[scope] = guard
                 try:
                     state = self.browser.call('open', {'session_id': scope[2]}, identity)
                     self.browser.call('disconnect', {'handle': state['handle'], 'generation': state['generation']}, identity)
-                    self.browser.navigate(*scope, args['url'])
+                    resolved_env = self._resolve_environment(scope[2], requested_environment_id=req_env_id)
+                    environment_frozen[0] = True
+                    result, value = self.browser.exec_browser_action(*scope, operation, payload)
                 finally:
                     self._guards.pop(scope, None)
             out = {'status': 'ok', 'engine_family': self.get_runtime_routing(scope[2])['engine_family']}
+            if operation == 'observe':
+                out['observation'] = value
             if resolved_env is not None:
                 out['environment_id'] = resolved_env.environment_id
                 out['handoff_dir'] = resolved_env.handoff_dir

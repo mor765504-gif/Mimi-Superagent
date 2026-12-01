@@ -4,7 +4,7 @@
 
 | ID | 场景与可核查断言 | Owner |
 |---|---|---|
-| A01 | 真实环境盘点/迁移：全量实际使用能力清单、来源与 scope 可追踪；dry-run 不修改原客户端；同一导入重跑幂等；需重授权与不能迁移项明确；实际工作流验证覆盖率 | T01 |
+| A01 | 真实环境盘点/迁移：全量实际使用能力清单、来源与 scope 可追踪；dry-run 不修改原客户端；同一导入重跑幂等；需重授权与不能迁移项明确；实际工作流验证覆盖率。VNext18 选型与入口补充（`PLANNED / NOT_IMPLEMENTED / NOT_RUN`）：复用固定版本 Hermes Agent Importers（实测 OpenClaw/Claude Code/Codex/Cursor/Grok Bot 等支持范围）+ LibreChat（ChatGPT/Claude 历史）+ Gemini Google Takeout + 快速记忆导入（V17M 控制/去重/回滚）；**四向去向**（对话→`Chat History`、附件→`Library`/DSH 预览、长期记忆→`Memory Management`/Mimi 四层记忆单库检索、Skills 与 MCP→`Capability Center`）；**入口放置**（仅 `Settings > Personalization > Import and Migration`〔顺序 `Custom Instructions` → `Memory` → `Import and Migration`（副标题 `ChatGPT, Claude, Gemini and other agents`） → `Interaction Preferences`〕、首次启动模型与执行环境配置之后、记忆管理「导入现有记忆」三路由复用同一组件；废止此前单独「数据管理」入口；能力中心与资料库无导入入口、无新增一级导航、冻结 R2 布局不变）；固定上游版本并保留 LICENSE 归属；分项列明 ①真实来源导入 ②重复导入去重 ③回滚 ④四层记忆检索与四向去向路由 ⑤附件入资料库及 DSH 预览 证据，未实施/未实测须明示 | T01 |
 | A02 | 从普通聊天或明确 @ 指定真实外部 Agent，原生 session ID/工作目录/能力正确；至少两项不同原生执行器实际协作（实际在用不足两项如实记缺口）；停止/失败/续接有真实回执，返回可用文件/代码结果；无假 steer/错误 fallback | T01 |
 | A03 | 实际应用 MCP 由主脑 tools discovery 进入普通 chat；真实 read-only 任务、适用 OAuth、stdio/HTTP、CLI/Mac owner 与状态一致；撤权、账户/作用域冲突、冷重启不再错误调用；合法应用副作用测试另需用户批准 | T01 |
 | A04 | 调控件 2→3、确认保存、普通打字“按现在继续”，真实模型输入有 3；先问无关问题、刷新再问仍保留当前对象。入队 3 后改为4，旧任务实际使用3；过期版本/跨会话/错误分支拒绝，未确认草稿不伪称保存；steer 真确认才标已引导 | T02 |

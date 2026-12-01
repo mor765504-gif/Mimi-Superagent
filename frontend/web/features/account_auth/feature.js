@@ -645,10 +645,26 @@ export function bindAuthActions(container, ctx, state, onChange = () => {}) {
   };
 }
 
+export const IDENTITY_DECOUPLING_NOTICE = Object.freeze({
+  zh: '秘秘账户与模型供应商、执行设备完全解耦：未登录秘秘账户也可使用 BYOK / Codex 与自有云电脑。',
+  en: 'Mimi Account is decoupled from model providers and execution devices: BYOK, Codex, and Cloud PC work without signing in.',
+});
+
+export function getDecoupledAccountSummary(state) {
+  return {
+    decoupled: true,
+    requiredForLocalOrByok: false,
+    authenticated: Boolean(state?.authenticated),
+    account: state?.account || null,
+    deviceCount: Array.isArray(state?.devices) ? state.devices.length : 0,
+  };
+}
+
 export default {
   id: 'account_auth',
   renderAuthPanelHTML,
   bindAuthActions,
   createAuthState,
   refreshAuthState,
+  getDecoupledAccountSummary,
 };

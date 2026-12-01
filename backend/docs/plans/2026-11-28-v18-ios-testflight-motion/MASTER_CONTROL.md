@@ -55,7 +55,7 @@
 | W15 | Passkey/设备配对、登录/人工接管、密码输入及真实会话恢复 | 既有登录/接管端口，成熟 WebAuthn 验证库；W14/W16；第三方 Passkey 不冒充自有 RP |
 | W16 | MGRS 统一授权/撤销/账户与作用域、隐私占位符接线 | HostAuthority、原 grant/RevocationFence、privacy_gateway；对 W08/W13/W14/W15 冻结权限合同 |
 | W17 | GenUI/IUI 模型生成与四类状态、富界面/文本同态、普通续问 | V17M turn-context/plain-projector/renderer 既有接缝；不增加第二渲染器 |
-| W18 | 个人环境迁移/MCP/Skills/Agent 账号真实使用 | adapters/personal_migration、插件管理/能力中心；W14/W16；不把 GUI 无插件决定误用为废弃生态 |
+| W18 | 个人环境迁移/MCP/Skills/Agent 账号真实使用；**导入与迁移选型与入口放置定案（2026-12-01 补充，PLANNED / NOT_RUN）**：复用上游 Hermes Agent Importers（固定版本实测 OpenClaw/Claude Code/Codex/Cursor/Grok Bot 等支持范围）+ LibreChat 原有解析器（ChatGPT/Claude 历史）+ Gemini Google Takeout 解析器 + 快速记忆导入（文本提取与分类）；迁移控制/去重/回滚由现有 V17M 承担。**规范入口与唯一组件**：主入口为 `设置 > 个性化 > 导入与迁移`（邻接 `记忆`；个性化排序：`自定义指令 / Custom Instructions` → `记忆 / Memory` → `导入与迁移 / Import and Migration`，副标题 `ChatGPT、Claude、Gemini 及其他智能体` / `ChatGPT, Claude, Gemini and other agents` → `交互偏好 / Interaction Preferences`）；仅保留两个快捷入口（首次启动配置完成模型与执行环境后、记忆管理内的「导入现有记忆 / Import existing memories」），三路由复用同一组件，**废止此前单独的「数据管理」入口**。**禁止与冻结边界**：能力中心与资料库不设导入入口、不新增一级导航、不改动已冻结 R2 布局。**四向内容去向**：导入对话→会话历史，附件→资料库（接 DSH 预览），长期记忆→记忆管理（Mimi 四层记忆，单库无第二套 DB），Skills 与 MCP→能力中心 | adapters/personal_migration、frontend/web/features/personal_migration、设置/个性化、记忆管理、资料库、会话历史、DSH 资源系统、能力中心；W14/W16；不把 GUI 无插件决定误用为废弃生态，不把待选来源名单当成已验收 |
 | W19 | 脑爆/学习真实对话质量与概念学习依据 | mimi_tavern/learning domain 既有实现；保留同一会话，独立模式测试 |
 | W20 | 端到端个人业务工作流：研究/视觉/视频、文档成果、GUI 操作和持续任务 | 使用既有 search/material/artifact/multimodal 接缝，缺能力按真实场景修；实际发送/支付受权并读回；依赖 W08/W17/W18 |
 | W21 | iOS 原生宿主/构建、文件/分享/音频与移动布局 | M01/M04/M07 客户端部分；复用 UI26/GenUI，Xcode 实际环境 |
@@ -79,4 +79,4 @@ D3 完成实际 TestFlight 版本、Mac/Linux 洁净安装、paired Mimi-Superag
 D4 启用通过 T0-01–12 的自主开发维护机制；已授权长期触发、按实际预算、原 run/ledger/checkpoint/UNKNOWN 对账继续。72h 新 Browser/VM soak 与 24h 主控观察可并行或从实际连续样本覆盖；不是让所有席位等候空跑。
 
 ## 5. 约束与交付
-保留现有单权威工程/产品状态、现有业务接口、授权与恢复；依赖选择以可实测、许可适配、最小维护成本为准。一个逻辑 GUI/Browser 运行时、一个 VM provider 管理入口、一个 Vault 业务 owner、一套权限、一个产品 renderer；允许不同平台适配器/多受权隔离实例，不按字面把 Apple WKWebView、测试基准或外部执行器算成第二 Agent browser engine。无未经证据支持的速度/内存/安全承诺；基准与对照公平。详细运行时、验收矩阵见子文件。仅固定用户目标和施工合同，所有新功能/真实门禁均 NOT_RUN，具体依赖 tag/commit/宿主容量/账号/授权/签名必须由实际施工确认。
+保留现有单权威工程/产品状态、现有业务接口、授权与恢复；依赖选择以可实测、许可适配、最小维护成本为准（导入与迁移确定复用 Hermes + LibreChat + Google Takeout 上游而非重写，必须固定上游版本、核验许可证并保留归属；沿用秘秘现有四层记忆与工作空间，不引入第二套数据库）。一个逻辑 GUI/Browser 运行时、一个 VM provider 管理入口、一个 Vault 业务 owner、一套权限、一个产品 renderer；允许不同平台适配器/多受权隔离实例，不按字面把 Apple WKWebView、测试基准或外部执行器算成第二 Agent browser engine。无未经证据支持的速度/内存/安全承诺；基准与对照公平。详细运行时、验收矩阵见子文件。仅固定用户目标和施工合同，所有新功能/真实门禁均 NOT_RUN，具体依赖 tag/commit/宿主容量/账号/授权/签名必须由实际施工确认；未实施或未实测项必须明确标注，不得以来源名单冒充已验收。

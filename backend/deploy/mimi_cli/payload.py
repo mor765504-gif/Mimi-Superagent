@@ -404,6 +404,7 @@ DISTRIBUTION_FILES = (INVOCATION_FILES + STUDENT_FILES + FOUNDATION_CORE_FILES +
     'deploy/hermes/plugins/mimi_tavern/memory_port.py',
     'deploy/hermes/privacy_gateway/__init__.py',
     'deploy/hermes/privacy_gateway/adapters.py',
+    'deploy/hermes/privacy_gateway/egress.py',
     'deploy/hermes/privacy_gateway/gateway.py',
     'deploy/hermes/privacy_gateway/persistent_vault.py',
     'deploy/hermes/privacy_gateway/seam01.py',
@@ -810,6 +811,9 @@ DISTRIBUTION_FILES = (INVOCATION_FILES + STUDENT_FILES + FOUNDATION_CORE_FILES +
     'adapters/plugin_gateway/security/passkey_rp.py',
     'adapters/plugin_gateway/security/cookie_import.py',
     'adapters/browser_runtime/wpe_driver.py',
+    'adapters/browser_runtime/lima_webdriver.py',
+    'adapters/browser_runtime/wpe_guest_agent.py',
+    'deploy/lima/mimi-v18-guest.yaml',
     'adapters/browser_runtime/perception.py',
     'adapters/browser_runtime/actions.py',
     'adapters/browser_runtime/selkies_stream.py',
@@ -836,6 +840,20 @@ DISTRIBUTION_FILES = (INVOCATION_FILES + STUDENT_FILES + FOUNDATION_CORE_FILES +
     'deploy/mimi_cli/ota_publisher.py',
     'deploy/mimi_cli/ota_tuf.py',
     'engineering/parallel_control/endurance_harness.py',
+    # VNext18 FINAL: site favicon resolution, migration routing/importers, MCP audit/ext-apps & narrow Android agent.
+    'adapters/search_evidence/site_icons.py',
+    'adapters/personal_migration/conversation_parsers.py',
+    'adapters/personal_migration/destination_router.py',
+    'adapters/personal_migration/hermes_importers.py',
+    'adapters/personal_migration/UPSTREAM_LOCK.json',
+    'adapters/personal_migration/THIRD_PARTY_NOTICES.md',
+    'adapters/plugin_gateway/ext_apps_catalog.py',
+    'adapters/plugin_gateway/mcp/parallel_audit.py',
+    'adapters/android_phone_agent/__init__.py',
+    'adapters/android_phone_agent/policy.py',
+    'adapters/android_phone_agent/state_machine.py',
+    'adapters/android_phone_agent/tools.py',
+    'adapters/android_phone_agent/transport.py',
 ))
 
 

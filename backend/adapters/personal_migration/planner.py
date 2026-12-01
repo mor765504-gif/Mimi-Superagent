@@ -28,6 +28,7 @@ from .models import (
     canonical_json_sha256,
     compute_coverage_summary,
     resolve_caller_identity,
+    resolve_destination_route,
     utc_now_iso,
 )
 from .routine_handoff import RoutineHandoffRecord, plan_routine_handoffs
@@ -171,8 +172,17 @@ class MigrationPlan:
 
     def to_dict(self) -> dict[str, Any]:
         action_counts: dict[str, int] = {}
+        destination_counts: dict[str, int] = {
+            "chat_history": 0,
+            "library": 0,
+            "memory_management": 0,
+            "capability_center": 0,
+        }
         for op in self.operations:
             action_counts[op.action] = action_counts.get(op.action, 0) + 1
+            if op.action in ("create", "noop_existing", "deduplicate"):
+                route = resolve_destination_route(op.kind, op.item_snapshot.get("sanitized_config") if op.item_snapshot else None)
+                destination_counts[route] = destination_counts.get(route, 0) + 1
         return {
             "contract_version": MIGRATION_CONTRACT_VERSION,
             "plan_id": self.plan_id,
@@ -194,6 +204,7 @@ class MigrationPlan:
                 "reauth_group_count": len(self.reauth_groups),
                 "routine_handoff_count": len(self.routine_handoffs),
                 "action_counts": action_counts,
+                "destination_counts": destination_counts,
             },
             "conflicts": [c.to_dict() for c in self.conflicts],
             "reauth_groups": [g.to_dict() for g in self.reauth_groups],
@@ -205,6 +216,11 @@ class MigrationPlan:
 
 def _canonical_logical_slot(item: MigrationItem) -> str:
     """Slot key within `(identity, scope)` where two items compete for the same logical capability/name."""
+    if item.kind in ("attachment", "agent_history", "memory_entry"):
+        ext = ""
+        if isinstance(item.sanitized_config, Mapping):
+            ext = str(item.sanitized_config.get("external_id") or item.sanitized_config.get("source_ref") or "")
+        return f"{item.kind}:{item.source_client}:{ext or item.item_id}"
     return f"{item.kind}:{item.name.strip().lower()}"
 
 

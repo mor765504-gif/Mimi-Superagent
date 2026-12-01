@@ -46,7 +46,7 @@ export function createMimiHostStyles(doc = globalThis.document) {
         '--color-text-primary': readCssVar(style, '--ink', isDark ? '#F5F5F7' : '#121213'),
         '--color-text-secondary': readCssVar(style, '--ink-3', isDark ? '#A1A1AA' : '#5B6472'),
         '--color-border-primary': readCssVar(style, '--line', isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.10)'),
-        '--color-accent': readCssVar(style, '--accent', isDark ? '#4A68FF' : '#3757FF'),
+        '--color-ring-primary': readCssVar(style, '--accent', isDark ? '#4A68FF' : '#3757FF'),
       },
     },
   };

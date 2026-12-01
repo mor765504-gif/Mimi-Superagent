@@ -320,6 +320,30 @@ class ConnectionTests(unittest.TestCase):
         request = Request('POST', '/api/features/connections/action', {}, {},
             dict(source='zotero', operation='connect', request_key='route-1', expected_version=0))
         self.assertEqual(app.handle(request)[1]['status'], 'PASS')
+        for preset, sample in [('cn', 'tencent_docs'), ('global', 'github')]:
+            _, catalog = app.handle(Request('GET', '/api/features/capabilities/catalog',
+                                            {'preset': [preset]}, {}))
+            entry = next(row for row in catalog['entries'] if row['id'] == sample)
+            self.assertEqual(entry['availability'], 'UNVERIFIED')
+            status, result = app.handle(Request('POST', '/api/features/capabilities/auth/resume',
+                                                {}, {}, {'provider_id': sample}))
+            self.assertEqual(status, 200)
+            self.assertEqual(result['connection'], entry['connection'])
+            self.assertEqual(result['connection']['reason'], 'provider_readback_unavailable')
+            self.assertFalse(result['official_mcp_verified'])
+            self.assertIsNone(result['connection']['receipt_ref'])
+        _, zotero = app.handle(Request('POST', '/api/features/capabilities/auth/resume',
+                                       {}, {}, {'provider_id': 'zotero'}))
+        self.assertEqual(zotero['connection']['state'], 'AUTHORIZED')
+        self.assertFalse(zotero['official_mcp_verified'])
+        for path, method, query, body, expected in [
+            ('catalog', 'GET', {'preset': ['unknown']}, None, 400),
+            ('auth/resume', 'POST', {}, {'provider_id': 'unlisted'}, 404),
+            ('auth/resume', 'POST', {}, {'provider_id': 'github', 'principal': 'other'}, 400),
+        ]:
+            with self.assertRaises(ApiError) as invalid:
+                app.handle(Request(method, '/api/features/capabilities/' + path, query, {}, body))
+            self.assertEqual(invalid.exception.status, expected)
         request.json = dict(request.json, principal='other')
         with self.assertRaisesRegex(ApiError, 'action_fields_invalid'):
             app.handle(request)

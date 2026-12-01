@@ -846,6 +846,25 @@ class FirstRunFlow:
                 'auth_state': dict(self._state['auth_state']),
             }
 
+    def get_post_setup_migration_shortcut(self):
+        """Return first-run Import & Migration shortcut ONLY AFTER model & execution env config."""
+        with self._lock:
+            configured = bool(self._state.get('configured'))
+            route = self._state.get('active_route') or {}
+            has_model = bool(route.get('provider') and route.get('model'))
+            has_env = bool(route.get('host_mode') and route.get('workspace'))
+            available = configured and has_model and has_env
+            return {
+                'available': available,
+                'reason': None if available else 'model_and_environment_configuration_required',
+                'label': '导入与迁移',
+                'label_en': 'Import and Migration',
+                'subtitle': 'ChatGPT、Claude、Gemini 及其他智能体',
+                'subtitle_en': 'ChatGPT, Claude, Gemini and other agents',
+                'canonical_route': 'settings.personalization.import_and_migration',
+                'component': 'personal_migration',
+            }
+
     def get_state_snapshot(self):
         with self._lock:
             return json.loads(json.dumps(self._state))

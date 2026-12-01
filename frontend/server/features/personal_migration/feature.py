@@ -15,14 +15,26 @@ from typing import Any
 from adapters.personal_migration import (
     PersonalMigrationError,
     PersonalMigrationManager,
+    ScanReport,
     SymlinkEscapeError,
     apply_migration,
+    canonical_json_sha256,
     canonicalize_allowed_roots,
+    compute_coverage_summary,
+    compute_source_digest,
+    conversations_to_migration_items,
+    detect_and_parse_conversation_export,
+    normalize_hermes_source,
+    parse_grok_bot_export,
+    parse_quick_memory_text,
     plan_migration,
     rollback_migration,
+    safe_read_text_readonly,
+    scan_hermes_agent_source,
     scan_personal_workspace,
     validate_path_within_roots,
 )
+from adapters.personal_migration.models import utc_now_iso
 from adapters.plugin_gateway.contracts import PluginContractError
 
 
@@ -174,20 +186,226 @@ def register(app):
         def _run(identity):
             body = _require_json_object(request, ApiError)
             roots = _resolve_scan_roots(body.get("allowed_roots"))
+            source_type = body.get("source_type")
+            scope = str(body.get("default_scope") or "user")
+            account = str(body.get("default_account") or identity.get("account") or identity["profile"])
+            host_label = str(body.get("host_label") or "local-host")
+            mgr = _get_manager()
+
+            if source_type and str(source_type).strip().lower() not in ("auto", "workspace"):
+                agent = normalize_hermes_source(str(source_type))
+                target_path = body.get("source_path") or roots[0]
+                items, src_digest = scan_hermes_agent_source(
+                    agent,
+                    target_path,
+                    allowed_roots=roots,
+                    scope=scope,
+                    account=account,
+                )
+                sorted_items = tuple(sorted(items, key=lambda it: (it.source_client, it.scope, it.kind, it.name, it.item_id)))
+                cov = compute_coverage_summary(sorted_items)
+                scan_digest = canonical_json_sha256({
+                    "source_type": agent,
+                    "source_digest": src_digest,
+                    "items": [i.to_dict() for i in sorted_items],
+                })
+                report = ScanReport(
+                    scan_id=f"scan-{scan_digest[7:19]}",
+                    scanned_at=utc_now_iso(),
+                    host_label=host_label,
+                    allowed_roots=tuple(str(r) for r in roots),
+                    items=sorted_items,
+                    blocked_paths=(),
+                    coverage=cov,
+                    scan_digest=scan_digest,
+                )
+                mgr.record_scan(identity, report)
+                out = report.to_dict()
+                out["source_type"] = agent
+                out["source_digest"] = src_digest
+                return out
+
             client_specs = body.get("client_specs")
             if client_specs is not None and not isinstance(client_specs, list):
                 raise PersonalMigrationError("E_BAD_MANIFEST", "client_specs must be an array")
             report = scan_personal_workspace(
                 allowed_roots=roots,
                 client_specs=client_specs,
-                host_label=str(body.get("host_label") or "local-host"),
-                default_scope=str(body.get("default_scope") or "user"),
-                default_account=str(body.get("default_account") or identity.get("account") or identity["profile"]),
+                host_label=host_label,
+                default_scope=scope,
+                default_account=account,
                 fail_on_symlink_escape=bool(body.get("fail_on_symlink_escape", False)),
+            )
+            mgr.record_scan(identity, report)
+            return report.to_dict()
+
+        return _dispatch(request, _run)
+
+    @app.route("POST", "/api/features/migration/parse-import")
+    def migration_parse_import(request):
+        def _run(identity):
+            body = _require_json_object(request, ApiError)
+            source_type = str(body.get("source_type") or "auto").strip().lower()
+            scope = str(body.get("default_scope") or "user")
+            account = str(body.get("default_account") or identity.get("account") or identity["profile"])
+            host_label = str(body.get("host_label") or "local-host")
+            payload = body.get("payload")
+            locator = str(body.get("filename") or f"{source_type}-import")
+
+            if payload is None and body.get("source_path"):
+                roots = _resolve_scan_roots(body.get("allowed_roots"))
+                canon_roots = canonicalize_allowed_roots(roots)
+                text, _, loc = safe_read_text_readonly(str(body["source_path"]), canon_roots, max_bytes=4 * 1024 * 1024)
+                payload = text
+                locator = loc
+
+            if payload is None:
+                raise PersonalMigrationError("E_BAD_MANIFEST", "Provide payload or source_path to parse")
+
+            if source_type == "quick-memory":
+                items = [
+                    parse_quick_memory_text(
+                        payload if isinstance(payload, str) else str(payload),
+                        source_label=locator,
+                        scope=scope,
+                        account=account,
+                    )
+                ]
+            elif source_type == "grok-bot":
+                from adapters.personal_migration.hermes_importers import _memory_item, _safe_mcp_item, _skill_item, extract_markdown_entries
+                from adapters.personal_migration.models import build_migrated_plugin_id, scrub_inline_secrets, slugify_plugin_segment
+                text_in = payload if isinstance(payload, str) else __import__("json").dumps(payload)
+                bots, _ = parse_grok_bot_export(text_in)
+                items = []
+                for bot in bots:
+                    bname = str(bot.get("name") or "grok-bot")
+                    bslug = slugify_plugin_segment(bname)
+                    if bot.get("instructions"):
+                        items.append(_memory_item(source_client="grok-bot", scope=scope, account=account, name=f"{bslug}-role", entries=extract_markdown_entries(str(bot["instructions"])), source_kind="soul", locator=locator))
+                    if bot.get("memories"):
+                        items.append(_memory_item(source_client="grok-bot", scope=scope, account=account, name=f"{bslug}-memories", entries=[str(m) for m in bot["memories"] if str(m).strip()], source_kind="memory", locator=locator))
+                    if bot.get("user_facts"):
+                        items.append(_memory_item(source_client="grok-bot", scope=scope, account=account, name=f"{bslug}-user-facts", entries=[str(m) for m in bot["user_facts"] if str(m).strip()], source_kind="user_fact", locator=locator))
+                    for sk in bot.get("skills") or ():
+                        if isinstance(sk, Mapping) and sk.get("name"):
+                            items.append(_skill_item(source_client="grok-bot", scope=scope, account=account, skill_name=str(sk["name"]), skill_text=str(sk.get("instructions") or sk.get("description") or ""), locator=locator))
+                    for app_item in bot.get("apps") or ():
+                        if isinstance(app_item, Mapping) and app_item.get("mcp_url"):
+                            items.append(_safe_mcp_item(source_client="grok-bot", scope=scope, account=account, name=str(app_item.get("name") or "grok-mcp"), raw_srv={"url": str(app_item["mcp_url"])}, locator=locator))
+            else:
+                hint = None if source_type == "auto" else source_type
+                convs = detect_and_parse_conversation_export(payload, source_hint=hint)
+                items = conversations_to_migration_items(convs, scope=scope, account=account, locator=locator)
+
+            sorted_items = tuple(sorted(items, key=lambda it: (it.source_client, it.scope, it.kind, it.name, it.item_id)))
+            cov = compute_coverage_summary(sorted_items)
+            scan_digest = canonical_json_sha256({"source_type": source_type, "items": [i.to_dict() for i in sorted_items]})
+            report = ScanReport(
+                scan_id=f"scan-{scan_digest[7:19]}",
+                scanned_at=utc_now_iso(),
+                host_label=host_label,
+                allowed_roots=(),
+                items=sorted_items,
+                blocked_paths=(),
+                coverage=cov,
+                scan_digest=scan_digest,
             )
             mgr = _get_manager()
             mgr.record_scan(identity, report)
             return report.to_dict()
+
+        return _dispatch(request, _run)
+
+    @app.route("POST", "/api/features/migration/sync")
+    def migration_sync(request):
+        def _run(identity):
+            body = _require_json_object(request, ApiError)
+            mgr = _get_manager()
+            gateway = _get_gateway(required=False)
+            agent = normalize_hermes_source(str(body.get("source_type") or ""))
+            roots = _resolve_scan_roots(body.get("allowed_roots"))
+            source_path = str(body.get("source_path") or roots[0])
+            dry_run = bool(body.get("dry_run", True))
+
+            cur_digest = compute_source_digest(agent, source_path, roots)
+            prev = mgr.get_sync_manifest(identity).get(agent) or {}
+            changed = prev.get("digest") != cur_digest
+            if not changed:
+                return {
+                    "contract_version": "v17m-personal-migration/1",
+                    "source_type": agent,
+                    "changed": False,
+                    "digest": cur_digest,
+                    "previous_digest": prev.get("digest"),
+                }
+
+            items, _ = scan_hermes_agent_source(
+                agent,
+                source_path,
+                allowed_roots=roots,
+                scope=str(body.get("default_scope") or "user"),
+                account=str(body.get("default_account") or identity.get("account") or identity["profile"]),
+            )
+            sorted_items = tuple(sorted(items, key=lambda it: (it.source_client, it.scope, it.kind, it.name, it.item_id)))
+            cov = compute_coverage_summary(sorted_items)
+            scan_digest = canonical_json_sha256({"sync": agent, "digest": cur_digest, "items": [i.to_dict() for i in sorted_items]})
+            report = ScanReport(
+                scan_id=f"scan-{scan_digest[7:19]}",
+                scanned_at=utc_now_iso(),
+                host_label=str(body.get("host_label") or "local-host"),
+                allowed_roots=tuple(str(r) for r in roots),
+                items=sorted_items,
+                blocked_paths=(),
+                coverage=cov,
+                scan_digest=scan_digest,
+            )
+            mgr.record_scan(identity, report)
+            plan = plan_migration(
+                identity,
+                report,
+                gateway=gateway,
+                existing_routines=mgr.get_existing_routines(identity),
+                known_plugin_origins=mgr.get_plugin_origins(identity),
+                idempotency_key=body.get("idempotency_key"),
+            )
+            mgr.record_plan(identity, plan)
+            if dry_run or not plan.can_apply:
+                return {
+                    "source_type": agent,
+                    "changed": True,
+                    "dry_run": True,
+                    "digest": cur_digest,
+                    "previous_digest": prev.get("digest"),
+                    "plan": plan.to_dict(),
+                }
+            gw_req = _get_gateway(required=True)
+            receipt = apply_migration(
+                gw_req,
+                identity,
+                plan,
+                idempotency_key=body.get("idempotency_key"),
+                install_approved=bool(body.get("install_approved", True)),
+                grant_approved=bool(body.get("grant_approved", False)),
+                enable_approved=bool(body.get("enable_approved", False)),
+                manager=mgr,
+                destination_services={"app_services": app.services, "mimi_memory": app.services.get("mimi_memory")},
+            )
+            if receipt.ok:
+                mgr.update_sync_entry(
+                    identity,
+                    agent_type=agent,
+                    source_root=source_path,
+                    source_digest=cur_digest,
+                    migration_id=receipt.migration_id,
+                )
+            return {
+                "source_type": agent,
+                "changed": True,
+                "dry_run": False,
+                "digest": cur_digest,
+                "previous_digest": prev.get("digest"),
+                "receipt": receipt.to_dict(),
+            }
 
         return _dispatch(request, _run)
 
@@ -266,6 +484,7 @@ def register(app):
                 source_quiesced_routines=body.get("source_quiesced_routines") or (),
                 rollback_on_failure=bool(body.get("rollback_on_failure", True)),
                 manager=mgr,
+                destination_services={"app_services": app.services, "mimi_memory": app.services.get("mimi_memory")},
             )
             return receipt.to_dict()
 
@@ -284,8 +503,39 @@ def register(app):
                     "E_BAD_MANIFEST",
                     "Specify migration_id or receipt to roll back",
                 )
-            rb = rollback_migration(gateway, identity, target, manager=mgr)
+            rb = rollback_migration(
+                gateway,
+                identity,
+                target,
+                manager=mgr,
+                destination_services={"app_services": app.services, "mimi_memory": app.services.get("mimi_memory")},
+            )
             return rb.to_dict()
+
+        return _dispatch(request, _run)
+
+    @app.route("GET", "/api/features/migration/memories/search")
+    def migration_memories_search(request):
+        query = _first_query(request.query, "q", "") or ""
+        layer = _first_query(request.query, "layer")
+
+        def _run(identity):
+            mgr = _get_manager()
+            return mgr.search_memories(
+                identity,
+                query=query,
+                layer=layer,
+                mimi_memory=app.services.get("mimi_memory"),
+            )
+
+        return _dispatch(request, _run)
+
+    @app.route("GET", "/api/features/migration/destinations")
+    def migration_destinations(request):
+        def _run(identity):
+            mgr = _get_manager()
+            gateway = _get_gateway(required=False)
+            return mgr.list_destinations(identity, gateway=gateway)
 
         return _dispatch(request, _run)
 

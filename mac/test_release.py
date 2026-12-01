@@ -5,6 +5,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import os
+import subprocess
+import sys
 
 ROOT=Path(__file__).resolve().parent
 
@@ -64,6 +66,96 @@ class PackageTests(unittest.TestCase):
             root=Path(t);p=root/'a';p.write_text('one');before=release.digest_tree(root)
             p.write_text('two');self.assertNotEqual(before,release.digest_tree(root))
             p.rename(root/'b');self.assertNotEqual(before,release.digest_tree(root))
+
+    def test_export_filters_only_pinned_host_aliases_and_verifies_derivation(self):
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t); source=root/'source'; source.mkdir()
+            (source/'keep').write_bytes(b'preserve bytes')
+            (source/'relative').symlink_to('keep')
+            for rel,target in release.HOST_ALIASES.items():
+                link=source/rel;link.parent.mkdir(parents=True,exist_ok=True);link.symlink_to(target)
+            before=release.digest_tree(source)
+            output=root/'export'
+            derivation=release.export_source(source,output)
+            self.assertEqual(before,release.digest_tree(source))
+            self.assertEqual(len(derivation['omitted_symlinks']),2)
+            self.assertEqual(derivation['input_entries'],release.digest_tree(output)[1]+2)
+            self.assertEqual((output/'keep').read_bytes(),b'preserve bytes')
+            self.assertEqual(os.readlink(output/'relative'),'keep')
+            for rel in release.HOST_ALIASES:self.assertFalse((output/rel).is_symlink())
+            release.verify_derivation(output,derivation)
+            (output/'keep').write_text('tampered')
+            with self.assertRaisesRegex(ValueError,'source_derivation_mismatch'):
+                release.verify_derivation(output,derivation)
+
+    def test_export_rejects_unexpected_unsafe_links_before_writing(self):
+        cases=[('other','/etc/hosts'),('other','../outside'),('other','missing'),
+               ('other','other'),(next(iter(release.HOST_ALIASES)),'/unexpected')]
+        for rel,target in cases:
+            with self.subTest(rel=rel,target=target),tempfile.TemporaryDirectory() as t:
+                root=Path(t);source=root/'source';source.mkdir();(root/'outside').write_text('keep')
+                link=source/rel;link.parent.mkdir(parents=True,exist_ok=True);link.symlink_to(target)
+                with self.assertRaisesRegex(ValueError,'unsafe_source_link|unexpected_host_alias'):
+                    release.export_source(source,root/'export')
+                self.assertFalse((root/'export').exists())
+                self.assertEqual((root/'outside').read_text(),'keep')
+
+    def test_export_rejects_git_metadata_and_preserves_unrelated_files(self):
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t);source=root/'source';source.mkdir()
+            (source/'.git').write_text('gitdir: elsewhere')
+            with self.assertRaisesRegex(ValueError,'git_metadata_in_source'):
+                release.export_source(source,root/'export')
+            (source/'.git').unlink()
+            (source/'unrelated').write_text('retain');(source/'empty').mkdir()
+            derivation=release.export_source(source,root/'export')
+            self.assertEqual(derivation['omitted_symlinks'],[])
+            self.assertEqual(release.digest_tree(source),release.digest_tree(root/'export'))
+            release.verify_derivation(root/'export',derivation)
+
+    def test_export_rejects_unreadable_directories_without_dropping_contents(self):
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t);source=root/'source';source.mkdir();hidden=source/'hidden';hidden.mkdir()
+            (hidden/'keep').write_text('keep');hidden.chmod(0)
+            try:
+                if os.access(hidden,os.R_OK):self.skipTest('directory permissions bypassed by host')
+                with self.assertRaises(PermissionError):release.export_source(source,root/'export')
+                self.assertFalse((root/'export').exists())
+            finally:hidden.chmod(0o700)
+
+    def test_export_detects_input_changes_during_copy(self):
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t);source=root/'source';source.mkdir();(source/'keep').write_text('before')
+            copy=release.shutil.copyfile
+            def mutate(src,dst):
+                result=copy(src,dst);Path(src).write_text('after');return result
+            with patch.object(release.shutil,'copyfile',side_effect=mutate):
+                with self.assertRaisesRegex(ValueError,'source_changed_during_export'):
+                    release.export_source(source,root/'export')
+
+    @unittest.skipUnless(sys.platform=='darwin','macOS resource-fork regression')
+    def test_export_copies_bytes_and_modes_without_resource_fork(self):
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t);source=root/'source';source.mkdir();file=source/'executable'
+            file.write_text('source bytes');file.chmod(0o755)
+            subprocess.run(['/usr/bin/xattr','-w','com.apple.ResourceFork','host metadata',str(file)],check=True)
+            derivation=release.export_source(source,root/'export')
+            copied=root/'export/executable'
+            self.assertEqual(copied.read_bytes(),file.read_bytes())
+            self.assertEqual(copied.stat().st_mode & 0o777,0o755)
+            self.assertNotIn('com.apple.ResourceFork',subprocess.check_output(['/usr/bin/xattr',str(copied)],text=True))
+            self.assertEqual(subprocess.check_output(['/usr/bin/xattr','-p','com.apple.ResourceFork',str(file)],text=True).strip(),'host metadata')
+            release.verify_derivation(root/'export',derivation)
+
+    def test_derivation_rejects_unapproved_or_duplicate_exclusions(self):
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t);source=root/'source';source.mkdir()
+            derivation=release.export_source(source,root/'export')
+            alias,target=next(iter(release.HOST_ALIASES.items()))
+            for removed in [[['anything','link','/absolute']],
+                            [[alias,'link',target],[alias,'link',target]]]:
+                with self.subTest(removed=removed),self.assertRaisesRegex(ValueError,'source_derivation_mismatch'):
+                    release.verify_derivation(root/'export',dict(derivation,omitted_symlinks=removed))
 
     def test_dependency_report_includes_cua_driver_pin_and_diagnostics(self):
         report=release.dependency_report(None)

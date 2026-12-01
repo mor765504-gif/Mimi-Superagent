@@ -18,8 +18,10 @@ import {
   normalizeArtifactRecord,
   createArtifactVersionStore,
   createRichArtifactPreview,
+  createUnifiedArtifactPreview,
   decodeBase64Bytes,
 } from '../../workshop/artifacts.js';
+import { getMimiResourceController } from '../../dsh_resources/mimi-router.js';
 import {
   MCP_APPS_COMPATIBILITY_BOUNDARY,
   assessMcpAppResource,
@@ -1195,14 +1197,28 @@ export function bindArtifactActions(root, ctx = {}) {
       ? forceSandboxMode === 'sandbox'
       : (data.view_mode === 'sandbox' || ctx?.sandboxHtml === true);
     revokeCardPreview(card);
-    const preview = createRichArtifactPreview(data, {
-      doc,
-      sandboxHtml: useSandbox,
-      verifySha256: ctx?.verifySha256,
-    });
+    const resourceCtrl = getMimiResourceController(ctx);
+    const preview = typeof createUnifiedArtifactPreview === 'function'
+      ? await createUnifiedArtifactPreview(data, {
+          doc,
+          sandboxHtml: useSandbox,
+          verifySha256: ctx?.verifySha256,
+        })
+      : createRichArtifactPreview(data, {
+          doc,
+          sandboxHtml: useSandbox,
+          verifySha256: ctx?.verifySha256,
+        });
     if (preview.dispose) activePreviews.set(card, preview);
     slot.innerHTML = preview.html;
     slot.hidden = false;
+    preview.mount?.(slot);
+    if (resourceCtrl && (data.ref || data.material_id || data.output_ref)) {
+      const uri = resourceCtrl.registerArtifact(data);
+      if (uri) {
+        card.setAttribute('data-mimi-resource-uri', uri);
+      }
+    }
     if (button) {
       button.setAttribute('aria-expanded', 'true');
       button.classList?.add?.('is-active');

@@ -463,3 +463,16 @@ def register(app):
             )
 
         return _dispatch(request, _run)
+
+
+def list_migrated_capabilities(gateway, identity):
+    """Return migrated Skills & MCP plugins available to use in Capability Center (no import UI)."""
+    if gateway is None or not hasattr(gateway, "get_status"):
+        return []
+    status = gateway.get_status(identity)
+    plugins = status.get("plugins") or ()
+    return [
+        dict(p)
+        for p in plugins
+        if isinstance(p, Mapping) and str(p.get("plugin_id") or "").startswith("mig.")
+    ]

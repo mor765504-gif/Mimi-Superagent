@@ -205,10 +205,8 @@ class App:
         self.auth_provider = None
         self.max_body_bytes = 32 * 1024 * 1024
 
-    def route(self, method, path):
+    def _register_route(self, method, path):
         method = method.upper()
-        if not path.startswith('/api/features/'):
-            raise ValueError('Feature routes must use /api/features/')
         def register(handler):
             if any(m == method and p == path for m, p, _, _ in self.routes):
                 raise ValueError('Duplicate route: ' + method + ' ' + path)
@@ -217,6 +215,16 @@ class App:
             self.routes.append((method, path, re.compile('^' + pattern + '$'), handler))
             return handler
         return register
+
+    def route(self, method, path):
+        if not path.startswith('/api/features/'):
+            raise ValueError('Feature routes must use /api/features/')
+        return self._register_route(method, path)
+
+    def cache_route(self, method, path):
+        if not path.startswith('/cache/site-icons/'):
+            raise ValueError('Cache routes must use /cache/site-icons/')
+        return self._register_route(method, path)
 
     def set_auth_provider(self, provider):
         if self.auth_provider is not None:
@@ -275,6 +283,20 @@ class App:
             from server.features.ota.feature import register as register_ota
             register_ota(self)
             self.features.append('ota')
+
+        _providers_env_keys = (
+            'providers_env', 'v18_state_root', 'official_services',
+            'cloud_onboarding', 'mimi_pure', 'account_auth',
+        )
+        if any(key in self.services for key in _providers_env_keys):
+            from server.features.providers_env.feature import register as register_providers_env
+            register_providers_env(self)
+            self.features.append('providers_env')
+
+        if 'site_icons' in self.services or 'v18_state_root' in self.services:
+            from server.features.site_icons.feature import register as register_site_icons
+            register_site_icons(self)
+            self.features.append('site_icons')
 
     @staticmethod
     def _extract_remote_token(headers):
@@ -424,13 +446,15 @@ def create_server(app, port=18260, remote_config=None):
 
     class Handler(BaseHTTPRequestHandler):
         server_version = 'UI26/1'
-        def send_bytes(self, status, body, content_type):
+        def send_bytes(self, status, body, content_type, cors_public=False):
             self.send_response(status)
             self.send_header('Content-Type', content_type)
             self.send_header('Content-Length', str(len(body)))
             self.send_header('Cache-Control', 'no-store')
             self.send_header('X-Content-Type-Options', 'nosniff')
             self.send_header('Referrer-Policy', 'same-origin')
+            if cors_public:
+                self.send_header('Access-Control-Allow-Origin', '*')
             if remote.enabled and remote.tls_cert:
                 self.send_header('Strict-Transport-Security', 'max-age=31536000')
             self.end_headers()
@@ -443,8 +467,11 @@ def create_server(app, port=18260, remote_config=None):
                 self.send_response(response.status)
                 self.send_header('Content-Type', response.content_type)
                 self.send_header('Content-Length', str(len(data)))
-                self.send_header('Cache-Control', 'no-store')
-                self.send_header('X-Content-Type-Options', 'nosniff')
+                header_keys = {k.lower() for k in response.headers}
+                if 'cache-control' not in header_keys:
+                    self.send_header('Cache-Control', 'no-store')
+                if 'x-content-type-options' not in header_keys:
+                    self.send_header('X-Content-Type-Options', 'nosniff')
                 for key, value in response.headers.items():
                     if key.lower() not in ('content-length', 'transfer-encoding', 'connection', 'content-type'):
                         self.send_header(key, value)
@@ -510,15 +537,18 @@ def create_server(app, port=18260, remote_config=None):
                 host = self.headers.get('Host')
                 if host not in self._allowed_hosts():
                     raise ApiError(403, 'INVALID_HOST', 'Use the authorized application origin')
+                parsed = urlsplit(self.path)
+                is_vendor_ext_sdk = self.command in ('GET', 'HEAD') and parsed.path.startswith('/web/vendor/ext-apps/')
                 origin = self.headers.get('Origin')
-                if origin and origin not in self._allowed_origins():
+                if origin and origin not in self._allowed_origins() and not (is_vendor_ext_sdk and origin == 'null'):
                     raise ApiError(403, 'INVALID_ORIGIN', 'Cross-origin requests are not supported')
                 if remote.enabled and self.command in ('POST', 'PUT', 'PATCH', 'DELETE'):
                     # Remote writes require either valid same-origin Origin or explicit Bearer token + CSRF header
                     has_bearer = (self.headers.get('Authorization') or '').startswith('Bearer mimi_rt_')
                     if not origin and not (has_bearer and self.headers.get('X-Mimi-CSRF') == '1'):
                         raise ApiError(403, 'INVALID_ORIGIN', 'Same-origin or explicit CSRF header required')
-                parsed = urlsplit(self.path)
+                if not parsed.path:
+                    parsed = urlsplit(self.path)
                 if parsed.path.startswith('/api/'):
                     length_header = self.headers.get('Content-Length', '0')
                     try:
@@ -545,6 +575,15 @@ def create_server(app, port=18260, remote_config=None):
                     return
                 if self.command not in ('GET', 'HEAD'):
                     raise ApiError(405, 'METHOD_NOT_ALLOWED', 'Static files are read only')
+                if parsed.path.startswith('/cache/site-icons/'):
+                    remote_addr = str(self.client_address[0]) if self.client_address else '127.0.0.1'
+                    request = Request(self.command, parsed.path, parse_qs(parsed.query), self.headers, remote_addr=remote_addr)
+                    status, result = app.handle(request)
+                    if isinstance(result, Response):
+                        self.feature_response(result)
+                    else:
+                        self.json_response(status, result)
+                    return
                 if parsed.path == '/login' and 'local_login' in app.services:
                     self.send_bytes(200, '''<!doctype html><html><head><meta charset="utf-8"><title>Mimi login</title></head><body><main><h1>Mimi</h1><form id="login"><label>本地密码 / Local password <input type="password" id="password" autocomplete="current-password" required></label><button>登录 / Sign in</button><p id="status" role="alert"></p></form></main><script>document.querySelector('#login').addEventListener('submit',async e=>{e.preventDefault();const r=await fetch('/api/local-login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:document.querySelector('#password').value})});if(r.ok)location.href='/';else document.querySelector('#status').textContent='登录失败 / Sign in failed';});</script></body></html>'''.encode('utf-8'), 'text/html; charset=utf-8')
                     return
@@ -556,7 +595,7 @@ def create_server(app, port=18260, remote_config=None):
                 resolved = path.relative_to(app.root) if app.root in path.parents else Path('.')
                 if (str(resolved) != 'index.html' and (not resolved.parts or resolved.parts[0] != 'web')) or any(part.startswith('.') for part in resolved.parts) or not path.is_file():
                     raise ApiError(404, 'NOT_FOUND', 'Static asset not found')
-                self.send_bytes(200, path.read_bytes(), mimetypes.guess_type(str(path))[0] or 'application/octet-stream')
+                self.send_bytes(200, path.read_bytes(), mimetypes.guess_type(str(path))[0] or 'application/octet-stream', cors_public=relative.startswith('web/vendor/ext-apps/'))
             except ApiError as error:
                 self.json_response(error.status, error.payload())
             except Exception as error:

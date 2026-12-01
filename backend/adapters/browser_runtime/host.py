@@ -4,6 +4,7 @@ import base64
 from concurrent.futures import TimeoutError as FutureTimeout
 from copy import deepcopy
 import inspect
+import json
 import math
 import struct
 import threading
@@ -11,6 +12,7 @@ import time
 from types import MappingProxyType
 import uuid
 import zlib
+from urllib.parse import urlsplit
 
 from assisthub_core import enterprise_contracts as cb
 from .engine import (
@@ -21,7 +23,8 @@ from .engine import (
     validate_environment_binding,
 )
 from .selkies_stream import SelkiesStreamManager, SelkiesTransportError
-from .takeover import AtomicSessionAuthority, HandoffCoordinator
+from .takeover import AtomicSessionAuthority, HandoffCoordinator, redact_sensitive_data
+from .perception import PerceptionSnapshot, redact_sensitive_element
 
 
 class BrowserHostError(Exception):
@@ -638,6 +641,44 @@ class BrowserHostService:
             code = 'HANDOFF_CANCELLED' if str(exc) == 'handoff_cancelled' else 'BROWSER_UNAVAILABLE'
             raise _error(409 if code == 'HANDOFF_CANCELLED' else 503, code) from None
 
+    def _agent_scene(self, binding):
+        engine = binding['bound'].engine
+        return (getattr(engine, 'scene_generation', None),
+                getattr(engine, 'window_generation', None))
+
+    def _agent_observation(self, binding, snapshot):
+        """Export only bounded semantic fields, never raw frames/engine metadata."""
+        env = binding.get('environment')
+        if (type(snapshot) is not PerceptionSnapshot or
+                (not snapshot.atspi_available and snapshot.observation_source != 'webdriver-dom') or
+                snapshot.session_id != binding['scope'][2] or
+                snapshot.environment_id != (env.environment_id if env else None) or
+                (snapshot.scene_generation, snapshot.window_generation) != self._agent_scene(binding)):
+            raise _error(503, 'BROWSER_UNAVAILABLE')
+        elements = []
+        for element in snapshot.elements[:128]:
+            clean = redact_sensitive_element(element.to_dict())
+            if clean.get('sensitive'):
+                clean['label'] = clean['value'] = '[REDACTED]'
+            bounds = clean['bounds']
+            if (len(bounds) != 4 or any(type(n) is not int or abs(n) > 100000 for n in bounds)):
+                raise _error(503, 'BROWSER_UNAVAILABLE')
+            elements.append({
+                'role': str(clean['role'])[:160], 'label': str(clean['label'])[:256],
+                'value': str(clean['value'])[:512] if clean['value'] is not None else None,
+                'bounds': bounds, 'enabled': bool(clean['enabled']),
+                'visible': bool(clean['visible']), 'sensitive': bool(clean['sensitive']),
+            })
+        value = redact_sensitive_data(dict(
+            url=snapshot.url[:2048], title=snapshot.title[:256], elements=elements,
+            truncated=len(snapshot.elements) > len(elements),
+            observation_source=snapshot.observation_source or 'at-spi',
+            scene_generation=snapshot.scene_generation, window_generation=snapshot.window_generation,
+        ))
+        if len(json.dumps(value).encode('utf-8')) > 65536:
+            raise _error(503, 'BROWSER_UNAVAILABLE')
+        return value
+
     async def agent_call(self, *, principal, profile, session_id, reference, operation, payload, environment_id=None):
         if not self._owner_loop():raise RuntimeError('owner_loop_required')
         scope=(principal,profile,session_id);binding=self._bindings.get(scope)
@@ -653,7 +694,32 @@ class BrowserHostService:
             self._authorize(scope)
             if self.handoffs.is_session_paused(session_id):raise _error(409,'HANDOFF_REQUIRED')
             if current['session']!=reference:raise _error(409,'BROWSER_STALE')
-            if operation=='navigate' and type(payload) is dict and set(payload)=={'url'} and _text(payload['url']):
+            if current['closed'] or reference['control_owner'] != reference['identity']:
+                raise _error(403, 'BROWSER_DENIED')
+            if getattr(binding['bound'].engine, 'commit_status', None) == 'UNKNOWN':
+                raise _error(503, 'BROWSER_UNKNOWN')
+            if operation in ('click', 'key'):
+                if type(payload) is not dict:
+                    raise _error(400, 'BROWSER_BAD_REQUEST')
+                observation = binding.get('agent_observation')
+                if (not observation or payload.get('observation_id') != observation['id'] or
+                        observation['reference'] != reference or
+                        observation['scene'] != self._agent_scene(binding) or
+                        observation['environment'] != binding.get('environment') or
+                        self.clock() >= observation['deadline']):
+                    raise _error(409, 'BROWSER_STALE')
+                payload = {k: v for k, v in payload.items() if k != 'observation_id'}
+            if operation == 'observe' and type(payload) is dict and not payload:
+                observe = getattr(binding['bound'].engine, 'observe_perception', None)
+                if not callable(observe):
+                    raise _error(503, 'BROWSER_UNAVAILABLE')
+                async def effect():
+                    return await observe(include_frame=False)
+            elif operation == 'screenshot' and type(payload) is dict and not payload:
+                effect = binding['bound'].engine.screenshot
+            elif operation=='navigate' and type(payload) is dict and set(payload)=={'url'} and _text(payload['url']):
+                if urlsplit(payload['url']).scheme not in ('http', 'https', 'file') and payload['url'] != 'about:blank':
+                    raise _error(400, 'BROWSER_BAD_REQUEST')
                 effect=lambda:binding['bound'].engine.navigate(payload['url'])
             elif operation=='key' and type(payload) is dict and set(payload)=={'key'} and type(payload['key']) is str and payload['key'] and len(payload['key'])<=128 and '\x00' not in payload['key']:
                 effect=lambda:binding['bound'].engine.key(payload['key'])
@@ -697,11 +763,47 @@ class BrowserHostService:
                 except BrowserHostError:
                     denied[0]=True
                     raise
+                self._check_binding_environment(binding, expected_environment_id=environment_id)
+                if operation in ('click', 'key') and (
+                        observation['scene'] != self._agent_scene(binding) or
+                        observation['environment'] != binding.get('environment') or
+                        self.clock() >= observation['deadline']):
+                    raise _error(409, 'BROWSER_STALE')
                 return await effect()
-            result,value=await binding['bound']._execute('input',reference['identity'],reference,guarded)
+            binding.pop('agent_observation', None)
+            observing = operation in ('observe', 'screenshot')
+            result, value = await binding['bound']._execute(
+                'observe' if observing else 'input', reference['identity'], reference, guarded)
             if paused[0]:raise _error(409,'HANDOFF_REQUIRED')
             if denied[0]:raise _error(403,'BROWSER_DENIED')
-            self._result(result);return result,value
+            self._result(result)
+            self._authorize(scope)
+            if self.handoffs.is_session_paused(session_id):raise _error(409, 'HANDOFF_REQUIRED')
+            latest = await binding['authority'].query()
+            self._validate_current(binding, latest)
+            self._authorize(scope)
+            self._check_binding_environment(binding, expected_environment_id=environment_id)
+            if self.handoffs.is_session_paused(session_id):raise _error(409, 'HANDOFF_REQUIRED')
+            if getattr(binding['bound'].engine, 'commit_status', None) == 'UNKNOWN':
+                raise _error(503, 'BROWSER_UNKNOWN')
+            if self._unknown(binding) or latest['status'] == 'unknown':raise _error(503, 'BROWSER_UNKNOWN')
+            if latest['session'] != result['session'] or latest['closed'] != result['closed']:
+                raise _error(409, 'BROWSER_STALE')
+            if observing:
+                if operation == 'observe':
+                    value = self._agent_observation(binding, value)
+                else:
+                    if type(value) is not bytes or not 33 <= len(value) <= 4 * 1024 * 1024:
+                        raise _error(503, 'BROWSER_UNAVAILABLE')
+                    scene, window = self._agent_scene(binding)
+                    value = dict(mime_type='image/png', data_base64=base64.b64encode(value).decode('ascii'),
+                                 scene_generation=scene, window_generation=window, viewport=dict(binding['viewport']))
+                token = uuid.uuid4().hex
+                binding['agent_observation'] = dict(id=token, reference=deepcopy(reference),
+                    scene=self._agent_scene(binding), environment=binding.get('environment'),
+                    deadline=self.clock() + 30)
+                value['observation_id'] = token
+            return result,value
 
     async def unregister(self, *, principal, profile, session_id):
         """Close and reap a single session binding without affecting other concurrent sessions."""

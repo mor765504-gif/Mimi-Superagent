@@ -224,3 +224,12 @@ export default {
   },
   actions: {connect, 'connections-refresh': (_payload, ctx) => load(ctx)},
 };
+
+export function getConnectionsSnapshot(ctx) {
+  const s = states.get(ctx);
+  return {
+    loaded: Boolean(s && s.sources.size > 0),
+    error: s?.error || null,
+    sources: s ? [...s.sources.values()] : [],
+  };
+}

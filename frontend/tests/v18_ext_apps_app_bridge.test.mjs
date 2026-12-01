@@ -7,10 +7,12 @@ import { fileURLToPath } from 'node:url';
 import {
   AppBridge,
   PostMessageTransport,
+  createMimiHostStyles,
   mountStandardMcpAppBridge,
   prepareStandardMcpAppHtml,
   EXT_APPS_SDK_VERSION,
 } from '../web/shared/genui/artifacts/standard-app-bridge.js';
+import { McpUiHostContextSchema } from '../web/vendor/ext-apps/app-with-deps.mjs';
 import { mountPluginAppContainer } from '../web/features/plugin_apps/app-container.js';
 import { GU_CAT } from '../web/shared/genui/catalog.js';
 
@@ -147,6 +149,11 @@ test('Vendor @modelcontextprotocol/ext-apps@2.0.4/app-bridge ESM, 25 base GenUI 
     doc: { defaultView: { location: { origin: 'http://127.0.0.1:18261' } } },
   });
   assert.ok(localized.includes('http://127.0.0.1:18261/web/vendor/ext-apps/app-with-deps.mjs'));
+
+  const hostStyles = createMimiHostStyles();
+  const parsedCtx = McpUiHostContextSchema.parse(hostStyles);
+  assert.equal(parsedCtx.theme, 'light');
+  assert.equal('--color-accent' in (parsedCtx.styles?.variables || {}), false);
 });
 
 test('Standard AppBridge inside GenUI mountPluginAppContainer handles handshake, MGRS tool/resource calls, displayMode & revoke', async () => {

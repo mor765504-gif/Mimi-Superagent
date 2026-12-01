@@ -1,24 +1,34 @@
 """Owned, on-demand browser host; integration does not mint meeting grants.
 
 The host's authorization callback must verify current owner/session authority on
-*every* call. The browser is an ephemeral Playwright context, never a user's
-existing browser profile. All effects use the same C-B authority.
+*every* call. The browser is a session-specific native WPE context in Lima. All effects use the same C-B authority.
 """
 import asyncio
 import threading
 import uuid
 
-from adapters.browser_runtime.engine import BrowserEngine, BoundBrowserSession
+from adapters.browser_runtime.engine import BoundBrowserSession
 from adapters.browser_runtime.host import BrowserHostService, BrowserHostError
 from adapters.browser_runtime.takeover import AtomicSessionAuthority
 from assisthub_core import enterprise_contracts as cb
 
 
 class OwnedBrowser:
-    def __init__(self, authorize, *, executable=None, args=None, timeout=30):
+    def __init__(self, authorize, *, instance_name='mimi-v18-guest', state_dir=None,
+                 timeout=30, _backend_factory=None):
+        import re
+        from pathlib import Path
+        from deploy.mimi_cli.mimi_environment import EnvironmentRegistry
         if not callable(authorize):
             raise ValueError('trusted_authorizer_required')
-        self.authorize, self.executable, self.args = authorize, executable, args
+        if type(instance_name) is not str or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,62}', instance_name):
+            raise ValueError('invalid_lima_instance_name')
+        self.authorize, self.instance_name = authorize, instance_name
+        self._backend_factory = _backend_factory
+        self._host_id = uuid.uuid4().hex
+        # Each host owns its registry file; concurrent hosts never overwrite it.
+        registry_path = Path(state_dir) / self._host_id / 'environments.json' if state_dir is not None else None
+        self.registry = EnvironmentRegistry(state_path=registry_path)
         self.loop = asyncio.new_event_loop()
         self.thread = threading.Thread(target=self.loop.run_forever, name='mimi-browser', daemon=True)
         self.thread.start()
@@ -29,20 +39,47 @@ class OwnedBrowser:
         self.service = BrowserHostService(self.loop, authorize, timeout=timeout)
         self._lock = threading.RLock()
         self._scopes = {}
-        self._launches = []
-        self._closed = False
-        self._closing = False
+        self._failed_cleanup = set()
+        self._cleaned = set()
+        self._closed = self._closing = False
         self.timeout = timeout
 
     def _run(self, coroutine):
         return asyncio.run_coroutine_threadsafe(coroutine, self.loop).result(self.timeout)
 
     async def _start(self, scope):
+        from adapters.browser_runtime.engine import BrowserEnvironmentBinding
+        from adapters.browser_runtime.wpe_driver import WPENativeDriver
         principal, profile, session_id = scope
-        if self.authorize(principal=principal, profile=profile, session_id=session_id) is not True:
-            raise PermissionError('browser_scope_denied')
-        engine = await BrowserEngine.launch(self.executable, self.args)
+        self.service._authorize(scope)
+        if self._backend_factory is None:
+            from adapters.browser_runtime.lima_webdriver import LimaWebDriverBackend
+            backend = LimaWebDriverBackend(instance_name=self.instance_name)
+        else:
+            backend = self._backend_factory()
+        attempt = uuid.uuid4().hex
+        directory = '/tmp/mimi-browser/' + self._host_id + '/' + attempt
+        env = self.registry.create(kind='vm', provider='lima', os_name='linux', arch='arm64',
+            session_id=session_id, node_id='node:lima-' + self.instance_name,
+            workspace_root=directory, handoff_dir=directory + '/downloads',
+            provider_ref=self.instance_name, capabilities=['browser'], lease_ttl_seconds=None)
+        # The descriptor is a launch input. Registry readiness is committed only
+        # after the native backend has completed its real prepare handshake.
+        descriptor = BrowserEnvironmentBinding(env.environment_id, env.node_id, session_id,
+            env.lease_id, 'vm', 'lima', env.os, env.arch, ('browser',), 'ready',
+            directory, directory + '/downloads')
+        engine = None
         try:
+            engine = WPENativeDriver(environment=descriptor, backend=backend, session_id=session_id,
+                profile_dir=directory + '/profile', downloads_dir=directory + '/downloads',
+                viewport={'width':1366, 'height':900}, wpe_platform='headless',
+                require_real_backend=self._backend_factory is None)
+            await engine.start()
+            if not engine.is_ready():
+                raise RuntimeError('browser_not_ready')
+            self.service._authorize(scope)
+            self.registry.ready(env.environment_id)
+            self.registry.connect(env.environment_id, session_id=session_id)
             token = lambda: 'opaque:' + uuid.uuid4().hex
             identity = token()
             ref = dict(customer_domain=token(), identity=identity, profile_ref=token(),
@@ -51,76 +88,122 @@ class OwnedBrowser:
                                                cb.validate_cb_result, cb.CB_VERSION)
             bound = BoundBrowserSession(engine, authority, ref, cb.validate_cb_operational_request,
                                         cb.validate_cb_result)
+            async def cleanup():
+                await engine.close()
+                self.registry.stop(env.environment_id)
+                self.registry.destroy(env.environment_id)
+                self._cleaned.add(scope)
             await self.service.register(principal=principal, profile=profile, session_id=session_id,
                 reference=ref, bound=bound, authority=authority, viewport={'width':1366,'height':900},
-                close_callback=engine.close)
+                close_callback=cleanup, environment=descriptor)
             return ref, authority
         except BaseException:
-            await engine.close()
+            self.registry.mark_error(env.environment_id, 'browser_start_failed')
+            try:
+                if engine is not None:
+                    await engine.close()
+                else:
+                    await backend.close()
+            except BaseException:
+                # Unconfirmed cleanup fences this attempt permanently.
+                with self._lock:
+                    self._failed_cleanup.add(scope)
+                raise
+            self.registry.destroy(env.environment_id)
             raise
 
+    def _ensure(self, scope):
+        with self._lock:
+            if self._closed or self._closing:
+                raise BrowserHostError(503, 'BROWSER_UNAVAILABLE')
+            future = self._scopes.get(scope)
+            if future is None:
+                future = asyncio.run_coroutine_threadsafe(self._start(scope), self.loop)
+                self._scopes[scope] = future
+        # Never hold a thread lock while waiting for the owner loop.
+        try:
+            return future.result(self.timeout)
+        except Exception:
+            with self._lock:
+                if future.done() and scope not in self._failed_cleanup and self._scopes.get(scope) is future:
+                    self._scopes.pop(scope)
+            raise BrowserHostError(503, 'BROWSER_UNKNOWN') from None
+
     def call(self, operation, payload, identity):
-        # BrowserHostService still checks identity, schema and authority for each call.
-        if operation == 'context':
-            result = self.service.call(operation, payload, identity)
-            scope = (identity['principal'], identity['profile'], payload['session_id'])
-            with self._lock:
-                if self._closed or self._closing or (scope in self._scopes and self._scopes[scope] is None):
-                    result['availability'] = 'paused'
-                elif result['availability'] == 'unconfigured':
-                    result['availability'] = 'available'
-            return result
-        if operation == 'open':
-            # Validate the entire scope and current host permission before
-            # allocating any browser process, including direct host callers.
+        if operation in ('context', 'open'):
+            # Strict host validation and current authorization precede allocation.
             self.service.call('context', payload, identity)
-            scope = (identity.get('principal'), identity.get('profile'), payload['session_id'])
-            with self._lock:
-                if self._closed or self._closing:
-                    raise BrowserHostError(503, 'BROWSER_UNAVAILABLE')
-                if scope not in self._scopes:
-                    # Never cancel an uncertain launch and never automatically retry it.
-                    future = asyncio.run_coroutine_threadsafe(self._start(scope), self.loop)
-                    self._launches.append(future)
-                    try:
-                        self._scopes[scope] = future.result(self.timeout)
-                    except BaseException:
-                        self._scopes[scope] = None
-                        raise BrowserHostError(503, 'BROWSER_UNKNOWN') from None
-                if self._scopes[scope] is None:
-                    raise BrowserHostError(503, 'BROWSER_UNKNOWN')
+            scope = (identity['principal'], identity['profile'], payload['session_id'])
+            try:
+                self._ensure(scope)
+            except BrowserHostError:
+                if operation == 'open':
+                    raise
+                return dict(version='browser-ui/1', session_id=scope[2], availability='paused')
         return self.service.call(operation, payload, identity)
 
-    def navigate(self, principal, profile, session_id, url):
-        """Agent navigation, fenced against the same current C-B authority."""
+    def exec_browser_action(self, principal, profile, session_id, operation, payload):
+        """Narrow agent API; all effects share the registered authority and fence."""
+        if operation not in ('navigate', 'click', 'key', 'screenshot', 'observe'):
+            raise BrowserHostError(400, 'BROWSER_BAD_REQUEST')
         scope = (principal, profile, session_id)
-        with self._lock:
-            item = self._scopes.get(scope)
-            if self._closed or self._closing or item is None:
+        self.service.call('context', {'session_id':session_id},
+                          dict(authenticated=True, principal=principal, profile=profile))
+        item = self._ensure(scope)
+        ticket = {'timed_out':threading.Event(), 'binding':None}
+        async def perform():
+            binding = self.service._bindings.get(scope)
+            if binding is None:
                 raise BrowserHostError(503, 'BROWSER_UNAVAILABLE')
-            async def perform():
-                current = await item[1].query()
-                return await self.service.agent_call(principal=principal, profile=profile,
-                    session_id=session_id, reference=current['session'], operation='navigate', payload={'url':url})
-            return self._run(perform())
+            self.service._attach(ticket, binding)
+            current = await item[1].query()
+            return await self.service.agent_call(principal=principal, profile=profile,
+                session_id=session_id, reference=current['session'], operation=operation, payload=payload)
+        future = asyncio.run_coroutine_threadsafe(perform(), self.loop)
+        from concurrent.futures import TimeoutError
+        try:
+            return future.result(self.timeout)
+        except TimeoutError:
+            ticket['timed_out'].set()
+            binding = ticket['binding']
+            if binding is not None:
+                with binding['uncertainty_guard']:
+                    binding['uncertainty_seq'] += 1
+                    binding['uncertain'].set()
+            raise BrowserHostError(503, 'BROWSER_UNKNOWN') from None
+
+    def navigate(self, principal, profile, session_id, url):
+        return self.exec_browser_action(principal, profile, session_id, 'navigate', {'url':url})
 
     def close(self):
         with self._lock:
             if self._closed:
                 return
             self._closing = True
-            # On failure leave the owner loop alive: an in-flight or uncertain
-            # effect must not be represented as successful cleanup.
-            for future in self._launches:
-                if not future.done():
-                    future.result(self.timeout)
+            futures = list(self._scopes.items())
+        for scope, future in futures:
+            try:
+                future.result(self.timeout)
+            except Exception:
+                if not future.done() or scope in self._failed_cleanup:
+                    raise RuntimeError('browser_cleanup_unknown') from None
+        cleanup_error = None
+        try:
             self._run(self.service.shutdown())
-            self.loop.call_soon_threadsafe(self.loop.stop)
-            self.thread.join(self.timeout)
-            if self.thread.is_alive():
-                raise RuntimeError('browser_cleanup_unknown')
-            self.loop.close()
-            self._closed = True
+        except Exception as exc:
+            # Unknown input outcomes remain errors even after process cleanup.
+            # Reap the owner loop only when every registered cleanup confirmed.
+            if any(scope not in self._cleaned for scope in self.service._bindings):
+                raise
+            cleanup_error = exc
+        self.loop.call_soon_threadsafe(self.loop.stop)
+        self.thread.join(self.timeout)
+        if self.thread.is_alive():
+            raise RuntimeError('browser_cleanup_unknown')
+        self.loop.close()
+        self._closed = True
+        if cleanup_error is not None:
+            raise cleanup_error
 
 
 class _CurrentMeetingSelectors(dict):

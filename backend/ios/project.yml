@@ -1,0 +1,65 @@
+name: Mimi
+options:
+  bundleIdPrefix: com.mimi
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5"
+    PRODUCT_BUNDLE_IDENTIFIER: com.mimi.ios
+    MARKETING_VERSION: "1.8.0"
+    CURRENT_PROJECT_VERSION: "1800"
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: ""
+    ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+targets:
+  Mimi:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Mimi
+        excludes:
+          - Info.plist
+          - PrivacyInfo.xcprivacy
+          - Assets.xcassets
+          - MobileIcons-Licenses.txt
+    resources:
+      - path: Mimi/PrivacyInfo.xcprivacy
+      - path: Mimi/Assets.xcassets
+      - path: Mimi/MobileIcons-Licenses.txt
+    info:
+      path: Mimi/Info.plist
+    settings:
+      base:
+        INFOPLIST_FILE: Mimi/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        TARGETED_DEVICE_FAMILY: "1,2"
+    postBuildScripts:
+      - name: Bundle Mimi WebAssets
+        script: |
+          bash "${PROJECT_DIR}/scripts/bundle_assets.sh" "${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/WebAssets"
+        basedOnDependencyAnalysis: false
+  MimiTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: MimiTests
+    dependencies:
+      - target: Mimi
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Mimi:
+    build:
+      targets:
+        Mimi: all
+        MimiTests: [test]
+    test:
+      targets:
+        - MimiTests
+    archive:
+      config: Release

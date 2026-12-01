@@ -597,12 +597,12 @@ test('1. Desktop Sidebar 4-Nav (S03/S07/S10), Zero Feature Loss, Pinned/Recent S
         '[data-act="view"][data-id="org"]',
         '[data-act="memory"]',
         '[data-act="settings"]',
-        '[data-open-capabilities][data-cap-section="migration"]',
         '[data-act="attachment-link"]',
         '[data-act="open-independent-workshop"]',
       ]) {
         assert.ok(menu.querySelector(sel), `More menu includes ${sel}`);
       }
+      assert.equal(menu.querySelector('[data-open-capabilities][data-cap-section="migration"]'), null, 'Capability Center migration shortcut removed per canonical placement');
 
       // Independent workshop opens ?workspace=workshop window
       menu.querySelector('[data-act="open-independent-workshop"]').click();

@@ -77,3 +77,7 @@ export default {id:'mimi_profiles',async mount(ctx){
  await ctx.dispatch('chat:open',{view:bot,session_id:result.session.id});
  await refresh(ctx);return result;
 }}};
+
+export async function fetchProfileModelRouting(ctx) {
+  return ctx.http(`${base}/model-routing`);
+}

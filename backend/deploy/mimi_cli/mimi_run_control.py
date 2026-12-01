@@ -265,6 +265,7 @@ class ManagedRun:
         on_reconciled: Optional[Callable[['ManagedRun'], None]] = None,
         initial_run_id: Optional[str] = None,
         source_kind: str = 'session_stream',
+        frame_transformer: Optional[Callable[[Optional[str], Dict[str, Any]], Tuple[Optional[str], Dict[str, Any]]]] = None,
     ):
         self.origin_session_id = origin_session_id
         self.effective_session_id = origin_session_id
@@ -278,6 +279,7 @@ class ManagedRun:
         self._on_run_id = on_run_id
         self._on_reconciled = on_reconciled
         self.source_kind = source_kind
+        self._frame_transformer = frame_transformer
 
         self._lock = threading.RLock()
         self._finished_event = threading.Event()
@@ -586,6 +588,10 @@ class ManagedRun:
                         if payload.get('session_id'):
                             with self._lock:
                                 self.effective_session_id = str(payload['session_id'])
+                        transformed = False
+                        if self._frame_transformer is not None:
+                            name, payload = self._frame_transformer(name, payload)
+                            transformed = True
                         if name == 'run.started':
                             self.record_status('running', raw_status='running')
                         elif name == 'run.stopping':
@@ -604,6 +610,8 @@ class ManagedRun:
                         # Publish to U13 observer BEFORE broadcasting frame separator to subscribers!
                         if self.observer is not None:
                             self.observer.publish(name, payload)
+                    else:
+                        transformed = False
                     with self._lock:
                         raw_seq = payload.get('seq') if isinstance(payload, dict) else None
                         if isinstance(raw_seq, int) and not isinstance(raw_seq, bool) and raw_seq > self.last_seq:
@@ -611,7 +619,7 @@ class ManagedRun:
                         else:
                             self.last_seq += 1
                         seq = self.last_seq
-                    raw = b''.join(frame_lines)
+                    raw = _format_sse_frame(name, payload) if (transformed and isinstance(payload, dict)) else b''.join(frame_lines)
                     self._emit_frame(seq, name, payload, raw)
                     name = None
                     data_lines = []

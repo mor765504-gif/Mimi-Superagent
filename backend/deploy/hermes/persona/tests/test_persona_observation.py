@@ -66,7 +66,7 @@ class PersonaObservation(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name).resolve()
         persona_build.build(HERE / "fixtures" / "src", ["default", "maint"], self.root / "build")
         self.enterContext(patch.object(self.adapter, "_hermes_home", return_value=None))
         self.enterContext(patch.object(self.adapter, "compressor_kwargs", return_value={}))

@@ -2,6 +2,9 @@ import {language, translator} from '../../shared/i18n.js';
 const displayText=(zh,en)=>language()==='en'?en:zh;
 import {createMaterialsClient, assertMaterialRef as validateMaterial, bytesBase64, materialEnvelope, originalBlob as decodeOriginal} from '../../shared/materials/client.js';
 import {createLinks,signedPreview} from '../../shared/materials/links.js';
+import {mountMimiResourceHost, getMimiResourceController} from '../../shared/dsh_resources/mimi-router.js';
+
+const DSH_RESOURCES_CSS_PATH = '/web/shared/dsh_resources/dsh-resources.css';
 
 function localError(error){if(knownErrors.has(error.message))error.message=errors(error.message);return error;}
 function assertMaterialRef(value){try{return validateMaterial(value);}catch(error){throw localError(error);}}
@@ -479,6 +482,25 @@ export function createAttachmentController(ctx,{client=createAbortableClient(ctx
     if(digest!==result.ref.sha256)throw new Error(errors('原件校验失败'));
     const objectURL=url.createObjectURL(result.blob);originalURLs.add(objectURL);
     const shownName=item.original_name||result.ref.original_name||'original';
+    const resourceCtrl=getMimiResourceController(ctx);
+    const hasDetailViewport=Boolean(ctx.root?.querySelector?.('#p-body'));
+    if(resourceCtrl&&hasDetailViewport) {
+      const uri=resourceCtrl.registerArtifact({
+        id:`att:${item.session_id}:${item.request_key}`,
+        session_id:item.session_id,
+        name:shownName,
+        mime:result.ref.mime,
+        bytes:result.bytes.length,
+        bytesData:result.bytes,
+        preview_url:objectURL,
+        sha256:result.ref.sha256,
+        material_ref:result.ref,
+      });
+      if(uri) {
+        await resourceCtrl.openResource(uri,{sessionId:item.session_id});
+        return result.ref;
+      }
+    }
     // HTML is delivered as a download to avoid running original source markup.
     if(result.ref.mime.startsWith('image/')) {
       // The shell positions the menu synchronously. Reserve decoded dimensions
@@ -614,8 +636,18 @@ function quoteMenu(payload,ctx){
 export default {
   id:'attachments',
   mount(ctx){
+    const doc=ctx.root?.ownerDocument;
+    if(doc?.head&&typeof doc.createElement==='function'&&!doc.head.querySelector?.('[data-dsh-resources-css]')) {
+      const link=doc.createElement('link');
+      link.rel='stylesheet';
+      link.setAttribute?.('data-dsh-resources-css','true');
+      link.href=DSH_RESOURCES_CSS_PATH;
+      if(typeof doc.head.append==='function')doc.head.append(link);
+      else doc.head.appendChild?.(link);
+    }
+    const resourceHost=mountMimiResourceHost(ctx,{doc});
     const api=createAttachmentController(ctx);controllers.set(ctx.runtimeKey??ctx,api);
-    const off=ctx.on('chat:session',event=>api.setSession(event.session_id));
+    const off=ctx.on('chat:session',event=>{api.setSession(event.session_id);resourceHost.setSession(event.session_id);});
     const offProjection=ctx.on('chat:projection',event=>{void api.projectHistory(event).catch(api.historyError);});
     const offStale=ctx.on('auth:stale',()=>api.invalidateAuth(false));
     const offRetired=ctx.on('auth:retired',()=>api.invalidateAuth(true));
@@ -651,14 +683,14 @@ export default {
     composer?.addEventListener?.('paste',onPaste);
     composer?.addEventListener?.('dragover',onDragOver);
     composer?.addEventListener?.('drop',onDrop);
-    const doc=ctx.root.ownerDocument,onLanguage=()=>api.localize();
+    const onLanguage=()=>api.localize();
     doc?.addEventListener?.('mimi:language',onLanguage);
     return ()=>{
       composer?.removeEventListener?.('paste',onPaste);
       composer?.removeEventListener?.('dragover',onDragOver);
       composer?.removeEventListener?.('drop',onDrop);
       doc?.removeEventListener?.('mimi:language',onLanguage);
-      offRetired?.();offStale?.();offProjection();off();api.dispose();controllers.delete(ctx.runtimeKey??ctx);
+      offRetired?.();offStale?.();offProjection();off();resourceHost?.dispose?.();api.dispose();controllers.delete(ctx.runtimeKey??ctx);
     };
   },
   actions:{

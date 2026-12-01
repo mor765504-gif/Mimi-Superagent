@@ -666,7 +666,7 @@ function createBus() {
   };
 }
 
-test('W08 Capability Center embeds W02 personal migration leaf with zero eager startup HTTP calls and seamless return to active chat', async () => {
+test('W08 Capability Center stays migration-free with zero eager startup HTTP calls and seamless return to active chat', async () => {
   const dom = createInteractiveDom({ lang: 'zh-CN', theme: 'light', viewportWidth: 1280 });
   const originalFetch = globalThis.fetch;
   let fetchCount = 0;
@@ -703,66 +703,44 @@ test('W08 Capability Center embeds W02 personal migration leaf with zero eager s
         assert.equal(fetchCount, 0, 'mountCapabilityCenter must make 0 global fetch calls on boot');
         assert.equal(dom.doc.body.querySelectorAll('dialog').length, 1, 'Only one #mimi-capability-center dialog exists');
 
-        // Put an active draft & scroll position in the main chat workspace before opening migration
+        // Put an active draft & scroll position in the main chat workspace before opening Capability Center
         const input = dom.doc.getElementById('input');
         const scroller = dom.doc.getElementById('scroll');
         input.value = '继续写我的方法论大纲';
         scroller.scrollTop = 275;
         input.focus();
 
-        // 2. Open directly to Migration section -> embeds W02 mountPersonalMigrationView with ZERO eager HTTP calls!
-        center.open({ section: 'migration' });
-        await waitFor(() => center.snapshot().migrationMounted);
-
-        assert.equal(httpCalls.length, 0, 'Opening migration tab makes 0 eager HTTP calls before user clicks Scan');
-        assert.equal(fetchCount, 0);
-        assert.equal(dom.doc.body.querySelectorAll('dialog').length, 1, 'W02 migration leaf creates zero standalone dialogs');
+        // 2. Capability Center contains NO migration tab and mounts migrated/ready capabilities + plugins leaf
+        center.open('cn');
+        await waitFor(() => Boolean(dialogPluginsReady()));
+        function dialogPluginsReady() {
+          const dlg = dom.doc.getElementById('mimi-capability-center');
+          return dlg?.querySelector('[data-cap-plugins-host] [data-plugin-mgmt]');
+        }
 
         const dialog = dom.doc.getElementById('mimi-capability-center');
         assert.equal(dialog.open, true);
         assert.equal(dom.root.inert, true);
-        assert.equal(center.snapshot().section, 'migration');
-        assert.equal(center.snapshot().migrationMounted, true);
+        assert.equal(center.snapshot().section, 'capabilities');
+        assert.equal(center.snapshot().migrationMounted, false);
+        assert.equal(dialog.querySelector('[data-cap-section="migration"]'), null, 'Capability Center has no migration trigger tab');
+        assert.equal(dialog.querySelector('[data-personal-migration]'), null, 'Capability Center never mounts migration UI');
+        assert.ok(httpCalls.some(p => p.startsWith('/api/features/capabilities/catalog')));
+        const pluginHost = dialog.querySelector('[data-cap-plugins-host]');
+        assert.ok(pluginHost.querySelector('[data-plugin-mgmt]'), 'Plugins management leaf mounted inside Capability Center');
+        assert.equal(pluginHost.querySelector('[data-plugin-connectors-section]'), null, 'Embedded plugins view avoids duplicating Capability Center connector cards');
 
-        const migRoot = dialog.querySelector('[data-personal-migration]');
-        assert.ok(migRoot, 'W02 Personal Migration leaf mounted inside #mimi-capability-center');
-        assert.ok(dom.doc.head.querySelector('link[data-pmig-stylesheet]'), 'Migration stylesheet lazily attached on demand');
-
-        // 3. After migration applies, calm return-to-task banner appears and returns focus seamlessly to active chat
-        ctx.emit('migration:applied', {
-          migration_id: 'mig-001',
-          created_plugin_ids: ['mcp.github'],
-          reauth_groups: [],
-        });
-
+        // 3. Auth resolution surfaces return-to-task banner cleanly and restores chat focus/draft/scroll
+        ctx.emit('capability:auth-resolved', { provider_id: 'wecom', state: 'AUTHORIZED', official_mcp_verified: true });
         const returnBanner = dialog.querySelector('[data-cap-return-banner]');
-        assert.ok(returnBanner, 'Return-to-task banner rendered after migration apply');
-        const returnBtn = returnBanner.querySelector('[data-cap-return-task]');
-        assert.ok(returnBtn);
-        returnBtn.click();
-
+        assert.ok(returnBanner);
+        center.returnToTask();
         assert.equal(dialog.open, false, 'Dialog closed on Return to active chat');
         assert.equal(dom.root.inert, false, 'Workspace inert released');
         assert.equal(dom.doc.activeElement, input, 'Focus seamlessly returned to chat composer input');
         assert.equal(input.value, '继续写我的方法论大纲', 'Active chat draft preserved verbatim');
         assert.equal(scroller.scrollTop, 275, 'Active chat scroll position preserved verbatim');
         assert.ok(emitted.some(e => e.name === 'capability:returned-to-task'));
-
-        // 4. Re-opening default capabilities section mounts plugins leaf (without duplicate connector grid)
-        center.open('cn');
-        await waitFor(() => Boolean(dialog.querySelector('[data-cap-plugins-host] [data-plugin-mgmt]')));
-        assert.equal(center.snapshot().section, 'capabilities');
-        assert.ok(httpCalls.some(p => p.startsWith('/api/features/capabilities/catalog')));
-        const pluginHost = dialog.querySelector('[data-cap-plugins-host]');
-        assert.ok(pluginHost.querySelector('[data-plugin-mgmt]'), 'Plugins management leaf mounted inside Capability Center');
-        assert.equal(pluginHost.querySelector('[data-plugin-connectors-section]'), null, 'Embedded plugins view avoids duplicating Capability Center connector cards');
-
-        // Auth resolution also surfaces return-to-task banner cleanly
-        ctx.emit('capability:auth-resolved', { provider_id: 'wecom', state: 'AUTHORIZED', official_mcp_verified: true });
-        assert.ok(dialog.querySelector('[data-cap-return-banner]'));
-        center.returnToTask();
-        assert.equal(dialog.open, false);
-        assert.equal(input.value, '继续写我的方法论大纲');
       } finally {
         center.dispose();
       }
@@ -772,7 +750,7 @@ test('W08 Capability Center embeds W02 personal migration leaf with zero eager s
   }
 });
 
-test('W08 Unobtrusive Onboarding: overview optional migration entry opens Capability Center migration without blocking chat or forcing upfront pickers', async () => {
+test('W08 Unobtrusive Onboarding: overview migration shortcut unlocks only after model & execution env config and mounts personal_migration directly', async () => {
   const dom = createInteractiveDom({ lang: 'zh-CN', theme: 'light', viewportWidth: 1280 });
   await withGlobals(dom, async () => {
     const bus = createBus();
@@ -788,28 +766,32 @@ test('W08 Unobtrusive Onboarding: overview optional migration entry opens Capabi
 
     // Returning user with dismissed overview lands straight in chat with zero blockers
     dom.localStorage.setItem('mimi.overview.dismissed', '1');
-    const overview = mountOverview(dom.root);
+    const overview = mountOverview(dom.root, { ctx });
     const center = mountCapabilityCenter(ctx);
     try {
       const ovDialog = dom.doc.getElementById('mimi-overview');
       assert.equal(ovDialog.open, false, 'Dismissed overview never blocks chat');
       assert.equal(dom.root.inert, false, 'Workspace immediately interactive for chatting');
       assert.equal(httpCalls.length, 0, 'Zero eager HTTP calls from overview + capability center');
-      assert.ok(shellText('migrate').includes('导入'));
+      assert.ok(shellText('migrate').includes('导入与迁移'));
 
-      // User opens overview voluntarily and clicks optional "Import existing AI setup"
+      // Before model & execution environment configuration -> migration CTA is gated
       dom.doc.getElementById('overview-entry').click();
       assert.equal(ovDialog.open, true);
+      assert.equal(ovDialog.querySelector('#overview-migrate'), null, 'Migration shortcut gated before model & env config');
+      assert.ok(ovDialog.querySelector('[data-migration-gated="awaiting-model-env"]'));
+
+      // After model & execution environment configuration -> shortcut unlocks & mounts personal_migration directly
+      overview.setEnvironmentConfigured(true);
       const migBtn = ovDialog.querySelector('#overview-migrate');
-      assert.ok(migBtn, 'Optional migration CTA rendered in overview');
+      assert.ok(migBtn, 'Optional migration CTA rendered in overview after model & env config');
 
       migBtn.click();
-      await waitFor(() => center.snapshot().migrationMounted);
+      await waitFor(() => Boolean(ovDialog.querySelector('[data-overview-migration-host] [data-personal-migration]')));
 
-      assert.equal(ovDialog.open, false, 'Overview closes when entering migration');
-      assert.equal(dom.doc.getElementById('mimi-capability-center').open, true, 'Capability Center opens directly');
-      assert.equal(center.snapshot().section, 'migration', 'Capability Center opens directly on Migration tab');
-      assert.equal(httpCalls.length, 0, 'Opening migration via overview still triggers 0 eager HTTP calls');
+      assert.equal(ovDialog.open, true, 'Overview hosts the single embedded personal_migration view');
+      assert.equal(dom.doc.getElementById('mimi-capability-center').open, false, 'Capability Center is NOT opened by migration shortcut');
+      assert.equal(httpCalls.length, 0, 'Opening migration via overview triggers 0 eager HTTP calls');
     } finally {
       center.dispose();
       overview.dispose();

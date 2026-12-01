@@ -3,6 +3,10 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import importlib.util
+import json
+import os
+from pathlib import Path
+import tempfile
 import threading
 from typing import Any
 
@@ -58,11 +62,75 @@ def _profile_key(profile: Any) -> str:
 class PrivacyGatewaySettingsStore:
     """Host-scoped privacy gateway state, revocation, and failure readback (PG08)."""
 
-    def __init__(self, *, engine_probe=None, hook=None):
+    def __init__(
+        self,
+        *,
+        engine_probe=None,
+        hook=None,
+        default_enabled: bool = False,
+        required: bool = False,
+        state_path: Path | str | None = None,
+    ):
         self._lock = threading.RLock()
         self._records: dict[tuple[str, str], dict[str, Any]] = {}
         self._engine_probe = engine_probe or _probe_privacy_engine_ready
         self._hook = hook
+        self._default_enabled = bool(default_enabled or required)
+        self._required = bool(required)
+        self._state_path = Path(state_path) if state_path is not None else None
+        if self._state_path is not None:
+            self._load_locked()
+
+    def bind_hook(self, hook: Any) -> None:
+        with self._lock:
+            self._hook = hook
+
+    def _load_locked(self) -> None:
+        if self._state_path is None or not self._state_path.is_file():
+            return
+        try:
+            raw = json.loads(self._state_path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return
+        if not isinstance(raw, dict):
+            return
+        rows = raw.get('records')
+        if not isinstance(rows, list):
+            return
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            principal = row.get('principal')
+            profile = row.get('profile')
+            if isinstance(principal, str) and principal and isinstance(profile, str) and profile:
+                self._records[(principal, profile)] = {
+                    'principal': principal,
+                    'profile': profile,
+                    'enabled': bool(row.get('enabled', self._default_enabled)),
+                    'generation': int(row.get('generation', 1)),
+                    'version': int(row.get('version', 0)),
+                    'revoked': bool(row.get('revoked', False)),
+                    'revoked_at': row.get('revoked_at'),
+                    'last_failure': row.get('last_failure'),
+                }
+
+    def _persist_locked(self) -> None:
+        if self._state_path is None:
+            return
+        self._state_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        payload = {'version': 1, 'records': list(self._records.values())}
+        raw = (json.dumps(payload, ensure_ascii=False, sort_keys=True) + '\n').encode('utf-8')
+        fd, tmp = tempfile.mkstemp(prefix='.privacy-settings-', dir=self._state_path.parent)
+        try:
+            with os.fdopen(fd, 'wb') as out:
+                os.fchmod(out.fileno(), 0o600)
+                out.write(raw)
+                out.flush()
+                os.fsync(out.fileno())
+            os.replace(tmp, self._state_path)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
 
     def _ensure_record_locked(self, principal: str, profile: Any) -> dict[str, Any]:
         key = (principal, _profile_key(profile))
@@ -71,7 +139,7 @@ class PrivacyGatewaySettingsStore:
             rec = {
                 'principal': principal,
                 'profile': key[1],
-                'enabled': False,
+                'enabled': self._default_enabled,
                 'generation': 1,
                 'version': 0,
                 'revoked': False,
@@ -83,6 +151,11 @@ class PrivacyGatewaySettingsStore:
 
     def _project(self, rec: dict[str, Any]) -> dict[str, Any]:
         engine_ready, engine_err = self._engine_probe()
+        if self._hook is not None and (
+            bool(getattr(self._hook, 'is_passthrough', False))
+            or type(self._hook).__name__ == 'PassthroughPrivacyHook'
+        ):
+            engine_ready, engine_err = False, 'PRIVACY_ENGINE_UNAVAILABLE'
         enabled = bool(rec['enabled'])
         revoked = bool(rec['revoked'])
         last_failure = rec['last_failure'] or (engine_err if enabled and not engine_ready else None)
@@ -99,6 +172,7 @@ class PrivacyGatewaySettingsStore:
         return {
             'enabled': enabled and engine_ready and not revoked,
             'requested_enabled': enabled,
+            'required': self._required,
             'mode': 'required' if (enabled and engine_ready and not revoked) else 'off',
             'status': status,
             'engine_ready': engine_ready,
@@ -126,11 +200,19 @@ class PrivacyGatewaySettingsStore:
             rec = self._ensure_record_locked(principal, profile)
             if expected_version is not None and rec['version'] != expected_version:
                 raise ApiError(409, 'VERSION_CONFLICT', 'Privacy settings changed; reload before saving', self._project(rec))
+            if self._required and not enabled:
+                raise ApiError(403, 'PRIVACY_MODE_REQUIRED', 'Privacy protection cannot be disabled in required mode', self._project(rec))
             engine_ready, engine_err = self._engine_probe()
+            if self._hook is not None and (
+                bool(getattr(self._hook, 'is_passthrough', False))
+                or type(self._hook).__name__ == 'PassthroughPrivacyHook'
+            ):
+                engine_ready, engine_err = False, 'PRIVACY_ENGINE_UNAVAILABLE'
             if enabled and not engine_ready:
                 rec['enabled'] = False
                 rec['last_failure'] = engine_err or 'PRIVACY_ENGINE_UNAVAILABLE'
                 rec['version'] += 1
+                self._persist_locked()
                 raise ApiError(503, 'PRIVACY_ENGINE_UNAVAILABLE', 'Privacy gateway engine is unavailable', self._project(rec))
             if enabled:
                 if rec['revoked'] or not rec['enabled']:
@@ -142,6 +224,7 @@ class PrivacyGatewaySettingsStore:
                 rec['enabled'] = False
                 rec['generation'] += 1
             rec['version'] += 1
+            self._persist_locked()
             return self._project(rec)
 
     def revoke(self, principal: str, profile: Any) -> dict[str, Any]:
@@ -162,6 +245,7 @@ class PrivacyGatewaySettingsStore:
                     )
                 except Exception as exc:
                     rec['last_failure'] = type(exc).__name__
+            self._persist_locked()
             return self._project(rec)
 
 

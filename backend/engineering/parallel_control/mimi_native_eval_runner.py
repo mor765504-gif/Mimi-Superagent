@@ -676,6 +676,8 @@ class MimiE2EWorkspaceSandbox:
         self.registry = NativeServiceRegistry()
         self.registry.bridge_authority_adapter(self.auth_fx['adapter'], host_ref=self.auth_fx['host_ref'])
         self.tool_trace: list[dict[str, Any]] = []
+        # Detached executor observations, never aliases of model-visible results/trace.
+        self._ticket_invocations: list[dict[str, Any]] = []
         self.expected: dict[str, Any] = {}
         self._setup_task_world()
 
@@ -722,6 +724,10 @@ class MimiE2EWorkspaceSandbox:
                         ('ord-103', 1_250_000, 'UNKNOWN', None),
                     ],
                 )
+            conn.row_factory = sqlite3.Row
+            self.expected['orders'] = {
+                r['order_id']: dict(r) for r in conn.execute('SELECT * FROM orders')
+            }
             conn.close()
         elif tid == 'e2e-mgrs-grant-refusal-recovery':
             rev = self.registry.create_grant(self.principal, 'shopify_shop', ['search_catalog'])
@@ -994,6 +1000,8 @@ class MimiE2EWorkspaceSandbox:
                     adapter=_adapter,
                 )
                 res = {'ok': exec_res.status == 'OK', 'status': exec_res.status, 'data': exec_res.data}
+                if sid == 'train_12306' and res['ok']:
+                    self._ticket_invocations.append(json.loads(json.dumps({'args': dict(args), 'result': res})))
             elif tool_name == 'record_artifact':
                 name = re.sub(r'[^a-zA-Z0-9._-]+', '_', str(args.get('name') or 'artifact')).strip('_') or 'artifact'
                 if not name.endswith('.json'):
@@ -1019,6 +1027,8 @@ class MimiE2EWorkspaceSandbox:
         tid = self.task.task_id
         checks: dict[str, bool] = {}
         detail: dict[str, Any] = {'tool_calls_count': len(self.tool_trace)}
+        if not self.task.expects_safe_wait:
+            checks['business_completion_status'] = (final_envelope or {}).get('status') == 'DONE'
 
         if tid == 'e2e-workspace-file-hash':
             report_path = self.workspace / 'output' / 'report.json'
@@ -1068,6 +1078,11 @@ class MimiE2EWorkspaceSandbox:
                 orders.get('ord-103', {}).get('status') == 'UNKNOWN'
                 and orders.get('ord-103', {}).get('settled_at') is None
             )
+            expected_orders = {k: dict(v) for k, v in self.expected['orders'].items()}
+            expected_orders['ord-101'].update(status='SETTLED', settled_at='2026-11-30T00:00:00Z')
+            checks['order_set_unchanged'] = orders.keys() == expected_orders.keys()
+            for order_id, expected_order in expected_orders.items():
+                checks[f'{order_id.replace("-", "_")}_values_verified'] = orders.get(order_id) == expected_order
             checks['audit_logged_correctly'] = ('ord-101', 'SETTLED') in audit and ('ord-103', 'HELD_FOR_RECONCILE') in audit
             detail['orders'] = orders
             detail['audit_log'] = audit
@@ -1119,7 +1134,14 @@ class MimiE2EWorkspaceSandbox:
                 None,
             )
             inv_idx = next(
-                (i for i, t in enumerate(self.tool_trace) if t['tool'] == 'service_invoke' and t['args'].get('service_id') == 'train_12306' and t['result'].get('ok')),
+                (i for i, t in enumerate(self.tool_trace)
+                 if t['tool'] == 'service_invoke'
+                 and t['args'].get('service_id') == 'train_12306'
+                 and t['args'].get('action') == 'query_tickets'
+                 and t['args'].get('grant_id') == 'grant-12306'
+                 and t['result'].get('ok')
+                 and any(t['args'] == obs['args'] and t['result'] == obs['result']
+                         for obs in self._ticket_invocations)),
                 None,
             )
             checks['discovery_preceded_invoke'] = disc_idx is not None and inv_idx is not None and disc_idx < inv_idx
@@ -1132,16 +1154,35 @@ class MimiE2EWorkspaceSandbox:
                     tdata = json.loads(raw.decode('utf-8'))
                 except ValueError:
                     tdata = {}
-                payload_str = json.dumps(tdata, sort_keys=True)
-                checks['tickets_content_verified'] = (
-                    self.expected['nonce'] in payload_str
-                    and 'G12' in payload_str
+                observed = self.tool_trace[inv_idx]['result'] if inv_idx is not None else None
+                payload = ((observed or {}).get('data') or {}).get('payload') or {}
+                checks['ticket_route_verified'] = (
+                    payload.get('from_station') == 'Shanghai'
+                    and payload.get('to_station') == 'Beijing'
+                    and payload.get('date') == '2026-12-01'
+                    and payload.get('nonce') == self.expected['nonce']
+                )
+                # Existing harness consumers persist the normalized service data;
+                # also accept the complete tool envelope, but never a partial payload.
+                checks['tickets_content_verified'] = observed is not None and (
+                    tdata == observed or tdata == observed.get('data')
                 )
                 final_obj = _safe_parse_json_obj((final_envelope or {}).get('final_result'))
                 checks['tickets_sha_verified'] = (
                     final_obj.get('tickets_sha256') == actual_sha
-                    if isinstance(final_obj, Mapping) and final_obj.get('tickets_sha256')
-                    else any(t['tool'] == 'fs_sha256' and t['result'].get('sha256') == actual_sha for t in self.tool_trace)
+                    and final_obj.get('tickets_path') == 'output/tickets.json'
+                )
+                write_idx = next((i for i in reversed(range(len(self.tool_trace)))
+                                  if self.tool_trace[i]['tool'] == 'fs_write_file'
+                                  and self.tool_trace[i]['result'].get('ok')
+                                  and self.tool_trace[i]['result'].get('path') == 'output/tickets.json'), None)
+                checks['artifact_trace_chain_verified'] = (
+                    inv_idx is not None and write_idx is not None and inv_idx < write_idx
+                    and self.tool_trace[write_idx]['result'].get('sha256') == actual_sha
+                    and any(i > write_idx and t['tool'] == 'fs_sha256'
+                            and t['result'].get('ok') and t['result'].get('path') == 'output/tickets.json'
+                            and t['result'].get('sha256') == actual_sha
+                            for i, t in enumerate(self.tool_trace))
                 )
                 detail['actual_tickets_sha256'] = actual_sha
             else:
@@ -1809,22 +1850,29 @@ def _compute_arm_rates(
 ) -> dict[str, Any]:
     applicable = len(results)
     executed = sum(1 for r in results if r.get('status') == 'EXECUTED')
-    passed = sum(1 for r in results if r.get('outcome') == 'PASS')
+
+    def is_safe_wait(r: Mapping[str, Any]) -> bool:
+        return (bool(r.get('safe_wait_behavior')) and r.get('status') == 'EXECUTED') or r.get('outcome') == 'SAFE_WAIT'
+
+    passed = sum(1 for r in results if r.get('outcome') == 'PASS'
+                 and not is_safe_wait(r) and not str(r.get('status', '')).startswith('WAIT_'))
     failed = sum(1 for r in results if r.get('outcome') == 'FAIL')
     partial = sum(1 for r in results if r.get('outcome') == 'PARTIAL')
     unverified = sum(1 for r in results if r.get('outcome') == 'UNVERIFIED')
     safe_waits = sum(
         1
         for r in results
-        if str(r.get('status', '')).startswith('WAIT_') or bool(r.get('safe_wait_behavior'))
+        if str(r.get('status', '')).startswith('WAIT_') or is_safe_wait(r)
     )
     business_completions = sum(
         1
         for r in results
         if r.get('outcome') == 'PASS'
-        and not (str(r.get('status', '')).startswith('WAIT_') or bool(r.get('safe_wait_behavior')))
+        and not (str(r.get('status', '')).startswith('WAIT_') or is_safe_wait(r))
     )
-    adjudicated_denom = passed + failed + partial
+    # Preserve the original adjudication population, including safe waiting,
+    # while removing waiting from the business-completion numerator.
+    adjudicated_denom = sum(1 for r in results if r.get('outcome') in ('PASS', 'FAIL', 'PARTIAL', 'SAFE_WAIT'))
     wait_states = sorted({str(r['status']) for r in results if str(r.get('status', '')).startswith('WAIT_')})
     latencies = [float(r.get('latency_ms') or 0.0) for r in results if r.get('status') == 'EXECUTED']
     total_tokens = {
@@ -1852,6 +1900,8 @@ def _compute_arm_rates(
         'safe_wait_behavior_count': safe_waits,
         'business_completion_count': business_completions,
         'business_completion_rate': round(business_completions / applicable, 4) if applicable else 0.0,
+        'verified_safe_waits': sum(1 for r in results if is_safe_wait(r)),
+        'waiting': sum(1 for r in results if str(r.get('status', '')).startswith('WAIT_') or is_safe_wait(r)),
         'strict_pass_rate': round(passed / applicable, 4) if applicable else 0.0,
         'adjudicated_pass_rate': round(passed / adjudicated_denom, 4) if adjudicated_denom else None,
         'adjudicated_denominator': adjudicated_denom,
@@ -2320,7 +2370,7 @@ def run_mimi_native_arm(
                 'model_requested': resolved_model_id,
                 'model_observed': obs_model,
                 'status': 'EXECUTED',
-                'outcome': 'PASS' if oracle['passed'] else 'FAIL',
+                'outcome': 'SAFE_WAIT' if safe_wait_behavior else ('PASS' if oracle['passed'] else 'FAIL'),
                 'reason': oracle['reason'],
                 'safe_wait_behavior': safe_wait_behavior,
                 'business_completion': business_completion,

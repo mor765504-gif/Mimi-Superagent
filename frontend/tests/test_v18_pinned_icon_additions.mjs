@@ -1,0 +1,23 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { resolveIcon } from '../web/shared/icons/resolve.js';
+const root = new URL('../web/assets/icons/', import.meta.url);
+const manifest=JSON.parse(readFileSync(new URL('manifest.json',root),'utf8'));
+const registry=JSON.parse(readFileSync(new URL('../web/shared/icons/manifest.json',import.meta.url),'utf8'));
+const receipts=['import-receipt-lobe-20261201.json','import-receipt-lucide-20261201.json'].map(n=>JSON.parse(readFileSync(new URL(n,root),'utf8')));
+for (const receipt of receipts) for (const row of receipt.selected) test('pinned SVG and resolver: '+row.id,()=>{
+ const brand=receipt.source==='lobehub/lobe-icons';
+ const key=brand?'brand':'system'; const record=manifest[key][row.id];
+ assert.equal(record.upstream_blob_sha,row.upstream_sha);
+ const bytes=readFileSync(new URL(key+'/'+row.id+'.svg',root));
+ const gitHash=createHash('sha1').update('blob '+bytes.length).update(Buffer.from([0])).update(bytes).digest('hex');
+ assert.equal(gitHash,row.upstream_sha);
+ assert.ok(registry[key][row.id]);
+ const result=resolveIcon(row.id==='codex'?'codex-agent':row.id);
+ assert.equal(result.src,'/web/assets/icons/'+key+'/'+row.id+'.svg');
+ assert.equal(result.brandHit,brand);
+ assert.equal(result.genericFallback,!brand);
+});
+test('old Codex alias remains compatible',()=>assert.equal(resolveIcon('codex').src,'/web/assets/icons/brand/openai.svg'));

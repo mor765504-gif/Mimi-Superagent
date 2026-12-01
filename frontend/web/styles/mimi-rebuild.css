@@ -4275,13 +4275,13 @@ details.approval-details > summary::-webkit-details-marker {
 }
 
 :root[data-mimi-desktop-native="macos"] .cap-head {
-  padding: 8px 20px;
+  padding: 10px max(24px, calc((100% - 920px) / 2));
   background: var(--sheet);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   box-shadow: none;
   border-bottom: 1px solid var(--line);
-  justify-content: flex-end;
+  justify-content: flex-start;
 }
 
 :root[data-mimi-desktop-native="macos"] .cap-head-title {
@@ -4290,7 +4290,7 @@ details.approval-details > summary::-webkit-details-marker {
 
 :root[data-mimi-desktop-native="macos"] .cap-body {
   background: var(--sheet);
-  padding-bottom: 36px;
+  padding: 18px max(24px, calc((100% - 920px) / 2)) 36px;
 }
 
 @media (max-width: 859px) {

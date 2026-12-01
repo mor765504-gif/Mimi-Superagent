@@ -710,3 +710,18 @@ def register(app):
             **advisor,
             "presentation": presentation,
         }
+
+    @app.route("GET", "/api/features/commercial/summary")
+    def commercial_summary(request):
+        account_id = _authenticate(request)
+        svc = _resolve_services()
+        official: OfficialServicesConfigStore = svc["official_services"]
+        ledger: AccountBillingLedger = svc["billing_ledger"]
+        pure = svc["mimi_pure"]
+        bal = ledger.get_balance(account_id)
+        return {
+            "surface": "model_settings_balance",
+            "pure_mode": pure.status() if hasattr(pure, "status") else {"enabled": False},
+            "official_services": official.get_public_snapshot() if hasattr(official, "get_public_snapshot") else {},
+            "balance": bal,
+        }

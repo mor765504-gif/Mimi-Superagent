@@ -547,6 +547,7 @@ class NativeServiceRegistry:
             )
         if host_authority_adapter is not None:
             self.bridge_authority_adapter(host_authority_adapter, host_ref=host_ref)
+        self._bound_mcp_configs: dict[str, Any] = {}
 
     @staticmethod
     def _parse_iso_dt(value: str | datetime) -> datetime:
@@ -966,21 +967,65 @@ class NativeServiceRegistry:
                 reason="live_adapter_not_bound",
             )
 
+        # This call cannot establish an independent readback or authenticate the
+        # catalog's claimed MCP provenance. Clear old claims even if it raises.
+        with self._lock:
+            st = self._states[sid]
+            st.discovery_state = "TOOLS_DISCOVERED"
+            st.auth_state = "AUTHORIZED" if cred_ref else "NOT_REQUIRED"
+            st.probe_state = "PROBE_FAILED"
+            st.readback_state = "NOT_VERIFIED"
+            st.official_mcp_verified = False
+
         raw = adapter(
             service_id=sid,
             action=action,
             params=call_params,
             credential_ref=cred_ref,
         )
+        # Keep existing payload-shaped callers (including empty search results),
+        # but reject malformed, error, WAIT, and metadata-only acknowledgments.
+        metadata = {
+            "source", "updated_at", "url", "status", "ok", "success",
+            "error", "errors", "isError", "usage", "service_id", "action",
+            "provenance", "is_official", "probe_state", "readback_state",
+            "official_mcp_verified",
+        }
+        valid = isinstance(raw, dict) and bool(raw)
+        if valid:
+            valid = (
+                all(isinstance(key, str) for key in raw)
+                and not raw.get("error") and not raw.get("errors")
+                and ("isError" not in raw or raw["isError"] is False)
+                and all(key not in raw or raw[key] is True for key in ("ok", "success"))
+                and ("status" not in raw or (
+                    isinstance(raw["status"], str)
+                    and raw["status"].upper() in {"OK", "SUCCESS", "SUCCEEDED", "COMPLETED"}
+                ))
+                and any(
+                    key not in metadata and value is not None
+                    and (not isinstance(value, str) or bool(value.strip()))
+                    for key, value in raw.items()
+                )
+            )
+        if not valid:
+            return ExecutionResult(
+                status="UNVERIFIED",
+                service_id=sid,
+                action=action,
+                provenance=rec["provenance"],
+                is_official=bool(contract["is_official"]),
+                auth_state="AUTHORIZED" if cred_ref else "NOT_REQUIRED",
+                probe_state="PROBE_FAILED",
+                readback_state="NOT_VERIFIED",
+                data=None,
+                manual_fallback_url=fallback_url,
+                reason="adapter_result_invalid_or_unsuccessful",
+            )
+
         now_iso = self._clock().isoformat()
         with self._lock:
-            st = self._states[sid]
-            st.discovery_state = "TOOLS_DISCOVERED"
-            st.auth_state = "AUTHORIZED" if cred_ref else "NOT_REQUIRED"
-            st.probe_state = "PROBED_OK"
-            st.readback_state = "READBACK_OK"
-            if rec["provenance"] == "official_mcp":
-                st.official_mcp_verified = True
+            self._states[sid].probe_state = "PROBED_OK"
 
         normalized = {
             "service_id": sid,
@@ -1000,11 +1045,213 @@ class NativeServiceRegistry:
             is_official=bool(contract["is_official"]),
             auth_state=self._states[sid].auth_state,
             probe_state="PROBED_OK",
-            readback_state="READBACK_OK",
+            readback_state="NOT_VERIFIED",
             data=normalized,
             source=normalized["source"],
             updated_at=normalized["updated_at"],
             url=normalized["url"],
+        )
+
+    def bind_mcp_server(self, service_id_or_name: str, mcp_config: Any) -> dict[str, Any]:
+        """Bind a standard MCP server config to any non-excluded 277-catalog service without vertical boilerplate."""
+        sid = self.resolve_service_id(service_id_or_name)
+        rec = self._records[sid]
+        if rec["role"] == "channel_only":
+            raise ChannelHistoryAccessDenied(f"channel_only_not_bindable_as_mcp:{sid}")
+        if rec["role"] in EXCLUDED_ROLES or rec["provenance"] == "excluded":
+            raise ServiceExcludedError(f"hard_excluded_service:{sid}:{rec['role']}")
+        with self._lock:
+            self._bound_mcp_configs[sid] = mcp_config
+        return {
+            "service_id": sid,
+            "provenance": rec["provenance"],
+            "transport": getattr(mcp_config, "transport", None),
+            "bound": True,
+        }
+
+    def verify_independent_readback(
+        self,
+        service_id_or_name: str,
+        *,
+        action: str,
+        adapter_result: Any,
+        verifier: Callable[[str, str, Any], Any],
+        principal: str = "host",
+    ) -> dict[str, Any]:
+        """Run an independent post-call state readback oracle; never trusts adapter self-reports alone."""
+        sid = self.resolve_service_id(service_id_or_name)
+        rec = self._records[sid]
+        if rec["role"] == "channel_only":
+            raise ChannelHistoryAccessDenied(f"channel_only_not_executable_as_service:{sid}")
+        if rec["role"] in EXCLUDED_ROLES or rec["provenance"] == "excluded":
+            raise ServiceExcludedError(f"hard_excluded_service:{sid}:{rec['role']}")
+
+        raw_verdict = verifier(sid, action, adapter_result)
+        if isinstance(raw_verdict, bool):
+            verified = raw_verdict
+            oracle_name = getattr(verifier, "__name__", "independent_verifier")
+            detail: dict[str, Any] = {}
+        elif hasattr(raw_verdict, "verified") and hasattr(raw_verdict, "state"):
+            verified = bool(raw_verdict.verified and raw_verdict.state == "READBACK_OK")
+            oracle_name = str(getattr(raw_verdict, "oracle", "independent_verifier"))
+            detail = dict(getattr(raw_verdict, "detail", {}) or {})
+        elif isinstance(raw_verdict, dict):
+            verified = bool(raw_verdict.get("verified") is True)
+            oracle_name = str(raw_verdict.get("oracle") or "independent_verifier")
+            detail = dict(raw_verdict.get("detail") or {})
+        else:
+            verified = False
+            oracle_name = "invalid_verifier_return"
+            detail = {}
+
+        with self._lock:
+            st = self._states[sid]
+            if verified and st.probe_state == "PROBED_OK":
+                st.readback_state = "READBACK_OK"
+                if rec["provenance"] == "official_mcp":
+                    st.official_mcp_verified = True
+            else:
+                st.readback_state = "READBACK_FAILED" if not verified else "NOT_VERIFIED"
+                st.official_mcp_verified = False
+            snapshot = {
+                "service_id": sid,
+                "action": action,
+                "principal": principal,
+                "verified": bool(verified and st.readback_state == "READBACK_OK"),
+                "probe_state": st.probe_state,
+                "readback_state": st.readback_state,
+                "official_mcp_verified": st.official_mcp_verified,
+                "oracle": oracle_name,
+                "detail": detail,
+            }
+        return snapshot
+
+    def execute_bound_mcp_tool(
+        self,
+        service_id_or_name: str,
+        tool_name: str,
+        arguments: dict[str, Any] | None = None,
+        *,
+        principal: str = "host",
+        grant_id: str | None = None,
+        invocation_context: Any | None = None,
+        independent_readback: Callable[[dict[str, Any], dict[str, Any]], Any] | None = None,
+        manager: Any | None = None,
+        timeout_s: float = 10.0,
+    ) -> ExecutionResult:
+        """Execute a standard MCP tool call through CanonicalMcpManager with MGRS G09 & readback honesty."""
+        sid = self.resolve_service_id(service_id_or_name)
+        rec = self._records[sid]
+        if rec["role"] == "channel_only":
+            raise ChannelHistoryAccessDenied(f"channel_only_not_executable_as_service:{sid}")
+        if rec["role"] in EXCLUDED_ROLES or rec["provenance"] == "excluded":
+            raise ServiceExcludedError(f"hard_excluded_service:{sid}:{rec['role']}")
+
+        # MGRS G09 grant check bound to (principal, service_id, tool_name)
+        with self._lock:
+            self._sync_authority_grant_locked(grant_id)
+        self.grants.validate_grant(
+            grant_id,
+            principal=principal,
+            service_id=sid,
+            scope=tool_name,
+            consume=True,
+        )
+
+        cred_ref = self._credentials.get((principal, sid))
+        needs_auth = rec["auth_mode"] != "public_unauthenticated"
+        fallback_url = f"mimi://settings/connections/{sid}"
+        if needs_auth and not cred_ref:
+            with self._lock:
+                self._states[sid].auth_state = "WAIT_AUTH"
+            return ExecutionResult(
+                status="WAIT_AUTH",
+                service_id=sid,
+                action=tool_name,
+                provenance=rec["provenance"],
+                is_official=rec["provenance"] in ("official_mcp", "official_sdk"),
+                auth_state="WAIT_AUTH",
+                probe_state=self._states[sid].probe_state,
+                readback_state="NOT_VERIFIED",
+                data=None,
+                manual_fallback_url=fallback_url,
+                reason="live_credentials_absent",
+            )
+
+        with self._lock:
+            mcp_config = self._bound_mcp_configs.get(sid)
+        if mcp_config is None:
+            return ExecutionResult(
+                status="UNVERIFIED",
+                service_id=sid,
+                action=tool_name,
+                provenance=rec["provenance"],
+                is_official=rec["provenance"] in ("official_mcp", "official_sdk"),
+                auth_state="AUTHORIZED" if cred_ref else "NOT_REQUIRED",
+                probe_state="NOT_PROBED",
+                readback_state="NOT_VERIFIED",
+                data=None,
+                manual_fallback_url=fallback_url,
+                reason="live_mcp_server_not_bound",
+            )
+
+        from adapters.plugin_gateway.mcp.parallel_audit import (
+            BoundedMcpServerTarget,
+            BoundedParallelMcpAuditor,
+        )
+
+        target = BoundedMcpServerTarget(
+            service_id=sid,
+            config=mcp_config,
+            provenance=rec["provenance"],
+            auth_mode=rec["auth_mode"],
+            requires_auth=needs_auth,
+            auth_present=bool(cred_ref),
+            is_local_demo=False,
+            probe_tool_name=tool_name,
+            probe_tool_arguments=dict(arguments or {}),
+            invocation_context=invocation_context,
+            independent_readback=independent_readback,
+            timeout_s=timeout_s,
+        )
+        auditor = BoundedParallelMcpAuditor(
+            max_concurrency=1,
+            manager_factory=(lambda: manager) if manager is not None else None,
+            dispose_manager=(manager is None),
+        )
+        probe = auditor.audit_target(target)
+        with self._lock:
+            st = self._states[sid]
+            st.discovery_state = "TOOLS_DISCOVERED" if probe["tools"] else st.discovery_state
+            st.auth_state = probe["auth_state"]
+            st.probe_state = probe["probe_state"]
+            st.readback_state = probe["readback_state"]
+            st.official_mcp_verified = bool(
+                probe["official_mcp_verified"] and rec["provenance"] == "official_mcp"
+            )
+
+        if probe["audit_state"] == "WAIT_AUTH":
+            res_status = "WAIT_AUTH"
+        elif probe["call_executed"] and probe["call_substantive"]:
+            res_status = "OK"
+        else:
+            res_status = "UNVERIFIED"
+
+        return ExecutionResult(
+            status=res_status,
+            service_id=sid,
+            action=tool_name,
+            provenance=rec["provenance"],
+            is_official=rec["provenance"] in ("official_mcp", "official_sdk"),
+            auth_state=probe["auth_state"],
+            probe_state=probe["probe_state"],
+            readback_state=probe["readback_state"],
+            data=probe if res_status == "OK" else None,
+            source=rec["name"],
+            updated_at=self._clock().isoformat(),
+            url=rec.get("doc_url"),
+            manual_fallback_url=fallback_url if res_status != "OK" else None,
+            reason=None if res_status == "OK" else probe["reason"],
         )
 
     @staticmethod

@@ -1180,19 +1180,8 @@ def _probe_local_gui_readiness(env: dict | None = None) -> dict:
     return {'available': False, 'engine': 'cua-driver', 'reason': 'cua_driver_not_installed'}
 
 
-def _probe_local_browser_readiness() -> dict:
-    candidates = [
-        Path('/Applications/ego lite.app'),
-        Path.home() / 'Applications' / 'ego lite.app',
-    ]
-    for path in candidates:
-        if path.exists():
-            return {'available': True, 'engine': 'ego_lite', 'path': str(path)}
-    return {'available': False, 'engine': 'ego_lite', 'reason': 'egolite_app_not_found'}
-
-
 class EnvironmentTaskDispatcher:
-    """Dispatches native GUI (Cua) and Browser (EgoLite) tasks with explicit Seam-4 environment_id."""
+    """Dispatches native GUI (Cua) and managed browser tasks with explicit Seam-4 environment_id."""
 
     def __init__(
         self,
@@ -1330,7 +1319,11 @@ class EnvironmentTaskDispatcher:
                 status=503,
             )
 
-        probe = _probe_local_gui_readiness(self.env) if task_kind == 'gui' else _probe_local_browser_readiness()
+        if task_kind == 'gui':
+            probe = _probe_local_gui_readiness(self.env)
+        else:
+            # An installed browser cannot serve actions without a session-bound executor.
+            probe = {'available': False, 'engine': 'wpe-webkit', 'reason': 'local_executor_not_attached'}
         reason = 'local_executor_not_attached' if probe['available'] else probe['reason']
         emit_status('failed', {'error': reason, 'finished_at': time.time()})
         return {
@@ -2077,7 +2070,7 @@ def main(argv=None) -> int:
     parser.add_argument('--host-url', help='Attach to a running Mimi loopback host (e.g. http://127.0.0.1:18260) reusing Mac/Web auth.')
     parser.add_argument('--attach-run', help='Subscribe to an existing run_id on --host-url without re-submitting.')
     parser.add_argument('--after-seq', type=int, default=-1, help='Last observed SSE sequence cursor for --attach-run.')
-    parser.add_argument('--dispatch-task', choices=('gui', 'browser'), help='Dispatch a native GUI (Cua) or Browser (EgoLite) task.')
+    parser.add_argument('--dispatch-task', choices=('gui', 'browser'), help='Dispatch a native GUI (Cua) or managed browser task.')
     parser.add_argument('--task-action', help='Action name for --dispatch-task (e.g. screenshot, click, navigate).')
     parser.add_argument('--task-args', help='JSON object arguments for --dispatch-task.')
     parser.add_argument('--privacy-gateway', action='store_true',

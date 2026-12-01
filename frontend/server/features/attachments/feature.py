@@ -1,5 +1,12 @@
 """mount-v1 JSON endpoints; app.services contains trusted real host instances."""
 from server.shared.materials import call_materials, MaterialAdapterError
+from server.features.attachments.workspace_preview import (
+    handle_workspace_list,
+    handle_workspace_meta,
+    handle_workspace_raw,
+    handle_workspace_read,
+    handle_workspace_stat,
+)
 
 PREFIX = '/api/features/attachments'
 
@@ -77,3 +84,97 @@ def register(app):
         app.route('POST',PREFIX+'/'+operation)(handler(operation))
     for operation in ('create','apply','dismiss','lookup'):
         app.route('POST',PREFIX+'/links/'+operation)(handler(operation,links=True))
+
+    def workspace_handler(fn):
+        def handle(request):
+            try:
+                return fn(app, request)
+            except MaterialAdapterError as exc:
+                return exc.status, {'error':{'code':exc.code,'message':str(exc)}}
+            except Exception as exc:
+                status, code = _classify_domain_fault(exc)
+                return status, {'error':{'code':code,'message':code}}
+        return handle
+
+    for op, fn in (
+        ('list', handle_workspace_list),
+        ('stat', handle_workspace_stat),
+        ('read', handle_workspace_read),
+        ('raw', handle_workspace_raw),
+        ('meta', handle_workspace_meta),
+    ):
+        app.route('GET', f'{PREFIX}/workspace/{op}')(workspace_handler(fn))
+
+
+def register_library_attachments(app_or_services, identity, attachments, *, migration_id):
+    """Register migrated attachments into the existing Library projection with DSH `mimi-resource://` refs."""
+    import hashlib
+    import re as _re
+    services = getattr(app_or_services, 'services', app_or_services)
+    if not isinstance(services, dict):
+        services = {}
+    principal = str((identity or {}).get('principal') or '').strip()
+    profile = str((identity or {}).get('profile') or '').strip()
+    if not principal or not profile:
+        raise MaterialAdapterError(401, 'authenticated_host_identity_required')
+    scope_key = (principal, profile)
+    store = services.setdefault('library_migrated_attachments', {})
+    bucket = store.setdefault(scope_key, {})
+
+    registered = []
+    deduplicated = []
+    for idx, att in enumerate(attachments or ()):
+        if not isinstance(att, dict):
+            continue
+        fname = str(att.get('filename') or att.get('name') or f'attachment-{idx}')
+        source_ref = str(att.get('source_ref') or fname)
+        source_client = str(att.get('source_client') or 'migration')
+        digest = hashlib.sha256(f'{source_client}:{source_ref}:{fname}'.encode('utf-8')).hexdigest()[:16]
+        att_id = f'lib-att-{digest}'
+        if att_id in bucket:
+            deduplicated.append(att_id)
+            continue
+        safe_name = _re.sub(r'[^A-Za-z0-9._-]+', '_', fname).strip('._') or 'attachment'
+        dsh_ref = str(att.get('dsh_preview_ref') or f'mimi-resource://file/{digest}/{safe_name}')
+        artifact_ref = f'mimi-resource://artifact/{migration_id}/{safe_name}'
+        rec = {
+            'attachment_id': att_id,
+            'filename': fname,
+            'mime_type': str(att.get('mime_type') or 'application/octet-stream'),
+            'size_bytes': int(att.get('size_bytes') or 0),
+            'source_client': source_client,
+            'source_ref': source_ref,
+            'dsh_preview_ref': dsh_ref,
+            'dsh_artifact_ref': artifact_ref,
+            'preview_component': 'ui-sidebar-documentpreview',
+            'destination_route': 'library',
+            'extracted_preview': str(att.get('extracted_preview') or ''),
+            'migration_id': migration_id,
+        }
+        bucket[att_id] = rec
+        registered.append(rec)
+    return {'registered': registered, 'deduplicated': deduplicated}
+
+
+def list_library_attachments(app_or_services, identity):
+    services = getattr(app_or_services, 'services', app_or_services)
+    if not isinstance(services, dict):
+        return []
+    scope_key = (str((identity or {}).get('principal') or ''), str((identity or {}).get('profile') or ''))
+    bucket = (services.get('library_migrated_attachments') or {}).get(scope_key) or {}
+    return [dict(rec) for rec in bucket.values()]
+
+
+def rollback_library_attachments(app_or_services, identity, attachment_ids, *, migration_id):
+    services = getattr(app_or_services, 'services', app_or_services)
+    if not isinstance(services, dict):
+        return {'removed_attachment_ids': []}
+    scope_key = (str((identity or {}).get('principal') or ''), str((identity or {}).get('profile') or ''))
+    bucket = (services.get('library_migrated_attachments') or {}).get(scope_key) or {}
+    removed = []
+    for aid in attachment_ids or ():
+        rec = bucket.get(aid)
+        if rec and rec.get('migration_id') == migration_id:
+            bucket.pop(aid, None)
+            removed.append(aid)
+    return {'removed_attachment_ids': removed}

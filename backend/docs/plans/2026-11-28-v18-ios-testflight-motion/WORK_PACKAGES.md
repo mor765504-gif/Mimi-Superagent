@@ -1,3 +1,5 @@
+> **2026-12-01 · VNext18 FINAL 现行收口入口（STATIC_GUIDANCE / NOT_RUN）：** [VNEXT18_FINAL](VNEXT18_FINAL.md) 统一恢复已确认产品缺口、严格交付与原验收；[FINAL_WORK_PACKAGES](FINAL_WORK_PACKAGES.md) 与 [FINAL_DISPATCH](FINAL_DISPATCH.json) 沿原32逻辑席、S01–07及真实账本滚动分工。此处替代相冲突的旧“仅验收”范围限制及旧派工优先顺序；最新 R2/V4.1/V4.2、冻结移动参数、全部原有效功能/验收、权限/预算不变。先对账实际 host、owner/epoch、claims、最新双仓及在途成果，不重做、不另立权威、不把静态文件算执行或PASS。Android 是否阻塞首个 Alpha 待用户明确决定；无正式发布/生产授权。
+
 # WORK_PACKAGES · 32席准入、写集与依赖
 
 > **下一阶段实际启动：** [EXECUTION_HANDOFF](EXECUTION_HANDOFF.md) 统一0级指令、#481/#482三方合流、既有32席滚动分工、全量增量合同、原失败复验及双仓交付。已有效主控移交直接继承；本说明不创建第二权威或宣称实施完成。
@@ -15,7 +17,7 @@
 | S03 浏览器与 GUI | W06；W07/08/10/13 共同核对 | 旧 BrowserTransportPort 的 CDP 假定、WPE native guest 与 Linux/Mac GUI；observe/act/batch/verify/workspace/handoff/resume 的引用、场景代次、坐标、动作结果、未知效果。WPE 不做虚假 CDP 兼容层。 |
 | S04 画面、输入、状态 | W11；W12/13/22 消费 | 同一环境/window/session/input owner/generation 的 capture、传输、解码、帧尺寸/scale/坐标映射、重连/keyframe 与状态恢复；普通/性能热切换不改业务状态。 |
 | S05 Vault 与授权 | W16；W14/15 提案 | 现有 CredentialBroker/HostAuthority/RevocationFence、account/origin/scope/grant/expiry、opaque handle、受控密码输入及 cookie 导入、MGRS 实际适用条款；W08/13/18/22 消费；密钥不进入模型。 |
-| S06 消息、GenUI 与材料 | W17；W18/19/20/22 消费 | 现有 v17m-turn-context/1、v17m-plain/1、SSE cursor、material/artifact/version/ref、committed UI state 与队列冻结、实际模型请求与用户可见内容；不新建 renderer。 |
+| S06 消息、GenUI 与材料 | W17；W18/19/20/22 消费 | 现有 v17m-turn-context/1、v17m-plain/1、SSE cursor、material/artifact/version/ref、committed UI state 与队列冻结、实际模型请求与用户可见内容；历史附件与引用预览接入 DSH 资源系统（`ui-sidebar-documentpreview` / `mimi-resource://`）；不新建 renderer。 |
 | S07 客户端与发行 | T0/I0（同一 T0 可指定单文件集成人，不是第二 Agent 主控） | W21/22/23/24 的共享 shell/locale/style/feature registry/manifest/payload、原生桥/资源锁、签名和配对；所有 producer/consumer 使用同一固定构建，双主题不改任务授权。 |
 
 冻结的实际工件写原 run/工作区（或既有受权工程文档约定的位置）：当前源引用、字段/兼容策略、错误/UNKNOWN/撤权行为、生产者消费者、精确写集、最小正负合约测试及验收映射。无新接口时直接引用旧合同和已有证据；不能为冻结而改已正确实现。临时 fixtures 仅用于独立叶子开发；共享接线完成必须跑真实路径。S01–S07 可按领域并行，T0 只协调共享边界，不要求亲自实现所有叶子。
@@ -42,7 +44,7 @@
 | W15 | 自有 RP/设备配对的成熟库预研；现有登录接管和安全输入链审查 | W14/S05，第三方站点/GUI 实测依赖 W06/10/13 | 自有 Passkey、设备撤权、合法 Cookie 导入/密码/真实站点接管；V18-01/02/03 |
 | W16 | 既有权限、MGRS 草案/现行适用条款、placeholder gateway 真实模型请求入口取证 | S01/S05；实际 GPT/DS/GUI 链 | 现有权威扩展与撤权/持续委托/数据流回执，V18-03/04、T0-11 |
 | W17 | 现有 GenUI、v17m 状态/材料/文本映射及模型样例实测 | S06/S07；实际模型/工具能力 | 普通续问/队列/跨端一致、局部数据更新、真实图文/成果交互；P18-02 |
-| W18 | 授权内真实用户宿主资产清点，已迁能力与尚缺绑定区分 | S05/S06；W14/16 账号能力 | 实际 Agent/MCP/Skill/项目/持续任务迁移；P18-01、P11 |
+| W18 | 授权内真实用户宿主资产清点，已迁能力与尚缺绑定区分；**导入与迁移选型与入口/去向施工（2026-12-01 补充，PLANNED / NOT_RUN）**：复用固定版本 Hermes Agent Importers（实测 OpenClaw/Claude Code/Codex/Cursor/Grok Bot 等增量同步与真实支持范围）+ LibreChat 原生解析器（ChatGPT/Claude 历史）+ Gemini Google Takeout 解析器 + 快速记忆导入（文本提取与分类）；迁移控制/去重/回滚由现有 V17M 承担；固定上游版本、核验 LICENSE 并保留归属。**入口放置（废止原单独“数据管理”入口）**：主入口 `设置 > 个性化 > 导入与迁移`（个性化内固定顺序：`Custom Instructions` → `Memory` → `Import and Migration`〔副标题 `ChatGPT, Claude, Gemini and other agents`〕 → `Interaction Preferences`），仅两个快捷入口（首次启动模型与执行环境配置之后、记忆管理内 `Import existing memories` /「导入现有记忆」），三路由复用同一组件；能力中心与资料库禁止设导入入口，不新增一级导航，不改冻结 R2 布局。**四向去向路由**：导入对话→`Chat History`（会话历史）、附件→`Library`（资料库 / DSH 资源系统预览）、长期记忆→`Memory Management`（记忆管理 / Mimi 四层记忆，单库无第二套 DB）、Skills 与 MCP→`Capability Center`（能力中心，仅作为已迁能力使用去向，不放导入入口） | S05/S06；W14/16 账号能力；V17M `personal_migration`、Mimi 四层记忆、DSH 资源系统 | 实际 Agent/MCP/Skill/项目/持续任务及对话历史/快速记忆迁移、三入口路由、禁入位置与 R2 冻结校验、四向去向验证（分项列出真实来源导入/重复去重/回滚/检索/附件预览五类证据，未实施/未实测明确标注）；P18-01、P11 |
 | W19 | 已集成学习/脑爆路径与研究复核，先跑实际对话场景 | S06、W17 对象状态、实际模型 | 可自然解释/探索/切换、概念证据、持久学习与有效追问；P18-02 |
 | W20 | 文件、研究、视频/视觉、现实业务现有路径与真实场景固定 | S03/S05/S06；W08/17/18 对应能力可用 | 端到端任务→工具→结果→续作，真实文档/来源/操作效果；P18-01/02、V18-03 |
 | W21 | Xcode/现有工程盘点、真实 iOS target/scheme、独立壳及文件/分享/权限 | S07；真实移动服务 W22 | clean iOS build、原生宿主、移动交互；IOS01/03/06/07 |

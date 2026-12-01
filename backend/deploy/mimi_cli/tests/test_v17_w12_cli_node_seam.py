@@ -643,6 +643,17 @@ class CrossClientParityAndCliDispatchTests(unittest.TestCase):
         self.assertEqual(browser_receipt['environment_id'], 'env:vm:ubuntu-1')
         self.assertEqual(browser_receipt['result']['via'], 'vm-egolite')
 
+        # The standalone host has no browser authority until an executor is attached.
+        out_unattached = io.StringIO()
+        self.assertEqual(chat_cli.run_cli(
+            session_id='sess-unattached', environment_id='env:host:local',
+            dispatch_task='browser', task_action='observe', output_stream=out_unattached,
+        ), 1)
+        unattached = json.loads(out_unattached.getvalue())
+        self.assertEqual(unattached['reason'], 'local_executor_not_attached')
+        self.assertFalse(unattached['probe']['available'])
+        self.assertEqual(unattached['probe']['engine'], 'wpe-webkit')
+
         # Missing environment_id refuses explicitly.
         out_missing = io.StringIO()
         rc_missing = chat_cli.run_cli(

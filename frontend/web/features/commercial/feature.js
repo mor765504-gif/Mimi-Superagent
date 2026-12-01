@@ -158,7 +158,7 @@ export function createCommercialState(overrides = {}) {
 
 function normalizeCommercialSnapshot(state, data) {
   if (!data || typeof data !== 'object') return state;
-  const activeRoute = data.active_route || data.first_run_flow?.active_route || data.preserved?.active_route || data.result?.route;
+  const activeRoute = data.active_route || data.state?.active_route || data.first_run_flow?.active_route || data.preserved?.active_route || data.result?.route;
   if (activeRoute && typeof activeRoute === 'object') {
     state.activeRoute = { ...state.activeRoute, ...activeRoute };
   }
@@ -585,10 +585,28 @@ export function bindCommercialActions(container, ctx, state, onChange = () => {}
           skip_memory: Boolean(s.picker.skip_memory),
         };
         try {
-          if (typeof ctx?.http === 'function') {
-            const res = await ctx.http('/api/features/commercial/onboarding', { method: 'POST', body });
-            normalizeCommercialSnapshot(s, res);
+          if (typeof ctx?.http !== 'function') {
+            throw Object.assign(new Error('Host HTTP client unavailable'), { status: 503, code: 'NETWORK_ERROR' });
           }
+          const res = await ctx.http('/api/features/commercial/onboarding', { method: 'POST', body });
+          if (!res || typeof res !== 'object' || res.ok === false || res.error) {
+            const errMsg = typeof res?.error === 'string'
+              ? res.error
+              : (res?.error?.message || res?.message || 'Service configuration failed');
+            throw Object.assign(new Error(errMsg), {
+              status: Number(res?.status || 500),
+              code: res?.code || res?.error?.code || 'ONBOARDING_FAILED',
+            });
+          }
+          normalizeCommercialSnapshot(s, res);
+          const resRoute = res.active_route
+            || res.state?.active_route
+            || res.first_run_flow?.active_route
+            || res.preserved?.active_route
+            || res.result?.route;
+          const isConfigured = resRoute && typeof resRoute === 'object' && 'configured' in resRoute
+            ? Boolean(resRoute.configured)
+            : true;
           s.activeRoute = {
             ...s.activeRoute,
             service_mode: body.service_mode,
@@ -596,28 +614,22 @@ export function bindCommercialActions(container, ctx, state, onChange = () => {}
             provider: body.provider,
             model: body.model,
             remote_endpoint: body.remote_endpoint,
-            configured: true,
+            ...(resRoute && typeof resRoute === 'object' ? resRoute : {}),
+            configured: isConfigured,
           };
-          s.picker.status = 'ready';
-          s.picker.result = body;
-          ctx?.emit?.('commercial:onboarding-selected', { route: s.activeRoute });
-        } catch (err) {
-          if (isRouteUnavailable(err) && body.service_mode !== 'official_t0') {
-            s.activeRoute = {
-              ...s.activeRoute,
-              service_mode: body.service_mode,
-              host_mode: body.host_mode,
-              provider: body.provider,
-              model: body.model,
-              remote_endpoint: body.remote_endpoint,
-              configured: true,
-            };
-            s.picker.status = 'ready';
-            s.picker.result = body;
-          } else {
-            s.picker.status = 'idle';
-            s.picker.error = mapUserError(err, { doc });
+          s.picker.status = isConfigured ? 'ready' : 'idle';
+          s.picker.result = isConfigured ? body : null;
+          if (isConfigured) {
+            ctx?.emit?.('commercial:onboarding-selected', { route: s.activeRoute });
           }
+        } catch (err) {
+          // Never falsely write configured: true or status: 'ready' when the backend request fails
+          // or is unavailable (VNext18 FINAL F2 honesty requirement).
+          s.picker.status = 'error';
+          s.picker.result = null;
+          s.picker.error = isRouteUnavailable(err)
+            ? t('服务配置接口暂不可用，尚未保存配置，请检查宿主连接后重试。', 'Service configuration service is unavailable; changes were not saved.')
+            : mapUserError(err, { doc });
         }
         onChange(s);
         return;
@@ -871,6 +883,15 @@ export function mountFirstRunOnboarding(ctx, containerOrOptions = {}) {
   };
 }
 
+export function getCommercialSettingsSnapshot(state) {
+  return {
+    loaded: Boolean(state?.loaded),
+    activeRoute: state?.activeRoute || null,
+    pureMode: state?.pureMode || null,
+    balance: state?.balance || null,
+  };
+}
+
 export default {
   id: 'commercial',
   renderFirstRunServicePicker,
@@ -878,4 +899,5 @@ export default {
   renderCommercialSettingsHTML,
   bindCommercialActions,
   refreshCommercialState,
+  getCommercialSettingsSnapshot,
 };

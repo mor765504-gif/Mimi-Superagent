@@ -797,3 +797,65 @@ test('Preferences & Shell wiring: zero eager startup requests for auth/commercia
   assert.ok(mainSrc.includes("onboarding:open"));
   assert.equal(/\/api\/features\/(commercial|ota|auth)/.test(mainSrc), false, 'main.js must not eagerly fetch commercial/ota/auth at startup');
 });
+
+test('F2 Honesty Regression: commercial onboarding API failure NEVER writes configured:true or status:ready', async () => {
+  const failureCases = [
+    { label: '503 unavailable (byok)', mode: 'byok', http: async () => { throw Object.assign(new Error('Service Unavailable'), { status: 503 }); } },
+    { label: '404 missing route (byok)', mode: 'byok', http: async () => { throw Object.assign(new Error('Not Found'), { status: 404 }); } },
+    { label: '501 unimplemented (self_hosted)', mode: 'self_hosted', remote: 'https://mimi.example.com', http: async () => { throw Object.assign(new Error('Not Implemented'), { status: 501 }); } },
+    { label: 'NETWORK_ERROR (byok)', mode: 'byok', http: async () => { throw Object.assign(new Error('Offline'), { code: 'NETWORK_ERROR' }); } },
+    { label: '500 server error (byok)', mode: 'byok', http: async () => { throw Object.assign(new Error('Internal Error'), { status: 500 }); } },
+    { label: 'ok:false payload (byok)', mode: 'byok', http: async () => ({ ok: false, error: { code: 'PERSIST_FAILED', message: 'disk full' } }) },
+    { label: 'missing ctx.http (byok)', mode: 'byok', http: undefined },
+  ];
+
+  for (const tc of failureCases) {
+    const env = createDomEnv();
+    const container = env.document.createElement('div');
+    env.body.append(container);
+    const emitted = [];
+    const state = createCommercialState();
+    assert.equal(state.activeRoute.configured, false);
+
+    const handle = mountFirstRunOnboarding(
+      { root: env.body, http: tc.http, emit: (name, detail) => emitted.push({ name, detail }) },
+      container,
+    );
+    const liveState = handle.getState();
+    liveState.picker.service_mode = tc.mode;
+    if (tc.remote) liveState.picker.remote_endpoint = tc.remote;
+    handle.render();
+
+    env.dispatchClick(container.querySelector('[data-picker-act="submit"]'));
+    await new Promise(r => setTimeout(r, 0));
+
+    assert.equal(liveState.activeRoute.configured, false, `${tc.label}: configured must remain false`);
+    assert.equal(liveState.picker.status, 'error', `${tc.label}: picker status must be error, not ready`);
+    assert.equal(liveState.picker.result, null, `${tc.label}: picker result must stay null`);
+    assert.ok(liveState.picker.error, `${tc.label}: picker error must be populated`);
+    assert.ok(container.querySelector('[data-picker-error]'), `${tc.label}: error banner must render`);
+    assert.equal(container.querySelector('[data-picker-ready]'), null, `${tc.label}: ready banner must NOT render`);
+    assert.equal(emitted.some(e => e.name === 'commercial:onboarding-selected'), false, `${tc.label}: must not emit onboarding-selected`);
+    handle.dispose();
+  }
+
+  // Also ensure explicit configured:false from backend is respected (never coerced to true)
+  const env = createDomEnv();
+  const container = env.document.createElement('div');
+  env.body.append(container);
+  const emitted = [];
+  const handle = mountFirstRunOnboarding(
+    {
+      root: env.body,
+      http: async () => ({ ok: true, state: { active_route: { service_mode: 'byok', configured: false } } }),
+      emit: (name, detail) => emitted.push({ name, detail }),
+    },
+    container,
+  );
+  env.dispatchClick(container.querySelector('[data-picker-act="submit"]'));
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(handle.getState().activeRoute.configured, false);
+  assert.notEqual(handle.getState().picker.status, 'ready');
+  assert.equal(emitted.some(e => e.name === 'commercial:onboarding-selected'), false);
+  handle.dispose();
+});

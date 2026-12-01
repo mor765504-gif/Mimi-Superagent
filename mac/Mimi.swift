@@ -4,6 +4,7 @@ import CoreMedia
 import CoreVideo
 import CryptoKit
 import Darwin
+import Quartz
 import QuartzCore
 import Security
 import UserNotifications
@@ -1287,8 +1288,6 @@ final class MimiFrontstagePanelView: NSView {
     private var bottomConstraint: NSLayoutConstraint!
     private var leadingConstraint: NSLayoutConstraint!
     private var trailingConstraint: NSLayoutConstraint!
-    private var preferredWidthConstraint: NSLayoutConstraint!
-    private var maxWidthConstraint: NSLayoutConstraint!
     private var titleLeadingConstraint: NSLayoutConstraint!
 
     var onToggleBackstage: (() -> Void)? {
@@ -1352,18 +1351,12 @@ final class MimiFrontstagePanelView: NSView {
 
         topConstraint = shadowWrapper.topAnchor.constraint(equalTo: topAnchor, constant: 12)
         bottomConstraint = bottomAnchor.constraint(equalTo: shadowWrapper.bottomAnchor, constant: 12)
-        leadingConstraint = shadowWrapper.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12)
-        trailingConstraint = trailingAnchor.constraint(greaterThanOrEqualTo: shadowWrapper.trailingAnchor, constant: 12)
-        preferredWidthConstraint = shadowWrapper.widthAnchor.constraint(equalTo: widthAnchor, constant: -24)
-        preferredWidthConstraint.priority = NSLayoutConstraint.Priority(150)
-        maxWidthConstraint = shadowWrapper.widthAnchor.constraint(lessThanOrEqualToConstant: 920)
-        maxWidthConstraint.priority = NSLayoutConstraint.Priority(220)
+        leadingConstraint = shadowWrapper.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12)
+        trailingConstraint = trailingAnchor.constraint(equalTo: shadowWrapper.trailingAnchor, constant: 12)
         titleLeadingConstraint = titleLabel.leadingAnchor.constraint(equalTo: headerOverlay.leadingAnchor, constant: 20)
 
         NSLayoutConstraint.activate([
             topConstraint, bottomConstraint, leadingConstraint, trailingConstraint,
-            shadowWrapper.centerXAnchor.constraint(equalTo: centerXAnchor),
-            preferredWidthConstraint, maxWidthConstraint,
             frostedView.topAnchor.constraint(equalTo: shadowWrapper.topAnchor),
             frostedView.bottomAnchor.constraint(equalTo: shadowWrapper.bottomAnchor),
             frostedView.leadingAnchor.constraint(equalTo: shadowWrapper.leadingAnchor),
@@ -1404,8 +1397,6 @@ final class MimiFrontstagePanelView: NSView {
         bottomConstraint.constant = inset
         leadingConstraint.constant = inset
         trailingConstraint.constant = inset
-        preferredWidthConstraint.constant = -(inset * 2)
-        maxWidthConstraint.constant = backstageOpen ? 1600 : 920
 
         let r = candidates.panelCornerRadius
         frostedView.isHidden = true
@@ -3258,16 +3249,28 @@ final class MimiNativeBeamOverlayView: NSView {
                 ) else { continue }
 
                 ctx.saveGState()
-                if spec.blur > 0.01 {
+                let bbox = cgPath.boundingBoxOfPath
+                if spec.blur > 0.01 && !bbox.isNull && !bbox.isEmpty {
+                    // Draw soft outer halo shadow via an unclipped bounded transparency layer
+                    // BEFORE clipping to cgPath for the linear gradient, so ctx.clip() never
+                    // occludes the outer Gaussian glow (V4.1 dual halo + bottom caustic parity).
+                    let pad = ceil(spec.blur * 4.0) + 4.0
+                    let layerBox = bbox.insetBy(dx: -pad, dy: -pad)
                     let haloColor = CGColor(
                         colorSpace: Self.colorSpace,
-                        components: [base.0 / 255.0, base.1 / 255.0, base.2 / 255.0, layerAlpha]
+                        components: [base.0 / 255.0, base.1 / 255.0, base.2 / 255.0, 1.0]
                     )
                     ctx.setShadow(offset: .zero, blur: spec.blur * 2.0, color: haloColor)
+                    ctx.beginTransparencyLayer(in: layerBox, auxiliaryInfo: nil)
+                    ctx.addPath(cgPath)
+                    ctx.clip()
+                    ctx.drawLinearGradient(grad, start: startPt, end: endPt, options: [])
+                    ctx.endTransparencyLayer()
+                } else {
+                    ctx.addPath(cgPath)
+                    ctx.clip()
+                    ctx.drawLinearGradient(grad, start: startPt, end: endPt, options: [])
                 }
-                ctx.addPath(cgPath)
-                ctx.clip()
-                ctx.drawLinearGradient(grad, start: startPt, end: endPt, options: [])
                 ctx.restoreGState()
             }
 
@@ -3860,6 +3863,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     }
 
     private var sharedWebConfig: WKWebViewConfiguration!
+    private var quickLookHost: MimiQuickLookHost?
 
     // MARK: - App Launch
 
@@ -3898,6 +3902,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         config.websiteDataStore = Bundle.main.object(forInfoDictionaryKey: "MimiHome") == nil && ProcessInfo.processInfo.environment["MIMI_HOME"] == nil ? .default() : .nonPersistent()
         config.userContentController.add(self, name: "mimiNotifications")
         config.userContentController.add(self, name: "mimiHost")
+        let qlHost = MimiQuickLookHost { [weak self] in
+            guard let self = self else { return 18260 }
+            return self.acceptanceConfigPath == nil ? 18260 : self.allowedOriginPort
+        }
+        self.quickLookHost = qlHost
+        config.userContentController.add(qlHost, name: "mimiQuickLook")
         config.userContentController.addUserScript(WKUserScript(source: buildBridgeScript(), injectionTime: .atDocumentStart, forMainFrameOnly: true))
         sharedWebConfig = config
 
@@ -3982,6 +3992,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             },
             toggleBackstage(visible) {
               postHost({op:'toggle_backstage', visible: typeof visible === 'boolean' ? visible : null});
+            },
+            openQuickLook(payload = {}) {
+              window.webkit?.messageHandlers?.mimiQuickLook?.postMessage({op:'preview', ...(payload && typeof payload === 'object' ? payload : {})});
             }
           });
 
@@ -6260,6 +6273,17 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                     self.sidebarItem.isCollapsed = false
                     self.openWorkshopWindow()
                     self.openComponentLab()
+                    self.applySyncedShellState([
+                        "activeNav": "workshop",
+                        "pinned": [["id": "p1", "title": "方法课笔记", "snippet": "已整理", "time": "09:10", "pinned": true]],
+                        "recent": [
+                            ["id": "p1", "title": "方法课笔记", "snippet": "已整理", "time": "09:10"],
+                            ["id": "r1", "title": "首尔行程", "snippet": "酒店比好了", "time": "07:40"]
+                        ],
+                        "tasks": (activeTasksState["tasks"] as? [[String: Any]] ?? []) + [
+                            ["id": "V2", "name": "acc/V2 · 只读验收", "stage": 1, "status": "", "assignee": "", "time": "", "summary": "等待状态补全"]
+                        ]
+                    ])
                     after(0.8) { finishAcceptanceTelemetry() }
                 }
             } else {
@@ -7162,6 +7186,82 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
 
         onAcceptancePageLoaded = { startR2() }
         after(12.0) { startR2() }
+    }
+}
+
+private final class MimiQuickLookHost: NSObject, WKScriptMessageHandler, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
+    private let portProvider: () -> Int
+    private var currentPreviewURL: URL?
+    private var ownedTempFileURL: URL?
+
+    init(portProvider: @escaping () -> Int) {
+        self.portProvider = portProvider
+        super.init()
+    }
+
+    deinit {
+        cleanupTempFile()
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "mimiQuickLook", message.frameInfo.isMainFrame else { return }
+        let origin = message.frameInfo.securityOrigin
+        let host = origin.host.lowercased()
+        guard origin.`protocol` == "http",
+              (host == "127.0.0.1" || host == "localhost"),
+              origin.port == portProvider() else {
+            return
+        }
+        guard let body = message.body as? [String: Any], (body["op"] as? String) == "preview" else { return }
+        let apiUrlPath = (body["url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let rawName = (body["name"] as? String) ?? "preview.bin"
+        let leaf = (rawName as NSString).lastPathComponent
+        let clean = leaf.replacingOccurrences(of: "[^A-Za-z0-9._-]", with: "_", options: .regularExpression)
+        let fileName = clean.isEmpty ? "preview.bin" : String(clean.prefix(120))
+        guard apiUrlPath.hasPrefix("/api/"), !apiUrlPath.hasPrefix("//"),
+              let targetURL = URL(string: "\(origin.`protocol`)://\(origin.host):\(origin.port)\(apiUrlPath)") else {
+            return
+        }
+        URLSession.shared.dataTask(with: targetURL) { [weak self] data, response, _ in
+            guard let self = self,
+                  let http = response as? HTTPURLResponse,
+                  (200...299).contains(http.statusCode),
+                  let bytes = data, !bytes.isEmpty else { return }
+            let stagingDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("mimi-quicklook-\(UUID().uuidString)", isDirectory: true)
+            try? FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+            let stagedFile = stagingDir.appendingPathComponent(fileName)
+            do {
+                try bytes.write(to: stagedFile, options: [.atomic])
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: stagedFile.path)
+                DispatchQueue.main.async {
+                    self.presentFile(stagedFile)
+                }
+            } catch {
+                try? FileManager.default.removeItem(at: stagingDir)
+            }
+        }.resume()
+    }
+
+    private func presentFile(_ fileURL: URL) {
+        cleanupTempFile()
+        currentPreviewURL = fileURL
+        ownedTempFileURL = fileURL
+        guard let panel = QLPreviewPanel.shared() else { return }
+        panel.dataSource = self
+        panel.delegate = self
+        if panel.isVisible { panel.reloadData() } else { panel.makeKeyAndOrderFront(nil) }
+    }
+
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { currentPreviewURL == nil ? 0 : 1 }
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! { currentPreviewURL as NSURL? }
+    func previewPanelDidClose(_ panel: QLPreviewPanel!) { currentPreviewURL = nil; cleanupTempFile() }
+
+    private func cleanupTempFile() {
+        if let tempFile = ownedTempFileURL {
+            ownedTempFileURL = nil
+            try? FileManager.default.removeItem(at: tempFile.deletingLastPathComponent())
+        }
     }
 }
 

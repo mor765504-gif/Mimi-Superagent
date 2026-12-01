@@ -32,7 +32,10 @@ ALLOWED_TOP_KEYS = frozenset({
     'objects',
     'confirmed_state',
     'draft_state',
+    'approval_policy',
 })
+ALLOWED_APPROVAL_POLICY_KEYS = frozenset({'mode', 'file_write'})
+ALLOWED_APPROVAL_POLICY_VALUES = frozenset({'require_explicit', 'explicit', 'strict'})
 ALLOWED_ORIGIN_KEYS = frozenset({
     'session_id',
     'branch_path',
@@ -386,7 +389,23 @@ def parse_turn_context(raw: Any) -> Optional[Dict[str, Any]]:
     confirmed_state = _validate_state_dict(raw.get('confirmed_state'), field='confirmed_state', allow_none=False)
     draft_state = _validate_state_dict(raw.get('draft_state'), field='draft_state', allow_none=True)
 
-    return {
+    raw_ap = raw.get('approval_policy')
+    approval_policy: Optional[Dict[str, Any]] = None
+    if raw_ap is not None:
+        if not isinstance(raw_ap, dict) or not raw_ap:
+            raise TurnContextError(400, 'INVALID_TURN_CONTEXT', 'turn_context.approval_policy must be a non-empty object')
+        _check_allowed_keys(raw_ap, ALLOWED_APPROVAL_POLICY_KEYS, 'turn_context.approval_policy')
+        approval_policy = {}
+        for k, v in raw_ap.items():
+            if not isinstance(v, str) or v.strip() not in ALLOWED_APPROVAL_POLICY_VALUES:
+                raise TurnContextError(
+                    400,
+                    'TURN_CONTEXT_FORBIDDEN_FIELD',
+                    f'turn_context.approval_policy.{k} may only tighten approval (require_explicit/explicit/strict)',
+                )
+            approval_policy[k] = v.strip()
+
+    parsed_result = {
         'schema_version': schema_version,
         'mode': mode,
         'origin': origin,
@@ -394,6 +413,9 @@ def parse_turn_context(raw: Any) -> Optional[Dict[str, Any]]:
         'confirmed_state': confirmed_state,
         'draft_state': draft_state,
     }
+    if approval_policy is not None:
+        parsed_result['approval_policy'] = approval_policy
+    return parsed_result
 
 
 def _verify_session_authority(auth: Any, session_id: str, config: Optional[Dict[str, Any]]) -> None:
@@ -978,7 +1000,7 @@ def resolve_turn_context(
             'confirmed_state requires a Core-backed origin block or control_state reference',
         )
 
-    return {
+    resolved = {
         'schema_version': TURN_CONTEXT_SCHEMA_VERSION,
         'mode': parsed['mode'],
         'origin': origin,
@@ -993,6 +1015,9 @@ def resolve_turn_context(
             'draft_is_confirmed': False,
         },
     }
+    if parsed.get('approval_policy') is not None:
+        resolved['approval_policy'] = deepcopy(parsed['approval_policy'])
+    return resolved
 
 
 def _snapshot_digest(payload: Dict[str, Any]) -> str:
@@ -1014,6 +1039,8 @@ def freeze_turn_context_snapshot(
         'confirmed_state': deepcopy(resolved_context['confirmed_state']),
         'draft_state': deepcopy(resolved_context['draft_state']) if resolved_context.get('draft_state') is not None else None,
     }
+    if resolved_context.get('approval_policy') is not None:
+        core_payload['approval_policy'] = deepcopy(resolved_context['approval_policy'])
     if request_key and not core_payload['origin'].get('request_key'):
         core_payload['origin']['request_key'] = request_key
     digest = _snapshot_digest(core_payload)
@@ -1057,6 +1084,8 @@ def recheck_frozen_turn_context(
         'confirmed_state': snapshot.get('confirmed_state') or {},
         'draft_state': snapshot.get('draft_state'),
     }
+    if snapshot.get('approval_policy') is not None:
+        core_payload['approval_policy'] = snapshot['approval_policy']
     expected_digest = snapshot.get('snapshot_digest')
     if not isinstance(expected_digest, str) or expected_digest != _snapshot_digest(core_payload):
         raise TurnContextError(409, 'TURN_CONTEXT_SNAPSHOT_CORRUPT', 'Frozen turn_context snapshot integrity check failed')

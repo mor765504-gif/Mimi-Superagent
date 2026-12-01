@@ -3,6 +3,7 @@ import { scrollMotion, watchMotion, mountLoopMotion } from '../shared/ui/motion.
 import { shellText, isMigrationHintDismissed, dismissMigrationHint } from './overview.js';
 import { mountMascotMotion } from './mascot-motion.js';
 import { renderIconHTML } from '../shared/icons/resolve.js';
+import { renderFileTypeIconHTML } from '../shared/icons/filetype.js';
 import { sanitizeUserText } from '../shared/i18n.js';
 import { laneOf as sharedLaneOf, taskStateMeta as sharedTaskStateMeta } from '../shared/workshop/tasks.js';
 import { FIRST_RELEASE_ASR_DEFERRED } from '../features/asr/feature.js';
@@ -1219,6 +1220,14 @@ function decorateExpandableGenUI(){
  }
 }
 
+function libraryRowIconHTML(it){
+ const title=String(it?.title||'').trim();
+ if(/\.[a-z0-9]{1,8}$/i.test(title)||it?.mime){
+  return renderFileTypeIconHTML(title,{mime:it?.mime,size:18,ariaHidden:true});
+ }
+ return ic('file');
+}
+
 function libraryEmptyHTML(){
  const en=document.documentElement.lang.toLowerCase().startsWith('en');
  const items=Array.isArray(FEED)&&FEED.length?FEED:[
@@ -1231,7 +1240,7 @@ function libraryEmptyHTML(){
   `<h2>${en?'Library':'资料库'}</h2>`+
   `<p class="desc">${en?'Centralized view of session attachments, Zotero papers, and study notes.':'集中查看会话附件、Zotero 同步文献与研究资料。'}</p>`+
   `<div class="plain-section">${en?'Files & References':'文件与研究资料'}</div>`+
-  items.map(it=>`<button type="button" class="plain-row" data-act="feed" data-id="${esc(it.id)}"><span class="row-icon">${ic('file')}</span><span class="row-body"><b>${esc(it.title)}</b><small>${esc(it.src||'')}</small></span><span class="row-spacer"></span><span class="row-end">${esc(it.time||'')}</span></button>`).join('')+
+  items.map(it=>`<button type="button" class="plain-row" data-act="feed" data-id="${esc(it.id)}"><span class="row-icon">${libraryRowIconHTML(it)}</span><span class="row-body"><b>${esc(it.title)}</b><small>${esc(it.src||'')}</small></span><span class="row-spacer"></span><span class="row-end">${esc(it.time||'')}</span></button>`).join('')+
  `</div>`;
 }
 
@@ -1796,6 +1805,11 @@ function buildAddMenuHTML({extraSectionsHtml=''}={}){
    `<button role="menuitem" data-open-capabilities>${ic('grid')}${en?'Capabilities':'选择能力'}</button>`+
    `<button role="menuitem" data-act="desktop-helper-mode">${ic('tune')}${en?'Work mode':'工作模式'}<small>${esc(modeLabel)}</small></button>`+
   `</div>`+
+  `<div class="menu-sep"></div>`+
+  `<div class="menu-group" data-menu-group="runtime">`+
+   `<button role="menuitem" data-act="desktop-model-picker">${ic('spark')}${en?'Model':'切换模型'}<small>${esc(selectedRuntimeModelLabel())}</small></button>`+
+   `<button role="menuitem" data-act="desktop-env-picker">${ic('globe')}${en?'Execution env':'执行环境'}<small>${esc(selectedRuntimeEnvLabel())}</small></button>`+
+  `</div>`+
   (extraSectionsHtml?`<div class="menu-sep"></div>${extraSectionsHtml}`:'')+
  `</div>`;
 }
@@ -1910,16 +1924,49 @@ function scrollViewToTop(){
  scrollByView.set(view,0);
  return scrolled;
 }
-const DESKTOP_SHELL_ACTIONS=new Set(['desktop-more','desktop-helper-mode','desktop-tracking','open-independent-workshop','genui-expand','genui-collapse','task-detail-close','task-detail-copy','backstage-notif-read','backstage-notif-read-all']);
+const DESKTOP_SHELL_ACTIONS=new Set(['desktop-more','desktop-helper-mode','desktop-model-picker','desktop-env-picker','desktop-tracking','open-independent-workshop','genui-expand','genui-collapse','task-detail-close','task-detail-copy','backstage-notif-read','backstage-notif-read-all']);
+let selectedRuntimeModelLabelCache='';
+let selectedRuntimeEnvLabelCache='';
+function selectedRuntimeModelLabel(){
+ const en=document.documentElement.lang.toLowerCase().startsWith('en');
+ return selectedRuntimeModelLabelCache||(en?'Default':'默认');
+}
+function selectedRuntimeEnvLabel(){
+ const en=document.documentElement.lang.toLowerCase().startsWith('en');
+ return selectedRuntimeEnvLabelCache||(en?'Local':'本机');
+}
 async function handleAction(e){
  if(e.target.closest('#overview-entry, #mimi-overview') || e.composedPath?.().some(node=>node?.id==='mimi-overview')) return;
  const dismissMig=e.target.closest?.('[data-dismiss-migration-hint]');
  if(dismissMig){ e.preventDefault(); dismissMigrationHint(); dismissMig.closest('[data-onboarding-migration]')?.remove(); return }
  const pickModeBtn=e.target.closest?.('[data-helper-mode-pick]');
  if(pickModeBtn){ e.preventDefault(); setHelperMode(pickModeBtn.dataset.helperModePick,{dispatch:true}); if(!menu.querySelector('#mf-name')) closeMenu(); return }
+ const pickModelBtn=e.target.closest?.('[data-composer-model-pick]');
+ if(pickModelBtn){
+  e.preventDefault();
+  const provider=pickModelBtn.dataset.provider||'';
+  const model=pickModelBtn.dataset.composerModelPick||'';
+  if(provider&&model){
+   selectedRuntimeModelLabelCache=model;
+   void ctx.http('/api/features/model_roles',{method:'PUT',body:{role:'coordinator',provider_id:provider,model}}).catch(()=>{});
+   ctx.emit?.('model_roles:changed',{role:'coordinator',provider_id:provider,model});
+  }
+  closeMenu(); return;
+ }
+ const pickEnvBtn=e.target.closest?.('[data-composer-env-pick]');
+ if(pickEnvBtn){
+  e.preventDefault();
+  const envId=pickEnvBtn.dataset.composerEnvPick||'';
+  if(envId){
+   selectedRuntimeEnvLabelCache=pickEnvBtn.dataset.envLabel||envId;
+   void ctx.http('/api/features/environments/select',{method:'POST',body:{environment_id:envId}}).catch(()=>{});
+   ctx.emit?.('environments:selected',{environment_id:envId});
+  }
+  closeMenu(); return;
+ }
  if(e.target.closest?.('[data-open-capabilities]')&&menu.contains(e.target)){ closeMenu(); return; }
  const b=e.target.closest('[data-act]'); if(!b){ if(!menu.contains(e.target)) closeMenu(); return }
- const a=b.dataset.act, id=b.dataset.id; if(!['mention-menu','new-group','quote','desktop-more','desktop-helper-mode'].includes(a)&&!menu.contains(b)) closeMenu();
+ const a=b.dataset.act, id=b.dataset.id; if(!['mention-menu','new-group','quote','desktop-more','desktop-helper-mode','desktop-model-picker','desktop-env-picker'].includes(a)&&!menu.contains(b)) closeMenu();
  if(!DESKTOP_SHELL_ACTIONS.has(a) && await ctx.route(a,{id,value:b.dataset.v,element:b,event:e,dataset:{...b.dataset}})) return;
  switch(a){
   case 'desktop-more': {
@@ -1934,7 +1981,6 @@ async function handleAction(e){
     `<button role="menuitem" data-act="memory">${ic('info')}${m('记忆','Memory')}</button>`,
     `<button role="menuitem" data-act="settings">${ic('gear')}${m('设置','Settings')}</button>`,
     `<div class="menu-sep"></div>`,
-    `<button role="menuitem" data-open-capabilities data-cap-section="migration">${ic('plus')}${m('导入迁移','Import & migrate')}</button>`,
     `<button role="menuitem" data-act="attachment-link">${ic('file')}${m('收取链接','Collect link')}</button>`,
     `<button role="menuitem" data-act="open-independent-workshop">${ic('expand')}${m('独立工坊','Independent workshop')}</button>`
    ].join('');
@@ -1947,6 +1993,48 @@ async function handleAction(e){
    if(!fromMenu&&owner===b){ closeMenu(); break }
    const anchor=fromMenu?(owner||$('.comp .add')||b):b;
    openMenu(anchor,helperModeMenuHTML({heading:true}));
+   break;
+  }
+  case 'desktop-model-picker': {
+   const anchor=menu.contains(b)?(owner||$('.comp .add')||b):b;
+   const enLang=document.documentElement.lang.toLowerCase().startsWith('en');
+   openMenu(anchor,`<h6>${enLang?'Select model':'切换总控模型'}</h6><p class="ro">${enLang?'Loading configured models...':'正在加载可用模型…'}</p>`);
+   try{
+    const [rolesData,provData]=await Promise.all([
+     ctx.http('/api/features/model_roles').catch(()=>null),
+     ctx.http('/api/features/providers').catch(()=>null),
+    ]);
+    const current=rolesData?.roles?.coordinator||{};
+    const items=[];
+    for(const p of (provData?.providers||[])){
+     if(!(p.configured||p.connected)) continue;
+     for(const mod of (p.models||[])){
+      const mid=typeof mod==='string'?mod:mod.id;
+      if(!mid) continue;
+      const active=current.provider_id===p.id&&current.model===mid;
+      items.push(`<button role="menuitem" data-composer-model-pick="${esc(mid)}" data-provider="${esc(p.id)}" aria-pressed="${String(active)}">${esc(mid)}<small>${esc(p.name||p.id)}</small></button>`);
+     }
+    }
+    const body=items.length?items.join(''):`<button role="menuitem" data-act="settings">${ic('gear')}${enLang?'Configure provider in Settings':'去设置中配置模型供应商'}</button>`;
+    openMenu(anchor,`<h6>${enLang?'Select model':'切换总控模型'}</h6>${body}`);
+   }catch{
+    openMenu(anchor,`<h6>${enLang?'Select model':'切换总控模型'}</h6><button role="menuitem" data-act="settings">${ic('gear')}${enLang?'Open Settings':'打开设置配置'}</button>`);
+   }
+   break;
+  }
+  case 'desktop-env-picker': {
+   const anchor=menu.contains(b)?(owner||$('.comp .add')||b):b;
+   const enLang=document.documentElement.lang.toLowerCase().startsWith('en');
+   openMenu(anchor,`<h6>${enLang?'Execution environment':'选择执行环境'}</h6><p class="ro">${enLang?'Loading environments...':'正在加载执行环境…'}</p>`);
+   try{
+    const envData=await ctx.http('/api/features/environments').catch(()=>null);
+    const envs=envData?.environments||[{id:'local-mac',label:enLang?'This Mac':'本机 Mac',kind:'local'}];
+    const activeId=envData?.active_environment_id||'local-mac';
+    const body=envs.map(ev=>`<button role="menuitem" data-composer-env-pick="${esc(ev.id)}" data-env-label="${esc(ev.label||ev.name||ev.id)}" aria-pressed="${String(ev.id===activeId)}">${esc(ev.label||ev.name||ev.id)}<small>${esc(ev.security_tier||ev.kind||'local')}</small></button>`).join('');
+    openMenu(anchor,`<h6>${enLang?'Execution environment':'选择执行环境'}</h6>${body}<div class="menu-sep"></div><button role="menuitem" data-act="settings">${ic('gear')}${enLang?'Manage environments':'管理执行环境'}</button>`);
+   }catch{
+    openMenu(anchor,`<h6>${enLang?'Execution environment':'选择执行环境'}</h6><button role="menuitem" data-act="settings">${ic('gear')}${enLang?'Open Settings':'打开设置'}</button>`);
+   }
    break;
   }
   case 'desktop-tracking': {

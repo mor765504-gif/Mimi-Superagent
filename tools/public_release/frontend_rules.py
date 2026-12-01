@@ -213,6 +213,7 @@ def transform(path: str, text: str) -> str:
         # GenUI has two welcome paths. Both contain product copy, while the
         # intervening incremental-rendering dispatch must survive byte-for-byte.
         current_greeting = """ const ms=THREADS[view]||[];
+ if(view==='a2'&&!ms.some(m=>!m.stamp)){ thread.innerHTML=libraryEmptyHTML(); syncHelperModeBarVisibility(); applyCalm(); return; }
  if(!ctx.fixture&&ctx.genuiFlags?.incremental_rendering&&ms.every(m=>m.presentation_key||m.local_key)){reconcileThreadMessages(ms);return;}
  let h=view==='mimi'?`<div class="hero">${heroGreeting()}</div>`:'', last=null;"""
         native_greeting = """else if(!hero){const welcome=doc.createElement('div');welcome.className='hero';welcome.innerHTML=`<b>秘秘</b><span></span>`;thread.append(welcome);}"""

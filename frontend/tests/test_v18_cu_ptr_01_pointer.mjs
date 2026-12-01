@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { createBrowserPort, validPointer } from '../web/shared/browser_runtime/port.js';
 import { mountBrowser } from '../web/shared/browser_runtime/preview.js';
+import { startBrowserProducer } from '../web/shared/browser_runtime/producer.js';
 import {
   CALIBRATION_STATUS,
   OPTICAL_MODEL,
@@ -390,4 +391,68 @@ test('mountBrowser integrates V4.2 SVG pointer polling & takeover clearing clean
 
   dispose();
   assert.equal(f.root.children.length, 0);
+});
+
+test('startBrowserProducer forwards guarded.pointer through mountBrowser to V4.2 SVG pointer overlay', async () => {
+  const f = makeOverlayFixture();
+  const statusEl = { setAttribute() {}, remove() {}, textContent: '' };
+  const enterpriseSlot = { append() {} };
+  const events = new Map();
+  let configured = null;
+  let pointerCalls = 0;
+  const rawPng = btoa(String.fromCharCode(137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 5, 0, 0, 0, 3, 32));
+  const current = { version: 'browser-ui/1', handle: 'h-prod-1', generation: 1, control: 'agent', status: 'confirmed', viewport: { width: 1280, height: 800 } };
+  let ptrPayload = makePointerPayload({ handle: 'h-prod-1', generation: 1, event_seq: 1, x: 320, y: 200, state: 'move' });
+
+  const prodCtx = {
+    root: {
+      ownerDocument: {
+        ...f.doc,
+        createElement(tag) {
+          return tag === 'p' ? statusEl : f.doc.createElement(tag);
+        },
+      },
+      append() {},
+    },
+    slots: { enterprise: enterpriseSlot },
+    prototype: { get: () => 'mimi' },
+    auth: { authenticated: true, principal: 'u1', profile: 'p1', allowed_sessions: ['sess-1'] },
+    on(k, fn) { const set = events.get(k) || new Set(); set.add(fn); events.set(k, set); return () => set.delete(fn); },
+    emit(k, v) { if (k === 'enterprise:configure') configured = v.config; for (const fn of events.get(k) || []) fn(v); },
+    dispatch: async () => ({ session_id: 'sess-1' }),
+    http: async (urlPath) => {
+      if (urlPath.endsWith('/context')) return { version: 'browser-ui/1', session_id: 'sess-1', availability: 'available' };
+      if (urlPath.endsWith('/open')) return current;
+      if (urlPath.endsWith('/frame')) return { state: current, frame: { mime: 'image/png', data_base64: rawPng, width: 1280, height: 800 } };
+      if (urlPath.endsWith('/pointer')) { pointerCalls += 1; return ptrPayload; }
+      if (urlPath.endsWith('/disconnect')) return { released: true };
+      throw new Error(`unexpected ${urlPath}`);
+    },
+  };
+
+  const stopProducer = startBrowserProducer(prodCtx);
+  for (let i = 0; i < 10 && !configured?.browser; i++) await tick();
+  assert.equal(typeof configured?.browser?.pointer, 'function');
+
+  // Restore f.doc.createElement for mountBrowser DOM elements
+  prodCtx.root.ownerDocument.createElement = tag => f.doc.createElement(tag);
+  const dispose = configured.mountBrowser(f.root, { port: configured.browser });
+  const [, open, , , , , , , , img] = f.root.children;
+  open.click();
+  await tick();
+  await tick();
+  await tick();
+
+  assert.equal(pointerCalls >= 1, true);
+  const diag = f.root.__mimiPointerOverlay.getDiagnostics();
+  assert.equal(diag.visible, true);
+  assert.equal(diag.opticalModel, 'v4.2');
+  assert.equal(diag.totalLayerCount, 51);
+  assert.equal(diag.hasFocusDot, false);
+  assert.equal(diag.hasClickRing, false);
+  assert.deepEqual(diag.guestPos, { x: 320, y: 200 });
+  assert.equal(img.style.cursor, 'none');
+
+  dispose();
+  stopProducer();
 });

@@ -1,14 +1,29 @@
-// V17M-W02: Personal AI Workspace Migration Embeddable Wizard & Feature Controller.
-// - Zero standalone `<dialog>` elements (mounts cleanly inside W08 Capability Center / onboarding container).
-// - Zero eager startup network calls (`mount` & `mountPersonalMigrationView` make 0 HTTP calls until user action).
-// - Grouped re-auth queue (`reauth_groups`), explicit coverage denominator preserving `unmigratable` gaps,
-//   resumable native agent histories vs read-only artifact/summary distinction, single-owner routine handoff,
-//   idempotent `apply`, and safe `rollback` leaving pre-existing connections/grants intact.
+// VNext18 Import and Migration Embeddable Component (`personal_migration`).
+// - Single shared component mounted across all 3 canonical routes:
+//   1. Settings > Personalization > Import and Migration (primary)
+//   2. First-run onboarding AFTER model & execution environment configuration
+//   3. Memory Management > "Import existing memories"
+// - Zero standalone `<dialog>` elements and zero eager startup network calls.
+// - Supports Hermes Agent Importers (OpenClaw, Claude Code, Codex, Cursor, Grok Bot + incremental sync),
+//   LibreChat parsers (ChatGPT, Claude), Google Takeout (Gemini), Quick Memory Import, and 4-way routing.
 
 import { language, mapUserError } from '../../shared/i18n.js';
 import { renderIconHTML } from '../../shared/icons/resolve.js';
 
 export const MIGRATION_CONTRACT_VERSION = 'v17m-personal-migration/1';
+
+export const MIGRATION_SOURCE_TYPES = Object.freeze([
+  { id: 'workspace', zh: '本地工作区自动扫描', en: 'Local Workspace Auto-Scan', group: 'agent' },
+  { id: 'openclaw', zh: 'OpenClaw (.openclaw)', en: 'OpenClaw (.openclaw)', group: 'agent' },
+  { id: 'claude-code', zh: 'Claude Code (.claude)', en: 'Claude Code (.claude)', group: 'agent' },
+  { id: 'codex', zh: 'Codex CLI (.codex)', en: 'Codex CLI (.codex)', group: 'agent' },
+  { id: 'cursor', zh: 'Cursor (.cursor)', en: 'Cursor (.cursor)', group: 'agent' },
+  { id: 'grok-bot', zh: 'Grok Bot (导出 JSON/文本)', en: 'Grok Bot (Export JSON/Text)', group: 'agent' },
+  { id: 'chatgpt', zh: 'ChatGPT (conversations.json)', en: 'ChatGPT (conversations.json)', group: 'history' },
+  { id: 'claude', zh: 'Claude 对话导出 (JSON)', en: 'Claude Export (JSON)', group: 'history' },
+  { id: 'gemini', zh: 'Gemini (Google Takeout)', en: 'Gemini (Google Takeout)', group: 'history' },
+  { id: 'quick-memory', zh: '快速记忆导入 (文本/笔记)', en: 'Quick Memory Import (Text/Notes)', group: 'memory' },
+]);
 
 export const MIGRATION_STATUSES = Object.freeze([
   'discovered',
@@ -74,15 +89,33 @@ const KIND_COPY = Object.freeze({
   mcp_server: ['MCP 服务', 'MCP Server', 'mcp'],
   skill: ['技能包', 'Skill', 'skill'],
   instruction: ['项目指令', 'Instructions', 'docs'],
+  memory_entry: ['长期记忆（四层）', 'Long-Term Memory (4-Layer)', 'docs'],
   model_profile: ['模型路由配置', 'Model Profile', 'reasoning'],
   agent_harness: ['外部 Agent', 'Agent Harness', 'agent'],
-  agent_history: ['会话与历史', 'Agent History', 'clock'],
+  agent_history: ['会话与历史', 'Chat History', 'clock'],
   workspace_material: ['工作区资料摘要', 'Workspace Material', 'docs'],
+  attachment: ['附件与资料引用', 'Attachment (Library + DSH)', 'docs'],
   routine: ['持续委托任务', 'Persistent Routine', 'clock'],
   proprietary_capability: ['闭源专属能力', 'Proprietary Capability', 'shield'],
   plugin: ['扩展包', 'Plugin', 'tool'],
   unknown_config: ['未识别配置', 'Unrecognized Config', 'generic'],
 });
+
+const DESTINATION_COPY = Object.freeze({
+  chat_history: ['会话历史', 'Chat History'],
+  library: ['资料库 (DSH 预览)', 'Library (DSH Preview)'],
+  memory_management: ['记忆管理 (四层记忆)', 'Memory Management (4-Layer)'],
+  capability_center: ['能力中心 (Skills & MCP)', 'Capability Center (Skills & MCP)'],
+});
+
+function resolveClientDestination(item) {
+  const explicit = item?.sanitized_config?.destination_route;
+  if (explicit && DESTINATION_COPY[explicit]) return explicit;
+  if (item?.kind === 'memory_entry') return 'memory_management';
+  if (item?.kind === 'attachment') return 'library';
+  if (item?.kind === 'agent_history' && Array.isArray(item?.sanitized_config?.messages)) return 'chat_history';
+  return 'capability_center';
+}
 
 const AUTH_COPY = Object.freeze({
   none: ['免额外凭据', 'No extra auth', 'muted'],
@@ -217,11 +250,18 @@ export function renderPersonalMigrationHTML(state, { say, en, theme }) {
       </ul>
     </section>` : '';
 
+    const isTextImportMode = ['chatgpt', 'claude', 'gemini', 'grok-bot', 'quick-memory'].includes(state.sourceType);
     bodyHtml = `<section class="pmig-pane" data-pmig-pane="discover">
       <div class="pmig-scan-bar">
         <label class="pmig-field">
+          <span>${esc(say('导入来源类型', 'Source type'))}</span>
+          <select class="pmig-input" data-pmig-source-type>
+            ${MIGRATION_SOURCE_TYPES.map(st => `<option value="${esc(st.id)}" ${state.sourceType === st.id ? 'selected' : ''}>${esc(en ? st.en : st.zh)}</option>`).join('')}
+          </select>
+        </label>
+        <label class="pmig-field">
           <span>${esc(say('允许只读扫描的目录根路径（逗号或换行分隔，越界软链自动拒绝）', 'Allowed read-only scan roots (comma or newline separated; symlink escapes rejected)'))}</span>
-          <input type="text" class="pmig-input" data-pmig-roots-input value="${esc(state.rootsInput)}" placeholder="${esc(say('~/.claude, ~/.codex, /path/to/project', '~/.claude, ~/.codex, /path/to/project'))}" />
+          <input type="text" class="pmig-input" data-pmig-roots-input value="${esc(state.rootsInput)}" placeholder="${esc(say('~/.openclaw, ~/.claude, ~/.codex, ~/.cursor, /path/to/project', '~/.openclaw, ~/.claude, ~/.codex, ~/.cursor, /path/to/project'))}" />
         </label>
         <label class="pmig-field pmig-scope-select-wrap">
           <span>${esc(say('默认作用域', 'Default scope'))}</span>
@@ -231,7 +271,17 @@ export function renderPersonalMigrationHTML(state, { say, en, theme }) {
         </label>
         <div class="pmig-scan-actions">
           <button type="button" class="pmig-btn primary" data-pmig-act="scan" ${state.loading ? 'disabled' : ''}>${esc(state.loading ? say('只读盘点中…', 'Scanning…') : say('开始只读盘点', 'Scan Workspace'))}</button>
+          <button type="button" class="pmig-btn" data-pmig-act="sync" ${state.loading ? 'disabled' : ''}>${esc(say('增量同步', 'Incremental Sync'))}</button>
           <button type="button" class="pmig-btn" data-pmig-act="load-status" ${state.loading ? 'disabled' : ''}>${esc(say('同步状态', 'Sync Status'))}</button>
+        </div>
+      </div>
+      <div class="pmig-quick-import" data-pmig-quick-import-box>
+        <label class="pmig-field">
+          <span>${esc(say('粘贴导出文件或快速记忆文本（支持 ChatGPT / Claude / Gemini Takeout / Grok Bot / 纯文本）', 'Paste exported JSON/HTML or Quick Memory text (ChatGPT, Claude, Gemini Takeout, Grok Bot, or notes)'))}</span>
+          <textarea class="pmig-input pmig-textarea" rows="3" data-pmig-import-payload placeholder="${esc(say('粘贴 conversations.json、Google Takeout JSON/HTML 或要记住的偏好与事实…', 'Paste conversations.json, Google Takeout JSON/HTML, or memory facts to extract & classify…'))}">${esc(state.payloadInput || '')}</textarea>
+        </label>
+        <div class="pmig-scan-actions">
+          <button type="button" class="pmig-btn ${isTextImportMode ? 'primary' : ''}" data-pmig-act="parse-import" ${state.loading ? 'disabled' : ''}>${esc(say('解析并预览导入内容', 'Parse & Preview Import'))}</button>
         </div>
       </div>
 
@@ -246,7 +296,7 @@ export function renderPersonalMigrationHTML(state, { say, en, theme }) {
       ${migratableItems.length ? `<div class="pmig-grid" data-pmig-items-grid>${itemCardsHtml}</div>` : `<div class="pmig-empty" data-pmig-no-importable>${esc(say('当前路径下无可导入项。', 'No importable items discovered in these roots.'))}</div>`}
       ${gapsHtml}
       ${blockedHtml}` : `<div class="pmig-empty" data-pmig-idle>
-        <p>${esc(say('只读盘点你在 Claude、Codex、Cursor、Gemini 或本地项目中的 MCP 工具、Skills、AGENTS/CLAUDE 指令、模型配置、历史摘要与持续委托。绝不修改原客户端，绝不读取越界软链，绝不采集裸 Token/密钥。', 'Read-only discovery for your MCP servers, Skills, AGENTS/CLAUDE instructions, model profiles, session histories, and routines. Source clients are never modified, symlink escapes are blocked, and raw tokens/keys are never captured.'))}</p>
+        <p>${esc(say('支持从 OpenClaw、Claude Code、Codex、Cursor、Grok Bot 迁入工作环境，以及导入 ChatGPT、Claude、Gemini 对话历史与快速记忆。对话进入会话历史，附件进入资料库（DSH 预览），长期记忆进入四层记忆管理，Skills 与 MCP 进入能力中心。', 'Import workspaces from OpenClaw, Claude Code, Codex, Cursor, Grok Bot, or histories from ChatGPT, Claude, Gemini Takeout, and Quick Memory. Conversations route to Chat History, attachments to Library (DSH preview), long-term memories to 4-layer Memory Management, and Skills/MCP to Capability Center.'))}</p>
       </div>`}
     </section>`;
   } else if (currentStep === 'plan' && plan) {
@@ -320,6 +370,34 @@ export function renderPersonalMigrationHTML(state, { say, en, theme }) {
       <span class="pmig-badge" data-tone="${op.action === 'create' ? 'ok' : (op.action.includes('conflict') || op.action.includes('blocked') ? 'bad' : 'muted')}">${esc(op.action)}</span>
     </div>`).join('');
 
+    const destCounts = diff.destination_counts || (() => {
+      const counts = { chat_history: 0, library: 0, memory_management: 0, capability_center: 0 };
+      for (const op of ops) {
+        if (!['create', 'noop_existing', 'deduplicate'].includes(op.action)) continue;
+        const route = resolveClientDestination(op.item_snapshot || op);
+        counts[route] = (counts[route] || 0) + 1;
+      }
+      return counts;
+    })();
+    const destRoutingPlanHtml = `<section class="pmig-dest-grid" data-pmig-destination-routing aria-label="${esc(say('四向内容去向路由', '4-Way Destination Routing'))}">
+      <div class="pmig-dest-card" data-pmig-dest="chat_history">
+        <small>${esc(say('对话历史 → 会话历史', 'Conversations → Chat History'))}</small>
+        <strong>${esc(destCounts.chat_history ?? 0)}</strong>
+      </div>
+      <div class="pmig-dest-card" data-pmig-dest="library">
+        <small>${esc(say('附件 → 资料库 (DSH 预览)', 'Attachments → Library (DSH Preview)'))}</small>
+        <strong>${esc(destCounts.library ?? 0)}</strong>
+      </div>
+      <div class="pmig-dest-card" data-pmig-dest="memory_management">
+        <small>${esc(say('长期记忆 → 记忆管理 (四层)', 'Long-term Memories → Memory (4-Layer)'))}</small>
+        <strong>${esc(destCounts.memory_management ?? 0)}</strong>
+      </div>
+      <div class="pmig-dest-card" data-pmig-dest="capability_center">
+        <small>${esc(say('Skills 与 MCP → 能力中心', 'Skills & MCP → Capability Center'))}</small>
+        <strong>${esc(destCounts.capability_center ?? 0)}</strong>
+      </div>
+    </section>`;
+
     bodyHtml = `<section class="pmig-pane" data-pmig-pane="plan">
       <div class="pmig-diff-summary" data-pmig-diff-summary>
         <span class="pmig-pill ok">${esc(say('新增绑定', 'Create'))}: ${esc(diff.create_count ?? 0)}</span>
@@ -328,6 +406,7 @@ export function renderPersonalMigrationHTML(state, { say, en, theme }) {
         <span class="pmig-pill ${conflicts.length ? 'bad' : 'muted'}">${esc(say('待解冲突', 'Conflicts'))}: ${esc(conflicts.length)}</span>
         <code class="pmig-digest">${esc(plan.plan_digest)}</code>
       </div>
+      ${destRoutingPlanHtml}
 
       ${conflictsHtml}
       ${reauthHtml}
@@ -353,6 +432,53 @@ export function renderPersonalMigrationHTML(state, { say, en, theme }) {
     const appliedItems = receipt.applied_items || [];
     const reauthGroups = receipt.reauth_groups || [];
     const routines = receipt.routine_handoffs || [];
+    const routing = receipt.destination_routing || {};
+    const chatIds = routing.chat_history?.created_session_ids || [];
+    const libIds = routing.library?.created_attachment_ids || [];
+    const dshRefs = routing.library?.dsh_preview_refs || [];
+    const memKeys = routing.memory_management?.created_memory_keys || [];
+    const layerCounts = routing.memory_management?.layer_counts || {};
+    const capIds = routing.capability_center?.created_plugin_ids || receipt.created_plugin_ids || [];
+    const canRollback = !receipt.rolled_back && (
+      receipt.created_plugin_ids?.length
+      || receipt.routine_handoffs?.length
+      || chatIds.length
+      || libIds.length
+      || memKeys.length
+    );
+
+    const routingReceiptHtml = `<section class="pmig-dest-grid" data-pmig-destination-routing>
+      <div class="pmig-dest-card" data-pmig-dest="chat_history">
+        <small>${esc(say('会话历史', 'Chat History'))}</small>
+        <strong>${esc(chatIds.length)}</strong>
+      </div>
+      <div class="pmig-dest-card" data-pmig-dest="library">
+        <small>${esc(say('资料库附件 (DSH)', 'Library (DSH)'))}</small>
+        <strong>${esc(libIds.length)}</strong>
+        ${dshRefs.length ? `<div class="pmig-dsh-refs">${dshRefs.map(ref => `<button type="button" class="pmig-btn mini" data-pmig-act="preview-dsh" data-dsh-ref="${esc(ref)}"><code>${esc(ref)}</code></button>`).join('')}</div>` : ''}
+      </div>
+      <div class="pmig-dest-card" data-pmig-dest="memory_management">
+        <small>${esc(say('四层记忆管理', '4-Layer Memory'))}</small>
+        <strong>${esc(memKeys.length)}</strong>
+        <small class="pmig-mono">L1:${esc(layerCounts.layer_a_source || 0)} L2:${esc(layerCounts.layer_b_reading_record || 0)} L3:${esc(layerCounts.layer_c_derived_knowledge || 0)} L4:${esc(layerCounts.layer_d_published_skill || 0)}</small>
+      </div>
+      <div class="pmig-dest-card" data-pmig-dest="capability_center">
+        <small>${esc(say('能力中心 (Skills & MCP)', 'Capability Center'))}</small>
+        <strong>${esc(capIds.length)}</strong>
+      </div>
+    </section>
+    ${state.activeDshPreview ? `<div class="pmig-dsh-preview" data-pmig-dsh-preview data-preview-component="ui-sidebar-documentpreview">
+      <b>${esc(say('DSH 文档预览引用', 'DSH Document Preview Ref'))}</b>: <code>${esc(state.activeDshPreview)}</code>
+    </div>` : ''}
+    <div class="pmig-memory-search-bar" data-pmig-memory-search-bar>
+      <input type="text" class="pmig-input" data-pmig-memory-search-input value="${esc(state.memorySearchQuery || '')}" placeholder="${esc(say('检索已导入的四层记忆…', 'Search imported 4-layer memories…'))}" />
+      <button type="button" class="pmig-btn mini" data-pmig-act="search-memories">${esc(say('检索四层记忆', 'Search Memories'))}</button>
+    </div>
+    ${Array.isArray(state.memorySearchResults) ? `<div class="pmig-ops-list" data-pmig-memory-results>
+      ${state.memorySearchResults.length ? state.memorySearchResults.map(m => `<div class="pmig-op-row" data-pmig-memory-hit="${esc(m.subject_key || m.context_id || '')}" data-memory-layer="${esc(m.layer || '')}">
+        <div><b>${esc(m.layer || 'layer_c_derived_knowledge')}</b> · <small>${esc(m.summary || '')}</small></div>
+      </div>`).join('') : `<p class="pmig-note-line">${esc(say('未命中匹配记忆条目。', 'No matching memory entries.'))}</p>`}
+    </div>` : ''}`;
 
     bodyHtml = `<section class="pmig-pane" data-pmig-pane="receipt" data-pmig-migration-id="${esc(receipt.migration_id)}" data-pmig-rolled-back="${String(Boolean(receipt.rolled_back))}">
       <div class="pmig-receipt-banner" data-tone="${receipt.rolled_back ? 'muted' : (receipt.ok ? 'ok' : 'bad')}">
@@ -360,20 +486,27 @@ export function renderPersonalMigrationHTML(state, { say, en, theme }) {
           <b>${esc(receipt.rolled_back
             ? say('本次迁移新增绑定已安全回滚（既有连接与授权完整保留）', 'Migration rolled back safely (pre-existing connections & grants preserved)')
             : (receipt.ok
-              ? say('个人工作环境迁移已完成', 'Personal Workspace Migration Applied')
+              ? say('导入与迁移已完成', 'Import and Migration Applied')
               : say('迁移执行未完成', 'Migration Failed')))}</b>
           <small>${esc(say('回执编号：', 'Receipt ID: '))}<code>${esc(receipt.migration_id)}</code>${receipt.idempotent_replay ? ` · <span data-pmig-idempotent-replay="true">${esc(say('幂等重放命中（零重复写入）', 'Idempotent replay (zero duplicate writes)'))}</span>` : ''}</small>
         </div>
         <div class="pmig-foot-btns">
-          ${!receipt.rolled_back && (receipt.created_plugin_ids?.length || receipt.routine_handoffs?.length)
+          ${canRollback
             ? `<button type="button" class="pmig-btn danger" data-pmig-act="rollback" ${state.loading ? 'disabled' : ''}>${esc(say('安全撤销本次新增导入', 'Rollback Newly Created Items'))}</button>`
             : ''}
           <button type="button" class="pmig-btn" data-pmig-act="back-to-discover">${esc(say('返回盘点视图', 'Back to Inventory'))}</button>
         </div>
       </div>
 
+      ${routingReceiptHtml}
+
       ${receipt.rollback_receipt ? `<div class="pmig-rollback-summary" data-pmig-rollback-summary>
-        <span>${esc(say('已移除本次新增：', 'Removed newly created: '))}<code>${esc((receipt.rollback_receipt.removed_plugin_ids || []).join(', ') || 'none')}</code></span>
+        <span>${esc(say('已移除本次新增：', 'Removed newly created: '))}<code>${esc([
+          ...(receipt.rollback_receipt.removed_plugin_ids || []),
+          ...(receipt.rollback_receipt.removed_session_ids || []),
+          ...(receipt.rollback_receipt.removed_attachment_ids || []),
+          ...(receipt.rollback_receipt.removed_memory_keys || []),
+        ].join(', ') || 'none')}</code></span>
         <span>${esc(say('完好保留既有连接：', 'Preserved pre-existing: '))}<code>${esc((receipt.rollback_receipt.preserved_pre_existing_ids || []).join(', ') || 'none')}</code></span>
       </div>` : ''}
 
@@ -417,8 +550,8 @@ export function renderPersonalMigrationHTML(state, { say, en, theme }) {
   return `<section class="pmig-root" data-personal-migration data-pmig-current-step="${esc(currentStep)}" data-theme="${esc(theme)}">
     <header class="pmig-head">
       <div class="pmig-head-title">
-        <h3>${esc(say('个人 AI 工作环境迁移向导', 'Personal AI Workspace Migration'))}</h3>
-        <p>${esc(say('从既有工具与项目只读盘点、预览差异并幂等迁入秘秘，保留原客户端随时可用。', 'Read-only scan, dry-run diff preview, and idempotent import into Mimi while keeping your original clients intact.'))}</p>
+        <h3>${esc(say('导入与迁移', 'Import and Migration'))}</h3>
+        <p>${esc(say('ChatGPT、Claude、Gemini 及其他智能体', 'ChatGPT, Claude, Gemini and other agents'))}</p>
       </div>
       <div class="pmig-steps" role="tablist" aria-label="${esc(say('迁移步骤', 'Migration wizard steps'))}">${stepsHtml}</div>
     </header>
@@ -449,7 +582,9 @@ export function mountPersonalMigrationView(ctx, container, options = {}) {
   const state = {
     step: 'discover',
     loading: false,
+    sourceType: MIGRATION_SOURCE_TYPES.some(s => s.id === options.defaultSourceType) ? options.defaultSourceType : 'workspace',
     rootsInput: initialRoots,
+    payloadInput: String(options.initialPayload || ''),
     defaultScope: MIGRATION_SCOPES.includes(options.defaultScope) ? options.defaultScope : 'user',
     scanReport: null,
     selectedIds: new Set(),
@@ -459,6 +594,9 @@ export function mountPersonalMigrationView(ctx, container, options = {}) {
     activeIdempotencyKey: null,
     installApproved: false,
     receipt: null,
+    activeDshPreview: null,
+    memorySearchQuery: '',
+    memorySearchResults: null,
     error: null,
   };
 
@@ -480,8 +618,16 @@ export function mountPersonalMigrationView(ctx, container, options = {}) {
   }
 
   function syncInputsFromDom() {
+    const sourceEl = container.querySelector?.('[data-pmig-source-type]');
+    if (sourceEl && MIGRATION_SOURCE_TYPES.some(s => s.id === sourceEl.value)) {
+      state.sourceType = sourceEl.value;
+    }
     const rootsEl = container.querySelector?.('[data-pmig-roots-input]');
     if (rootsEl) state.rootsInput = rootsEl.value ?? state.rootsInput;
+    const payloadEl = container.querySelector?.('[data-pmig-import-payload]');
+    if (payloadEl) state.payloadInput = payloadEl.value ?? state.payloadInput;
+    const memQueryEl = container.querySelector?.('[data-pmig-memory-search-input]');
+    if (memQueryEl) state.memorySearchQuery = memQueryEl.value ?? state.memorySearchQuery;
     const scopeEl = container.querySelector?.('[data-pmig-default-scope]');
     if (scopeEl && MIGRATION_SCOPES.includes(scopeEl.value)) {
       state.defaultScope = scopeEl.value;
@@ -496,6 +642,7 @@ export function mountPersonalMigrationView(ctx, container, options = {}) {
     allowedRoots = null,
     clientSpecs = null,
     defaultScope = null,
+    sourceType = null,
   } = {}) {
     if (disposed) return null;
     syncInputsFromDom();
@@ -503,6 +650,7 @@ export function mountPersonalMigrationView(ctx, container, options = {}) {
       ? allowedRoots
       : parseRootsList(allowedRoots ?? state.rootsInput);
     const effScope = defaultScope || state.defaultScope;
+    const effSource = sourceType || state.sourceType;
 
     state.loading = true;
     state.error = null;
@@ -512,6 +660,7 @@ export function mountPersonalMigrationView(ctx, container, options = {}) {
         method: 'POST',
         body: {
           allowed_roots: roots,
+          ...(effSource && effSource !== 'workspace' ? { source_type: effSource } : {}),
           ...(Array.isArray(clientSpecs) ? { client_specs: clientSpecs } : {}),
           default_scope: effScope,
         },
@@ -530,6 +679,105 @@ export function mountPersonalMigrationView(ctx, container, options = {}) {
       return res;
     } catch (err) {
       state.error = sanitizeMessage(err, say('只读盘点失败', 'Workspace scan failed'));
+      throw err;
+    } finally {
+      state.loading = false;
+      render();
+    }
+  }
+
+  async function parseImportPayload({
+    sourceType = null,
+    payload = null,
+    defaultScope = null,
+  } = {}) {
+    if (disposed) return null;
+    syncInputsFromDom();
+    const effSource = sourceType || state.sourceType || 'auto';
+    const effPayload = payload ?? state.payloadInput;
+    const effScope = defaultScope || state.defaultScope;
+    state.loading = true;
+    state.error = null;
+    render();
+    try {
+      const res = await ctx.http('/api/features/migration/parse-import', {
+        method: 'POST',
+        body: {
+          source_type: effSource === 'workspace' ? 'auto' : effSource,
+          payload: effPayload,
+          default_scope: effScope,
+        },
+      });
+      state.scanReport = res;
+      state.selectedIds = new Set(
+        (res?.items || [])
+          .filter(it => it.status !== 'unmigratable')
+          .map(it => it.item_id),
+      );
+      state.resolutions = {};
+      state.plan = null;
+      state.installApproved = false;
+      state.step = 'discover';
+      ctx.emit?.('migration:scanned', { scan_id: res?.scan_id, coverage: res?.coverage });
+      return res;
+    } catch (err) {
+      state.error = sanitizeMessage(err, say('解析导入内容失败', 'Failed to parse import content'));
+      throw err;
+    } finally {
+      state.loading = false;
+      render();
+    }
+  }
+
+  async function syncWorkspace({ sourceType = null, allowedRoots = null, dryRun = true } = {}) {
+    if (disposed) return null;
+    syncInputsFromDom();
+    const effSource = sourceType || state.sourceType;
+    const roots = Array.isArray(allowedRoots) ? allowedRoots : parseRootsList(allowedRoots ?? state.rootsInput);
+    state.loading = true;
+    state.error = null;
+    render();
+    try {
+      const res = await ctx.http('/api/features/migration/sync', {
+        method: 'POST',
+        body: {
+          source_type: effSource,
+          allowed_roots: roots,
+          dry_run: dryRun,
+          default_scope: state.defaultScope,
+        },
+      });
+      if (res?.plan) {
+        state.plan = res.plan;
+        state.step = 'plan';
+      } else if (res?.receipt) {
+        state.receipt = res.receipt;
+        state.step = 'receipt';
+      }
+      return res;
+    } catch (err) {
+      state.error = sanitizeMessage(err, say('增量同步失败', 'Incremental sync failed'));
+      throw err;
+    } finally {
+      state.loading = false;
+      render();
+    }
+  }
+
+  async function searchMemories(query = null) {
+    if (disposed) return null;
+    syncInputsFromDom();
+    const q = query ?? state.memorySearchQuery ?? '';
+    state.memorySearchQuery = q;
+    state.loading = true;
+    state.error = null;
+    render();
+    try {
+      const res = await ctx.http(`/api/features/migration/memories/search?q=${encodeURIComponent(q)}`);
+      state.memorySearchResults = Array.isArray(res?.items) ? res.items : [];
+      return res;
+    } catch (err) {
+      state.error = sanitizeMessage(err, say('记忆检索失败', 'Memory search failed'));
       throw err;
     } finally {
       state.loading = false;
@@ -788,6 +1036,25 @@ export function mountPersonalMigrationView(ctx, container, options = {}) {
       void scanWorkspace().catch(() => {});
       return;
     }
+    if (act === 'parse-import') {
+      void parseImportPayload().catch(() => {});
+      return;
+    }
+    if (act === 'sync') {
+      void syncWorkspace().catch(() => {});
+      return;
+    }
+    if (act === 'search-memories') {
+      void searchMemories().catch(() => {});
+      return;
+    }
+    if (act === 'preview-dsh') {
+      const dshRef = actBtn.dataset?.dshRef || actBtn.getAttribute('data-dsh-ref');
+      state.activeDshPreview = dshRef || null;
+      ctx.emit?.('dsh:document-preview', { ref: dshRef, component: 'ui-sidebar-documentpreview' });
+      render();
+      return;
+    }
     if (act === 'load-status') {
       void loadStatus().catch(() => {});
       return;
@@ -860,6 +1127,9 @@ export function mountPersonalMigrationView(ctx, container, options = {}) {
 
   return Object.freeze({
     scan: scanWorkspace,
+    parseImport: parseImportPayload,
+    sync: syncWorkspace,
+    searchMemories,
     loadStatus,
     previewPlan,
     setInstallApproved(approved) {
@@ -883,7 +1153,9 @@ export function mountPersonalMigrationView(ctx, container, options = {}) {
       return {
         step: state.step,
         loading: state.loading,
+        sourceType: state.sourceType,
         rootsInput: state.rootsInput,
+        payloadInput: state.payloadInput,
         defaultScope: state.defaultScope,
         selectedIds: [...state.selectedIds],
         resolutions: { ...state.resolutions },
@@ -891,6 +1163,8 @@ export function mountPersonalMigrationView(ctx, container, options = {}) {
         scanReport: state.scanReport,
         plan: state.plan,
         receipt: state.receipt,
+        activeDshPreview: state.activeDshPreview,
+        memorySearchResults: state.memorySearchResults,
         error: state.error,
       };
     },
@@ -910,18 +1184,23 @@ export default {
   id: 'personal_migration',
   mount(ctx) {
     // Zero eager startup HTTP traffic and zero standalone <dialog> elements;
-    // Capability Center / onboarding mounts `mountPersonalMigrationView` into its host slot on demand.
-    let activeHandle = null;
-    const stopMount = ctx.on?.('capability:mount-migration', payload => {
+    // mounted on demand by Personalization settings, Memory Management shortcut, and post-setup onboarding.
+    const activeHandles = new Map();
+    const mountInto = payload => {
       const hostContainer = payload?.container;
       if (!hostContainer) return;
-      activeHandle?.dispose();
-      activeHandle = mountPersonalMigrationView(ctx, hostContainer, payload?.options || {});
-    });
+      activeHandles.get(hostContainer)?.dispose?.();
+      activeHandles.set(hostContainer, mountPersonalMigrationView(ctx, hostContainer, payload?.options || {}));
+    };
+    const offs = [
+      ctx.on?.('personalization:mount-migration', mountInto),
+      ctx.on?.('memory:mount-migration', mountInto),
+      ctx.on?.('onboarding:mount-migration', mountInto),
+    ].filter(Boolean);
     return () => {
-      stopMount?.();
-      activeHandle?.dispose();
-      activeHandle = null;
+      offs.forEach(off => off());
+      for (const h of activeHandles.values()) h?.dispose?.();
+      activeHandles.clear();
     };
   },
   actions: {},

@@ -88,6 +88,7 @@ COL04 可靠性与体验：持久 inbox/outbox 或既有可靠输入端口扩展
 | CO01–03 | W09 provider/deploy、W13/W22 pairing/remote、W24 onboarding 文案及发布 | S02/S05/S07，T02/T03/T04 |
 | IC01–03 | W23 资源/主题、W17 renderer、W18 service catalog、W21 native | S06/S07，单 resolver/资产 manifest owner；T04 |
 | COL01–04 | W02 原编排/任务接缝、W04 真实故障、W16 authority、W17/18/20/22 产品与跨端；可独立分 leaf | S01/S05/S06，真实群组/会话路由单 owner；T01/T03/T04 |
+| MIG01–05 | W18 `adapters/personal_migration`、W17 `frontend/web/features/personal_migration`、Mimi 四层记忆、S06 DSH 资源系统 | S05/S06，V17M 迁移控制与单库边界单 owner；P18-01 / T01/T03/T04 |
 
 T0 先保护当前 #481 及配对候选，按实际 checkout 和证据调整文件级 write set；不把上述 owner 当作实际已派 worker。W09/W14/W17 等多子包按独立文件和依赖滚动拆给已释放 W 席，不强制全部同一人串行，也不新增 32 席之外的固定数量。研究/安全测试、适配器叶子、组件/群聊原型可在共享接口冻结前用隔离 fixture 并行；真实端到端必须接实际 producer/consumer。实际主控通过原 lease/账本，模型/预算/权限服从原合同。
 
@@ -103,4 +104,23 @@ T0 先保护当前 #481 及配对候选，按实际 checkout 和证据调整文�
 - COL-A：至少两个工坊组、多个独立 Agent 窗口，用户自然发言、@、回复、跨组讨论、A→B 异步唤醒→B 实际结果→A/组使用，来源及回复跳转，用户不手动复制文本；实测真模型，固定任务和判据。
 - COL-B：传真实文件/图片/引用结果，隔离两组私有记忆；故意将旧版/错组/错 profile/无权附件传入，宿主拒绝；用户在窗口 A 修改要求/撤回后 B/C 消费当前修订或安全停止。捕获实际最终请求与受控语义检查，区分 Durable/Routed/Consumed/Accepted；不能只看 UI。
 - COL-C：多窗口并行、消息重复/乱序、重启/网络中断/窗口关闭、目标 busy、反馈/回复归属、停止讨论/预算耗尽/无限互聊防护，真实无重复外部效果、无跨身份泄漏、无任务丢失；同组讨论不要求创建工程任务，正式委派沿现有任务合同。
+- MIG-A（`PLANNED / NOT_IMPLEMENTED / NOT_RUN`）：分别独立取证 ① **真实来源导入**（固定版本 Hermes Agent Importers 实测 OpenClaw/Claude Code/Codex/Cursor/Grok Bot 真实支持范围 + LibreChat ChatGPT/Claude + Gemini Google Takeout + 快速记忆导入）、② **重复导入幂等去重**（V17M planner/applier 去重键、零重复记忆与附件记录）、③ **安全回滚**（V17M rollback 恢复原工作区/记忆且原客户端零修改）。
+- MIG-B（`PLANNED / NOT_IMPLEMENTED / NOT_RUN`）：分别独立取证 ④ **四向去向与检索验证**（导入对话历史→会话历史 `Chat History`、长期记忆→记忆管理 `Memory Management` / Mimi 四层记忆且完成真实检索命中、Skills 与 MCP→能力中心 `Capability Center`、核验单库无第二套 DB）及 ⑤ **附件与引用预览**（历史附件路由至资料库 `Library`，通过 DSH 资源系统 `ui-sidebar-documentpreview` / `mimi-resource://` 预览）；同时独立验收 **入口规范与禁入红线**（仅 `Settings > Personalization > Import and Migration`〔`Custom Instructions` → `Memory` → `Import and Migration`（副标题 `ChatGPT, Claude, Gemini and other agents`）→ `Interaction Preferences`〕+ 首次启动模型/执行环境配置后 + 记忆管理「导入现有记忆」三路由复用同一组件；已废止单独「数据管理」入口；能力中心与资料库无导入入口、无新增一级导航、R2 冻结布局零变更）及固定上游版本/LICENSE 归属声明。
 - 集成：新目标与原 R18/B18/V18/P18、iOS/MO/RR 按实际改动回归；源、版本、证据、真实模型与宿主、权限、失败和未测项可追溯。T0 按原机制提交候选、独立测试、本地 CI 与 GitHub Actions，隐私/许可证复核后才同步固定 release candidate 至 Mimi-Superagent；保持原 source mapping、排除私有资产、真实 paired verify。无真实 Mac/Xcode/硬件/凭证标实际阻塞；不因文档发布声称产品已实现或已部署。
+
+## 10. MIG · 导入与迁移选型合同（Hermes + LibreChat，2026-12-01 补充，PLANNED / NOT_RUN）
+
+在不替换本文件 §§1–9 与既定 R18/B18/V18/P18 目标的前提下，VNext18「导入与迁移」能力正式并入以下权威技术选型与施工边界：
+
+- **MIG01 · Agent 工作环境迁移与增量同步（`PLANNED / NOT_IMPLEMENTED / NOT_RUN`）**：直接复用上游 **Hermes Agent Importers**，不重新编写扫描/同步框架；必须锁定具体上游 tag/commit 后逐一实测 **OpenClaw、Claude Code、Codex、Cursor、Grok Bot** 等来源的实际支持范围与增量同步能力，严禁把来源名单直接写成已验收。注：仓库现有 `adapters/personal_migration/` 仅实现 V17M-W02 基础扫描/规划/回滚（Claude/Codex/Cursor/Hermes profile）及单页 UI 叶子，尚未接入上游 Hermes Agent Importers 全量解析与增量同步。
+- **MIG02 · 对话历史与快速记忆导入（`PLANNED / NOT_IMPLEMENTED / NOT_RUN`）**：ChatGPT 与 Claude 对话历史直接复用 **LibreChat** 原有解析器；Gemini 对话历史补充 **Google Takeout** 解析器；**快速记忆导入**承担非结构化文本提取与分类。
+- **MIG03 · V17M 控制核、单库与四向去向路由（部分 V17M 基座已存在，下游桥接 `PLANNED / NOT_IMPLEMENTED / NOT_RUN`）**：迁移控制、幂等去重、安全回滚由 Mimi 现有 **V17M**（`adapters/personal_migration/`）统一承担；全程沿用秘秘现有记忆存储和工作空间，**禁止引入第二套数据库**。导入内容必须按规范四向路由并在实施与验收中逐项覆盖：
+  - 导入对话历史 → **会话历史**（`Chat History`）；
+  - 附件 → **资料库**（`Library`，并接入 **DSH 资源系统** `ui-sidebar-documentpreview` / `mimi-resource://` 预览）；
+  - 长期记忆 → **记忆管理**（`Memory Management` / **Mimi 四层记忆**，供持久化管理与检索）；
+  - Skills 与 MCP → **能力中心**（`Capability Center`，作为迁入能力管理/使用去向）。
+- **MIG04 · 规范入口、唯一组件复用、废止旧入口与 R2 冻结红线（`PLANNED / NOT_IMPLEMENTED / NOT_RUN`）**：统一用户可见功能名称为 **「导入与迁移」**（`Import and Migration`），必须将全部路由与去向纳入 VNext18 实施与验收：
+  - **唯一规范主入口**：`Settings > Personalization > Import and Migration`（`设置 > 个性化 > 导入与迁移`），邻接 **Memory**（记忆）。`Personalization` 页面项顺序严格固定为：① `Custom Instructions`（自定义指令） → ② `Memory`（记忆） → ③ `Import and Migration`（导入与迁移），副标题 **「ChatGPT, Claude, Gemini and other agents」**（`ChatGPT、Claude、Gemini 及其他智能体`） → ④ `Interaction Preferences`（交互偏好）。
+  - **仅两个快捷入口（三路由复用同一组件）**：① 首次启动（`first-run setup`）且严格位于**模型与执行环境配置之后**；② 记忆管理（`Memory Management`）内的 **「导入现有记忆」**（`Import existing memories`）。上述三处入口全部复用同一个共享组件（基于 `frontend/web/features/personal_migration/` 演进），不得复制多套割裂弹窗或重复逻辑。
+  - **废止与禁止规则**：本更新**废止并取代此前单独的「数据管理（`Data Management`）」入口**；**Capability Center（能力中心）与 Library（资料库）内禁止出现导入入口**（须清理/不得在能力中心暴露导入触发，注意现有 V17M-W08 能力中心旧挂载尚未按本规范迁出，须纳入实施改造）；**不新增任何一级导航**；**严禁修改已冻结的 R2 桌面布局**。
+- **MIG05 · 固定版本、许可证核验与诚实证据账本（`PLANNED / NOT_RUN`）**：接入 Hermes Agent Importers 与 LibreChat 前必须固定具体上游版本/commit、完成开源许可证兼容性核验并在仓库保留完整归属与版权声明；验收账本必须分五项独立给出实证（真实来源导入 / 重复导入去重 / 回滚 / 四层记忆检索 / DSH 附件预览），任何未实施或未实测能力必须明确标注，不得虚报。

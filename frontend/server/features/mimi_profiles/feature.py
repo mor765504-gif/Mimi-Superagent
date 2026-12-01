@@ -26,3 +26,23 @@ def register(app):
         if not isinstance(body, dict) or set(body) - {'request_key', 'title'}:
             raise ApiError(400, 'INVALID_SESSION', 'Request key and optional title required')
         return host.create_session(request.auth, {**body, 'bot_id': request.params['bot_id']})
+
+    @app.route('GET', BASE + '/model-routing')
+    def model_routing(request):
+        return get_profile_model_routing_hook(app, request.auth)
+
+
+def get_profile_model_routing_hook(app, auth=None):
+    """Resolve seat-to-model-role routing when providers_store is mounted."""
+    p_store = app.services.get('providers_store')
+    roles_data = p_store.get_model_roles() if p_store is not None else None
+    roles = roles_data.get('roles', {}) if isinstance(roles_data, dict) else {}
+    return {
+        'seat_roles': {
+            'mimi': roles.get('coordinator'),
+            'a3': roles.get('auxiliary'),
+            'worker': roles.get('worker'),
+        },
+        'roles_version': roles_data.get('version') if isinstance(roles_data, dict) else None,
+        'authenticated': bool(isinstance(auth, dict) and auth.get('authenticated')),
+    }

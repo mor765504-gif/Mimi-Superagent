@@ -159,7 +159,8 @@
         "add-mem",
         "del-mem",
         "memory:refresh",
-        "memory:remember"
+        "memory:remember",
+        "memory:import"
       ],
       "views": [
         "panel:memory"

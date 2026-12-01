@@ -7,7 +7,7 @@ const base = enterpriseFeature('browser_runtime');
 function handoffLabel(record, doc) {
   const en = language(doc) === 'en';
   const statusMap = {
-    waiting_user: en ? 'Waiting for user in EgoLite' : '等待你在 EgoLite 完成操作',
+    waiting_user: en ? 'Waiting for you in the browser' : '等待你在浏览器中完成操作',
     resumed: en ? 'Resumed' : '已恢复执行',
     cancelled: en ? 'Cancelled' : '已取消接管',
   };
@@ -27,8 +27,8 @@ function controlLabel(controlState, doc) {
   const en = language(doc) === 'en';
   const human = Boolean(controlState?.human_takeover_active || controlState?.control_owner === 'human');
   const text = human
-    ? (en ? 'EgoLite control: Human takeover active (agent paused)' : 'EgoLite 控制权：人工接管中（助手已暂停）')
-    : (en ? 'EgoLite control: Agent active' : 'EgoLite 控制权：助手控制中');
+    ? (en ? 'Browser control: Human takeover active (agent paused)' : '浏览器控制权：人工接管中（助手已暂停）')
+    : (en ? 'Browser control: Agent active' : '浏览器控制权：助手控制中');
   return controlState?.environment_id ? `${text} · ${controlState.environment_id}` : text;
 }
 

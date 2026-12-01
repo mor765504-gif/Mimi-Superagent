@@ -57,7 +57,6 @@ export function mountCapabilityCenter(ctx) {
 
   let disposed = false;
   let preset = 'cn';
-  let activeSection = 'capabilities';
   let loading = false;
   let catalogLoadedOnce = false;
   let loadError = null;
@@ -73,9 +72,6 @@ export function mountCapabilityCenter(ctx) {
   let pluginSlot = null;
   let pluginMountHandle = null;
   let pluginMountToken = 0;
-  let migrationSlot = null;
-  let migrationMountHandle = null;
-  let migrationMountToken = 0;
 
   // Header button in .head .tools (on-demand entry)
   const headTools = ctx.root.querySelector?.('.head .tools');
@@ -258,12 +254,15 @@ export function mountCapabilityCenter(ctx) {
           const receiptNote = q.receipt_ref
             ? say(`回执：${q.receipt_ref}`, `Receipt: ${q.receipt_ref}`)
             : say('尚无授权回执', 'No auth receipt yet');
+          const reason = q.reason === 'provider_readback_unavailable'
+            ? say('当前宿主未提供此连接器的核验数据', 'This host has no verification data for this connector')
+            : q.reason;
           return `<div class="cap-queue-item" data-cap-queue-row="${esc(q.id)}" data-availability="${esc(q.availability)}" data-connection-state="${esc(q.state)}">
             <div class="cap-queue-ident">
               <span class="cap-icon-box" aria-hidden="true">${iconHtml}</span>
               <div class="cap-queue-meta">
                 <b>${esc(qName)}</b> · <span class="cap-state" data-availability="${esc(q.availability)}" data-connection-state="${esc(q.state)}">${esc(availLabel)}</span>
-                <small>${esc(sharedNote)} · ${esc(receiptNote)}${q.reason ? ` · ${esc(q.reason)}` : ''}</small>
+                <small>${esc(sharedNote)} · ${esc(receiptNote)}${reason ? ` · ${esc(reason)}` : ''}</small>
               </div>
             </div>
             <div class="cap-queue-btns">
@@ -285,18 +284,6 @@ export function mountCapabilityCenter(ctx) {
       </div>
     </div>`;
 
-    const pendingAuthBadge = authRequiredIds.size > 0
-      ? `<span class="cap-tab-badge" data-cap-pending-auth>${authRequiredIds.size}</span>`
-      : '';
-    const sectionTabsHtml = `<div class="cap-section-tabs" role="tablist" aria-label="${esc(say('能力中心分区', 'Capability Center sections'))}">
-      <button type="button" role="tab" class="cap-section-tab" data-cap-section="capabilities" aria-selected="${String(activeSection === 'capabilities')}">
-        <span>${esc(say('工具与插件', 'Tools & Plugins'))}</span>${pendingAuthBadge}
-      </button>
-      <button type="button" role="tab" class="cap-section-tab" data-cap-section="migration" aria-selected="${String(activeSection === 'migration')}">
-        <span>${esc(say('导入已有环境', 'Import Workspace'))}</span>
-      </button>
-    </div>`;
-
     const returnBannerHtml = returnBanner
       ? `<div class="cap-return-banner" role="status" data-cap-return-banner data-return-kind="${esc(returnBanner.kind || 'ready')}">
           <span class="cap-return-copy">${esc(en() ? returnBanner.en : returnBanner.zh)}</span>
@@ -310,18 +297,17 @@ export function mountCapabilityCenter(ctx) {
         <span>${esc(loading ? say('正在同步状态…', 'Syncing status…') : loadError ? `${say('离线目录：', 'Offline catalog: ')}${loadError}` : say('按需启用你常用的工具；未核验的服务绝不标为已就绪', 'Enable only the tools you need; unverified services are never marked Ready'))}</span>
       </div>
       <div class="cap-head-controls">
-        ${activeSection === 'capabilities' ? `<div class="cap-presets" role="tablist" aria-label="${esc(say('生态预设', 'Ecosystem preset'))}">
+        <div class="cap-presets" role="tablist" aria-label="${esc(say('生态预设', 'Ecosystem preset'))}">
           <button type="button" role="tab" data-cap-preset="cn" aria-selected="${String(preset === 'cn')}">${esc(say('国内生态 (CN)', 'Domestic (CN)'))}</button>
           <button type="button" role="tab" data-cap-preset="global" aria-selected="${String(preset === 'global')}">${esc(say('国际生态 (Global)', 'International (Global)'))}</button>
         </div>
-        <button type="button" class="ghost" data-cap-refresh title="${esc(say('刷新状态', 'Refresh'))}">${esc(say('刷新', 'Refresh'))}</button>` : ''}
+        <button type="button" class="ghost" data-cap-refresh title="${esc(say('刷新状态', 'Refresh'))}">${esc(say('刷新', 'Refresh'))}</button>
         <button type="button" class="ghost" data-cap-close aria-label="${esc(say('关闭能力中心', 'Close Capability Center'))}">${esc(say('关闭', 'Close'))}</button>
       </div>
     </header>
     <div class="cap-body">
-      ${sectionTabsHtml}
       ${returnBannerHtml}
-      <div class="cap-pane" data-cap-capabilities-pane ${activeSection === 'capabilities' ? '' : 'hidden'}>
+      <div class="cap-pane" data-cap-capabilities-pane>
         <p class="cap-honesty-note" role="note">${esc(preset === 'cn'
           ? say('国内目录提供常见协作、文档与云存储连接预设，支持按需启用或切换同类工具；所有服务都在实际核验与授权后才会标为「已就绪」。', 'Domestic preset covers common collaboration, docs, and cloud integrations on demand; services show as Ready only after verification and authorization.')
           : say('国际目录同一服务商（如 Google 的 Gmail 与 Calendar）仅在官方支持时合并授权，同时保留各自独立回执与手动配置入口。', 'International preset shares sign-in only where officially supported (e.g., Google for Gmail & Calendar), keeping separate receipts and manual fallback paths.'))}</p>
@@ -335,26 +321,11 @@ export function mountCapabilityCenter(ctx) {
         </section>
         <section class="cap-plugins-section" data-cap-plugins-host aria-label="${esc(say('插件扩展管理', 'Plugin Extensions'))}"></section>
       </div>
-      <section class="cap-migration-section" data-cap-migration-host aria-label="${esc(say('导入已有 AI 工作环境', 'Import Existing AI Workspace'))}" ${activeSection === 'migration' ? '' : 'hidden'}></section>
     </div>`;
     const hostEl = typeof dialog.querySelector === 'function' ? dialog.querySelector('[data-cap-plugins-host]') : null;
     if (hostEl && pluginSlot) {
       hostEl.replaceChildren?.(pluginSlot);
     }
-    const migHostEl = typeof dialog.querySelector === 'function' ? dialog.querySelector('[data-cap-migration-host]') : null;
-    if (migHostEl && migrationSlot) {
-      migHostEl.replaceChildren?.(migrationSlot);
-    }
-  }
-
-  function ensureMigrationStylesheet() {
-    if (disposed || !doc?.head || typeof doc.createElement !== 'function') return;
-    if (doc.head.querySelector?.('link[data-pmig-stylesheet]')) return;
-    const link = doc.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = '/web/features/personal_migration/migration.css';
-    link.setAttribute?.('data-pmig-stylesheet', 'true');
-    doc.head.append?.(link);
   }
 
   function ensurePluginsMounted() {
@@ -383,77 +354,27 @@ export function mountCapabilityCenter(ctx) {
       });
   }
 
-  function ensureMigrationMounted() {
-    if (disposed || typeof doc.createElement !== 'function' || typeof dialog.querySelector !== 'function') return;
-    ensureMigrationStylesheet();
-    const token = ++migrationMountToken;
-    if (!migrationSlot) {
-      migrationSlot = doc.createElement('div');
-      migrationSlot.setAttribute?.('data-cap-migration-slot', '');
-    }
-    const hostEl = dialog.querySelector('[data-cap-migration-host]');
-    if (hostEl && !migrationSlot.parentNode) {
-      hostEl.replaceChildren?.(migrationSlot);
-    }
-    if (migrationMountHandle) return;
-    void import('../features/personal_migration/index.js')
-      .then(({ mountPersonalMigrationView }) => {
-        if (disposed || !dialog.open || token !== migrationMountToken || !migrationSlot || migrationMountHandle) return;
-        migrationMountHandle = mountPersonalMigrationView(ctx, migrationSlot, { embedded: true });
-      })
-      .catch(() => {
-        // Keep capability center resilient when personal_migration leaf is absent in minimal harnesses.
-      });
-  }
-
-  function setSection(section) {
-    const next = section === 'migration' ? 'migration' : 'capabilities';
-    if (next === activeSection && dialog.open) {
-      if (next === 'migration') ensureMigrationMounted();
-      else ensurePluginsMounted();
-      return;
-    }
-    activeSection = next;
-    render();
-    if (!dialog.open) return;
-    if (activeSection === 'migration') {
-      ensureMigrationMounted();
-    } else {
-      ensurePluginsMounted();
-      if (!catalogLoadedOnce) void refreshFromHost();
-    }
-  }
-
   function open(initialPresetOrOptions) {
     if (disposed) return;
     const opts = typeof initialPresetOrOptions === 'string'
       ? { preset: initialPresetOrOptions }
       : (initialPresetOrOptions && typeof initialPresetOrOptions === 'object' ? initialPresetOrOptions : {});
     if (opts.preset && CATALOG_PRESETS.includes(opts.preset)) preset = opts.preset;
-    activeSection = opts.section === 'migration' ? 'migration' : 'capabilities';
     returnBanner = null;
     previousFocus = doc.activeElement;
     if (ctx.root) ctx.root.inert = true;
     if (typeof dialog.showModal === 'function' && !dialog.open) dialog.showModal();
     else dialog.setAttribute('open', '');
     render();
-    if (activeSection === 'migration') {
-      ensureMigrationMounted();
-    } else {
-      ensurePluginsMounted();
-      void refreshFromHost();
-    }
+    ensurePluginsMounted();
+    void refreshFromHost();
   }
 
   function close({ returnToTask = false } = {}) {
     pluginMountToken += 1;
-    migrationMountToken += 1;
     try { pluginMountHandle?.dispose?.(); } catch {}
     pluginMountHandle = null;
     try { pluginSlot?.replaceChildren?.(); } catch {}
-    try { migrationMountHandle?.dispose?.(); } catch {}
-    migrationMountHandle = null;
-    try { migrationSlot?.replaceChildren?.(); } catch {}
     returnBanner = null;
     if (ctx.root) ctx.root.inert = false;
     if (typeof dialog.close === 'function' && dialog.open) dialog.close();
@@ -465,7 +386,7 @@ export function mountCapabilityCenter(ctx) {
       } else if (previousFocus?.focus) {
         previousFocus.focus();
       }
-      ctx.emit?.('capability:returned-to-task', { section: activeSection });
+      ctx.emit?.('capability:returned-to-task', { section: 'capabilities' });
       return;
     }
     if (previousFocus?.focus) previousFocus.focus();
@@ -547,6 +468,7 @@ export function mountCapabilityCenter(ctx) {
       return res;
     } catch (err) {
       if ([404, 501, 503].includes(err?.status)) {
+        ctx.ui?.toast?.(say('连接核验服务暂不可用', 'Connection verification is unavailable'));
         await refreshFromHost();
         return null;
       }
@@ -635,8 +557,7 @@ export function mountCapabilityCenter(ctx) {
     const opener = event.target?.closest?.('[data-open-capabilities]');
     if (opener) {
       event.preventDefault();
-      const targetSection = opener.dataset?.capSection || opener.getAttribute?.('data-cap-section') || 'capabilities';
-      open({ preset: opener.dataset?.preset, section: targetSection });
+      open({ preset: opener.dataset?.preset });
       return;
     }
     if (!dialog.contains?.(event.target)) return;
@@ -646,12 +567,6 @@ export function mountCapabilityCenter(ctx) {
 
     const returnBtn = event.target.closest('[data-cap-return-task]');
     if (returnBtn) { close({ returnToTask: true }); return; }
-
-    const sectionBtn = event.target.closest('[data-cap-section]');
-    if (sectionBtn) {
-      setSection(sectionBtn.dataset?.capSection || sectionBtn.getAttribute?.('data-cap-section'));
-      return;
-    }
 
     const refreshBtn = event.target.closest('[data-cap-refresh]');
     if (refreshBtn) { void refreshFromHost(); return; }
@@ -749,20 +664,6 @@ export function mountCapabilityCenter(ctx) {
       };
       render();
     }),
-    ctx.on?.('migration:applied', p => {
-      if (!dialog.open) return;
-      const pendingReauth = Array.isArray(p?.reauth_groups) ? p.reauth_groups.length : 0;
-      returnBanner = {
-        kind: 'migration',
-        zh: pendingReauth > 0
-          ? `已完成导入（另有 ${pendingReauth} 组账号可稍后重新授权），可先回到当前对话。`
-          : '已完成导入，可立即回到当前对话继续。',
-        en: pendingReauth > 0
-          ? `Workspace items imported (${pendingReauth} account group(s) can be re-authorized anytime). Ready to return to chat.`
-          : 'Workspace items imported. Ready to return to your active chat.',
-      };
-      render();
-    }),
     ctx.on?.('capability:tool-ready', () => {
       if (!dialog.open) return;
       returnBanner = {
@@ -795,7 +696,6 @@ export function mountCapabilityCenter(ctx) {
     open,
     close,
     returnToTask,
-    setSection,
     setPreset(next) {
       if (!CATALOG_PRESETS.includes(next)) throw new Error('Invalid preset');
       preset = next;
@@ -823,8 +723,8 @@ export function mountCapabilityCenter(ctx) {
       const queue = buildAuthQueue(allEntriesMap(), selectedIds, authRequiredIds, authStatuses, disabledIds);
       return {
         preset,
-        section: activeSection,
-        migrationMounted: Boolean(migrationMountHandle),
+        section: 'capabilities',
+        migrationMounted: false,
         returnBanner: returnBanner ? { ...returnBanner } : null,
         entries,
         queue,
@@ -836,13 +736,9 @@ export function mountCapabilityCenter(ctx) {
       if (disposed) return;
       disposed = true;
       pluginMountToken += 1;
-      migrationMountToken += 1;
       try { pluginMountHandle?.dispose?.(); } catch {}
       pluginMountHandle = null;
       pluginSlot = null;
-      try { migrationMountHandle?.dispose?.(); } catch {}
-      migrationMountHandle = null;
-      migrationSlot = null;
       if (ctx.root) ctx.root.inert = false;
       offs.forEach(off => off());
       doc.removeEventListener?.('click', onDocClick);

@@ -1,7 +1,6 @@
 import http.client
 import json
 from pathlib import Path
-import socket
 import sys
 import shutil
 import subprocess
@@ -16,13 +15,14 @@ from server.shared.transport import ApiError, Transport
 
 class HostTests(unittest.TestCase):
     def setUp(self):
-        Path('.local').mkdir(exist_ok=True)
+        self.temp_dir = tempfile.TemporaryDirectory(prefix='ui26-host-')
+        self.addCleanup(self.temp_dir.cleanup)
         self.app = App()
         @self.app.route('POST', '/api/features/test/items/<item_id>')
         def item(request):
             return {'id': request.params['item_id'], 'body': request.json, 'principal': request.auth['principal'], 'fixture': request.fixture}
         self.server = create_server(self.app, 0)
-        self.port = self.server.server_port
+        self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
 
@@ -86,7 +86,7 @@ class HostTests(unittest.TestCase):
         self.assertEqual(json.loads(self.request('GET', '/api/features/test/things/abc')[1]), {'id': 'abc'})
         with self.assertRaises(ValueError):
             self.app.route('GET', '/api/features/test/things/{thing_id}')(lambda req: {})
-        with tempfile.TemporaryDirectory(dir='.local') as directory:
+        with tempfile.TemporaryDirectory(dir=self.temp_dir.name) as directory:
             root = Path(directory)
             (root / 'docs/worklines').mkdir(parents=True)
             (root / 'server/features/test').mkdir(parents=True)
@@ -120,7 +120,7 @@ class HostTests(unittest.TestCase):
         self.assertEqual(data.count(b'event:'), 2); self.assertEqual(closed, [True])
 
     def test_public_web_symlink_cannot_expose_private_host_files(self):
-        with tempfile.TemporaryDirectory(dir='.local') as directory:
+        with tempfile.TemporaryDirectory(dir=self.temp_dir.name) as directory:
             root = Path(directory).resolve()
             (root / 'web').mkdir(); (root / 'server').mkdir()
             (root / 'server/secret.py').write_text('private')
@@ -145,7 +145,7 @@ class HostTests(unittest.TestCase):
             transport.request('core', 'https://unconfigured.invalid/')
 
     def test_executable_registration_uses_shared_response_class(self):
-        with tempfile.TemporaryDirectory(dir='.local') as directory:
+        with tempfile.TemporaryDirectory(dir=self.temp_dir.name) as directory:
             root = Path(directory).resolve()
             for relative in ['server/app.py', 'server/auth/context.py', 'server/shared/transport.py']:
                 destination = root / relative
@@ -175,34 +175,40 @@ class HostTests(unittest.TestCase):
                 f"            Path({str(terminal)!r}).touch()\n"
                 "            yield b'event: fixture.completed\\ndata: {}\\n\\n'\n"
                 "        return Response(frames(), 'text/event-stream')\n")
-            sub_port = None
-            for cand_port in range(18266, 18270):
-                try:
-                    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe_sock:
-                        probe_sock.bind(('127.0.0.1', cand_port))
-                    sub_port = cand_port
-                    break
-                except OSError:
-                    continue
-            if sub_port is None:
-                self.fail('no free I0 port in 18266-18269')
-            process = subprocess.Popen([sys.executable, str(root / 'server/app.py'), '--port', str(sub_port), '--fixture'], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            port_file = root / 'listener-port'
+            # Keep the real __main__ registration path, whose CLI reserves I0
+            # ports, but bind the test listener atomically to an OS-chosen port.
+            launcher = (
+                "import http.server, runpy, sys\n"
+                "from pathlib import Path\n"
+                "port_path = Path(sys.argv[2])\n"
+                "class EphemeralServer(http.server.ThreadingHTTPServer):\n"
+                "    def __init__(self, address, handler):\n"
+                "        super().__init__((address[0], 0), handler)\n"
+                "        port_path.write_text(str(self.server_address[1]))\n"
+                "http.server.ThreadingHTTPServer = EphemeralServer\n"
+                "app_path = sys.argv[1]\n"
+                "sys.argv = [app_path, '--fixture']\n"
+                "runpy.run_path(app_path, run_name='__main__')\n"
+            )
+            process = subprocess.Popen([sys.executable, '-B', '-c', launcher, str(root / 'server/app.py'), str(port_file)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             try:
                 for attempt in range(50):
                     try:
-                        connection = http.client.HTTPConnection('127.0.0.1', sub_port, timeout=1)
+                        port = int(port_file.read_text())
+                        connection = http.client.HTTPConnection('127.0.0.1', port, timeout=1)
                         connection.request('GET', '/api/features/probe/raw')
                         response = connection.getresponse(); data = response.read(); status = response.status
                         connection.close()
                         break
-                    except OSError:
+                    except (OSError, ValueError):
                         if process.poll() is not None:
                             self.fail(process.communicate()[1].decode())
                         time.sleep(.05)
                 else:
                     self.fail('isolated executable did not start')
                 self.assertEqual((status, data), (200, b'executable-response'))
-                connection = http.client.HTTPConnection('127.0.0.1', sub_port, timeout=2)
+                connection = http.client.HTTPConnection('127.0.0.1', port, timeout=2)
                 started = time.monotonic()
                 try:
                     connection.request('GET', '/api/features/probe/stream')
