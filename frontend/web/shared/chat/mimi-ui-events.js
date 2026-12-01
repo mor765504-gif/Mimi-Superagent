@@ -16,7 +16,19 @@ export const UI_EVENT_TYPES = Object.freeze([
   'turn.failed',
 ]);
 
-const UI_EVENT_SET = new Set(UI_EVENT_TYPES);
+export const COLLAB_UI_EVENT_TYPES = Object.freeze([
+  'collab.plan',
+  'collab.task.updated',
+  'collab.worker.status',
+  'collab.completed',
+]);
+
+export const ALL_UI_EVENT_TYPES = Object.freeze([
+  ...UI_EVENT_TYPES,
+  ...COLLAB_UI_EVENT_TYPES,
+]);
+
+const UI_EVENT_SET = new Set(ALL_UI_EVENT_TYPES);
 
 const SECRET_KEYS = new Set([
   'password', 'passwd', 'pwd', 'secret', 'otp', 'totp', 'code', 'passcode',
@@ -144,6 +156,12 @@ function pickSafeActivityMeta(safeInner, envelope = {}, rawEvent = {}) {
   for (const key of [
     'provider',
     'agent_id',
+    'agent_name',
+    'seat_id',
+    'task_id',
+    'attempt_id',
+    'parent_task_id',
+    'model',
     'mcp_server',
     'skill_name',
     'activity_type',
@@ -154,6 +172,12 @@ function pickSafeActivityMeta(safeInner, envelope = {}, rawEvent = {}) {
     if (typeof safeInner[key] === 'string' && safeInner[key].trim()) {
       meta[key] = safeInner[key].trim();
     }
+  }
+
+  if (Number.isInteger(safeInner.completed_count)) meta.completed_count = safeInner.completed_count;
+  if (Number.isInteger(safeInner.total_count)) meta.total_count = safeInner.total_count;
+  if (safeInner.avatar_spec && typeof safeInner.avatar_spec === 'object' && !Array.isArray(safeInner.avatar_spec)) {
+    meta.avatar_spec = safeInner.avatar_spec;
   }
 
   if (!meta.mcp_server) {
@@ -428,6 +452,30 @@ export function translateMimiUiEvent(event, { originSessionId, assistantContentF
           ...safeMeta,
           ...treeLineage,
           error: String(safeInner.reason || safeInner.error || 'Turn failed'),
+        },
+      });
+      break;
+    }
+    case 'collab.plan':
+    case 'collab.task.updated':
+    case 'collab.worker.status':
+    case 'collab.completed': {
+      const collabSideMap = {
+        'collab.plan': 'collab:plan',
+        'collab.task.updated': 'collab:task-updated',
+        'collab.worker.status': 'collab:worker-status',
+        'collab.completed': 'collab:completed',
+      };
+      sideEvents.push({
+        name: collabSideMap[type],
+        payload: {
+          session_id,
+          origin_session_id,
+          run_id,
+          message_id,
+          ...safeMeta,
+          ...treeLineage,
+          ...safeInner,
         },
       });
       break;

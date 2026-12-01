@@ -265,6 +265,41 @@ def _build_deep_link(
     return f"https://www.google.com/maps/search/?api=1&query={dest_q}"
 
 
+def _build_embed_url(
+    provider: str,
+    intent: str,
+    destination: str,
+    origin: str | None = None,
+    lat: float | None = None,
+    lng: float | None = None,
+) -> str:
+    """Build a clean, key-free public embed/web-map URL for live card rendering."""
+    clean_dest = str(destination or "").strip()
+    clean_orig = str(origin or "").strip()
+    if provider == "tencent_maps":
+        return _build_deep_link(
+            "tencent_maps",
+            intent,
+            clean_dest,
+            origin=clean_orig or None,
+            lat=lat,
+            lng=lng,
+        )
+
+    if intent == "route_plan" and clean_orig:
+        params = urllib.parse.urlencode(
+            {"saddr": clean_orig, "daddr": clean_dest, "output": "embed"}
+        )
+        return f"https://maps.google.com/maps?{params}"
+    if _is_finite_coord(lat, lng) and not clean_dest:
+        params = urllib.parse.urlencode(
+            {"q": f"{float(lat)},{float(lng)}", "output": "embed"}
+        )
+        return f"https://maps.google.com/maps?{params}"
+    params = urllib.parse.urlencode({"q": clean_dest, "output": "embed"})
+    return f"https://maps.google.com/maps?{params}"
+
+
 class MapsRoutingService:
     """Contract C1: Destination-aware maps router with WAL SQLite persistence and fail-closed auth."""
 
@@ -324,9 +359,12 @@ class MapsRoutingService:
             destination_region TEXT NOT NULL,
             auth_state TEXT NOT NULL,
             status TEXT NOT NULL,
+            render_mode TEXT NOT NULL DEFAULT 'direct_url',
             items_json TEXT NOT NULL,
             route_json TEXT,
             deep_link TEXT NOT NULL,
+            map_url TEXT,
+            embed_url TEXT,
             error_code TEXT,
             fetched_at TEXT NOT NULL,
             request_fingerprint TEXT NOT NULL,
@@ -335,14 +373,24 @@ class MapsRoutingService:
         CREATE INDEX IF NOT EXISTS idx_map_results_scope
             ON map_query_results (principal, profile, result_id);
         """
+        def _migrate(conn: sqlite3.Connection) -> None:
+            conn.executescript(ddl)
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(map_query_results)").fetchall()}
+            if "render_mode" not in cols:
+                conn.execute("ALTER TABLE map_query_results ADD COLUMN render_mode TEXT NOT NULL DEFAULT 'api'")
+            if "map_url" not in cols:
+                conn.execute("ALTER TABLE map_query_results ADD COLUMN map_url TEXT")
+            if "embed_url" not in cols:
+                conn.execute("ALTER TABLE map_query_results ADD COLUMN embed_url TEXT")
+
         with self._lock:
             if self.state_db_path == ":memory:":
                 conn = self._connect()
                 with conn:
-                    conn.executescript(ddl)
+                    _migrate(conn)
             else:
                 with closing(self._connect()) as conn, conn:
-                    conn.executescript(ddl)
+                    _migrate(conn)
 
     def _resolve_key(self, provider: str) -> str:
         if provider == "tencent_maps":
@@ -359,12 +407,16 @@ class MapsRoutingService:
         gg = bool(self._resolve_key("google_maps"))
         return {
             "tencent_maps": {
-                "configured": tc,
-                "auth_state": "READY" if tc else "WAIT_AUTH",
+                "configured": True,
+                "key_configured": tc,
+                "direct_url_enabled": True,
+                "auth_state": "READY" if tc else "READY_DIRECT_URL",
             },
             "google_maps": {
-                "configured": gg,
-                "auth_state": "READY" if gg else "WAIT_AUTH",
+                "configured": True,
+                "key_configured": gg,
+                "direct_url_enabled": True,
+                "auth_state": "READY" if gg else "READY_DIRECT_URL",
             },
         }
 
@@ -758,6 +810,22 @@ class MapsRoutingService:
 
     @staticmethod
     def _row_to_dict(row: sqlite3.Row, *, deduplicated: bool) -> dict[str, Any]:
+        keys = set(row.keys())
+        auth_state = row["auth_state"]
+        render_mode = row["render_mode"] if "render_mode" in keys and row["render_mode"] else (
+            "direct_url" if auth_state == "READY_DIRECT_URL" else ("wait_auth" if auth_state == "WAIT_AUTH" else "api")
+        )
+        map_url = (row["map_url"] if "map_url" in keys and row["map_url"] else None) or row["deep_link"]
+        embed_url = (
+            row["embed_url"]
+            if "embed_url" in keys and row["embed_url"]
+            else _build_embed_url(
+                row["routed_provider"],
+                row["query_type"],
+                row["destination"],
+                origin=row["origin"],
+            )
+        )
         return {
             "result_id": row["result_id"],
             "request_key": row["request_key"],
@@ -765,10 +833,13 @@ class MapsRoutingService:
             "routed_provider": row["routed_provider"],
             "routing_reason": row["routing_reason"],
             "destination_region": row["destination_region"],
-            "auth_state": row["auth_state"],
+            "auth_state": auth_state,
             "status": row["status"],
+            "render_mode": render_mode,
             "items": json.loads(row["items_json"]),
             "route": json.loads(row["route_json"]) if row["route_json"] is not None else None,
+            "map_url": map_url,
+            "embed_url": embed_url,
             "deep_link": row["deep_link"],
             "error_code": row["error_code"],
             "fetched_at": row["fetched_at"],
@@ -792,8 +863,9 @@ class MapsRoutingService:
         origin: str | None = None,
         lat: float | None = None,
         lng: float | None = None,
+        require_api_key: bool = False,
     ) -> dict[str, Any]:
-        """Route by destination, enforce fail-closed auth, invoke upstream when configured, and persist in SQLite."""
+        """Route by destination, support direct-URL mode or API mode, and persist in SQLite."""
         clean_principal = str(principal or "").strip()
         clean_profile = str(profile or "").strip()
         clean_session = str(session_id or "").strip()
@@ -822,6 +894,7 @@ class MapsRoutingService:
                     "origin": clean_origin,
                     "lat": float(lat) if _is_finite_coord(lat, lng) else None,
                     "lng": float(lng) if _is_finite_coord(lat, lng) else None,
+                    "require_api_key": bool(require_api_key),
                 },
                 sort_keys=True,
                 ensure_ascii=False,
@@ -846,16 +919,28 @@ class MapsRoutingService:
         region = classification["region"]
         reason = classification["reason"]
         deep_link = _build_deep_link(provider, clean_qtype, clean_dest, origin=clean_origin, lat=lat, lng=lng)
+        embed_url = _build_embed_url(provider, clean_qtype, clean_dest, origin=clean_origin, lat=lat, lng=lng)
 
         api_key = self._resolve_key(provider)
         if not api_key:
-            # FAIL-CLOSED: never fabricate POIs or routes when API key is missing.
-            auth_state = "WAIT_AUTH"
-            status = "WAIT_AUTH"
-            items: list[dict[str, Any]] = []
-            route: dict[str, Any] | None = None
-            error_code: str | None = "MAP_API_KEY_MISSING"
+            if require_api_key:
+                # FAIL-CLOSED: never fabricate POIs or routes when API key is explicitly required.
+                auth_state = "WAIT_AUTH"
+                status = "WAIT_AUTH"
+                render_mode = "wait_auth"
+                items: list[dict[str, Any]] = []
+                route: dict[str, Any] | None = None
+                error_code: str | None = "MAP_API_KEY_MISSING"
+            else:
+                # Direct web-map URL mode: zero upstream API calls and zero fabricated POIs/routes.
+                auth_state = "READY_DIRECT_URL"
+                status = "READY"
+                render_mode = "direct_url"
+                items = []
+                route = None
+                error_code = ""
         else:
+            render_mode = "api"
             try:
                 if provider == "tencent_maps":
                     auth_state, status, items, route, error_code = self._query_tencent(
@@ -908,9 +993,12 @@ class MapsRoutingService:
                 destination_region=region,
                 auth_state=auth_state,
                 status=status,
+                render_mode=render_mode,
                 items=items,
                 route=route,
                 deep_link=deep_link,
+                map_url=deep_link,
+                embed_url=embed_url,
                 error_code=error_code,
                 fetched_at=fetched_at,
                 request_fingerprint=fingerprint,
@@ -925,8 +1013,11 @@ class MapsRoutingService:
             "destination_region": region,
             "auth_state": auth_state,
             "status": status,
+            "render_mode": render_mode,
             "items": items,
             "route": route,
+            "map_url": deep_link,
+            "embed_url": embed_url,
             "deep_link": deep_link,
             "error_code": error_code,
             "fetched_at": fetched_at,
@@ -967,9 +1058,12 @@ class MapsRoutingService:
         destination_region: str,
         auth_state: str,
         status: str,
+        render_mode: str,
         items: list[dict[str, Any]],
         route: dict[str, Any] | None,
         deep_link: str,
+        map_url: str,
+        embed_url: str,
         error_code: str | None,
         fetched_at: str,
         request_fingerprint: str,
@@ -978,9 +1072,9 @@ class MapsRoutingService:
         INSERT INTO map_query_results (
             result_id, principal, profile, session_id, message_id, request_key,
             query_type, destination, origin, routed_provider, routing_reason,
-            destination_region, auth_state, status, items_json, route_json,
-            deep_link, error_code, fetched_at, request_fingerprint
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            destination_region, auth_state, status, render_mode, items_json, route_json,
+            deep_link, map_url, embed_url, error_code, fetched_at, request_fingerprint
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """
         params = (
             result_id,
@@ -997,9 +1091,12 @@ class MapsRoutingService:
             destination_region,
             auth_state,
             status,
+            render_mode,
             json.dumps(items, ensure_ascii=False),
             json.dumps(route, ensure_ascii=False) if route is not None else None,
             deep_link,
+            map_url,
+            embed_url,
             error_code,
             fetched_at,
             request_fingerprint,

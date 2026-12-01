@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import {
@@ -26,6 +27,7 @@ import {
   signCommercePayload,
   validateCommercePaymentBlock,
   renderCommercePaymentBlock,
+  renderCardBrandBadgeHTML,
   redactSensitivePaymentFields,
 } from '../web/shared/genui/templates/commerce-payment.js';
 import { createBlockStore } from '../web/shared/genui-state.js';
@@ -829,4 +831,120 @@ test('browser genui-state preserves Core-verified commerce HTML only for provena
   }, { provenance: 'core' });
   assert.equal(tamperedSnap.blocks[0].valid, false);
   assert.match(tamperedSnap.blocks[0].html, /payment_signature_verifier_missing_fail_closed/);
+});
+
+test('WP-1C payment-sandbox.css defines modal scrim, dialog, brand grid, form inputs, primary button, and mobile layout', () => {
+  const cssPath = resolve(new URL('../web/styles/payment-sandbox.css', import.meta.url).pathname);
+  const css = readFileSync(cssPath, 'utf8');
+  for (const requiredSelector of [
+    '.gu-payment-sandbox-modal',
+    'position: fixed',
+    'z-index: 1200',
+    '.gu-ps-dialog',
+    ':root:not([data-theme="dark"]) .gu-ps-dialog',
+    '.gu-ps-head',
+    '.gu-ps-brands',
+    'grid-template-columns: repeat(3, minmax(0, 1fr))',
+    '.gu-ps-brands .gu-btn.is-selected',
+    '.gu-ps-form',
+    '.gu-ps-row',
+    '.gu-ps-form input',
+    '.gu-btn.gu-btn-primary',
+    '.gu-card-brand-badge',
+    '@media (max-width: 600px)',
+  ]) {
+    assert.ok(css.includes(requiredSelector), `Missing CSS rule/token: ${requiredSelector}`);
+  }
+});
+
+test('WP-1C renders inline card network SVG logos across UserTakeoverGate, PaymentSandbox modal, and PaymentReceipt without external URLs', () => {
+  // 1. renderCardBrandBadgeHTML emits self-closing inline SVG inside non-interactive <span>
+  for (const [brand, colorHex] of [['visa', '#1A1F71'], ['mastercard', '#EB001B'], ['unionpay', '#E21836']]) {
+    const badge = renderCardBrandBadgeHTML(brand, { compact: true });
+    assert.match(badge, new RegExp(`^<span[^>]+data-card-brand-badge="${brand}"`));
+    assert.match(badge, /<svg[^>]+class="gu-card-brand-svg"/);
+    assert.ok(badge.includes(colorHex), `Expected ${brand} brand color ${colorHex}`);
+    assert.doesNotMatch(badge, /https?:\/\/|<img|<button|<input/i);
+  }
+  assert.equal(renderCardBrandBadgeHTML('unknown-network'), '');
+
+  // 2. UserTakeoverGate renders all 3 card network SVG logos alongside Visa / Mastercard / 银联 UnionPay
+  const gate = signCommercePayload({
+    type: 'UserTakeoverGate',
+    order_ref: 'ord-logos-1',
+    provider: 'stripe',
+    merchant_id: 'm-logo',
+    merchant_name: 'LogoShop',
+    amount_minor: 4200,
+    currency: 'USD',
+    takeover_nonce: 'nonce-logos-1',
+    supported_brands: 'visa,mastercard,unionpay',
+    pause_observation: true,
+    mgrs_policy: 'E3_G12_USER_FINAL_TAKEOVER',
+    sandbox_mode: true,
+  }, SECRET_KEY);
+  const renderedGate = renderCommercePaymentBlock(gate, { secretKey: SECRET_KEY, trustedHandoff: true });
+  assert.equal(renderedGate.valid, true);
+  assert.match(renderedGate.html, /data-supported-brand-badges="true"/);
+  assert.match(renderedGate.html, /data-card-brand-badge="visa"/);
+  assert.match(renderedGate.html, /data-card-brand-badge="mastercard"/);
+  assert.match(renderedGate.html, /data-card-brand-badge="unionpay"/);
+  assert.match(renderedGate.html, /class="gu-btn gu-btn-primary"/);
+  assert.ok(renderedGate.html.includes('Visa / Mastercard / 银联 UnionPay'));
+
+  // 3. PaymentSandbox modal wraps dialog in .gu-ps-dialog, shows SVG logos in .gu-ps-brands, and closes cleanly on scrim click
+  const doc = createPaymentTestDom('zh-CN');
+  const root = doc.createElement('div');
+  doc.body.append(root);
+  root.innerHTML = renderedGate.html;
+
+  const controller = mountPaymentSandbox({ root, doc, secretKey: SECRET_KEY });
+  try {
+    root.querySelector('[data-host-takeover-confirm="true"]').click();
+    const modal = doc.body.querySelector('[data-payment-sandbox-modal="true"]');
+    assert.ok(modal, 'Expected modal');
+    const dialog = modal.querySelector('.gu-ps-dialog');
+    assert.ok(dialog, 'Expected .gu-ps-dialog wrapper');
+    assert.ok(dialog.querySelector('.gu-ps-head [data-payment-sandbox-close="true"]'), 'Expected header close button');
+    assert.ok(dialog.querySelector('.gu-ps-row input[name="expiry"]'), 'Expected expiry inside .gu-ps-row');
+    assert.ok(dialog.querySelector('.gu-ps-row input[name="cvv"]'), 'Expected cvv inside .gu-ps-row');
+    for (const b of ['visa', 'mastercard', 'unionpay']) {
+      const btn = dialog.querySelector(`.gu-ps-brands [data-brand-option="${b}"]`);
+      assert.ok(btn, `Expected brand button ${b}`);
+      assert.ok(btn.querySelector(`[data-card-brand-badge="${b}"] svg`), `Expected SVG logo inside ${b} button`);
+    }
+    const panInput = dialog.querySelector('input[name="card_number"]');
+    panInput.value = '4111111111110006';
+    // Clicking inside dialog does NOT close modal
+    dialog.click();
+    assert.ok(doc.body.querySelector('[data-payment-sandbox-modal="true"]'), 'Clicking dialog must keep modal open');
+    // Clicking backdrop scrim closes modal and clears sensitive inputs
+    modal.click();
+    assert.equal(doc.body.querySelector('[data-payment-sandbox-modal="true"]'), null);
+    assert.equal(panInput.value, '');
+  } finally {
+    controller.dispose();
+  }
+
+  // 4. PaymentReceipt renders matched brand SVG logo alongside brand label + last4 with zero interactive controls
+  const receipt = signCommercePayload({
+    type: 'PaymentReceipt',
+    receipt_id: 'rcpt-logo-1',
+    order_ref: 'ord-logos-1',
+    effect_id: 'ab12cd34ef56ab12cd34ef56',
+    provider: 'stripe',
+    merchant_name: 'LogoShop',
+    amount_minor: 4200,
+    currency: 'USD',
+    provider_status: 'succeeded',
+    card_brand: 'unionpay',
+    payment_method_last4: '0001',
+    sandbox_mode: true,
+  }, SECRET_KEY);
+  const renderedReceipt = renderCommercePaymentBlock(receipt, { secretKey: SECRET_KEY });
+  assert.equal(renderedReceipt.valid, true);
+  assert.match(renderedReceipt.html, /class="gu-pay-method"/);
+  assert.match(renderedReceipt.html, /data-card-brand-badge="unionpay"/);
+  assert.ok(renderedReceipt.html.includes('银联 UnionPay •••• 0001'));
+  assert.doesNotMatch(renderedReceipt.html, /<button|<input|data-host-takeover-confirm/);
 });

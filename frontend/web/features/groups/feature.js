@@ -64,7 +64,8 @@ export async function reloadGroups(ctx) {
 }
 function paintMapping(ctx, copyOnly=false){
  const s=state(ctx);if(!s.mappingElement)return;
- s.mappingElement.hidden=s.status==='ready' && s.items.length>0;
+ const hasRosterEntries=Boolean((ctx.prototype.get('WORKERS')||[]).length)||Boolean(ctx.slots?.list?.querySelector?.('.rs-agent-row, .rs-layer-agents, .rs-chat, [data-worker-id]'));
+ s.mappingElement.hidden=s.status==='ready' && (s.items.length>0 || hasRosterEntries);
  const html=s.status==='ready'?t('暂无群聊或侧聊'):s.status==='loading'?t('正在读取群聊与侧聊…'):`${t('群聊与侧聊读取不可用')} <button data-act="groups:refresh">${t('重试')}</button>`;
  if(copyOnly) updateCopy(s.mappingElement,html); else s.mappingElement.innerHTML=html;
 }
@@ -201,7 +202,7 @@ export default {
     s.mappingElement=ctx.root.ownerDocument.createElement('div');s.mappingElement.className='ro';s.mappingElement.setAttribute('role','status');(ctx.slots.list?.parentElement || ctx.root).append(s.mappingElement);
     project(ctx);paintMapping(ctx);ctx.ui.refresh();
     // Keep owner actions installed even if a backend is unavailable on first mount.
-    const off=[ctx.on('chat:projection',({view})=>s.chatViews.add(view)),ctx.on('shell:render-panel',()=>paintPanel(ctx)),ctx.on('shell:view',({id})=>{paintPanel(ctx);if(!s.opening)void selectHistory(ctx,id);}),
+    const off=[ctx.on('chat:projection',({view})=>s.chatViews.add(view)),ctx.on('shell:render-panel',()=>paintPanel(ctx)),ctx.on('shell:render-list',()=>paintMapping(ctx)),ctx.on('shell:view',({id})=>{paintPanel(ctx);if(!s.opening)void selectHistory(ctx,id);}),
       ctx.on('shell:render-thread',({view})=>{const history=s.histories.get(view);if(history&&!s.chatViews.has(view))ctx.prototype.get('original:renderThread')();})];
     const onInput=event=>{if(event.target.id==='groups-name'){const item=current(ctx);if(item)s.nameDrafts.set(item.resource_id,event.target.value);}};
     ctx.root.addEventListener('input',onInput);

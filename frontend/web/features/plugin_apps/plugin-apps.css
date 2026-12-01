@@ -106,14 +106,44 @@
   }
 }
 
-.plugin-app-btn-danger {
+.plugin-app-container .plugin-app-kind[data-category="app"] {
+  background: var(--accent-soft, rgba(92, 124, 246, 0.12));
+  color: var(--accent-ink, #3858D6);
+  border: 1px solid var(--accent-border, rgba(92, 124, 246, 0.24));
+}
+
+.plugin-app-btn {
+  background: var(--mist, #F0F3F5);
+  color: var(--ink, #070B0E);
+  border: 1px solid var(--line, rgba(15, 23, 42, 0.08));
+}
+
+.plugin-app-btn:hover:not(:disabled) {
+  background: var(--mist-2, #E8EDF1);
+  border-color: var(--accent-border, rgba(92, 124, 246, 0.30));
+}
+
+.plugin-app-btn[aria-pressed="true"],
+.plugin-app-btn.is-active {
+  background: var(--accent-soft, rgba(92, 124, 246, 0.12));
+  color: var(--accent-ink, #3858D6);
+  border-color: var(--accent-border, rgba(92, 124, 246, 0.30));
+}
+
+.plugin-app-btn:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent, #5C7CF6));
+  outline-offset: 2px;
+}
+
+.plugin-app-container .plugin-app-btn.plugin-app-btn-danger {
   color: var(--bad, #D7384E);
   background: var(--bad-soft, rgba(215, 56, 78, 0.11));
   border-color: var(--bad-border, rgba(215, 56, 78, 0.24));
 }
 
-.plugin-app-btn-danger:hover:not(:disabled) {
+.plugin-app-container .plugin-app-btn.plugin-app-btn-danger:hover:not(:disabled) {
   background: rgba(215, 56, 78, 0.18);
+  border-color: var(--bad-border, rgba(215, 56, 78, 0.42));
 }
 
 .plugin-app-stage {
@@ -129,7 +159,7 @@
   min-height: 120px;
   border: 0;
   border-radius: 14px;
-  background: var(--mist, rgba(242, 244, 248, 0.80));
+  background: transparent;
   box-shadow: 0 0 0 1px var(--line, rgba(15, 23, 42, 0.08));
 }
 
@@ -174,21 +204,98 @@
 /* OLED Pure Black (#000000) Dark Theme Support */
 :root[data-theme="dark"] .plugin-app-container,
 [data-theme="dark"] .plugin-app-container {
-  background: var(--sheet, rgba(18, 18, 18, 0.94));
+  background: var(--sheet, rgba(13, 16, 22, 0.96));
   color: var(--ink, #F5F5F5);
   box-shadow: var(--hi, inset 0 1px 0 rgba(255, 255, 255, 0.10)),
     0 0 0 1px var(--line, rgba(255, 255, 255, 0.10)),
     var(--shadow-1, 0 2px 12px rgba(0, 0, 0, 0.55));
 }
 
-:root[data-theme="dark"] .plugin-app-iframe,
-[data-theme="dark"] .plugin-app-iframe {
-  background: #0A0A0A;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.11);
+:root[data-theme="dark"] .plugin-app-container.is-fullscreen,
+[data-theme="dark"] .plugin-app-container.is-fullscreen {
+  background: var(--sheet, #000000);
+  box-shadow: var(--hi, inset 0 1px 0 rgba(255, 255, 255, 0.12)),
+    0 0 0 1px var(--accent-border, rgba(143, 166, 255, 0.36)),
+    var(--shadow-3, 0 24px 58px rgba(0, 0, 0, 0.66));
 }
 
-:root[data-theme="dark"] .plugin-app-btn-danger,
-[data-theme="dark"] .plugin-app-btn-danger {
+:root[data-theme="dark"] .plugin-app-container .plugin-app-kind[data-category="app"],
+[data-theme="dark"] .plugin-app-container .plugin-app-kind[data-category="app"] {
+  background: var(--accent-soft, rgba(143, 166, 255, 0.16));
+  color: var(--accent-ink, #C5D1FF);
+  border-color: var(--accent-border, rgba(143, 166, 255, 0.36));
+}
+
+:root[data-theme="dark"] .plugin-app-container .plugin-app-badge,
+[data-theme="dark"] .plugin-app-container .plugin-app-badge {
+  background: var(--mist, #171A21);
+  color: var(--ink-2, #B0B5BD);
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.10));
+}
+
+:root[data-theme="dark"] .plugin-app-container .plugin-app-badge[data-tone="ok"],
+[data-theme="dark"] .plugin-app-container .plugin-app-badge[data-tone="ok"] {
+  background: var(--act-ok-soft, rgba(48, 209, 88, 0.18));
+  color: var(--ok, #30D158);
+  border-color: rgba(48, 209, 88, 0.34);
+}
+
+:root[data-theme="dark"] .plugin-app-container .plugin-app-badge[data-tone="busy"],
+[data-theme="dark"] .plugin-app-container .plugin-app-badge[data-tone="busy"] {
+  background: var(--accent-soft, rgba(143, 166, 255, 0.16));
+  color: var(--accent-ink, #C5D1FF);
+  border-color: var(--accent-border, rgba(143, 166, 255, 0.36));
+}
+
+:root[data-theme="dark"] .plugin-app-container .plugin-app-badge[data-tone="bad"],
+[data-theme="dark"] .plugin-app-container .plugin-app-badge[data-tone="bad"] {
+  background: var(--bad-soft, rgba(255, 69, 58, 0.16));
+  color: var(--bad, #FF453A);
+  border-color: var(--bad-border, rgba(255, 69, 58, 0.38));
+}
+
+:root[data-theme="dark"] .plugin-app-container .plugin-app-chip,
+[data-theme="dark"] .plugin-app-container .plugin-app-chip {
+  background: var(--mist, #171A21);
+  color: var(--ink-2, #B0B5BD);
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.10));
+}
+
+:root[data-theme="dark"] .plugin-app-technical-summary,
+[data-theme="dark"] .plugin-app-technical-summary {
+  color: var(--ink-3, #8E95A0);
+}
+
+:root[data-theme="dark"] .plugin-app-iframe,
+[data-theme="dark"] .plugin-app-iframe {
+  background: transparent;
+  box-shadow: 0 0 0 1px var(--line, rgba(255, 255, 255, 0.09));
+}
+
+:root[data-theme="dark"] .plugin-app-container .plugin-app-btn,
+[data-theme="dark"] .plugin-app-container .plugin-app-btn {
+  background: var(--mist, #171A21);
+  color: var(--ink, #F5F5F5);
+  border-color: var(--line, rgba(255, 255, 255, 0.10));
+}
+
+:root[data-theme="dark"] .plugin-app-container .plugin-app-btn:hover:not(:disabled),
+[data-theme="dark"] .plugin-app-container .plugin-app-btn:hover:not(:disabled) {
+  background: var(--hover, rgba(255, 255, 255, 0.08));
+  border-color: var(--accent-border, rgba(143, 166, 255, 0.36));
+}
+
+:root[data-theme="dark"] .plugin-app-container .plugin-app-btn[aria-pressed="true"],
+[data-theme="dark"] .plugin-app-container .plugin-app-btn[aria-pressed="true"],
+:root[data-theme="dark"] .plugin-app-container .plugin-app-btn.is-active,
+[data-theme="dark"] .plugin-app-container .plugin-app-btn.is-active {
+  background: var(--accent-soft, rgba(143, 166, 255, 0.16));
+  color: var(--accent-ink, #C5D1FF);
+  border-color: var(--accent-border, rgba(143, 166, 255, 0.36));
+}
+
+:root[data-theme="dark"] .plugin-app-container .plugin-app-btn.plugin-app-btn-danger,
+[data-theme="dark"] .plugin-app-container .plugin-app-btn.plugin-app-btn-danger {
   color: var(--bad, #FF453A);
   background: var(--bad-soft, rgba(255, 69, 58, 0.16));
   border-color: var(--bad-border, rgba(255, 69, 58, 0.36));

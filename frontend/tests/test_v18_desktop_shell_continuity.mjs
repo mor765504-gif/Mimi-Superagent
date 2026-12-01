@@ -460,7 +460,7 @@ function setupDesktopShell(env) {
         <div class="brand"><b>工坊</b><span style="display:flex;gap:2px"><button class="ghost" data-act="roster-toggle"></button><button class="ghost" data-act="find"></button><button class="ghost" data-act="view" data-id="org"></button><button class="ghost" data-act="new-group"></button></span></div>
         <div class="find" id="find"><input id="find-in"></div>
         <div class="agents" id="list"></div>
-        <div class="roster-foot"><button class="mebtn" data-act="settings"><span class="who"><b>你</b></span></button><button class="iconbtn" data-act="theme"><svg class="ico"><use id="theme-ico" href="#i-moon"/></svg></button></div>
+        <div class="roster-foot"><button class="mebtn" data-act="settings"><span class="who"><b>你</b></span></button><button type="button" class="ghost rs-foot-gear" data-act="settings" aria-label="设置与连接"><svg class="ico"><use href="#i-gear"/></svg></button></div>
       </aside>
       <main class="sheet">
         <header class="head"><div class="ident" id="ident"></div><div class="tools"><button id="pbtn" data-act="panel"><svg><use/></svg><span>详情</span></button></div></header>
@@ -557,20 +557,25 @@ test('1. Desktop Sidebar 4-Nav (S03/S07/S10), Zero Feature Loss, Pinned/Recent S
       await api.action('pin-toggle', { id: 's1' });
       api.call('renderList');
 
-      // Top + 新建对话 and bottom account button
+      // Top + 新建对话 and borderless bottom account + gear button (no theme moon, no capsule)
       const newChatBtn = env.document.querySelector('#list [data-desktop-new-chat]');
       assert.ok(newChatBtn, 'Top + 新建对话 button rendered');
       const acctBtn = env.document.querySelector('.roster-foot .mebtn[data-act="settings"]');
       assert.ok(acctBtn, 'Bottom account button preserved');
+      assert.ok(env.document.querySelector('.roster-foot .rs-foot-gear[data-act="settings"]'), 'Borderless gear settings button rendered');
+      assert.equal(env.document.querySelector('.roster-foot [data-act="theme"]'), null, 'Bottom theme moon button removed');
+      assert.equal(env.document.querySelector('.roster-foot .rs-controls-capsule'), null, 'Legacy rs-controls-capsule removed');
 
-      // Exact 4 primary entries in .rs-layer-primary order: 秘秘 / 工坊 / 资料库 / 能力
+      // Exact 4 primary entries in .rs-layer-primary order: 秘秘 / 工坊 / 资料库 / 能力 (without .rs-today-btn sun icon)
       const primaryNavs = [...env.document.querySelectorAll('#list .rs-layer-primary [data-desktop-nav]')];
       assert.deepEqual(
         primaryNavs.map(n => n.dataset.desktopNav),
         ['mimi', 'workshop', 'library', 'capabilities'],
       );
-      assert.ok(env.document.querySelector('#list .rs-layer-primary [data-act="nav-today"]'), 'Today trigger stays accessible');
+      assert.equal(env.document.querySelector('#list .rs-layer-primary .rs-today-btn'), null, 'Sun icon button removed from Mimi row');
       assert.ok(env.document.querySelector('#list [data-open-capabilities]'), 'Capability Center trigger preserved');
+      assert.ok(env.document.querySelector('#list [data-list-key="agents"] [data-act="open-agent-creator"]'), 'Agents section + creator trigger rendered below More');
+      assert.ok(env.document.querySelector('#list [data-list-key="agents"] .rs-agent-row .wanzi-avatar'), 'Sidebar agent rows render Wanzi avatars');
 
       // Routing checks for 秘秘, 工坊, 资料库
       const flush = () => new Promise(r => setTimeout(r, 0));
@@ -975,6 +980,108 @@ test('5. MACD09 Continuity across __mimiNativeDispatch (navigate, appearance, ba
       assert.equal(latest.appearance.theme, 'dark');
       assert.ok('mimi' in latest.nav_counts && 'workshop' in latest.nav_counts && 'library' in latest.nav_counts && 'capabilities' in latest.nav_counts);
       assert.ok(Array.isArray(latest.tasks) && latest.tasks.length === tasksBefore);
+    } finally {
+      api.dispose();
+    }
+  });
+});
+
+test('6. WP-1A Header cleanup, Mobile 390x844 ··· menu, Wanzi sidebar agents, mimi:agent-created, theme safety & showPanelWide()', async () => {
+  await withEnv({ innerWidth: 390, innerHeight: 844 }, async env => {
+    const { mountPrototype } = await import('../web/shell/prototype.js');
+    const { mountCapabilityCenter } = await import('../web/shell/capability-center.js');
+    const ctx = makeCtx({ fixture: false });
+    const root = env.document.getElementById('app');
+    ctx.root = root;
+    ctx.http = async () => ({ entries: [] });
+
+    const cap = mountCapabilityCenter(ctx);
+    const api = mountPrototype(ctx);
+    try {
+      // 1. No 服务 / 能力 pills inside .head .tools
+      const headTools = env.document.querySelector('.head .tools');
+      assert.equal(headTools.querySelector('[data-open-capabilities]'), null, 'No capability pill in .head .tools');
+      assert.equal(headTools.querySelector('[data-open-service-picker]'), null, 'No service picker pill in .head .tools');
+
+      // 2. Mobile #pbtn renders #i-dots and opens mobile ··· menu
+      const pbtn = env.document.getElementById('pbtn');
+      const useEl = pbtn.querySelector('svg use');
+      assert.equal(useEl.getAttribute('href'), '#i-dots', 'Mobile #pbtn renders horizontal three-dots icon');
+      pbtn.click();
+      await new Promise(r => setTimeout(r, 0));
+      const menu = env.document.getElementById('menu');
+      assert.equal(menu.classList.contains('open'), true, 'Mobile ··· menu opens');
+      for (const sel of [
+        '[data-open-service-picker]',
+        '[data-open-capabilities]',
+        '[data-act="mobile-panel"]',
+        '[data-act="nav-today"]',
+        '[data-act="open-agent-creator"]',
+      ]) {
+        assert.ok(menu.querySelector(sel), `Mobile ··· menu includes ${sel}`);
+      }
+      menu.querySelector('[data-act="mobile-panel"]').click();
+      await new Promise(r => setTimeout(r, 0));
+      assert.equal(root.classList.contains('today-open'), true, 'mobile-panel opens right panel');
+
+      // 3. Theme action without #theme-ico never throws
+      await api.action('theme', {});
+      assert.equal(env.documentElement.dataset.theme, 'dark');
+    } finally {
+      api.dispose();
+      cap.dispose();
+    }
+  });
+
+  await withEnv({ innerWidth: 1440, innerHeight: 900 }, async env => {
+    const { mountPrototype } = await import('../web/shell/prototype.js');
+    const ctx = makeCtx({ fixture: false });
+    const api = mountPrototype(ctx);
+    try {
+      const app = env.document.getElementById('app');
+      assert.equal(app.classList.contains('no-panel'), true);
+      api.call('showPanelWide');
+      assert.equal(app.classList.contains('calm'), false, 'showPanelWide removes .calm');
+      assert.equal(app.classList.contains('no-panel'), false, 'showPanelWide removes .no-panel');
+
+      // Custom Wanzi agent creation via localStorage + mimi:agent-created updates sidebar immediately
+      env.localStorage.setItem('mimi.custom_agents.v1', JSON.stringify([
+        { id: 'custom-tutor', name: '法学助教', model: 'deepseek-r1', act: '整理案例摘要', wanzi: { palette: 'lavender', eyes: 'round' } },
+      ]));
+      ctx.emit('mimi:agent-created', { id: 'custom-tutor' });
+      const customRow = env.document.querySelector('#list [data-list-key="agents"] .rs-agent-row[data-id="custom-tutor"]');
+      assert.ok(customRow, 'Custom agent rendered in sidebar agent list');
+      assert.ok(customRow.querySelector('.wanzi-avatar[data-wanzi-palette="lavender"]'), 'Custom agent renders Wanzi avatar');
+      assert.equal(customRow.querySelector('.rs-agent-name')?.textContent, '法学助教');
+
+      // Clicking custom agent selects it in header
+      customRow.click();
+      await new Promise(r => setTimeout(r, 0));
+      assert.equal(api.get('view'), 'custom-tutor');
+      assert.ok(env.document.getElementById('ident').textContent.includes('法学助教'));
+
+      // groups/feature.js hides .ro ("暂无群聊或侧聊") when agents/workers are rendered in #list
+      const { default: groupsFeature } = await import('../web/features/groups/feature.js');
+      const groupsCtx = {
+        ...ctx,
+        ui: { ...ctx.ui, refresh() {} },
+        root: env.document.getElementById('app'),
+        slots: { list: env.document.getElementById('list') },
+        prototype: api,
+        http: async path => {
+          if (path === '/api/features/org_formal/registry') return { contract_version: 'seats.v1', seats: [] };
+          if (path === '/api/features/groups/items') return { items: [] };
+          return {};
+        },
+      };
+      const stopGroups = await groupsFeature.mount(groupsCtx);
+      try {
+        const roNodes = [...env.document.querySelectorAll('#roster > .ro')];
+        assert.ok(roNodes.length > 0);
+        assert.equal(roNodes.every(n => n.hidden === true), true, 'Dead 暂无群聊或侧聊 footer stays hidden when agents render');
+      } finally {
+        stopGroups();
+      }
     } finally {
       api.dispose();
     }

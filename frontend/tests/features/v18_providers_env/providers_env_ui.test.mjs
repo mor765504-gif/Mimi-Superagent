@@ -515,3 +515,80 @@ test('Spec 08 & Brand SVGs: settings.css 4-theme/glass/44pt rules & manifest-reg
     assert.ok(renderBrandIconHTML(brandId).includes(`/web/assets/icons/brand/${brandId}.svg`));
   }
 });
+
+test('WP-1B: settings.css drawer typography/sticky-nav/switch rules and target_role mention menu cleanup', async () => {
+  const css = fs.readFileSync(path.join(FRONTEND_DIR, 'web/features/settings_center/settings.css'), 'utf8');
+  assert.match(css, /\.sc-nav-glass\s*\{[^}]*z-index:\s*8/);
+  assert.match(css, /\.sc-nav-glass\s*\{[^}]*margin:\s*0\s+-4px\s+10px/);
+  assert.match(css, /\.v18-pers-item\s*\{[^}]*flex-direction:\s*column/);
+  assert.match(css, /\.v18-pers-head\s*\{[^}]*flex-wrap:\s*wrap/);
+  assert.match(css, /\.v18-pers-pill\s*\{[^}]*white-space:\s*nowrap/);
+  assert.match(css, /\.v18-choice-btn\[role="switch"\][\s\S]*white-space:\s*nowrap/);
+  assert.match(css, /\.v18-choice-btn\[role="switch"\][\s\S]*word-break:\s*keep-all/);
+  assert.match(css, /\.today\s+\[data-settings-variant="A"\]\s+\.sc-identities-bar/);
+  assert.match(css, /\.today\s+\[data-settings-variant="A"\]\s+\.sc-row[\s\S]*flex-direction:\s*column/);
+  assert.equal(/overflow-wrap:\s*anywhere/.test(css), false);
+
+  const { default: targetRoleFeature } = await import('../../../web/features/target_role/feature.js');
+  const env = createDomEnv({ lang: 'zh-CN' });
+  const prevDoc = globalThis.document;
+  globalThis.document = env.document;
+  const app = env.document.createElement('div');
+  const thread = env.document.createElement('div');
+  const input = env.document.createElement('textarea');
+  const btn = env.document.createElement('button');
+  app.append(thread, input, btn);
+  env.body.append(app);
+
+  let openedHtml = '';
+  let seatMarkCalls = 0;
+  const protoValues = { view: 'mimi', BOTS: [], THREADS: {}, GROUPS: [], SEATS: [] };
+  const ctx = {
+    root: app,
+    slots: { thread, input },
+    auth: { authenticated: true, principal: 'u1', profile: { display_name: 'Tester' } },
+    http: async url => {
+      if (url.endsWith('/sessions')) return { data: [] };
+      if (url.endsWith('/targets')) {
+        return {
+          version: 'v1',
+          seats: [
+            { seat_id: 'mimi', name: '秘秘', available: false, reason: 'Seat has no trusted runtime role binding' },
+            { seat_id: 'c0', name: '总控', available: true, model_id: 'gpt-5.4' },
+          ],
+        };
+      }
+      if (url.endsWith('/items')) return { items: [] };
+      return {};
+    },
+    prototype: {
+      get: k => protoValues[k],
+      set: (k, v) => { protoValues[k] = v; },
+      call: (name, ...args) => {
+        if (name === 'seatMark') { seatMarkCalls += 1; return '<svg></svg>'; }
+        if (name === 'openMenu') { openedHtml = args[1] || ''; }
+        return '';
+      },
+    },
+    ui: { toast() {} },
+    on: () => () => {},
+    emit() {},
+  };
+
+  const unmount = await targetRoleFeature.mount(ctx);
+  try {
+    await targetRoleFeature.actions['mention-menu']({ element: btn }, ctx);
+    assert.equal(seatMarkCalls, 0, 'mention-menu must not call seatMark for @ rows');
+    assert.equal(openedHtml.includes('class="mk"'), false, 'mention-menu must omit .mk seat icon');
+    assert.equal(openedHtml.includes('Seat has no trusted'), false, 'diagnostic seat reason must not leak');
+    assert.match(openedHtml, /<button role="menuitem" data-act="mention" data-id="mimi"><span>秘秘<\/span><small>待配置角色<\/small><\/button>/);
+    assert.match(openedHtml, /<button role="menuitem" data-act="mention" data-id="c0"><span>总控<\/span><small>gpt-5\.4<\/small><\/button>/);
+
+    env.document.documentElement.lang = 'en';
+    await targetRoleFeature.actions['mention-menu']({ element: btn }, ctx);
+    assert.match(openedHtml, /<small>Unassigned<\/small>/);
+  } finally {
+    unmount();
+    globalThis.document = prevDoc;
+  }
+});

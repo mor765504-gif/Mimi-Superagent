@@ -75,20 +75,7 @@ export function mountCapabilityCenter(ctx) {
   let pluginMountHandle = null;
   let pluginMountToken = 0;
 
-  // Header button in .head .tools (on-demand entry)
-  const headTools = ctx.root.querySelector?.('.head .tools');
-  const triggerBtn = doc.createElement('button');
-  triggerBtn.type = 'button';
-  triggerBtn.className = 'cap-trigger';
-  triggerBtn.dataset.openCapabilities = '';
-  const triggerLabel = doc.createElement('span');
-  const triggerBadge = doc.createElement('span');
-  triggerBadge.className = 'cap-badge';
-  triggerBadge.hidden = true;
-  triggerBtn.append(triggerLabel, triggerBadge);
-  if (headTools) headTools.prepend(triggerBtn);
-
-  // Modal dialog
+  // Modal dialog (opened via sidebar 能力, composer + menu, mobile ··· menu, or mimi:open-capabilities)
   const dialog = doc.createElement('dialog');
   dialog.id = 'mimi-capability-center';
   dialog.className = 'cap-center';
@@ -96,12 +83,7 @@ export function mountCapabilityCenter(ctx) {
   doc.body?.append(dialog);
 
   function updateTriggerCopy() {
-    triggerLabel.textContent = say('能力', 'Capabilities');
-    triggerBtn.setAttribute('aria-label', say('打开能力中心', 'Open Capability Center'));
     dialog.setAttribute('aria-label', say('能力中心', 'Capability Center'));
-    const pendingCount = authRequiredIds.size;
-    triggerBadge.hidden = pendingCount === 0;
-    triggerBadge.textContent = pendingCount ? String(pendingCount) : '';
   }
 
   function currentCatalog() {
@@ -813,7 +795,6 @@ export function mountCapabilityCenter(ctx) {
       dialog.removeEventListener?.('cancel', onCancel);
       doc.removeEventListener?.('mimi:language', onLanguage);
       doc.removeEventListener?.('mimi:open-capabilities', onExternalOpen);
-      triggerBtn.remove?.();
       dialog.remove?.();
       if (doc.defaultView?.ui26CapabilityCenter === publicApi) {
         delete doc.defaultView.ui26CapabilityCenter;

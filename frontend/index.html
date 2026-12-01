@@ -11,6 +11,7 @@
 
 <link rel="stylesheet" href="/web/styles/base.css">
 <link rel="stylesheet" href="/web/styles/vnext15.css">
+<link rel="stylesheet" href="/web/shared/avatar/wanzi.css">
 <link rel="stylesheet" href="/web/shared/capabilities/capability-center.css">
 <link rel="stylesheet" href="/web/features/plugins/plugins.css">
 <link rel="stylesheet" href="/web/features/plugin_apps/plugin-apps.css">
@@ -22,6 +23,10 @@
 <link rel="stylesheet" href="/web/styles/mimi-rebuild.css">
 <link rel="stylesheet" href="/web/features/personal_migration/migration.css">
 <link rel="stylesheet" href="/web/shared/genui/genui-v17m.css">
+<link rel="stylesheet" href="/web/styles/payment-sandbox.css">
+<link rel="stylesheet" href="/web/styles/browser-preview.css">
+<link rel="stylesheet" href="/web/styles/multi-agent-card.css">
+<link rel="stylesheet" href="/web/features/agent_creator/creator.css">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -56,7 +61,7 @@
   <div class="brand"><b>工坊</b><span style="display:flex;gap:2px"><button class="ghost" data-act="roster-toggle" aria-label="收起名单" title="收起名单"><svg class="ico"><use href="#i-sidebar"/></svg></button><button class="ghost" data-act="find" aria-pressed="false" aria-label="搜索"><svg class="ico"><use href="#i-search"/></svg></button><button class="ghost" data-act="view" data-id="org" aria-label="组织" title="组织"><svg class="ico"><use href="#i-org"/></svg></button><button class="ghost" data-act="new-group" aria-label="新建群聊"><svg class="ico"><use href="#i-plus"/></svg></button></span></div>
   <label class="find" id="find"><svg class="ico s" style="color:var(--ink-3)"><use href="#i-search"/></svg><span class="sr">搜索</span><input id="find-in" placeholder="搜名字、模型、任务"></label>
   <div class="agents" id="list"></div>
-  <div class="roster-foot"><button class="mebtn" data-act="settings" aria-label="设置与连接"><span class="you" aria-hidden="true"><svg viewBox="0 0 36 36"><defs><clipPath id="youclip"><circle cx="18" cy="18" r="18"/></clipPath></defs><g clip-path="url(#youclip)"><circle class="yb" cx="18" cy="18" r="18"/><circle class="yf" cx="18" cy="14.6" r="6.2"/><path class="yf" d="M5.5 37c0-7.6 5.6-12.6 12.5-12.6S30.5 29.4 30.5 37z"/></g></svg></span><span class="who"><b>你</b></span></button><button class="iconbtn" data-act="theme" aria-label="切到深色"><svg class="ico"><use id="theme-ico" href="#i-moon"/></svg></button></div>
+  <div class="roster-foot"><button class="mebtn" data-act="settings" aria-label="设置与连接"><span class="you" aria-hidden="true"><svg viewBox="0 0 36 36"><defs><clipPath id="youclip"><circle cx="18" cy="18" r="18"/></clipPath></defs><g clip-path="url(#youclip)"><circle class="yb" cx="18" cy="18" r="18"/><circle class="yf" cx="18" cy="14.6" r="6.2"/><path class="yf" d="M5.5 37c0-7.6 5.6-12.6 12.5-12.6S30.5 29.4 30.5 37z"/></g></svg></span><span class="who"><b>你</b></span></button><button type="button" class="ghost rs-foot-gear" data-act="settings" aria-label="设置与连接" title="设置与连接"><svg class="ico"><use href="#i-gear"/></svg></button></div>
 </aside>
 
 <main class="sheet" aria-label="对话">

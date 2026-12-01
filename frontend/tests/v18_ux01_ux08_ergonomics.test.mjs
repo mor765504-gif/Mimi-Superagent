@@ -339,7 +339,7 @@ function setupShell(env) {
         <div class="brand"><b>工坊</b><span style="display:flex;gap:2px"><button class="ghost" data-act="roster-toggle"></button><button class="ghost" data-act="find"></button><button class="ghost" data-act="view" data-id="org"></button><button class="ghost" data-act="new-group"></button></span></div>
         <div class="find" id="find"><input id="find-in"></div>
         <div class="agents" id="list"></div>
-        <div class="roster-foot"><button class="mebtn" data-act="settings"><span class="who"><b>你</b></span></button><button class="iconbtn" data-act="theme"><svg class="ico"><use id="theme-ico" href="#i-moon"/></svg></button></div>
+        <div class="roster-foot"><button class="mebtn" data-act="settings"><span class="who"><b>你</b></span></button><button type="button" class="ghost rs-foot-gear" data-act="settings"><svg class="ico"><use href="#i-gear"/></svg></button></div>
       </aside>
       <main class="sheet">
         <header class="head"><div class="ident" id="ident"></div><div class="tools"><button id="pbtn"><svg><use/></svg></button></div></header>
@@ -564,15 +564,15 @@ test('UX04 Ergonomics & Accessibility CSS enforces 44px touch targets, 28px desk
   const mobile1024Block = css.slice(css.lastIndexOf('@media (max-width: 1024px)'));
   assert.match(mobile1024Block, /min-width:\s*44px/);
   assert.match(mobile1024Block, /min-height:\s*44px/);
-  for (const sel of ['.ic', '.bar button', '.send', '.rs-ctrl-primary', '.rs-ctrl-glass button']) {
+  for (const sel of ['.ic', '.bar button', '.send', '.roster-foot .rs-foot-gear', '.rs-agents-add']) {
     assert.ok(mobile1024Block.includes(sel), `Mobile <=1024px touch target covers ${sel}`);
   }
   assert.match(mobile1024Block, /\.composer[\s\S]*env\(safe-area-inset-bottom/);
 
   assert.match(css, /@media\s*\(min-width:\s*1025px\)[\s\S]*?min-width:\s*28px;[\s\S]*?min-height:\s*28px;/);
   assert.match(css, /:focus-visible[\s\S]*?outline:\s*2px solid var\(--focus-ring\);[\s\S]*?outline-offset:\s*2px;/);
-  assert.match(css, /\.roster-foot,\s*\.rs-controls-capsule,\s*\.rs-ctrl-glass[\s\S]*?max-width:\s*100%/);
-  assert.match(css, /\.rs-controls-capsule\s*\{[\s\S]*?flex-wrap:\s*wrap/);
+  assert.match(css, /\.roster-foot,\s*\.roster-foot \.mebtn,\s*\.roster-foot \.rs-foot-gear,\s*\.rs-layer-agents[\s\S]*?max-width:\s*100%/);
+  assert.match(css, /\.roster-foot\s*\{[\s\S]*?border:\s*none/);
   assert.match(css, /line-height:\s*1\.35/);
 });
 

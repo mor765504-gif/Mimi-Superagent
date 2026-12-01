@@ -508,3 +508,112 @@ export function beam(from, to, delay = 0, signal, options = {}) {
 
   return svg;
 }
+
+const collabFiredKeys = new Set();
+
+export function resetCollabBeamHistory() {
+  collabFiredKeys.clear();
+}
+
+/**
+ * Opt-in collaboration transition trigger for `collab.task.updated` / `collab.worker.status`.
+ * Fires dispatch (coordinator -> task) on transition to `running` and recycle (task -> coordinator)
+ * on transition to `done`, delegating rendering/lifecycle to `beam(...)`.
+ */
+export function triggerCollabBeamTransition(eventOrTransition, opts = {}) {
+  if (!eventOrTransition || typeof eventOrTransition !== 'object') {
+    return { triggered: false, reason: 'invalid_input' };
+  }
+  if (opts.coldLoad === true || opts.scopeOk === false) {
+    return { triggered: false, reason: opts.coldLoad === true ? 'cold_load' : 'scope_blocked' };
+  }
+
+  const raw = eventOrTransition.payload && typeof eventOrTransition.payload === 'object'
+    ? eventOrTransition.payload
+    : eventOrTransition;
+  const nextStatus = String(opts.nextStatus ?? raw.status ?? eventOrTransition.status ?? '').trim().toLowerCase();
+  const prevStatus = String(opts.prevStatus ?? raw.prev_status ?? eventOrTransition.prevStatus ?? '').trim().toLowerCase();
+
+  let direction = opts.direction || null;
+  if (!direction) {
+    if (nextStatus === 'running' && prevStatus !== 'running') {
+      direction = 'dispatch';
+    } else if ((nextStatus === 'done' || nextStatus === 'completed') && prevStatus !== 'done' && prevStatus !== 'completed') {
+      direction = 'recycle';
+    }
+  }
+  if (!direction) {
+    return { triggered: false, reason: 'no_transition' };
+  }
+
+  const taskId = String(opts.task_id ?? raw.task_id ?? eventOrTransition.task_id ?? '').trim();
+  const attemptId = String(opts.attempt_id ?? raw.attempt_id ?? eventOrTransition.attempt_id ?? '').trim();
+  const runId = String(opts.run_id ?? raw.run_id ?? eventOrTransition.run_id ?? '').trim();
+  const dedupeKey = opts.dedupeKey
+    ? String(opts.dedupeKey)
+    : `collab-beam:${runId || 'run'}:${taskId || 'task'}:${attemptId || 'pending'}:${direction}`;
+
+  if (collabFiredKeys.has(dedupeKey)) {
+    return { triggered: false, reason: 'deduped', direction, dedupeKey };
+  }
+  collabFiredKeys.add(dedupeKey);
+  if (collabFiredKeys.size > 512) {
+    const oldest = collabFiredKeys.values().next().value;
+    collabFiredKeys.delete(oldest);
+  }
+
+  const telemetry = {
+    optical_model: 'v4.1',
+    direction,
+    task_id: taskId || null,
+    attempt_id: attemptId || null,
+    run_id: runId || null,
+    status: nextStatus,
+    dedupeKey,
+  };
+
+  let from = opts.fromEl || null;
+  let to = opts.toEl || null;
+  if ((!from || !to) && opts.container && typeof opts.container.querySelector === 'function') {
+    const coordEl = opts.coordinatorEl || opts.container.querySelector('[data-mac-coordinator], .mac-header');
+    let rowEl = opts.taskEl || null;
+    if (!rowEl && taskId && typeof opts.container.querySelectorAll === 'function') {
+      const candidates = opts.container.querySelectorAll('[data-mac-task-id]');
+      for (const el of candidates) {
+        if (el?.getAttribute?.('data-mac-task-id') === taskId || el?.dataset?.macTaskId === taskId) {
+          rowEl = el;
+          break;
+        }
+      }
+    }
+    if (direction === 'dispatch') {
+      from = from || coordEl;
+      to = to || rowEl;
+    } else {
+      from = from || rowEl;
+      to = to || coordEl;
+    }
+  }
+
+  if (typeof opts.onEmit === 'function') {
+    try {
+      opts.onEmit(telemetry);
+    } catch {}
+  }
+
+  const svg = from && to
+    ? beam(from, to, opts.delay ?? 0, opts.signal, {
+        dedupeKey,
+        task_id: taskId,
+        stage: direction === 'dispatch' ? 1 : 2,
+        kind: direction === 'dispatch' ? 'run' : 'done',
+        scopeOk: opts.scopeOk !== false,
+        coldLoad: false,
+        theme: opts.theme,
+        dark: opts.dark,
+        durationMs: opts.durationMs,
+      })
+    : null;
+
+  return { triggered: true, direction, telemetry, svg };
+}

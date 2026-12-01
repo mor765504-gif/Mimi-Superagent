@@ -1,4 +1,6 @@
 import {copy as ui} from './copy.js';
+import { resolveWanziStateFromTaskStatus } from './workers.js';
+export { resolveWanziStateFromTaskStatus };
 // Projection only: no fixed stage numbers or browser lifecycle transitions.
 export const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, c =>
   ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
@@ -31,9 +33,17 @@ export function projectTasks(snapshot) {
     const attempt = attempts.find(a => a.attempt_id === task.current_attempt_id);
     const childIds = Array.isArray(task.child_task_ids) && task.child_task_ids.length
       ? task.child_task_ids : (childMap.get(spec.task_id) ?? []);
-    return { ...task, id: spec.task_id, name: spec.goal, owner: attempt?.runner_ref ?? '',
+    const seatId = task.seat_id ?? task.seat ?? attempt?.seat_id ?? attempt?.runner_ref ?? null;
+    const agentId = task.agent_id ?? attempt?.agent_id ?? attempt?.runner_ref ?? seatId ?? null;
+    const agentName = task.agent_name ?? task.seat_name ?? attempt?.agent_name ?? seatId ?? null;
+    return { ...task, id: spec.task_id, task_id: spec.task_id, name: spec.goal, owner: attempt?.runner_ref ?? '',
       parent_task_id: task.parent_task_id ?? null,
       child_task_ids: childIds,
+      seat_id: seatId,
+      agent_id: agentId,
+      agent_name: agentName,
+      model: task.model ?? attempt?.model ?? null,
+      wanziState: resolveWanziStateFromTaskStatus(task, attempt),
       seat: task.seat ?? attempt?.runner_ref ?? null,
       environment_id: task.environment_id ?? attempt?.environment_id ?? null,
       node_id: task.node_id ?? attempt?.node_id ?? null,

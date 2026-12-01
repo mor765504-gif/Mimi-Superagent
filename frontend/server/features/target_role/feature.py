@@ -53,6 +53,41 @@ RunController = _rc.RunController
 normalize_run_status = _rc.normalize_run_status
 is_terminal_status = _rc.is_terminal_status
 
+
+def _load_orchestration_gateway():
+    for name in ('mimi_orchestration.gateway', 'deploy.hermes.plugins.mimi_orchestration.gateway'):
+        try:
+            module = sys.modules.get(name)
+            if module is not None:
+                return module
+            return importlib.import_module(name)
+        except ModuleNotFoundError as exc:
+            if exc.name not in (
+                'mimi_orchestration',
+                'mimi_orchestration.gateway',
+                'deploy',
+                'deploy.hermes',
+                'deploy.hermes.plugins',
+                'deploy.hermes.plugins.mimi_orchestration',
+                'deploy.hermes.plugins.mimi_orchestration.gateway',
+            ):
+                raise
+    here = Path(__file__).resolve()
+    candidates = [
+        here.parents[4] / 'deploy/hermes/plugins/mimi_orchestration/gateway.py',
+        here.parents[4] / 'backend/deploy/hermes/plugins/mimi_orchestration/gateway.py',
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            plugins_dir = str(candidate.parents[1])
+            if plugins_dir not in sys.path:
+                sys.path.insert(0, plugins_dir)
+            try:
+                return importlib.import_module('mimi_orchestration.gateway')
+            except Exception:
+                return None
+    return None
+
 BASE='/api/features/target_role'
 
 def escaped(value):
@@ -371,6 +406,145 @@ class ChatService:
         except (ValueError, UnicodeError):
             raise ApiError(422, 'CHAT_APP_NOT_PASSIVE', 'This app needs a different host and cannot be previewed here') from None
 
+    def publish_collab_event(self, event_type, envelope):
+        """Forward a canonical mimi-ui/1 collaboration event onto its active ManagedRun SSE stream."""
+        return self.run_control.publish_collab_event(event_type, envelope)
+
+    def _project_collab_history(self, projected, auth, sid):
+        if not isinstance(projected, dict):
+            return projected
+        collab_runs = None
+        provider = self.config.get('collab_runs_provider') if isinstance(self.config, dict) else None
+        if callable(provider):
+            collab_runs = provider(auth, sid, projected)
+        else:
+            gw_mod = _load_orchestration_gateway()
+            project_fn = getattr(gw_mod, 'project_collab_runs_from_store', None) if gw_mod is not None else None
+            if callable(project_fn):
+                app_services = self.app.services if self.app is not None else {}
+                gw_obj = (
+                    (self.config.get('orchestration_gateway') if isinstance(self.config, dict) else None)
+                    or app_services.get('mimi_orchestration_gateway')
+                )
+                if gw_obj is None:
+                    workshop = app_services.get('workshop_control')
+                    gw_obj = getattr(workshop, 'native', None)
+                store = (
+                    (self.config.get('orchestration_store') if isinstance(self.config, dict) else None)
+                    or app_services.get('mimi_orchestration_store')
+                )
+                policy = None
+                host_db = None
+                runtime_alive = False
+                if gw_obj is not None:
+                    if hasattr(gw_obj, 'runtime'):
+                        runtime = getattr(gw_obj, 'runtime', None)
+                        policy = getattr(gw_obj, 'policy', None)
+                        store = getattr(runtime, 'store', None) if runtime is not None else store
+                        host_db = getattr(policy, 'host_db', None) if policy is not None else None
+                        runner_task = getattr(runtime, '_runner', None) if runtime is not None else None
+                        runtime_alive = bool(
+                            not getattr(gw_obj, 'closed', False)
+                            and runtime is not None
+                            and not getattr(runtime, '_closed', False)
+                            and runner_task is not None
+                            and not runner_task.done()
+                        )
+                    elif hasattr(gw_obj, 'store'):
+                        store = getattr(gw_obj, 'store', None)
+                        runner_task = getattr(gw_obj, '_runner', None)
+                        runtime_alive = bool(
+                            not getattr(gw_obj, '_closed', False)
+                            and runner_task is not None
+                            and not runner_task.done()
+                        )
+                if store is not None:
+                    allowed_sids = {
+                        s for s in (sid, projected.get('session_id'), projected.get('origin_session_id'))
+                        if isinstance(s, str) and s
+                    }
+                    run_ids = set()
+                    for row in projected.get('data') or ():
+                        if not isinstance(row, dict):
+                            continue
+                        for candidate in (
+                            row.get('run_id'),
+                            (row.get('native_message_identity') or {}).get('run_id')
+                            if isinstance(row.get('native_message_identity'), dict)
+                            else None,
+                            ((row.get('display_metadata') or {}).get('ui26_chat_identity_v1') or {}).get('run_id')
+                            if isinstance(row.get('display_metadata'), dict)
+                            and isinstance(row['display_metadata'].get('ui26_chat_identity_v1'), dict)
+                            else None,
+                        ):
+                            if isinstance(candidate, str) and candidate:
+                                run_ids.add(candidate)
+                    active_run = self.run_control.active_run_for_session(
+                        auth.get('principal'), auth.get('profile'), sid
+                    )
+                    if active_run is not None and getattr(active_run, 'run_id', None):
+                        run_ids.add(active_run.run_id)
+                    collab_runs = project_fn(
+                        store,
+                        host_db=host_db,
+                        policy=policy,
+                        allowed_session_ids=allowed_sids,
+                        run_ids=run_ids,
+                        principal=auth.get('principal'),
+                        profile=auth.get('profile'),
+                        runtime_alive=runtime_alive,
+                    )
+        if not isinstance(collab_runs, dict) or not collab_runs:
+            return projected
+
+        rows = []
+        for row in projected.get('data') or ():
+            if not isinstance(row, dict) or row.get('role') != 'assistant' or row.get('display_kind') == 'hidden':
+                rows.append(row)
+                continue
+            matched = {}
+            row_rids = []
+            for candidate in (
+                row.get('run_id'),
+                (row.get('native_message_identity') or {}).get('run_id')
+                if isinstance(row.get('native_message_identity'), dict)
+                else None,
+                ((row.get('display_metadata') or {}).get('ui26_chat_identity_v1') or {}).get('run_id')
+                if isinstance(row.get('display_metadata'), dict)
+                and isinstance(row['display_metadata'].get('ui26_chat_identity_v1'), dict)
+                else None,
+            ):
+                if isinstance(candidate, str) and candidate and candidate not in row_rids:
+                    row_rids.append(candidate)
+            for rid in row_rids:
+                if rid in collab_runs:
+                    matched[rid] = deepcopy(collab_runs[rid])
+            if not matched:
+                row_msg_ids = {
+                    str(v)
+                    for v in (
+                        row.get('id'),
+                        row.get('stream_message_id'),
+                        (row.get('native_message_identity') or {}).get('stream_message_id')
+                        if isinstance(row.get('native_message_identity'), dict)
+                        else None,
+                    )
+                    if v is not None and str(v)
+                }
+                for rid, cr in collab_runs.items():
+                    if isinstance(cr, dict) and cr.get('message_id') and str(cr['message_id']) in row_msg_ids:
+                        matched[rid] = deepcopy(cr)
+            if matched:
+                view = dict(row)
+                view['collab_runs'] = matched
+                meta = dict(view.get('display_metadata')) if isinstance(view.get('display_metadata'), dict) else {}
+                meta['mimi_collab_runs_v1'] = deepcopy(matched)
+                view['display_metadata'] = meta
+                rows.append(view)
+            else:
+                rows.append(row)
+        return {**projected, 'collab_runs': deepcopy(collab_runs), 'data': rows}
+
     def history(self,request,sid):
         auth=self.session(request,sid)
         # Native messages return effective (possibly rotated) session identity.
@@ -382,7 +556,8 @@ class ChatService:
         privacy_ctrl=self._privacy_controller()
         if privacy_ctrl is not None:
             projected=privacy_ctrl.restore_history_response(auth,sid,projected)
-        return self._project_chat_app_previews(projected, auth, sid)
+        projected = self._project_chat_app_previews(projected, auth, sid)
+        return self._project_collab_history(projected, auth, sid)
 
     def run(self,request,sid,rid):
         auth=self.session(request,sid);client=self.client(auth,sid)

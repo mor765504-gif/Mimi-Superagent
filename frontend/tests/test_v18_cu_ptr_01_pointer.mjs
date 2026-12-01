@@ -366,9 +366,15 @@ test('mountBrowser integrates V4.2 SVG pointer polling & takeover clearing clean
   };
 
   const dispose = mountBrowser(f.root, { port });
-  const [, open, , , take, release, , , , img, overlaySvg] = f.root.children;
+  const [heading, open, , , take, release, , , , img, overlaySvg, more] = f.root.children;
+  assert.equal(heading.className, 'brw-heading');
   assert.equal(img.tagName, 'IMG');
+  assert.equal(img.className, 'brw-canvas');
   assert.equal(overlaySvg.tagName, 'SVG');
+  assert.equal(more.className, 'brw-btn-more');
+  assert.equal(more.textContent, '···');
+  assert.equal(f.root.attributes['data-brw-state'], 'closed');
+  assert.equal(f.root.attributes['data-brw-more'], 'false');
 
   open.click();
   await tick();

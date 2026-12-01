@@ -22,6 +22,37 @@ def genui_flags(config):
             ('incremental_rendering', 'local_streaming_interaction', 'motion')}
 
 
+def project_orchestration_config(projection, workspace, config=None):
+    """Project mimi_orchestration runtime defaults and api_server toolset idempotently."""
+    if not isinstance(projection, dict):
+        raise ValueError('native_config_object_required')
+    projection.setdefault('terminal', {})['cwd'] = str(workspace)
+    orchestration = projection.setdefault('mimi_orchestration', {})
+    if not isinstance(orchestration, dict):
+        raise ValueError('native_orchestration_object_required')
+    orchestration['enabled'] = True
+    orchestration.setdefault('environments', {}).setdefault('work', {})['cwd'] = str(workspace)
+    orchestration.setdefault('execution_profiles', {}).setdefault('inherit', {'source_profile': 'default'})
+    orchestration.setdefault('resource_capacities', {}).setdefault('cpu', 1)
+    if isinstance(config, dict) and 'quiet_hours' in config:
+        orchestration['quiet_hours'] = config['quiet_hours']
+    platform_toolsets = projection.get('platform_toolsets')
+    if platform_toolsets is None:
+        platform_toolsets = {}
+        projection['platform_toolsets'] = platform_toolsets
+    if not isinstance(platform_toolsets, dict):
+        raise ValueError('native_platform_toolsets_object_required')
+    api_server = platform_toolsets.get('api_server')
+    if api_server is None:
+        api_server = []
+        platform_toolsets['api_server'] = api_server
+    if not isinstance(api_server, list):
+        raise ValueError('native_api_server_toolsets_list_required')
+    if 'mimi_orchestration' not in api_server:
+        api_server.append('mimi_orchestration')
+    return projection
+
+
 class ProductRuntime:
     def __init__(self, state_root: Path, frontend_root: Path, config_path: Path):
         self.state = Path(state_root).expanduser().resolve()
@@ -133,15 +164,7 @@ class ProductRuntime:
         import yaml
         config_file = home/'config.yaml'
         projection = yaml.safe_load(config_file.read_text()) if config_file.exists() else {}
-        if not isinstance(projection, dict): raise ValueError('native_config_object_required')
-        projection.setdefault('terminal', {})['cwd'] = str(workspace)
-        orchestration = projection.setdefault('mimi_orchestration', {})
-        orchestration['enabled'] = True
-        orchestration.setdefault('environments', {}).setdefault('work', {})['cwd'] = str(workspace)
-        orchestration.setdefault('execution_profiles', {}).setdefault('inherit', {'source_profile':'default'})
-        orchestration.setdefault('resource_capacities', {}).setdefault('cpu', 1)
-        if 'quiet_hours' in config:
-            orchestration['quiet_hours'] = config['quiet_hours']
+        project_orchestration_config(projection, workspace, config)
         plugins = projection.setdefault('plugins', {})
         enabled = plugins.setdefault('enabled', [])
         if not isinstance(enabled, list): raise ValueError('native_plugins_enabled_list_required')
@@ -550,6 +573,13 @@ class ProductRuntime:
                     finally: prior_cleanup()
                 self.ui_cleanup = cleanup_personal
             app.services['target_role'].update(mount_native(app=app, kernel=self.kernel, scope=scope, selector='live-owner', model_config=config_file))
+            orchestration_gw = getattr(getattr(self.kernel, 'runner', None), '_mimi_orchestration', None)
+            if orchestration_gw is not None:
+                app.services['target_role']['orchestration_gateway'] = orchestration_gw
+                app.services['mimi_orchestration_gateway'] = orchestration_gw
+            target_role_adapter = app.services.get('target_role_adapter')
+            if target_role_adapter is not None and callable(getattr(self.kernel, 'set_collab_event_sink', None)):
+                self.kernel.set_collab_event_sink(target_role_adapter.publish_collab_event)
             self.enterprise.bind_application(app)
             asr_app['app'] = app
             if managed_mm is not None:

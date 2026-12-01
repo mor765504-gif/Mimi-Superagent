@@ -1081,3 +1081,20 @@ test('WP-TOGGLE-HYGIENE: reload normalization with pure_enabled schema, fail-clo
   assert.equal(notice.getAttribute('data-revoke-failed'), null);
   assert.equal(revokeBtn.disabled, true);
 });
+
+test('WP-1B: commercial toggle-commercial switch prevents vertical char-by-char wrap', () => {
+  const html = renderCommercialSettingsHTML(createCommercialState(), {
+    lang: 'zh',
+    surface: 'model_settings_balance',
+  });
+  assert.match(
+    html,
+    /<div style="flex:1 1 auto;min-width:0">\s*<b>商业推荐与推广展示<\/b>/,
+    'commercial toggle label container must shrink with flex:1 1 auto;min-width:0',
+  );
+  assert.match(
+    html,
+    /<button[^>]*role="switch"[^>]*style="[^"]*flex:0 0 auto;white-space:nowrap;word-break:keep-all[^"]*"[^>]*data-comm-act="toggle-commercial"/,
+    'toggle-commercial switch must keep nowrap and keep-all',
+  );
+});

@@ -31,3 +31,72 @@ test('198 later mismatched frame removes old image and blocks clicks',async()=>{
 
 test('language switch preserves key draft, controls and pending lease without requests',async()=>{const f=fixture();const d=f.root.ownerDocument;f.root.children[7].value='draft';const before=f.calls.length,input=f.root.children[7];d.documentElement.lang='en';d.events['mimi:language']();assert.equal(f.root.children[7],input);assert.equal(input.value,'draft');assert.equal(f.calls.length,before);assert.equal(f.root.children[1].textContent,'Open preview');d.documentElement.lang='zh';d.events['mimi:language']();assert.equal(f.root.children[1].textContent,'打开预览');f.dispose();assert.equal(d.events['mimi:language'],undefined)});
 test('browser status failure is localized without changing backend diagnostic',async()=>{const f=fixture();f.root.children[1].click();await tick();f.port.status=async()=>{throw Error('synthetic backend detail')};f.root.children[6].click();await tick();const heading=f.root.children[0];assert.match(heading.textContent,/未确认/);assert.match(heading.textContent,/synthetic backend detail/);const before=f.calls.length;f.root.ownerDocument.documentElement.lang='en';f.root.ownerDocument.events['mimi:language']();assert.match(heading.textContent,/Unknown/);assert.match(heading.textContent,/Error detail \(original\): synthetic backend detail/);assert.equal(f.calls.length,before);f.dispose()});
+test('WP-1E preserves root.children[0..10], sets semantic classes, brwState/brwMore datasets, and openBrowserPreview',async()=>{
+ const {openBrowserPreview}=await import('../../../../web/shared/browser_runtime/preview.js');
+ const calls=[];
+ class RichEl{
+  constructor(tag,doc){this.tagName=tag.toUpperCase();this.ownerDocument=doc;this.children=[];this.listeners={};this.style={};this.disabled=false;this.value='';this.dataset={};this.attributes={};this._classes=new Set();this.classList={add:(...xs)=>xs.forEach(x=>this._classes.add(x)),contains:x=>this._classes.has(x)};}
+  set className(v){this._className=v;this._classes=new Set(String(v).split(/\s+/).filter(Boolean));}
+  get className(){return [...this._classes].join(' ');}
+  append(...x){this.children.push(...x)}
+  replaceChildren(...x){this.children=x}
+  setAttribute(k,v){this.attributes[k]=String(v)}
+  getAttribute(k){return this.attributes[k]??null}
+  removeAttribute(k){delete this[k];delete this.attributes[k]}
+  addEventListener(k,f){this.listeners[k]=f}
+  removeEventListener(k){delete this.listeners[k]}
+  getBoundingClientRect(){return {left:0,top:0,width:200,height:100}}
+  click(e={}){if(!this.disabled)this.listeners.click?.(e)}
+ }
+ const doc={documentElement:{lang:'zh'},events:{},addEventListener(k,f){this.events[k]=f},removeEventListener(k){delete this.events[k]}};
+ doc.createElement=tag=>new RichEl(tag,doc);
+ doc.createElementNS=(_ns,tag)=>new RichEl(tag,doc);
+ doc.defaultView={Blob,URL:{createObjectURL:()=>'blob:wp1e',revokeObjectURL(){}},setInterval:()=>1,clearInterval(){}};
+ const root=new RichEl('div',doc);
+ let cur=state(1,'agent');
+ const port={
+  open:async()=>{calls.push('open');return cur},
+  frame:async()=>({state:cur,bytes:new Uint8Array([1])}),
+  takeover:async()=>cur=state(2,'self'),
+  release:async()=>cur=state(3,'agent'),
+  status:async()=>cur,
+  renew:async()=>cur,
+  input:async()=>cur,
+  disconnect:async()=>({released:true}),
+ };
+ const dispose=mountBrowser(root,{port});
+ assert.equal(root.classList.contains('brw-preview-root'),true);
+ assert.deepEqual(root.children.slice(0,10).map(el=>el.className),[
+  'brw-heading','brw-btn-open','brw-btn-close','brw-btn-refresh','brw-btn-take',
+  'brw-btn-release','brw-btn-check','brw-key-input','brw-btn-key','brw-canvas'
+ ]);
+ assert.equal(root.children[10].tagName,'SVG');
+ const more=root.children[11];
+ assert.equal(more.className,'brw-btn-more');
+ assert.equal(more.type,'button');
+ assert.equal(more.textContent,'···');
+ assert.equal(more.getAttribute('aria-expanded'),'false');
+ assert.equal(more.getAttribute('aria-label'),'更多浏览器操作');
+ doc.documentElement.lang='en';doc.events['mimi:language']();
+ assert.equal(more.getAttribute('aria-label'),'More browser controls');
+ assert.equal(root.dataset.brwState,'closed');
+ assert.equal(root.dataset.brwMore,'false');
+ more.click();
+ assert.equal(root.dataset.brwMore,'true');
+ assert.equal(more.getAttribute('aria-expanded'),'true');
+ more.click();
+ assert.equal(root.dataset.brwMore,'false');
+ assert.equal(more.getAttribute('aria-expanded'),'false');
+ assert.equal(openBrowserPreview(root),true);
+ await tick();await tick();
+ assert.deepEqual(calls,['open']);
+ assert.equal(root.dataset.brwState,'agent');
+ root.children[4].click();await tick();
+ assert.equal(root.dataset.brwState,'self');
+ root.children[5].click();await tick();
+ assert.equal(root.dataset.brwState,'agent');
+ root.children[2].click();await tick();
+ assert.equal(root.dataset.brwState,'closed');
+ dispose();
+ assert.equal(root.__mimiBrowserOpen,undefined);
+});

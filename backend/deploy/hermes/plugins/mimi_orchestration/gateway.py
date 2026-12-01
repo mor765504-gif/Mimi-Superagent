@@ -8,11 +8,612 @@ import inspect
 import json
 from pathlib import Path
 import re
+import threading
 import uuid
 import os
 import time
 import copy
 from types import SimpleNamespace
+
+
+CANONICAL_COLLAB_CONTRACT = 'mimi-ui/1'
+CANONICAL_COLLAB_EVENT_TYPES = (
+    'collab.plan',
+    'collab.task.updated',
+    'collab.worker.status',
+    'collab.completed',
+)
+CANONICAL_COLLAB_STATUSES = (
+    'idle',
+    'thinking',
+    'running',
+    'done',
+    'blocked',
+    'wait_auth',
+    'sleeping',
+    'cancelled',
+)
+AGENT_STATE_EXPRESSIONS = {
+    'idle': 'idle',
+    'thinking': 'thinking',
+    'running': 'writing',
+    'done': 'done',
+    'blocked': 'waiting',
+    'wait_auth': 'waiting',
+    'sleeping': 'sleeping',
+    'cancelled': 'sleeping',
+}
+CANONICAL_COLLAB_TASK_FIELDS = (
+    'task_id',
+    'attempt_id',
+    'run_id',
+    'parent_task_id',
+    'agent_id',
+    'seat_id',
+    'agent_name',
+    'model',
+    'status',
+    'summary',
+    'detail',
+    'progress',
+    'completed_count',
+    'total_count',
+    'avatar_spec',
+    'updated_at',
+)
+
+_COLLAB_SECRET_PATTERNS = (
+    (re.compile(r'\bBearer\s+[A-Za-z0-9._~+/=-]{8,}', re.IGNORECASE), 'Bearer [REDACTED]'),
+    (
+        re.compile(
+            r'\b(password|passwd|pwd|secret|otp|totp|passcode|token|access_token|refresh_token|id_token|session_token|bearer|cookie|cookies|authorization|api_key|apikey|client_secret|private_key)\s*([:=])\s*([^\s&"\',;]+)',
+            re.IGNORECASE,
+        ),
+        r'\1\2[REDACTED]',
+    ),
+    (re.compile(r'\b(sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{12,})\b'), '[REDACTED]'),
+    (re.compile(r'(https?://)([^/\s:@]+):([^/\s@]+)@', re.IGNORECASE), r'\1'),
+)
+
+
+def strip_collab_secrets(value, *, max_len=None):
+    """Strip inline credentials/tokens from human-facing collaboration text."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    for pattern, repl in _COLLAB_SECRET_PATTERNS:
+        text = pattern.sub(repl, text)
+    if max_len is not None and len(text) > max_len:
+        text = text[:max_len]
+    return text
+
+
+def map_canonical_collab_status(task, *, attempt=None, task_events=(), task_results=(), runtime_alive=True):
+    """Map authoritative task/attempt/event state into the 8 canonical mimi-ui/1 statuses."""
+    from .console_projection import FAILURE_REPAIR_KINDS, TAKEOVER_WAIT_REASONS
+
+    if not isinstance(task, dict):
+        return 'blocked'
+    disp = str(task.get('disposition') or 'UNKNOWN').upper()
+    wr = task.get('waiting_reason')
+    repair = task.get('repair_needed') if isinstance(task.get('repair_needed'), dict) else {}
+    repair_kind = repair.get('kind')
+    phase = attempt.get('phase') if isinstance(attempt, dict) else None
+    quiet = attempt.get('quiet') if isinstance(attempt, dict) else None
+
+    if task.get('stop_requested') is True or disp == 'CANCELLED' or phase in ('STOPPING', 'CANCEL_REQUESTED', 'CANCELLED'):
+        return 'cancelled'
+    if wr in TAKEOVER_WAIT_REASONS or repair_kind in ('waiting_auth', 'auth_required', 'routine_auth_required', 'waiting_user', 'waiting_takeover'):
+        return 'wait_auth'
+
+    current_result = next(
+        (r for r in task_results if isinstance(r, dict) and r.get('result_id') == task.get('result_id')),
+        None,
+    )
+    if (
+        disp in ('FAILED', 'FAILED_ACCEPTANCE')
+        or phase == 'FAILED'
+        or wr in ('WAIT_CAPABILITY', 'WAIT_ENVIRONMENT', 'WAIT_PROVIDER', 'WAIT_INPUT', 'RECONCILING', 'UNKNOWN')
+        or repair_kind in FAILURE_REPAIR_KINDS
+        or (current_result is not None and current_result.get('valid') is False)
+        or (isinstance(attempt, dict) and not quiet and phase in ('RECONCILING', 'UNKNOWN'))
+    ):
+        return 'blocked'
+
+    if task.get('admission_held') is True or wr == 'WAIT_HOLD' or phase == 'DEFERRED_QUIET_HOURS':
+        return 'sleeping'
+
+    if disp == 'SATISFIED':
+        if attempt is None or quiet is True:
+            return 'done'
+        # Fail-closed rule: NATIVE_AWAITING_QUIET (quiet == False) MUST NEVER map to done.
+        return 'running' if runtime_alive else 'blocked'
+
+    if isinstance(attempt, dict) and not quiet:
+        if not runtime_alive:
+            # Fail-closed on cold reload with dead/offline runtime: never fabricate live spinner.
+            return 'blocked'
+        if phase in ('RUNNING', 'TERMINAL'):
+            return 'running'
+        if phase in ('RESERVED', 'BOUND', 'STARTING'):
+            return 'thinking'
+        return 'blocked'
+
+    if disp == 'OPEN':
+        return 'idle'
+    return 'blocked'
+
+
+def build_collab_avatar_spec(status, *, seat_id=None, agent_id=None):
+    """Build neutral role/icon descriptor adhering to VNext18 DESIGN_REFERENCE §4."""
+    expr = AGENT_STATE_EXPRESSIONS.get(status, 'waiting')
+    role_key = str(seat_id or agent_id or '').lower()
+    if any(tok in role_key for tok in ('fin', 'finance', 'acct')):
+        icon_id, asset_id = 'i-dept-fin', 'finance'
+    elif any(tok in role_key for tok in ('law', 'legal')):
+        icon_id, asset_id = 'i-dept-law', 'law'
+    elif any(tok in role_key for tok in ('sec', 'security')):
+        icon_id, asset_id = 'i-dept-sec', 'sec'
+    elif any(tok in role_key for tok in ('research', 'search', 'report')):
+        icon_id, asset_id = 'i-dept-research', 'report'
+    else:
+        icon_id, asset_id = 'i-nav-tasks', 'default'
+
+    if seat_id:
+        kind, ident = 'seat', seat_id
+    elif agent_id:
+        kind, ident = 'external_agent', agent_id
+    else:
+        kind, ident = 'conductor', 'orchestrator'
+    return {
+        'kind': kind,
+        'id': ident,
+        'icon_id': icon_id,
+        'asset_id': asset_id,
+        'expression': expr,
+        'state': status,
+    }
+
+
+def _pick_collab_agent_id(task, attempt=None, task_events=()):
+    binding = (attempt or {}).get('execution_binding') if isinstance(attempt, dict) else None
+    if not isinstance(binding, dict):
+        binding = {}
+    native_ref = (attempt or {}).get('native_ref') if isinstance(attempt, dict) else None
+    if not isinstance(native_ref, dict):
+        native_ref = {}
+    for candidate in (
+        native_ref.get('subagent_id'),
+        binding.get('agent_id'),
+        native_ref.get('runtime'),
+        binding.get('runtime'),
+        binding.get('executor_ref'),
+        native_ref.get('delegation_id'),
+        task.get('agent_id') if isinstance(task, dict) else None,
+    ):
+        if isinstance(candidate, str) and candidate.strip():
+            return candidate.strip()
+    return None
+
+
+def build_canonical_collab_task(
+    task,
+    *,
+    attempt=None,
+    task_events=(),
+    task_results=(),
+    run_id='',
+    completed_count=None,
+    total_count=None,
+    observed_at=None,
+    runtime_alive=True,
+):
+    """Project one orchestration task/attempt into the 16 canonical mimi-ui/1 fields."""
+    from .console_projection import (
+        _extract_activity,
+        _extract_cancellation,
+        _extract_failure,
+        _extract_takeover,
+        sanitize_id,
+    )
+
+    task_id = str(task.get('task_id') or '')
+    attempt_id = (attempt or {}).get('attempt_id') if isinstance(attempt, dict) else task.get('current_attempt')
+    if not isinstance(attempt_id, str) or not attempt_id:
+        attempt_id = None
+    binding = (attempt or {}).get('execution_binding') if isinstance(attempt, dict) else None
+    if not isinstance(binding, dict):
+        binding = {}
+
+    seat_id = (
+        sanitize_id(task.get('seat_id'))
+        or sanitize_id(binding.get('seat_id'))
+        or sanitize_id(task.get('execution_profile_ref'))
+    )
+    agent_id = _pick_collab_agent_id(task, attempt, task_events)
+    agent_name = None
+    for candidate in (task.get('agent_name'), binding.get('agent_name'), seat_id, agent_id):
+        if isinstance(candidate, str) and candidate.strip():
+            agent_name = candidate.strip()
+            break
+
+    model = binding.get('model') if isinstance(binding.get('model'), str) and binding.get('model').strip() else None
+    status = map_canonical_collab_status(
+        task,
+        attempt=attempt,
+        task_events=task_events,
+        task_results=task_results,
+        runtime_alive=runtime_alive,
+    )
+    activity = _extract_activity(task, attempt, task_events)
+    takeover = _extract_takeover(task, attempt, task_events)
+    failure = _extract_failure(task, attempt, task_events, task_results)
+    cancellation = _extract_cancellation(task, attempt)
+
+    latest_ev = task_events[-1] if task_events and isinstance(task_events[-1], dict) else {}
+    capsule = latest_ev.get('result_capsule') if isinstance(latest_ev.get('result_capsule'), dict) else {}
+    summary = None
+    for candidate in (
+        capsule.get('summary'),
+        activity.get('summary') if isinstance(activity, dict) else None,
+        takeover.get('prompt') if isinstance(takeover, dict) else None,
+        takeover.get('reason') if isinstance(takeover, dict) else None,
+        task.get('goal'),
+    ):
+        cleaned = strip_collab_secrets(candidate, max_len=240)
+        if cleaned:
+            summary = cleaned
+            break
+
+    detail = None
+    for candidate in (
+        takeover.get('reason') if isinstance(takeover, dict) else None,
+        takeover.get('prompt') if isinstance(takeover, dict) else None,
+        failure.get('error') if isinstance(failure, dict) else None,
+        cancellation.get('reason') if isinstance(cancellation, dict) else None,
+        latest_ev.get('detail'),
+    ):
+        cleaned = strip_collab_secrets(candidate)
+        if cleaned:
+            detail = cleaned
+            break
+
+    progress = None
+    if isinstance(latest_ev.get('progress'), str) and latest_ev['progress'].strip():
+        progress = latest_ev['progress'].strip()
+    elif isinstance(total_count, int) and total_count > 0 and isinstance(completed_count, int):
+        progress = f'{completed_count}/{total_count}'
+
+    updated_at = None
+    for candidate in (
+        latest_ev.get('occurred_at'),
+        latest_ev.get('observed_at'),
+        activity.get('observed_at') if isinstance(activity, dict) else None,
+        task.get('last_progress_at'),
+        task.get('created'),
+        observed_at,
+    ):
+        if isinstance(candidate, (int, float, str)) and candidate != '':
+            updated_at = candidate
+            break
+
+    return {
+        'task_id': task_id,
+        'attempt_id': attempt_id,
+        'run_id': str(run_id or ''),
+        'parent_task_id': sanitize_id(task.get('parent_task_id')),
+        'agent_id': agent_id,
+        'seat_id': seat_id,
+        'agent_name': agent_name,
+        'model': model,
+        'status': status,
+        'summary': summary,
+        'detail': detail,
+        'progress': progress,
+        'completed_count': completed_count,
+        'total_count': total_count,
+        'avatar_spec': build_collab_avatar_spec(status, seat_id=seat_id, agent_id=agent_id),
+        'updated_at': updated_at,
+    }
+
+
+def aggregate_collab_run_status(statuses):
+    """Aggregate task statuses into a single run status without fabricating completion."""
+    values = [s for s in statuses if isinstance(s, str)]
+    if not values:
+        return 'idle'
+    if 'wait_auth' in values:
+        return 'wait_auth'
+    if 'running' in values:
+        return 'running'
+    if 'thinking' in values:
+        return 'thinking'
+    if 'idle' in values:
+        return 'idle'
+    if 'sleeping' in values:
+        return 'sleeping'
+    if 'blocked' in values:
+        return 'blocked'
+    if 'cancelled' in values:
+        return 'cancelled'
+    if all(s == 'done' for s in values):
+        return 'done'
+    return 'blocked'
+
+
+def build_collab_ui_frame(
+    event_type,
+    *,
+    session_id,
+    origin_session_id,
+    run_id,
+    payload,
+    message_id=None,
+    state_revision='1',
+    seq=None,
+):
+    """Build a canonical mimi-ui/1 collaboration SSE envelope."""
+    if event_type not in CANONICAL_COLLAB_EVENT_TYPES:
+        raise ValueError(f'unsupported_collab_event_type: {event_type}')
+    eff_sid = str(session_id or origin_session_id or '')
+    eff_origin = str(origin_session_id or eff_sid)
+    eff_run_id = str(run_id or '')
+    frame = {
+        'contract': CANONICAL_COLLAB_CONTRACT,
+        'type': event_type,
+        'session_id': eff_sid,
+        'origin_session_id': eff_origin,
+        'message_id': str(message_id or (f'{eff_run_id}:msg' if eff_run_id else 'collab:msg')),
+        'run_id': eff_run_id,
+        'state_revision': str(state_revision if state_revision is not None else '1'),
+        'payload': payload,
+    }
+    if seq is not None:
+        frame['seq'] = int(seq)
+    return frame
+
+
+def _load_collab_meta_bindings(connection, lock=None):
+    if connection is None:
+        return {}
+    def _query():
+        rows = connection.execute(
+            "SELECT key, value FROM mimi_orchestration_meta WHERE key LIKE 'collab_task:%'"
+        ).fetchall()
+        bindings = {}
+        for k, v in rows:
+            if isinstance(k, str) and k.startswith('collab_task:'):
+                tid = k[len('collab_task:'):]
+                try:
+                    data = json.loads(v)
+                    if isinstance(data, dict):
+                        bindings[tid] = data
+                except Exception:
+                    pass
+        return bindings
+    if lock is not None:
+        with lock:
+            return _query()
+    return _query()
+
+
+def _load_gateway_scope_bindings(connection, lock=None):
+    if connection is None:
+        return {}
+    def _query():
+        try:
+            rows = connection.execute('SELECT scope_key, metadata FROM mimi_gateway_scopes').fetchall()
+        except Exception:
+            return {}
+        scopes = {}
+        for _key, raw in rows:
+            try:
+                meta = json.loads(raw)
+                if isinstance(meta, dict) and meta.get('principal_ref') and meta.get('scope_ref'):
+                    scopes[(meta['principal_ref'], meta['scope_ref'])] = meta
+            except Exception:
+                pass
+        return scopes
+    if lock is not None:
+        with lock:
+            return _query()
+    return _query()
+
+
+def project_collab_runs_from_store(
+    store,
+    *,
+    host_db=None,
+    policy=None,
+    allowed_session_ids=None,
+    run_ids=None,
+    principal=None,
+    profile=None,
+    runtime_alive=True,
+    observed_at=None,
+):
+    """Read-only canonical mimi-ui/1 collab_runs projection from persisted orchestration store."""
+    if store is None:
+        return {}
+    conn = getattr(host_db, '_conn', None) or getattr(store, 'connection', None)
+    lock = getattr(host_db, '_lock', None) or getattr(store, 'lock', None)
+    with store.lock:
+        all_tasks = store.all('tasks')
+        all_attempts = store.all('attempts')
+        all_events = store.all('events')
+        all_results = store.all('results')
+    meta_bindings = _load_collab_meta_bindings(conn, lock)
+    scope_bindings = _load_gateway_scope_bindings(conn, lock)
+    policy_bindings = getattr(policy, '_task_run_bindings', None) if policy is not None else None
+
+    attempts_by_id = {a['attempt_id']: a for a in all_attempts if isinstance(a, dict) and a.get('attempt_id')}
+    events_by_task = {}
+    for ev in all_events:
+        if not isinstance(ev, dict):
+            continue
+        aid = ev.get('attempt_id')
+        att = attempts_by_id.get(aid)
+        if att and att.get('task_id'):
+            events_by_task.setdefault(att['task_id'], []).append(ev)
+    results_by_task = {}
+    for res in all_results:
+        if isinstance(res, dict) and res.get('task_id'):
+            results_by_task.setdefault(res['task_id'], []).append(res)
+
+    allowed_sids = {str(s) for s in (allowed_session_ids or ()) if isinstance(s, str) and s}
+    allowed_rids = {str(r) for r in (run_ids or ()) if isinstance(r, str) and r}
+
+    grouped = {}
+    for task in all_tasks:
+        if not isinstance(task, dict) or not task.get('task_id'):
+            continue
+        tid = task['task_id']
+        ref = task.get('ui26_turn_ref') if isinstance(task.get('ui26_turn_ref'), dict) else None
+        if principal and profile and ref is not None:
+            ref_scope = ref.get('scope')
+            if isinstance(ref_scope, list) and tuple(ref_scope) != (str(principal), str(profile)):
+                continue
+
+        binding = None
+        if isinstance(policy_bindings, dict) and tid in policy_bindings:
+            binding = policy_bindings[tid]
+        elif tid in meta_bindings:
+            binding = meta_bindings[tid]
+        scope_meta = scope_bindings.get((task.get('principal_ref'), task.get('scope_ref'))) or {}
+
+        task_profile = (binding or {}).get('runtime_profile') or scope_meta.get('runtime_profile')
+        if profile and task_profile and str(task_profile) != str(profile):
+            continue
+
+        task_sid = (binding or {}).get('session_id') or scope_meta.get('session_id')
+        task_origin_sid = (
+            (binding or {}).get('origin_session_id')
+            or scope_meta.get('origin_session_id')
+            or (scope_meta.get('source') or {}).get('chat_id')
+            or task_sid
+        )
+        task_run_id = (
+            (binding or {}).get('run_id')
+            or task.get('run_id')
+            or (ref.get('operation_id') if ref else None)
+            or scope_meta.get('run_id')
+        )
+        task_msg_id = (binding or {}).get('message_id') or scope_meta.get('stream_message_id')
+
+        if allowed_sids or allowed_rids:
+            sid_match = bool(
+                (task_sid and str(task_sid) in allowed_sids)
+                or (task_origin_sid and str(task_origin_sid) in allowed_sids)
+            )
+            rid_match = bool(task_run_id and str(task_run_id) in allowed_rids)
+            if not (sid_match or rid_match):
+                continue
+
+        if not task_run_id:
+            if not task_origin_sid and not task_sid:
+                continue
+            task_run_id = f'orch:{task_origin_sid or task_sid}'
+
+        bucket = grouped.setdefault(
+            str(task_run_id),
+            {
+                'run_id': str(task_run_id),
+                'session_id': str(task_sid or task_origin_sid or ''),
+                'origin_session_id': str(task_origin_sid or task_sid or ''),
+                'message_id': task_msg_id,
+                'tasks': [],
+            },
+        )
+        bucket['tasks'].append(task)
+
+    now_ts = time.time() if observed_at is None else observed_at
+    collab_runs = {}
+    for rid, group in grouped.items():
+        raw_tasks = group['tasks']
+        total_count = len(raw_tasks)
+        pre_statuses = [
+            map_canonical_collab_status(
+                t,
+                attempt=attempts_by_id.get(t.get('current_attempt')),
+                task_events=events_by_task.get(t['task_id'], ()),
+                task_results=results_by_task.get(t['task_id'], ()),
+                runtime_alive=runtime_alive,
+            )
+            for t in raw_tasks
+        ]
+        completed_count = sum(1 for st in pre_statuses if st == 'done')
+        canonical_tasks = [
+            build_canonical_collab_task(
+                t,
+                attempt=attempts_by_id.get(t.get('current_attempt')),
+                task_events=events_by_task.get(t['task_id'], ()),
+                task_results=results_by_task.get(t['task_id'], ()),
+                run_id=rid,
+                completed_count=completed_count,
+                total_count=total_count,
+                observed_at=now_ts,
+                runtime_alive=runtime_alive,
+            )
+            for t in raw_tasks
+        ]
+        run_status = aggregate_collab_run_status([t['status'] for t in canonical_tasks])
+        updated_candidates = [t['updated_at'] for t in canonical_tasks if isinstance(t.get('updated_at'), (int, float))]
+        run_updated_at = max(updated_candidates) if updated_candidates else now_ts
+        collab_runs[rid] = {
+            'run_id': rid,
+            'session_id': group['session_id'],
+            'origin_session_id': group['origin_session_id'],
+            **({'message_id': group['message_id']} if group.get('message_id') else {}),
+            'status': run_status,
+            'completed_count': completed_count,
+            'total_count': total_count,
+            'updated_at': run_updated_at,
+            'tasks': canonical_tasks,
+        }
+    return collab_runs
+
+
+def _install_collab_store_observer(store, policy):
+    """Wrap Store.put and Store.atomic on this instance to emit collab events post-commit."""
+    if getattr(store, '_collab_observer_installed', False):
+        return
+    orig_atomic = store.atomic
+    orig_put = store.put
+    local_state = threading.local()
+
+    def _get_stack():
+        stack = getattr(local_state, 'stack', None)
+        if stack is None:
+            stack = []
+            local_state.stack = stack
+        return stack
+
+    def observed_put(table, key, value, *, immutable=False):
+        orig_put(table, key, value, immutable=immutable)
+        stack = _get_stack()
+        if stack and table in ('tasks', 'attempts', 'events', 'results'):
+            stack[-1].append((table, key))
+
+    @contextmanager
+    def observed_atomic(epoch=None):
+        stack = _get_stack()
+        dirty = []
+        stack.append(dirty)
+        committed = False
+        try:
+            with orig_atomic(epoch) as s:
+                yield s
+            committed = True
+        finally:
+            stack.pop()
+        if committed and dirty and not stack:
+            policy.on_store_committed(dirty)
+
+    store.put = observed_put
+    store.atomic = observed_atomic
+    store._collab_observer_installed = True
 
 
 def _fields(**types):
@@ -186,6 +787,9 @@ class HostPolicy:
         self.restore_tasks, self.restore_reasons, self.retry_after, self.restore_errors = {}, {}, {}, {}
         self.delivered_notifications = []
         self.capsules = {}
+        self._task_run_bindings = {}
+        self._collab_fingerprints = {}
+        self._completed_collab_runs = set()
         self.verifiers = {
             'native_summary_equals': self._summary_equals,
             'artifact_contract': self._artifact_contract,
@@ -300,6 +904,8 @@ class HostPolicy:
                             break
         if body is not None:
             enriched['body'] = body
+        if self.runtime is not None and enriched.get('task_id'):
+            self.emit_collab_for_tasks((), task_event_task_ids=(enriched['task_id'],))
         sink = getattr(self.runner, '_mimi_orchestration_notify', None)
         if not callable(sink) and isinstance(self.config, dict) and callable(self.config.get('notify')):
             sink = self.config['notify']
@@ -362,6 +968,11 @@ class HostPolicy:
                             session_key=turn.session_key, session_id=turn.session_id,
                             inbound_message_id=str(message), principal_ref=principal, scope_ref=scope,
                             cwd=getattr(agent, 'session_cwd', None) or (None if ref is not None else os.getcwd()), ui26_turn_ref=ref)
+            ctx_id = getattr(agent, '_ui26_identity_context', None)
+            if isinstance(ctx_id, dict):
+                for src_k, dst_k in (('origin_session_id', 'origin_session_id'), ('run_id', 'run_id'), ('stream_message_id', 'stream_message_id')):
+                    if isinstance(ctx_id.get(src_k), str) and ctx_id[src_k].strip():
+                        metadata[dst_k] = ctx_id[src_k].strip()
             with self.host_db._lock:
                 if self.host_db._conn.in_transaction:
                     raise RuntimeError('PERSISTENCE_FAILED: host transaction active')
@@ -371,6 +982,367 @@ class HostPolicy:
                         (_identity([principal, scope]), json.dumps(metadata)))
         return dict(principal_ref=principal, scope_ref=scope, ui26_turn_ref=ref,
                     origin_event_id=_identity(namespace + ['event', str(src.chat_id), str(message)]))
+
+    def record_task_run_binding(
+        self,
+        task_ids,
+        *,
+        run_id,
+        session_id,
+        origin_session_id,
+        message_id=None,
+        ui26_turn_ref=None,
+        principal_ref=None,
+        scope_ref=None,
+        runtime_profile='default',
+    ):
+        """Associate orchestration task IDs with their originating chat session/run identity."""
+        for tid in task_ids:
+            if not isinstance(tid, str) or not tid:
+                continue
+            record = {
+                'task_id': tid,
+                'run_id': str(run_id or ''),
+                'session_id': str(session_id or origin_session_id or ''),
+                'origin_session_id': str(origin_session_id or session_id or ''),
+                'message_id': str(message_id) if isinstance(message_id, str) and message_id else None,
+                'ui26_turn_ref': copy.deepcopy(ui26_turn_ref) if ui26_turn_ref is not None else None,
+                'principal_ref': principal_ref,
+                'scope_ref': scope_ref,
+                'runtime_profile': str(runtime_profile or 'default'),
+            }
+            self._task_run_bindings[tid] = record
+            conn = getattr(self.host_db, '_conn', None) or (
+                getattr(self.runtime.store, 'connection', None) if self.runtime is not None else None
+            )
+            lock = getattr(self.host_db, '_lock', None) or (
+                getattr(self.runtime.store, 'lock', None) if self.runtime is not None else None
+            )
+            if conn is not None:
+                try:
+                    def _write():
+                        if conn.in_transaction:
+                            return
+                        with conn:
+                            conn.execute(
+                                'INSERT INTO mimi_orchestration_meta VALUES (?, ?) '
+                                'ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+                                ('collab_task:' + tid, json.dumps(record, separators=(',', ':'), ensure_ascii=False)),
+                            )
+                    if lock is not None:
+                        with lock:
+                            _write()
+                    else:
+                        _write()
+                except Exception:
+                    pass
+
+    def _resolve_task_binding(self, task):
+        if not isinstance(task, dict) or not task.get('task_id'):
+            return None
+        tid = task['task_id']
+        binding = self._task_run_bindings.get(tid)
+        if binding is not None:
+            return binding
+        conn = getattr(self.host_db, '_conn', None) or (
+            getattr(self.runtime.store, 'connection', None) if self.runtime is not None else None
+        )
+        lock = getattr(self.host_db, '_lock', None) or (
+            getattr(self.runtime.store, 'lock', None) if self.runtime is not None else None
+        )
+        if conn is not None:
+            meta_bindings = _load_collab_meta_bindings(conn, lock)
+            if tid in meta_bindings:
+                self._task_run_bindings[tid] = meta_bindings[tid]
+                return meta_bindings[tid]
+        parent_entry = self.parents.get((task.get('principal_ref'), task.get('scope_ref')))
+        if parent_entry is not None:
+            turn, agent = parent_entry[0], parent_entry[1]
+            ctx_id = getattr(agent, '_ui26_identity_context', None) if agent is not None else None
+            ref = task.get('ui26_turn_ref') if isinstance(task.get('ui26_turn_ref'), dict) else None
+            run_id = (
+                (ctx_id.get('run_id') if isinstance(ctx_id, dict) else None)
+                or (ref.get('operation_id') if ref else None)
+            )
+            if run_id:
+                sid = getattr(turn, 'session_id', None) or ''
+                origin = (
+                    (ctx_id.get('origin_session_id') if isinstance(ctx_id, dict) else None)
+                    or getattr(getattr(turn, 'source', None), 'chat_id', None)
+                    or sid
+                )
+                msg_id = ctx_id.get('stream_message_id') if isinstance(ctx_id, dict) else None
+                return {
+                    'task_id': tid,
+                    'run_id': str(run_id),
+                    'session_id': str(sid or origin),
+                    'origin_session_id': str(origin or sid),
+                    'message_id': msg_id,
+                }
+        return None
+
+    def emit_collab_event(self, event_type, envelope):
+        """Dispatch a canonical mimi-ui/1 collaboration event to the host SSE sink."""
+        sink = getattr(self.runner, '_mimi_collab_event_sink', None)
+        if not callable(sink) and isinstance(self.config, dict) and callable(self.config.get('collab_event_sink')):
+            sink = self.config['collab_event_sink']
+        if not callable(sink):
+            return False
+        try:
+            out = sink(event_type, envelope)
+            if inspect.isawaitable(out):
+                try:
+                    loop = asyncio.get_running_loop()
+                    loop.create_task(out)
+                except RuntimeError:
+                    pass
+            return bool(out) if isinstance(out, bool) else True
+        except Exception:
+            return False
+
+    def emit_collab_plan(self, task_ids):
+        """Emit canonical collab.plan for a newly submitted task group."""
+        if self.runtime is None or not task_ids:
+            return
+        with self.runtime.store.lock:
+            tasks = [self.runtime.store.get('tasks', tid) for tid in task_ids]
+            tasks = [t for t in tasks if isinstance(t, dict)]
+            if not tasks:
+                return
+            attempts_by_id = {
+                a['attempt_id']: a
+                for a in self.runtime.store.all('attempts')
+                if isinstance(a, dict) and a.get('attempt_id')
+            }
+            all_events = self.runtime.store.all('events')
+            all_results = self.runtime.store.all('results')
+        self._emit_collab_snapshot(tasks, attempts_by_id, all_events, all_results, plan_only=True)
+
+    def emit_collab_for_tasks(self, worker_task_ids=(), *, task_event_task_ids=()):
+        """Emit canonical collab.worker.status / collab.task.updated / collab.completed for affected tasks."""
+        if self.runtime is None:
+            return
+        wanted = set(worker_task_ids) | set(task_event_task_ids)
+        if not wanted:
+            return
+        with self.runtime.store.lock:
+            all_tasks = [t for t in self.runtime.store.all('tasks') if isinstance(t, dict) and t.get('task_id')]
+            attempts_by_id = {
+                a['attempt_id']: a
+                for a in self.runtime.store.all('attempts')
+                if isinstance(a, dict) and a.get('attempt_id')
+            }
+            all_events = self.runtime.store.all('events')
+            all_results = self.runtime.store.all('results')
+        self._emit_collab_snapshot(
+            all_tasks,
+            attempts_by_id,
+            all_events,
+            all_results,
+            worker_task_ids=set(worker_task_ids),
+            task_event_task_ids=set(task_event_task_ids),
+            plan_only=False,
+        )
+
+    def _emit_collab_snapshot(
+        self,
+        all_tasks,
+        attempts_by_id,
+        all_events,
+        all_results,
+        *,
+        worker_task_ids=(),
+        task_event_task_ids=(),
+        plan_only=False,
+    ):
+        events_by_task = {}
+        for ev in all_events:
+            if not isinstance(ev, dict):
+                continue
+            att = attempts_by_id.get(ev.get('attempt_id'))
+            if att and att.get('task_id'):
+                events_by_task.setdefault(att['task_id'], []).append(ev)
+        results_by_task = {}
+        for res in all_results:
+            if isinstance(res, dict) and res.get('task_id'):
+                results_by_task.setdefault(res['task_id'], []).append(res)
+
+        by_run = {}
+        for task in all_tasks:
+            binding = self._resolve_task_binding(task)
+            if not binding or not binding.get('run_id'):
+                continue
+            rid = str(binding['run_id'])
+            bucket = by_run.setdefault(rid, {'binding': binding, 'tasks': []})
+            bucket['tasks'].append(task)
+
+        now_ts = time.time()
+        worker_set = set(worker_task_ids)
+        task_set = set(task_event_task_ids)
+
+        for rid, group in by_run.items():
+            binding = group['binding']
+            group_tasks = group['tasks']
+            if not plan_only and not any(t['task_id'] in (worker_set | task_set) for t in group_tasks):
+                continue
+            total_count = len(group_tasks)
+            statuses = [
+                map_canonical_collab_status(
+                    t,
+                    attempt=attempts_by_id.get(t.get('current_attempt')),
+                    task_events=events_by_task.get(t['task_id'], ()),
+                    task_results=results_by_task.get(t['task_id'], ()),
+                    runtime_alive=True,
+                )
+                for t in group_tasks
+            ]
+            completed_count = sum(1 for s in statuses if s == 'done')
+            canonical_tasks = [
+                build_canonical_collab_task(
+                    t,
+                    attempt=attempts_by_id.get(t.get('current_attempt')),
+                    task_events=events_by_task.get(t['task_id'], ()),
+                    task_results=results_by_task.get(t['task_id'], ()),
+                    run_id=rid,
+                    completed_count=completed_count,
+                    total_count=total_count,
+                    observed_at=now_ts,
+                    runtime_alive=True,
+                )
+                for t in group_tasks
+            ]
+            rev = str(self.runtime.store.version) if self.runtime is not None else '1'
+            sid = binding.get('session_id') or binding.get('origin_session_id') or ''
+            origin_sid = binding.get('origin_session_id') or sid
+            msg_id = binding.get('message_id')
+
+            if plan_only:
+                plan_payload = {
+                    'run_id': rid,
+                    'total_count': total_count,
+                    'completed_count': completed_count,
+                    'tasks': canonical_tasks,
+                    'updated_at': now_ts,
+                }
+                fp = json.dumps(plan_payload, sort_keys=True, default=str)
+                if self._collab_fingerprints.get((rid, 'collab.plan')) != fp:
+                    self._collab_fingerprints[(rid, 'collab.plan')] = fp
+                    self.emit_collab_event(
+                        'collab.plan',
+                        build_collab_ui_frame(
+                            'collab.plan',
+                            session_id=sid,
+                            origin_session_id=origin_sid,
+                            run_id=rid,
+                            message_id=msg_id,
+                            state_revision=rev,
+                            payload=plan_payload,
+                        ),
+                    )
+                continue
+
+            for item in canonical_tasks:
+                tid = item['task_id']
+                if tid in worker_set:
+                    fp_payload = {k: v for k, v in item.items() if k != 'updated_at'}
+                    fp = json.dumps(fp_payload, sort_keys=True, default=str)
+                    if self._collab_fingerprints.get((rid, 'collab.worker.status:' + tid)) != fp:
+                        self._collab_fingerprints[(rid, 'collab.worker.status:' + tid)] = fp
+                        self.emit_collab_event(
+                            'collab.worker.status',
+                            build_collab_ui_frame(
+                                'collab.worker.status',
+                                session_id=sid,
+                                origin_session_id=origin_sid,
+                                run_id=rid,
+                                message_id=msg_id,
+                                state_revision=rev,
+                                payload=item,
+                            ),
+                        )
+                if tid in task_set:
+                    fp_payload = {k: v for k, v in item.items() if k != 'updated_at'}
+                    fp = json.dumps(fp_payload, sort_keys=True, default=str)
+                    if self._collab_fingerprints.get((rid, 'collab.task.updated:' + tid)) != fp:
+                        self._collab_fingerprints[(rid, 'collab.task.updated:' + tid)] = fp
+                        self.emit_collab_event(
+                            'collab.task.updated',
+                            build_collab_ui_frame(
+                                'collab.task.updated',
+                                session_id=sid,
+                                origin_session_id=origin_sid,
+                                run_id=rid,
+                                message_id=msg_id,
+                                state_revision=rev,
+                                payload=item,
+                            ),
+                        )
+
+            if canonical_tasks and all(t['status'] in ('done', 'blocked', 'cancelled') for t in canonical_tasks):
+                agg = aggregate_collab_run_status([t['status'] for t in canonical_tasks])
+                comp_sig = (rid, agg, completed_count, total_count)
+                if comp_sig not in self._completed_collab_runs:
+                    self._completed_collab_runs.add(comp_sig)
+                    comp_payload = {
+                        'run_id': rid,
+                        'status': agg,
+                        'completed_count': completed_count,
+                        'total_count': total_count,
+                        'tasks': canonical_tasks,
+                        'updated_at': now_ts,
+                    }
+                    self.emit_collab_event(
+                        'collab.completed',
+                        build_collab_ui_frame(
+                            'collab.completed',
+                            session_id=sid,
+                            origin_session_id=origin_sid,
+                            run_id=rid,
+                            message_id=msg_id,
+                            state_revision=rev,
+                            payload=comp_payload,
+                        ),
+                    )
+            else:
+                # If a previously settled run was amended/resumed back to active, allow future completion emission.
+                for sig in list(self._completed_collab_runs):
+                    if sig[0] == rid:
+                        self._completed_collab_runs.discard(sig)
+
+    def on_store_committed(self, dirty_items):
+        """Translate committed Runtime store writes into canonical mimi-ui/1 collab events."""
+        if self.runtime is None or not dirty_items:
+            return
+        worker_task_ids = set()
+        task_event_task_ids = set()
+        with self.runtime.store.lock:
+            for table, key in dirty_items:
+                if table == 'tasks':
+                    task = self.runtime.store.get('tasks', key)
+                    if isinstance(task, dict) and self._resolve_task_binding(task) is not None:
+                        task_event_task_ids.add(key)
+                elif table == 'attempts':
+                    att = self.runtime.store.get('attempts', key)
+                    if isinstance(att, dict) and att.get('task_id'):
+                        task = self.runtime.store.get('tasks', att['task_id'])
+                        if isinstance(task, dict) and self._resolve_task_binding(task) is not None:
+                            worker_task_ids.add(att['task_id'])
+                elif table == 'events':
+                    ev = self.runtime.store.get('events', key)
+                    aid = ev.get('attempt_id') if isinstance(ev, dict) else None
+                    att = self.runtime.store.get('attempts', aid) if aid else None
+                    if isinstance(att, dict) and att.get('task_id'):
+                        task = self.runtime.store.get('tasks', att['task_id'])
+                        if isinstance(task, dict) and self._resolve_task_binding(task) is not None:
+                            worker_task_ids.add(att['task_id'])
+                elif table == 'results':
+                    res = self.runtime.store.get('results', key)
+                    if isinstance(res, dict) and res.get('task_id'):
+                        task = self.runtime.store.get('tasks', res['task_id'])
+                        if isinstance(task, dict) and self._resolve_task_binding(task) is not None:
+                            task_event_task_ids.add(res['task_id'])
+        if worker_task_ids or task_event_task_ids:
+            self.emit_collab_for_tasks(worker_task_ids, task_event_task_ids=task_event_task_ids)
 
     def schedule_restore(self, key, ui26_turn_ref=None):
         if self.host_db is None or key in self.restore_tasks or time.monotonic() < self.retry_after.get(key, 0):
@@ -763,6 +1735,48 @@ class GatewayService:
                 res = dict(res, wake_owner_state=owner_state)
                 if owner_state != 'ACTIVE' and res.get('outcome') == 'ACCEPTED' and not res.get('waiting_reason'):
                     res['waiting_reason'] = 'WAKE_OWNER_UNAVAILABLE'
+            if isinstance(res, dict) and res.get('outcome') == 'ACCEPTED':
+                if method == 'submit_plan' and isinstance(res.get('refs'), dict):
+                    task_ids = [tid for tid in res['refs'].values() if isinstance(tid, str) and tid]
+                    if task_ids:
+                        ctx_id = getattr(agent, '_ui26_identity_context', None) if agent is not None else None
+                        ref = ctx.get('ui26_turn_ref') if isinstance(ctx.get('ui26_turn_ref'), dict) else None
+                        src = getattr(turn, 'source', None)
+                        sid = getattr(turn, 'session_id', None) or ''
+                        origin_sid = (
+                            (ctx_id.get('origin_session_id') if isinstance(ctx_id, dict) else None)
+                            or getattr(src, 'chat_id', None)
+                            or sid
+                        )
+                        run_id = (
+                            (ctx_id.get('run_id') if isinstance(ctx_id, dict) else None)
+                            or getattr(turn, 'run_id', None)
+                            or (ref.get('operation_id') if ref else None)
+                            or getattr(turn, 'inbound_message_id', None)
+                            or f'orch:{origin_sid or sid or "default"}'
+                        )
+                        msg_id = (
+                            (ctx_id.get('stream_message_id') if isinstance(ctx_id, dict) else None)
+                            or getattr(turn, 'inbound_message_id', None)
+                        )
+                        try:
+                            prof = _profile_name(src) if src is not None else 'default'
+                        except ModuleNotFoundError:
+                            prof = getattr(src, 'profile', None) or 'default'
+                        self.policy.record_task_run_binding(
+                            task_ids,
+                            run_id=run_id,
+                            session_id=sid or origin_sid,
+                            origin_session_id=origin_sid or sid,
+                            message_id=msg_id,
+                            ui26_turn_ref=ref,
+                            principal_ref=ctx.get('principal_ref'),
+                            scope_ref=ctx.get('scope_ref'),
+                            runtime_profile=prof,
+                        )
+                        self.policy.emit_collab_plan(task_ids)
+                elif method in ('amend_task', 'append_context', 'stop_task', 'resume_task') and isinstance(args.get('task_id'), str):
+                    self.policy.emit_collab_for_tasks((), task_event_task_ids=(args['task_id'],))
             return res
         except ContractError as exc:
             return rejected(args, str(exc))
@@ -910,6 +1924,7 @@ async def start_gateway(runner):
     runner._mimi_inference_ports = catalog.inference_ports(policy.authorize_inference) if catalog else {}
     runtime.adapter = ExecutorRouter(store, adapter, process_adapter, oar_adapter)
     policy.runtime = runtime
+    _install_collab_store_observer(store, policy)
     await policy.restore_accepted(store)
     await adapter.replay_events()
     await runtime.start()

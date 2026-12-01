@@ -425,7 +425,7 @@ test('3. 4-Layer Sidebar Hierarchy & Keyed Incremental renderList (NAVIGATION.md
           <div class="brand"><b>工坊</b><span style="display:flex;gap:2px"><button class="ghost" data-act="roster-toggle"></button><button class="ghost" data-act="find"></button><button class="ghost" data-act="view" data-id="org"></button><button class="ghost" data-act="new-group"></button></span></div>
           <div class="find" id="find"><input id="find-in"></div>
           <div class="agents" id="list"></div>
-          <div class="roster-foot"><button class="mebtn" data-act="settings"><span class="who"><b>你</b></span></button><button class="iconbtn" data-act="theme"><svg class="ico"><use id="theme-ico" href="#i-moon"/></svg></button></div>
+          <div class="roster-foot"><button class="mebtn" data-act="settings"><span class="who"><b>你</b></span></button><button type="button" class="ghost rs-foot-gear" data-act="settings"><svg class="ico"><use href="#i-gear"/></svg></button></div>
         </aside>
         <main class="sheet"><header class="head"><div class="ident" id="ident"></div><div class="tools"><button id="pbtn"><svg><use/></svg></button></div></header><div class="scroll" id="scroll"><div class="thread" id="thread"></div></div><form class="composer" id="composer"><div id="comp" class="comp"><button class="add" type="button"></button><textarea id="input"></textarea><div id="wave"></div><button class="send round" type="submit"></button></div></form></main>
         <aside class="today" id="panel"><div id="p-title"></div><button id="sub-back"></button><div id="p-body"></div></aside>
@@ -482,12 +482,16 @@ test('3. 4-Layer Sidebar Hierarchy & Keyed Incremental renderList (NAVIGATION.md
     );
     api.call('renderList');
 
-    // 4-Layer check: Primary, Recent (no Pinned yet), and Global Control Capsule
+    // Layer check: Primary, Agents (Wanzi), Recent (no Pinned yet), and Borderless Footer
     const listEl = env.document.getElementById('list');
     assert.ok(listEl.querySelector('[data-list-key="primary"]'), 'Layer 1 Primary rendered');
+    assert.equal(listEl.querySelector('.rs-today-btn'), null, 'Sidebar sun icon removed from Mimi row');
+    assert.ok(listEl.querySelector('[data-list-key="agents"] .rs-agent-row .wanzi-avatar'), 'Agents layer renders Wanzi rows');
     assert.equal(listEl.querySelector('[data-list-key="pinned"]'), null, 'Layer 2 Pinned omitted when empty');
     assert.ok(listEl.querySelector('[data-list-key="recent"]'), 'Layer 3 Recent rendered');
-    assert.ok(env.document.querySelector('.roster-foot .rs-controls-capsule'), 'Layer 4 Global Control Capsule mounted');
+    assert.equal(env.document.querySelector('.roster-foot .rs-controls-capsule'), null, 'Legacy rs-controls-capsule removed');
+    assert.ok(env.document.querySelector('.roster-foot .mebtn[data-act="settings"]'), 'Borderless account trigger preserved');
+    assert.ok(env.document.querySelector('.roster-foot .rs-foot-gear[data-act="settings"]'), 'Borderless gear settings button preserved');
 
     // Keep reference to an unpinned recent node and scrollTop to prove keyed incremental patching
     listEl.scrollTop = 42;

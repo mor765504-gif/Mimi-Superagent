@@ -76,26 +76,84 @@ function readCssVar(style, name, fallback) {
  * Derive standard MCP Apps `McpUiHostContext` theme & CSS style variables from Mimi's live DOM theme.
  */
 export function createMimiHostStyles(doc = globalThis.document) {
-  const rootEl = doc?.documentElement;
+  const rootEl = doc?.documentElement || null;
   const win = doc?.defaultView || globalThis.window;
   const isDark = rootEl?.getAttribute?.('data-theme') === 'dark';
-  const style = typeof win?.getComputedStyle === 'function' && rootEl
-    ? win.getComputedStyle(rootEl)
-    : null;
+  let style = null;
+  try {
+    if (typeof win?.getComputedStyle === 'function' && rootEl) {
+      style = win.getComputedStyle(rootEl);
+    }
+  } catch {
+    style = null;
+  }
 
   return {
     theme: isDark ? 'dark' : 'light',
     styles: {
       variables: {
-        '--color-background-primary': readCssVar(style, '--bg', isDark ? '#000000' : '#FFFFFF'),
-        '--color-background-secondary': readCssVar(style, '--mist', isDark ? '#141416' : '#F4F6F9'),
+        '--color-background-primary': readCssVar(style, '--page', '') || readCssVar(style, '--sheet', '') || (isDark ? '#0D1016' : '#FFFFFF'),
+        '--color-background-secondary': readCssVar(style, '--mist', isDark ? '#14171F' : '#F4F6F9'),
+        '--color-background-tertiary': readCssVar(style, '--mist-2', isDark ? '#1E222B' : '#E8EDF1'),
         '--color-text-primary': readCssVar(style, '--ink', isDark ? '#F5F5F7' : '#121213'),
-        '--color-text-secondary': readCssVar(style, '--ink-3', isDark ? '#A1A1AA' : '#5B6472'),
+        '--color-text-secondary': readCssVar(style, '--ink-2', '') || readCssVar(style, '--ink-3', isDark ? '#A1A1AA' : '#5B6472'),
+        '--color-text-tertiary': readCssVar(style, '--ink-3', isDark ? '#8E95A0' : '#5B6472'),
         '--color-border-primary': readCssVar(style, '--line', isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.10)'),
-        '--color-ring-primary': readCssVar(style, '--accent', isDark ? '#4A68FF' : '#3757FF'),
+        '--color-ring-primary': readCssVar(style, '--accent', isDark ? '#8FA6FF' : '#5C7CF6'),
       },
     },
   };
+}
+
+function sanitizeCssVarName(name) {
+  return typeof name === 'string' && /^--[a-z0-9-]+$/i.test(name) ? name : '';
+}
+
+function sanitizeCssVarValue(value) {
+  return String(value ?? '').replace(/[;<>{}]/g, '').trim();
+}
+
+function buildHostThemeHeadMarkup(hostStyles) {
+  if (!hostStyles || typeof hostStyles !== 'object') return '';
+  const theme = hostStyles.theme === 'dark' ? 'dark' : 'light';
+  const rawVars = hostStyles?.styles?.variables && typeof hostStyles.styles.variables === 'object'
+    ? hostStyles.styles.variables
+    : {};
+  const varDecls = [`--mimi-theme: ${theme};`];
+  for (const [k, v] of Object.entries(rawVars)) {
+    const safeName = sanitizeCssVarName(k);
+    const safeVal = sanitizeCssVarValue(v);
+    if (safeName && safeVal) {
+      varDecls.push(`${safeName}: ${safeVal};`);
+    }
+  }
+  const colorSchemeMeta = `<meta name="color-scheme" content="${theme}">`;
+  const styleBlock = [
+    '<style data-mimi-host-theme="true">',
+    `:root { ${varDecls.join(' ')} }`,
+    `html, body { color-scheme: ${theme}; background: var(--color-background-primary); color: var(--color-text-primary); }`,
+    '@media all {',
+    '  html[data-theme="dark"] { color-scheme: dark; background: var(--color-background-primary); color: var(--color-text-primary); }',
+    '  html[data-theme="dark"] :where(body, main, .container) { background: var(--color-background-primary); color: var(--color-text-primary); }',
+    '  html[data-theme="dark"] :where(section, aside, header, footer) { background-color: transparent; color: var(--color-text-primary); border-color: var(--color-border-primary); }',
+    '  html[data-theme="dark"] :where(.card, .panel, .surface, .box, article) { background-color: var(--color-background-secondary); color: var(--color-text-primary); border-color: var(--color-border-primary); }',
+    '  html[data-theme="dark"] :where(input, select, textarea) { background-color: var(--color-background-secondary); color: var(--color-text-primary); border-color: var(--color-border-primary); }',
+    '  html[data-theme="dark"] :where(table, th, td) { border-color: var(--color-border-primary); }',
+    '  html[data-theme="dark"] :where(th, pre, code) { background-color: var(--color-background-secondary); color: var(--color-text-primary); }',
+    '}',
+    '</style>',
+  ].join('\n');
+  return `${colorSchemeMeta}\n  ${styleBlock}`;
+}
+
+function applyHtmlThemeAttr(html, theme) {
+  if (!/<html\b([^>]*)>/i.test(html)) return html;
+  return html.replace(/<html\b([^>]*)>/i, (_, attrs) => {
+    const cleaned = /\bdata-theme\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/i.test(attrs)
+      ? attrs.replace(/\bdata-theme\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/i, `data-theme="${theme}"`)
+      : `${attrs} data-theme="${theme}"`;
+    return `<html${cleaned}>`;
+  });
 }
 
 function filterCspSources(values) {
@@ -126,6 +184,7 @@ export function prepareStandardMcpAppHtml({
   csp = null,
   approvedFrameOrigins = [],
   doc = globalThis.document,
+  hostStyles = null,
 } = {}) {
   let out = String(html || '');
   const origin = doc?.defaultView?.location?.origin;
@@ -147,10 +206,18 @@ export function prepareStandardMcpAppHtml({
   const localOriginSrc = origin && /^https?:\/\//i.test(origin) ? ` ${origin}` : '';
   const cspMeta = `<meta http-equiv="Content-Security-Policy" content="frame-src ${frameSources}; default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:${localOriginSrc} ${resDomains.join(' ')}; connect-src 'self' data: blob:${localOriginSrc} ${connDomains.join(' ')} ${resDomains.join(' ')}; img-src * data: blob:; media-src * data: blob:; font-src * data: blob:; style-src * 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'">`;
 
-  if (/<head[^>]*>/i.test(out)) {
-    return out.replace(/<head([^>]*)>/i, `<head$1>\n  ${cspMeta}`);
+  const theme = hostStyles ? (hostStyles.theme === 'dark' ? 'dark' : 'light') : null;
+  const themeHeadMarkup = hostStyles ? buildHostThemeHeadMarkup(hostStyles) : '';
+  if (theme) {
+    out = applyHtmlThemeAttr(out, theme);
   }
-  return `<!DOCTYPE html><html><head><meta charset="utf-8">${cspMeta}</head><body>${out}</body></html>`;
+  const headInjection = themeHeadMarkup ? `${cspMeta}\n  ${themeHeadMarkup}` : cspMeta;
+
+  if (/<head\b([^>]*)>/i.test(out)) {
+    return out.replace(/<head\b([^>]*)>/i, `<head$1>\n  ${headInjection}`);
+  }
+  const htmlOpen = theme ? `<html data-theme="${theme}">` : '<html>';
+  return `<!DOCTYPE html>${htmlOpen}<head><meta charset="utf-8">${headInjection}</head><body>${out}</body></html>`;
 }
 
 /**
@@ -406,7 +473,10 @@ export function mountStandardMcpAppBridge({
       void bridge.sendHostContextChange(createMimiHostStyles(doc)).catch(() => {});
     });
     try {
-      themeObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-brand'] });
+      themeObserver.observe(doc.documentElement, {
+        attributes: true,
+        attributeFilter: ['data-theme', 'data-brand', 'data-color-theme'],
+      });
     } catch {}
   }
 
@@ -417,7 +487,12 @@ export function mountStandardMcpAppBridge({
 
   const csp = resource?._meta?.ui?.csp || null;
   const htmlContent = typeof resource?.text === 'string' ? resource.text : '';
-  const preparedHtml = prepareStandardMcpAppHtml({ html: htmlContent, csp, doc });
+  const preparedHtml = prepareStandardMcpAppHtml({
+    html: htmlContent,
+    csp,
+    doc,
+    hostStyles: initialHostContext,
+  });
 
   void connectPromise.then(() => {
     if (!disposed && !revoked) {

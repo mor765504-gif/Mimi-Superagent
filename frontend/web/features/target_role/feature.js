@@ -20,6 +20,7 @@ import {COMPOSER_CONTROL_CSS, createComposerControl} from './composer-control.js
 import {createMaterialPresentation} from './material-presentation.js';
 import {createActivityPanel, setActivityRenderer, getActivityPanel, FALLBACK_ACTIVITY_CSS} from './activity-panel.js';
 import {mountPluginAppContainer, PLUGIN_APPS_STYLESHEET_PATH} from '../plugin_apps/index.js';
+import {mountMultiAgentCard} from '../../shared/chat/multi-agent-card.js';
 export {setActivityRenderer, getActivityPanel};
 const mounted = new WeakMap();
 const mountKey = ctx => ctx?.runtimeKey ?? ctx?.root ?? ctx;
@@ -73,6 +74,19 @@ export function parseMentions(text) {
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const english = () => globalThis.document?.documentElement?.lang?.startsWith('en');
 const words = (zh, en) => english() ? en : zh;
+const DIAGNOSTIC_SEAT_REASON_RE=/seat has|no trusted|trusted runtime|unassigned|missing/i;
+function formatMentionReason(reason){
+ const raw=String(reason ?? '').trim();
+ if(!raw || DIAGNOSTIC_SEAT_REASON_RE.test(raw))return words('待配置角色','Unassigned');
+ return raw;
+}
+function formatMentionMeta(target){
+ if(target?.available){
+  const model=String(target.model_id ?? '').trim();
+  return model && !DIAGNOSTIC_SEAT_REASON_RE.test(model)?model:'';
+ }
+ return formatMentionReason(target?.reason);
+}
 const labelsEn = {idle:'Session connected',submitting:'Submitting',running:'Running',stopping:'Stopping',completed:'Completed',failed:'Failed',cancelled:'Cancelled',unknown:'Outcome unknown; read back',rejected:'Not dispatched'};
 const statusLabel = status => (english() ? labelsEn : labels)[status] || status;
 const labels = {idle:'会话已连接',submitting:'正在提交',running:'运行中',stopping:'正在停止',completed:'已完成',failed:'失败',cancelled:'已取消',unknown:'结果未知，请回读',rejected:'未派出'};
@@ -132,7 +146,8 @@ export function displayableMessage(m) {
   const blocks=m.ui?.record?.blocks;
   const hasActivities=Array.isArray(m.activities) && m.activities.some(a=>a.type!=='generic' || a.status!=='completed');
   const hasInteractiveApp=m.role==='assistant' && Boolean(m.chat_app_interactive===true || extractInteractiveChatAppDescriptor(m));
-  return Boolean((m.role==='assistant' && m.chat_app_preview===true) || hasInteractiveApp || (typeof content==='string' ? content.trim() : content!=null && JSON.stringify(content)!=='[]') || (Array.isArray(blocks) && blocks.length) || (Array.isArray(m.tool_calls) && m.tool_calls.length) || hasActivities);
+  const hasCollab=m.role==='assistant' && Boolean((Array.isArray(m.collab_runs)&&m.collab_runs.length) || (Array.isArray(m.display_metadata?.mimi_collab_runs_v1)&&m.display_metadata.mimi_collab_runs_v1.length));
+  return Boolean((m.role==='assistant' && m.chat_app_preview===true) || hasInteractiveApp || hasCollab || (typeof content==='string' ? content.trim() : content!=null && JSON.stringify(content)!=='[]') || (Array.isArray(blocks) && blocks.length) || (Array.isArray(m.tool_calls) && m.tool_calls.length) || hasActivities);
 }
 export function toolActivityParts(message,rows) {
   const calls=Array.isArray(message.tool_calls)?message.tool_calls:[];
@@ -441,12 +456,124 @@ function mountChatAppPreview(ctx,node,message,current) {
   section.append(button,status);node.append(section);
 }
 
+function clearCollabTurnCards(s) {
+  for (const entry of s?.collabCards?.values?.() || []) {
+    try { entry.ctrl?.destroy?.(); } catch {}
+    try { entry.host?.remove?.(); } catch {}
+  }
+  s?.collabCards?.clear?.();
+}
+
+function syncCollabTurnCards(ctx, s, { thread, session, projected = [], nodes = [] }) {
+  if (!s?.collabCards || !session) return;
+  const projector = session.activityProjector;
+  const sid = String(session.session_id || '');
+  const visitedKeys = new Set();
+  const coveredRuns = new Set();
+  const doc = thread?.ownerDocument || ctx.root?.ownerDocument || globalThis.document;
+  const protoAdapter = {
+    set(key, val) {
+      if (key === 'view') ctx.prototype?.call?.('go', val);
+      else ctx.prototype?.set?.(key, val);
+    },
+    click(el) {
+      const id = el?.getAttribute?.('data-id') || el?.dataset?.id || 'g1';
+      ctx.prototype?.call?.('go', id);
+    },
+  };
+
+  const upsertCard = (key, parentNode, planData, insertBeforeMacts = true) => {
+    if (!parentNode || !planData || !Array.isArray(planData.tasks) || !planData.tasks.length) return;
+    visitedKeys.add(key);
+    const existing = s.collabCards.get(key);
+    if (existing && existing.parent === parentNode && existing.host?.isConnected !== false) {
+      existing.ctrl?.update?.(planData);
+      return;
+    }
+    if (existing) {
+      try { existing.ctrl?.destroy?.(); } catch {}
+      try { existing.host?.remove?.(); } catch {}
+      s.collabCards.delete(key);
+    }
+    const host = doc?.createElement?.('div');
+    if (!host) return;
+    host.className = 'mimi-collab-slot';
+    host.setAttribute?.('data-chat-collab-card', 'true');
+    if (planData.run_id) host.setAttribute?.('data-run-id', String(planData.run_id));
+    if (insertBeforeMacts) {
+      const macts = parentNode.querySelector?.(':scope > .macts');
+      if (macts && typeof parentNode.insertBefore === 'function') parentNode.insertBefore(host, macts);
+      else parentNode.append?.(host);
+    } else {
+      parentNode.append?.(host);
+    }
+    const ctrl = mountMultiAgentCard(host, {
+      data: planData,
+      http: ctx.http,
+      proto: protoAdapter,
+      assetBase: '/web/assets/wanzi',
+    });
+    s.collabCards.set(key, { host, parent: parentNode, ctrl });
+  };
+
+  projected.forEach((m, index) => {
+    if (!m || m.role !== 'assistant') return;
+    const node = nodes[index];
+    if (!node) return;
+    const rowRuns = Array.isArray(m.collab_runs) ? m.collab_runs
+      : (Array.isArray(m.display_metadata?.mimi_collab_runs_v1) ? m.display_metadata.mimi_collab_runs_v1 : []);
+    const runId = m.run_id ? String(m.run_id) : (rowRuns[0]?.run_id ? String(rowRuns[0].run_id) : '');
+    if (runId && coveredRuns.has(runId)) return;
+    let plan = runId ? projector?.getCollabPlan?.(runId, sid) : null;
+    if (!plan && rowRuns.length) plan = rowRuns[0];
+    if (!plan || !Array.isArray(plan.tasks) || !plan.tasks.length) return;
+    if (runId) coveredRuns.add(runId);
+    const slotKey = `msg:${sid}:${m.presentation_key || m.local_key || index}:${runId || 'row'}`;
+    upsertCard(slotKey, node, plan, true);
+  });
+
+  if (thread) {
+    const activeRunId = session.run_id ? String(session.run_id) : '';
+    const extraPlans = [];
+    if (activeRunId && !coveredRuns.has(activeRunId)) {
+      const activePlan = projector?.getCollabPlan?.(activeRunId, sid);
+      if (activePlan?.tasks?.length) {
+        coveredRuns.add(activeRunId);
+        extraPlans.push(activePlan);
+      }
+    }
+    const sessionPlans = typeof projector?.getSessionCollabPlans === 'function'
+      ? (projector.getSessionCollabPlans(sid) || [])
+      : [];
+    for (const sp of sessionPlans) {
+      const spRun = sp?.run_id ? String(sp.run_id) : '';
+      if (spRun && !coveredRuns.has(spRun) && sp?.tasks?.length) {
+        coveredRuns.add(spRun);
+        extraPlans.push(sp);
+      }
+    }
+    for (const ep of extraPlans) {
+      const slotKey = `run:${sid}:${ep.run_id || 'pending'}`;
+      upsertCard(slotKey, thread, ep, false);
+    }
+  }
+
+  for (const [key, entry] of [...s.collabCards.entries()]) {
+    if (!visitedKeys.has(key)) {
+      try { entry.ctrl?.destroy?.(); } catch {}
+      try { entry.host?.remove?.(); } catch {}
+      s.collabCards.delete(key);
+    }
+  }
+}
+
 function clearChatAppPreviews(ctx,s) {
   for(const session of s.sender.sessions.values())for(const message of session.messages){message.chat_app_preview=false;message.chat_app_interactive=false;delete message.chat_app_descriptor;}
   for(const section of ctx.slots.thread?.querySelectorAll?.('[data-chat-app-preview]')||[])section.remove();
   for(const inst of s.interactiveChatApps?.values()||[]){try{inst?.revoke?.('auth_stale');}catch{}}
   s.interactiveChatApps?.clear();
   for(const section of ctx.slots.thread?.querySelectorAll?.('[data-chat-interactive-app]')||[])section.remove();
+  clearCollabTurnCards(s);
 }
 
 function project(ctx, session, redraw = false) {
@@ -544,6 +671,7 @@ function project(ctx, session, redraw = false) {
       }});
     });
     s.activityPanel?.syncSession({ thread, session, projected, nodes });
+    syncCollabTurnCards(ctx, s, { thread, session, projected, nodes });
     const effectiveStatus = s.sender.isStopping(session) ? 'stopping' : session.status;
     let toolbar = thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]');
     if (!toolbar && thread) { toolbar=thread.ownerDocument.createElement('div');toolbar.className='stamp';toolbar.dataset.chatToolbar='';thread.parentElement.insertBefore(toolbar,thread); }
@@ -1386,7 +1514,7 @@ export default {
   if(!ctx.fixture){ctx.prototype.set('GROUPS',[]);ctx.prototype.set('SIDES',[]);ctx.prototype.call('renderList');}
   const style=ctx.root.ownerDocument?.createElement?.('style');
   if(style){style.textContent=`[data-chat-tool-activity]{font-size:13px;white-space:normal;max-width:100%;color:var(--ink-2)}[data-chat-tool-activity] summary{cursor:pointer;font-weight:600}[data-chat-tool-activity] pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;font:inherit;margin:4px 0 8px}${FALLBACK_ACTIVITY_CSS}${COMPOSER_CONTROL_CSS}`;ctx.root.ownerDocument.head?.append(style);}
-  const s={targets:[],version:null,bindings:new Map(),selected:new Map(),groups:new Map(),mappingStatus:'loading',sessionList:[],initialPending:true,selectionGeneration:0,publishingSelection:null,pendingSeatOpen:null,restoreFlight:null,outgoing:new Map(),queuedIncoming:new Map(),stagedAttachments:new Map(),composerObjects:new Map(),dismissedControls:new Map(),turnModes:new Map(),turnErrors:new Map(),followupDedupe:new Map(),followupHadObjects:new Map(),unreadCounts:new Map(),handoffInbox:new Map(),windowFlags:new Map(),interactiveChatApps:new Map(),genuiPort:null,feedbackQueue:createFeedbackTurnQueue(),disposed:false};mounted.set(ctx,s);mounted.set(mountKey(ctx),s);
+  const s={targets:[],version:null,bindings:new Map(),selected:new Map(),groups:new Map(),mappingStatus:'loading',sessionList:[],initialPending:true,selectionGeneration:0,publishingSelection:null,pendingSeatOpen:null,restoreFlight:null,outgoing:new Map(),queuedIncoming:new Map(),stagedAttachments:new Map(),composerObjects:new Map(),dismissedControls:new Map(),turnModes:new Map(),turnErrors:new Map(),followupDedupe:new Map(),followupHadObjects:new Map(),unreadCounts:new Map(),handoffInbox:new Map(),windowFlags:new Map(),interactiveChatApps:new Map(),collabCards:new Map(),genuiPort:null,feedbackQueue:createFeedbackTurnQueue(),disposed:false};mounted.set(ctx,s);mounted.set(mountKey(ctx),s);
   s.presentMaterials=createMaterialPresentation(ctx);
   s.draftStore=createDrafts(ctx.root.ownerDocument?.defaultView?.sessionStorage,ctx.auth);
   const safely=fn=>Promise.resolve().then(fn).catch(e=>{ctx.ui.toast(e.message);ctx.emit('chat:error',{error:e});});
@@ -1530,7 +1658,7 @@ export default {
   ctx.root.addEventListener?.('mimi:evidence-followup',onDomFollowup);
   const onLanguage=()=>{const b=s.bindings.get(getView(ctx));if(b)project(ctx,s.sender.get(b.session_id));else {s.activityPanel.clearAll();s.composerControl.sync(null);ctx.slots.thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]')?.remove();emptyComposer(ctx);} composerTarget(ctx,getView(ctx));};
   ctx.root.ownerDocument?.addEventListener?.('mimi:language',onLanguage);
-  return()=>{style?.remove?.();ctx.root.removeEventListener?.('click',focusComposer);ctx.root.removeEventListener?.('mimi:evidence-followup',onDomFollowup);ctx.root.ownerDocument?.removeEventListener?.('mimi:language',onLanguage);edited();input(ctx).removeEventListener('input',edited);s.disposed=true;for(const inst of s.interactiveChatApps.values()){try{inst?.dispose?.('feature_unmounted');}catch{}}s.interactiveChatApps.clear();s.composerControl.dispose();s.queue.clear();s.activityPanel.dispose();ctx.slots.thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]')?.remove();off.forEach(fn=>fn());mounted.delete(ctx);if(mounted.get(mountKey(ctx))===s)mounted.delete(mountKey(ctx));};
+  return()=>{style?.remove?.();ctx.root.removeEventListener?.('click',focusComposer);ctx.root.removeEventListener?.('mimi:evidence-followup',onDomFollowup);ctx.root.ownerDocument?.removeEventListener?.('mimi:language',onLanguage);edited();input(ctx).removeEventListener('input',edited);s.disposed=true;for(const inst of s.interactiveChatApps.values()){try{inst?.dispose?.('feature_unmounted');}catch{}}s.interactiveChatApps.clear();clearCollabTurnCards(s);s.composerControl.dispose();s.queue.clear();s.activityPanel.dispose();ctx.slots.thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]')?.remove();off.forEach(fn=>fn());mounted.delete(ctx);if(mounted.get(mountKey(ctx))===s)mounted.delete(mountKey(ctx));};
  },
  actions:{
   'chat:draft-capture':(_,ctx)=>{
@@ -1549,7 +1677,7 @@ export default {
    const s=state(ctx);if(s.menuOwner===p.element && ctx.root.ownerDocument.querySelector('#menu')?.classList.contains('open')){ctx.prototype.call('closeMenu');return;}await refreshTargets(ctx);s.menuOwner=p.element;
    const group=s.groups.get(getView(ctx));
    const modeMenu = ctx.prototype.call?.('helperModeMenuHTML', { heading: true }) || '';
-   const content=`<h6>${words('@ 谁','Mention a seat')}</h6>`+s.targets.filter(t=>group?.kind!=='group'||group.members.includes(t.seat_id)).map(t=>`<button role="menuitem" data-act="mention" data-id="${esc(t.seat_id)}"><span class="mk">${ctx.prototype.call('seatMark',{id:t.seat_id,name:t.name,ico:'research'},18)}</span>${esc(t.name)}<small>${esc(t.seat_id)} · ${esc(t.available?t.model_id:t.reason)}</small></button>`).join('')+`<button role="menuitem" data-act="chat:clear-target">${words('由秘秘回复','Reply with Mimi')}</button><button role="menuitem" data-act="mic">${words('语音输入','Voice input')}</button><button role="menuitem" data-act="pick-img">${words('发图片','Add image')}</button><button role="menuitem" data-act="pick-file">${words('上传文件','Add file')}</button><button role="menuitem" data-act="quote">${words('引用','Quote')}</button>${modeMenu ? `<div class="menu-sep"></div>${modeMenu}` : ''}`;
+   const content=`<h6>${words('@ 谁','Mention a seat')}</h6>`+s.targets.filter(t=>group?.kind!=='group'||group.members.includes(t.seat_id)).map(t=>{const meta=formatMentionMeta(t);return `<button role="menuitem" data-act="mention" data-id="${esc(t.seat_id)}"><span>${esc(t.name)}</span>${meta?`<small>${esc(meta)}</small>`:''}</button>`;}).join('')+`<button role="menuitem" data-act="chat:clear-target">${words('由秘秘回复','Reply with Mimi')}</button><button role="menuitem" data-act="mic">${words('语音输入','Voice input')}</button><button role="menuitem" data-act="pick-img">${words('发图片','Add image')}</button><button role="menuitem" data-act="pick-file">${words('上传文件','Add file')}</button><button role="menuitem" data-act="quote">${words('引用','Quote')}</button>${modeMenu ? `<div class="menu-sep"></div>${modeMenu}` : ''}`;
    ctx.prototype.call('openMenu',p.element,content);
   },
   'mention':async(p,ctx)=>{

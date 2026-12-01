@@ -50,6 +50,15 @@ export function sanitizeMapUrl(rawUrl) {
   }
 }
 
+function sanitizePreviewDataUrl(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  return '';
+}
+
 function providerLabel(provider) {
   if (provider === 'tencent_maps') return '腾讯地图';
   if (provider === 'google_maps') return 'Google Maps';
@@ -87,14 +96,18 @@ function normalizeMapData(raw) {
   const routedProvider = cleanText(d.routed_provider || d.provider);
   const authState = cleanText(d.auth_state || d.status || 'WAIT_AUTH').toUpperCase();
   const status = cleanText(d.status || authState).toUpperCase();
-  const isReady = authState === 'READY' && status !== 'WAIT_AUTH' && status !== 'ERROR';
+  const isReady = (authState === 'READY' || authState === 'READY_DIRECT_URL') && status !== 'WAIT_AUTH' && status !== 'ERROR';
+  const renderMode = cleanText(d.render_mode) || (authState === 'READY_DIRECT_URL' ? 'direct_url' : '');
   const destination = cleanText(d.destination);
   const origin = cleanText(d.origin);
   const routingReason = cleanText(d.routing_reason);
   const destinationRegion = cleanText(d.destination_region);
   const resultId = cleanText(d.result_id);
   const errorCode = cleanText(d.error_code);
-  const deepLink = sanitizeMapUrl(d.deep_link);
+  const deepLink = sanitizeMapUrl(d.deep_link || d.map_url);
+  const mapUrl = sanitizeMapUrl(d.map_url || d.deep_link);
+  const embedUrl = sanitizeMapUrl(d.embed_url);
+  const previewFrameDataUrl = isReady ? sanitizePreviewDataUrl(d.preview_frame_data_url) : '';
 
   // Fail-closed: never expose items or route when WAIT_AUTH or ERROR.
   const items = isReady && Array.isArray(d.items)
@@ -140,11 +153,15 @@ function normalizeMapData(raw) {
     destination_region: destinationRegion,
     auth_state: authState,
     status,
+    render_mode: renderMode,
     is_ready: isReady,
     destination,
     origin,
     error_code: errorCode,
     deep_link: deepLink,
+    map_url: mapUrl,
+    embed_url: embedUrl,
+    preview_frame_data_url: previewFrameDataUrl,
     items,
     route,
   };
@@ -184,13 +201,14 @@ export function renderMapRouteBlock(data, opts = {}) {
     `</div>`;
 
   let bodyHtml = '';
-  if (m.auth_state === 'WAIT_AUTH') {
+  let hasViewport = false;
+  if (!m.is_ready && m.auth_state === 'WAIT_AUTH') {
     bodyHtml =
       `<div class="gu-tpl-alert" data-tone="warn" role="status" data-map-wait-auth="true">` +
       `<strong>${e('未授权 / 待配置地图 API Key')}</strong>` +
       (m.error_code ? ` · <code>${e(m.error_code)}</code>` : '') +
       `</div>`;
-  } else if (m.auth_state === 'ERROR') {
+  } else if (!m.is_ready) {
     bodyHtml =
       `<div class="gu-tpl-alert" data-tone="bad" role="status" data-map-error="true">` +
       `<strong>${e(lang === 'en' ? 'Map query unavailable' : '地图服务暂不可用')}</strong>` +
@@ -198,6 +216,37 @@ export function renderMapRouteBlock(data, opts = {}) {
       `</div>`;
   } else {
     const sections = [];
+    const primaryUrl = m.map_url || m.deep_link;
+    const shouldRenderDirectViewport = Boolean(
+      primaryUrl && (m.render_mode === 'direct_url' || (m.items.length === 0 && !m.route))
+    );
+    if (shouldRenderDirectViewport) {
+      hasViewport = true;
+      const altText = m.destination
+        ? (lang === 'en' ? `Live map preview for ${m.destination}` : `${m.destination} 实时地图预览`)
+        : (lang === 'en' ? 'Live map preview' : '实时地图预览');
+      const statusMsg = lang === 'en'
+        ? 'Loading live map via built-in browser...'
+        : '正在通过内置浏览器加载实时地图...';
+      const refreshLabel = lang === 'en' ? 'Refresh map' : '刷新地图';
+      const openBrowserLabel = lang === 'en' ? 'Interact in built-in browser' : '在内置浏览器中交互';
+      const openExternalLabel = lang === 'en' ? `Open in ${m.provider_label}` : `在${m.provider_label}中打开`;
+      const preloaded = Boolean(m.preview_frame_data_url);
+      sections.push(
+        `<div class="gu-map-viewport" data-map-viewport="true" data-map-preview-url="${e(primaryUrl)}" data-map-embed-url="${e(m.embed_url)}" data-map-provider="${e(m.routed_provider)}" data-map-state="${preloaded ? 'live' : 'loading'}"${preloaded ? ' data-map-hydrated="true"' : ''} style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">` +
+        `<img class="gu-map-preview-img" alt="${e(altText)}" style="width:100%;max-height:320px;border-radius:10px;object-fit:cover;"${preloaded ? ` src="${e(m.preview_frame_data_url)}"` : ' hidden'}>` +
+        `<div class="gu-map-viewport-status gu-tpl-row-sub" data-map-viewport-status="true" role="status"${preloaded ? ' hidden' : ''}>${e(statusMsg)}</div>` +
+        `<div class="gu-map-viewport-actions" style="display:flex;flex-wrap:wrap;gap:8px;">` +
+        `<button type="button" class="gu-tpl-btn" data-map-refresh="true">${e(refreshLabel)}</button>` +
+        `<button type="button" class="gu-tpl-btn" data-map-open-browser="${e(primaryUrl)}">${e(openBrowserLabel)}</button>` +
+        (m.deep_link || primaryUrl
+          ? `<a class="gu-tpl-btn" href="${e(m.deep_link || primaryUrl)}" target="_blank" rel="noopener noreferrer" data-map-deep-link="true">${e(openExternalLabel)}</a>`
+          : '') +
+        `</div>` +
+        `</div>`
+      );
+    }
+
     if (m.route) {
       const distText = formatDistance(m.route.distance_m);
       const durText = formatDuration(m.route.duration_s, lang);
@@ -268,7 +317,7 @@ export function renderMapRouteBlock(data, opts = {}) {
     bodyHtml = sections.join('');
   }
 
-  const footerHtml = m.deep_link
+  const footerHtml = !hasViewport && m.deep_link
     ? `<footer class="gu-tpl-actions">` +
       `<a class="gu-tpl-btn" href="${e(m.deep_link)}" target="_blank" rel="noopener noreferrer" data-map-deep-link="true">` +
       `${e(lang === 'en' ? `Open in ${m.provider_label}` : `在${m.provider_label}中打开`)}` +
@@ -277,7 +326,7 @@ export function renderMapRouteBlock(data, opts = {}) {
     : '';
 
   return (
-    `<article class="gu-tool-card" data-template="${MAP_ROUTE_TEMPLATE_ID}" data-tone="${e(tone)}" data-map-provider="${e(m.routed_provider)}" data-map-auth-state="${e(m.auth_state)}">` +
+    `<article class="gu-tool-card gu-map-card" data-template="${MAP_ROUTE_TEMPLATE_ID}" data-tone="${e(tone)}" data-map-provider="${e(m.routed_provider)}" data-map-auth-state="${e(m.auth_state)}"${m.render_mode ? ` data-map-render-mode="${e(m.render_mode)}"` : ''}${opts?.session_id ? ` data-session-id="${e(opts.session_id)}"` : ''}>` +
     headHtml +
     metaHtml +
     bodyHtml +
@@ -301,9 +350,9 @@ export function projectMapRoutePlainText(data, opts = {}) {
     lines.push(`routing_reason=${m.routing_reason}`);
   }
 
-  if (m.auth_state === 'WAIT_AUTH') {
+  if (!m.is_ready && m.auth_state === 'WAIT_AUTH') {
     lines.push(`未授权 / 待配置地图 API Key${m.error_code ? ` (${m.error_code})` : ''}`);
-  } else if (m.auth_state === 'ERROR') {
+  } else if (!m.is_ready) {
     lines.push(`error=${m.error_code || 'MAP_UPSTREAM_FAILED'}`);
   } else {
     if (m.route) {

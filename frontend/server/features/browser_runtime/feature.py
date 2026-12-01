@@ -2,12 +2,21 @@
 import base64
 import binascii
 import inspect
+import ipaddress
 import math
+import socket
 import struct
 import time
+import urllib.parse
 from copy import deepcopy
 from server.shared.transport import ApiError
 from server.features.groups.feature import authorize_session
+
+_MAP_PREVIEW_ALLOWED_HOSTS = frozenset({'map.qq.com', 'www.google.com', 'maps.google.com'})
+_SENSITIVE_MAP_QUERY_KEYS = frozenset({
+    'key', 'api_key', 'apikey', 'token', 'access_token', 'secret', 'signature', 'sig',
+})
+_FAKE_IP_PROXY_NET = ipaddress.ip_network('198.18.0.0/15')
 
 _STATES={'agent','self','other'}
 _STATUS={'confirmed','unknown','closed'}
@@ -192,6 +201,91 @@ def _require_auth(request):
         raise ApiError(401,'AUTH_REQUIRED','Trusted identity required')
     return auth
 
+def _validate_map_preview_url(raw_url):
+    if type(raw_url) is not str or not raw_url or raw_url != raw_url.strip() or len(raw_url) > 2048 or '\0' in raw_url:
+        bad()
+    if any(ord(ch) < 32 or ch.isspace() for ch in raw_url):
+        bad()
+    try:
+        parsed = urllib.parse.urlsplit(raw_url)
+    except ValueError:
+        bad()
+    if parsed.scheme.lower() != 'https':
+        bad()
+    if parsed.username is not None or parsed.password is not None or '@' in parsed.netloc:
+        bad()
+    try:
+        port = parsed.port
+    except ValueError:
+        bad()
+    if port not in (None, 443):
+        bad()
+    hostname = (parsed.hostname or '').lower().rstrip('.')
+    if hostname not in _MAP_PREVIEW_ALLOWED_HOSTS:
+        bad()
+    try:
+        ipaddress.ip_address(hostname)
+        bad()
+    except ValueError:
+        pass
+    path = parsed.path or '/'
+    if hostname == 'www.google.com' and not (path == '/maps' or path.startswith('/maps/')):
+        bad()
+    try:
+        infos = socket.getaddrinfo(hostname, 443, type=socket.SOCK_STREAM)
+    except OSError:
+        infos = []
+    for info in infos:
+        addr_str = info[4][0].split('%')[0]
+        try:
+            ip_obj = ipaddress.ip_address(addr_str)
+        except ValueError:
+            continue
+        ip_obj = getattr(ip_obj, 'ipv4_mapped', None) or ip_obj
+        # Allow 198.18.0.0/15 (macOS tun/proxy fake-IP range) for allowlisted map domains;
+        # still block loopback, link-local, RFC1918/ULA private, multicast, and unspecified targets.
+        if isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in _FAKE_IP_PROXY_NET:
+            continue
+        if (
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_multicast
+            or ip_obj.is_reserved
+            or ip_obj.is_unspecified
+        ):
+            bad()
+    clean_pairs = [
+        (k, v)
+        for k, v in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+        if k.lower() not in _SENSITIVE_MAP_QUERY_KEYS
+    ]
+    clean_query = urllib.parse.urlencode(clean_pairs, doseq=True)
+    sanitized_url = urllib.parse.urlunsplit(('https', hostname, path, clean_query, ''))
+    provider = 'tencent_maps' if hostname == 'map.qq.com' else 'google_maps'
+    return sanitized_url, provider
+
+def _extract_png_frame(raw_payload, fallback_viewport):
+    if not isinstance(raw_payload, dict):
+        return None
+    frame_obj = raw_payload.get('frame') if isinstance(raw_payload.get('frame'), dict) else raw_payload
+    data_b64 = frame_obj.get('data_base64')
+    if type(data_b64) is not str or not data_b64 or len(data_b64) > 5592408:
+        return None
+    try:
+        raw = base64.b64decode(data_b64, validate=True)
+    except (ValueError, binascii.Error):
+        return None
+    if not (24 <= len(raw) <= 4194304 and raw[:8] == b'\x89PNG\r\n\x1a\n' and raw[8:16] == b'\x00\x00\x00\rIHDR'):
+        return None
+    ihdr_w, ihdr_h = struct.unpack('>II', raw[16:24])
+    vp = frame_obj.get('viewport') if isinstance(frame_obj.get('viewport'), dict) else fallback_viewport
+    w = frame_obj.get('width') if type(frame_obj.get('width')) is int else vp.get('width', ihdr_w)
+    h = frame_obj.get('height') if type(frame_obj.get('height')) is int else vp.get('height', ihdr_h)
+    if (w, h) != (ihdr_w, ihdr_h) or not (1 <= w <= 2048 and 1 <= h <= 1536):
+        return None
+    return {'mime': 'image/png', 'data_base64': data_b64, 'width': w, 'height': h}
+
 def _raise_typed(e, fallback_msg):
     status=getattr(e,'status',None); code=getattr(e,'code',None)
     if type(status) is int and status in _ERRORS and code in _ERRORS[status]:
@@ -304,8 +398,104 @@ def register(app):
         except Exception as e:
             _raise_typed(e,'Browser downloads unavailable')
 
+    def run_map_preview(request):
+        auth = _require_auth(request)
+        b = request.json
+        if request.query or type(b) is not dict:
+            bad()
+        if 'url' not in b or not set(b).issubset({'url', 'viewport', 'session_id'}):
+            bad()
+        session_id = b.get('session_id')
+        if session_id is not None:
+            if not text(session_id):
+                bad()
+            if not authorize_session(app, auth, session_id):
+                raise ApiError(403, 'BROWSER_DENIED', 'Browser access denied')
+        vp_raw = b.get('viewport')
+        if vp_raw is None:
+            viewport = {'width': 960, 'height': 540}
+        else:
+            if type(vp_raw) is not dict or set(vp_raw) != {'width', 'height'}:
+                bad()
+            w, h = vp_raw['width'], vp_raw['height']
+            if type(w) is not int or type(h) is not int or not 1 <= w <= 2048 or not 1 <= h <= 1536:
+                bad()
+            viewport = {'width': w, 'height': h}
+
+        clean_url, provider = _validate_map_preview_url(b.get('url'))
+        service = app.services.get('browser_runtime')
+        unavailable = {
+            'ok': False,
+            'error': 'browser_preview_unavailable',
+            'map_url': clean_url,
+            'provider': provider,
+        }
+        if service is None:
+            return unavailable
+
+        final_url = clean_url
+        frame_obj = None
+
+        preview_fn = getattr(service, 'map_preview', None)
+        if callable(preview_fn):
+            try:
+                res = preview_fn(url=clean_url, viewport=dict(viewport), auth=deepcopy(auth), session_id=session_id)
+            except ApiError:
+                raise
+            except Exception:
+                return unavailable
+            if isinstance(res, dict):
+                if res.get('final_url'):
+                    final_url, _ = _validate_map_preview_url(res.get('final_url'))
+                frame_obj = _extract_png_frame(res, viewport)
+        elif callable(getattr(service, 'exec_browser_action', None)):
+            target_sid = session_id
+            if target_sid is None:
+                allowed = auth.get('allowed_sessions')
+                if isinstance(allowed, (list, tuple)):
+                    for cand in allowed:
+                        if text(cand) and authorize_session(app, auth, cand):
+                            target_sid = cand
+                            break
+            if target_sid:
+                try:
+                    nav_res = service.exec_browser_action(
+                        auth['principal'], auth['profile'], target_sid, 'navigate', {'url': clean_url}
+                    )
+                    nav_payload = nav_res[1] if isinstance(nav_res, tuple) and len(nav_res) == 2 else nav_res
+                    if isinstance(nav_payload, dict):
+                        cand_final = nav_payload.get('final_url') or nav_payload.get('url')
+                        if cand_final:
+                            final_url, _ = _validate_map_preview_url(cand_final)
+                    shot_res = service.exec_browser_action(
+                        auth['principal'], auth['profile'], target_sid, 'screenshot', {}
+                    )
+                    shot_payload = shot_res[1] if isinstance(shot_res, tuple) and len(shot_res) == 2 else shot_res
+                    if isinstance(shot_payload, dict) and shot_payload.get('final_url'):
+                        final_url, _ = _validate_map_preview_url(shot_payload.get('final_url'))
+                    frame_obj = _extract_png_frame(shot_payload, viewport)
+                except ApiError:
+                    raise
+                except Exception:
+                    return unavailable
+
+        if frame_obj is None:
+            return unavailable
+
+        return {
+            'ok': True,
+            'provider': provider,
+            'map_url': clean_url,
+            'final_url': final_url,
+            'data_base64': frame_obj['data_base64'],
+            'width': frame_obj['width'],
+            'height': frame_obj['height'],
+            'frame': frame_obj,
+        }
+
     app.route('POST','/api/features/browser_runtime/handoff/request')(lambda request:run_handoff(request,'handoff_request'))
     app.route('POST','/api/features/browser_runtime/handoff/status')(lambda request:run_handoff(request,'handoff_status'))
     app.route('POST','/api/features/browser_runtime/handoff/resume')(lambda request:run_handoff(request,'handoff_resume'))
     app.route('POST','/api/features/browser_runtime/handoff/cancel')(lambda request:run_handoff(request,'handoff_cancel'))
     app.route('POST','/api/features/browser_runtime/downloads')(run_downloads)
+    app.route('POST','/api/features/browser_runtime/map-preview')(run_map_preview)

@@ -1,10 +1,12 @@
 """Tests for WP-MAP Contract C1: Destination-aware Maps Routing, WAL SQLite & HTTP Loopback."""
 from __future__ import annotations
 
+import base64
 import json
 import os
 from pathlib import Path
 import sqlite3
+import struct
 import tempfile
 import threading
 import unittest
@@ -14,6 +16,7 @@ import urllib.request
 from deploy.mimi_cli.maps_routing import MapsRoutingService
 from deploy.mimi_cli.native_service_registry import NativeServiceRegistry, VERTICAL_ACTION_CONTRACTS
 from frontend.server.app import App, create_server
+from frontend.server.features.browser_runtime.feature import register as register_browser_runtime
 from frontend.server.features.maps.feature import register as register_maps
 
 
@@ -72,7 +75,7 @@ class MapsRoutingUnitTests(unittest.TestCase):
                 self.assertEqual(res["provider"], "google_maps")
                 self.assertTrue(res["reason"])
 
-    def test_missing_api_key_is_fail_closed_wait_auth_without_fake_pois(self):
+    def test_direct_url_mode_without_api_key_and_strict_wait_auth_when_required(self):
         http_calls = []
 
         def fail_if_called(*args, **kwargs):
@@ -89,11 +92,68 @@ class MapsRoutingUnitTests(unittest.TestCase):
         self.assertEqual(
             st,
             {
-                "tencent_maps": {"configured": False, "auth_state": "WAIT_AUTH"},
-                "google_maps": {"configured": False, "auth_state": "WAIT_AUTH"},
+                "tencent_maps": {
+                    "configured": True,
+                    "key_configured": False,
+                    "direct_url_enabled": True,
+                    "auth_state": "READY_DIRECT_URL",
+                },
+                "google_maps": {
+                    "configured": True,
+                    "key_configured": False,
+                    "direct_url_enabled": True,
+                    "auth_state": "READY_DIRECT_URL",
+                },
             },
         )
 
+        # Default (require_api_key=False): direct_url mode with zero upstream calls and zero fake POIs
+        cn_direct = svc.query(
+            principal="alice",
+            profile="default",
+            session_id="s-1",
+            message_id="m-direct-1",
+            request_key="rk-cn-direct",
+            query_type="search_poi",
+            destination="北京国贸",
+        )
+        self.assertEqual(cn_direct["routed_provider"], "tencent_maps")
+        self.assertEqual(cn_direct["destination_region"], "cn_mainland")
+        self.assertEqual(cn_direct["status"], "READY")
+        self.assertEqual(cn_direct["auth_state"], "READY_DIRECT_URL")
+        self.assertEqual(cn_direct["render_mode"], "direct_url")
+        self.assertTrue(cn_direct["map_url"].startswith("https://map.qq.com/"))
+        self.assertTrue(cn_direct["embed_url"].startswith("https://map.qq.com/"))
+        self.assertEqual(cn_direct["deep_link"], cn_direct["map_url"])
+        self.assertEqual(cn_direct["items"], [])
+        self.assertIsNone(cn_direct["route"])
+        self.assertEqual(cn_direct["error_code"], "")
+        self.assertFalse(cn_direct["deduplicated"])
+
+        for overseas_dest, rk in [("London Heathrow", "rk-gl-direct"), ("香港中环", "rk-hk-direct"), ("Taipei 101", "rk-tw-direct")]:
+            overseas_direct = svc.query(
+                principal="alice",
+                profile="default",
+                session_id="s-1",
+                message_id=f"m-{rk}",
+                request_key=rk,
+                query_type="route_plan",
+                destination=overseas_dest,
+                origin="Central Station",
+            )
+            self.assertEqual(overseas_direct["routed_provider"], "google_maps")
+            self.assertEqual(overseas_direct["destination_region"], "overseas")
+            self.assertEqual(overseas_direct["status"], "READY")
+            self.assertEqual(overseas_direct["auth_state"], "READY_DIRECT_URL")
+            self.assertEqual(overseas_direct["render_mode"], "direct_url")
+            self.assertTrue(overseas_direct["map_url"].startswith("https://www.google.com/maps/"))
+            self.assertTrue(overseas_direct["embed_url"].startswith("https://maps.google.com/maps?"))
+            self.assertIn("output=embed", overseas_direct["embed_url"])
+            self.assertEqual(overseas_direct["items"], [])
+            self.assertIsNone(overseas_direct["route"])
+            self.assertEqual(overseas_direct["error_code"], "")
+
+        # Strict require_api_key=True preserves fail-closed WAIT_AUTH behavior
         cn_res = svc.query(
             principal="alice",
             profile="default",
@@ -102,6 +162,7 @@ class MapsRoutingUnitTests(unittest.TestCase):
             request_key="rk-cn-wait",
             query_type="search_poi",
             destination="北京国贸",
+            require_api_key=True,
         )
         self.assertEqual(cn_res["routed_provider"], "tencent_maps")
         self.assertEqual(cn_res["destination_region"], "cn_mainland")
@@ -122,6 +183,7 @@ class MapsRoutingUnitTests(unittest.TestCase):
             query_type="route_plan",
             destination="London Heathrow",
             origin="Paddington Station",
+            require_api_key=True,
         )
         self.assertEqual(overseas_res["routed_provider"], "google_maps")
         self.assertEqual(overseas_res["destination_region"], "overseas")
@@ -215,8 +277,24 @@ class MapsRoutingUnitTests(unittest.TestCase):
         )
 
         st = svc.status()
-        self.assertEqual(st["tencent_maps"], {"configured": True, "auth_state": "READY"})
-        self.assertEqual(st["google_maps"], {"configured": True, "auth_state": "READY"})
+        self.assertEqual(
+            st["tencent_maps"],
+            {
+                "configured": True,
+                "key_configured": True,
+                "direct_url_enabled": True,
+                "auth_state": "READY",
+            },
+        )
+        self.assertEqual(
+            st["google_maps"],
+            {
+                "configured": True,
+                "key_configured": True,
+                "direct_url_enabled": True,
+                "auth_state": "READY",
+            },
+        )
         self.assertNotIn(tencent_secret, json.dumps(st))
         self.assertNotIn(google_secret, json.dumps(st))
 
@@ -379,7 +457,10 @@ class MapsFeatureHttpLoopbackTests(unittest.TestCase):
         st_code, st_body = _http_json(f"{base}/api/features/maps/status")
         self.assertEqual(st_code, 200)
         self.assertEqual(st_body["tencent_maps"]["auth_state"], "READY")
-        self.assertEqual(st_body["google_maps"]["auth_state"], "WAIT_AUTH")
+        self.assertTrue(st_body["tencent_maps"]["key_configured"])
+        self.assertEqual(st_body["google_maps"]["auth_state"], "READY_DIRECT_URL")
+        self.assertFalse(st_body["google_maps"]["key_configured"])
+        self.assertTrue(st_body["google_maps"]["direct_url_enabled"])
         self.assertNotIn(secret_tc, json.dumps(st_body))
 
         # Spoofed principal field rejected
@@ -421,6 +502,128 @@ class MapsFeatureHttpLoopbackTests(unittest.TestCase):
         current_auth.update({"authenticated": True, "principal": "bob", "profile": "default"})
         iso_code, _ = _http_json(f"{base}/api/features/maps/results/{q_body['result_id']}")
         self.assertEqual(iso_code, 404)
+
+    def test_browser_runtime_map_preview_ssrf_allowlist_and_live_capture(self):
+        current_auth = {"authenticated": False}
+        app = App()
+        app.set_auth_provider(lambda _req: dict(current_auth))
+        register_browser_runtime(app)
+
+        server = create_server(app, port=0)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(lambda: (server.shutdown(), server.server_close(), thread.join(timeout=3)))
+        base = f"http://127.0.0.1:{server.server_port}"
+
+        # 1. Unauthenticated denied
+        unauth_code, _ = _http_json(
+            f"{base}/api/features/browser_runtime/map-preview",
+            method="POST",
+            body={"url": "https://map.qq.com/?type=search&word=Beijing"},
+        )
+        self.assertEqual(unauth_code, 401)
+
+        current_auth.update({
+            "authenticated": True,
+            "principal": "alice",
+            "profile": "default",
+            "allowed_sessions": ["sess-map-1"],
+        })
+
+        # 2. SSRF & disallowed targets rejected with HTTP 400
+        disallowed_urls = [
+            "http://map.qq.com/?type=search&word=Beijing",
+            "https://localhost/maps",
+            "https://127.0.0.1/maps",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://evil.com/maps",
+            "https://map.qq.com.evil.com/?type=search&word=x",
+            "https://user:pass@map.qq.com/?type=search&word=x",
+            "https://www.google.com/search?q=tokyo",
+            "https://map.qq.com:8443/?type=search&word=x",
+            "javascript:alert(1)",
+        ]
+        for bad_url in disallowed_urls:
+            with self.subTest(bad_url=bad_url):
+                code, body = _http_json(
+                    f"{base}/api/features/browser_runtime/map-preview",
+                    method="POST",
+                    body={"url": bad_url},
+                )
+                self.assertEqual(code, 400)
+                self.assertEqual(body["error"]["code"], "BROWSER_BAD_REQUEST")
+
+        # 3. Allowlist accepted cleanly when no browser backend is attached (no 500 crash)
+        for allowed_url, expected_provider, secret in [
+            ("https://map.qq.com/?type=search&word=Beijing&key=SECRET_TC", "tencent_maps", "SECRET_TC"),
+            ("https://www.google.com/maps/search/?api=1&query=Tokyo&api_key=SECRET_GG", "google_maps", "SECRET_GG"),
+            ("https://maps.google.com/maps?q=Tokyo&output=embed&token=SECRET_TK", "google_maps", "SECRET_TK"),
+        ]:
+            with self.subTest(allowed_url=allowed_url):
+                code, body = _http_json(
+                    f"{base}/api/features/browser_runtime/map-preview",
+                    method="POST",
+                    body={"url": allowed_url},
+                )
+                self.assertEqual(code, 200)
+                self.assertFalse(body["ok"])
+                self.assertEqual(body["error"], "browser_preview_unavailable")
+                self.assertEqual(body["provider"], expected_provider)
+                self.assertNotIn(secret, json.dumps(body))
+
+        # 4. Live frame capture via attached browser_runtime backend (exec_browser_action)
+        png_1x1 = (
+            b"\x89PNG\r\n\x1a\n"
+            b"\x00\x00\x00\rIHDR"
+            + struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+            + b"\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        png_b64 = base64.b64encode(png_1x1).decode("ascii")
+
+        class FakeBrowserBackend:
+            def __init__(self):
+                self.nav_url = None
+                self.redirect_url = None
+
+            def exec_browser_action(self, principal, profile, session_id, operation, payload):
+                if operation == "navigate":
+                    self.nav_url = payload["url"]
+                    return {"outcome": "success"}, {"url": self.redirect_url or payload["url"]}
+                if operation == "screenshot":
+                    return {"outcome": "success"}, {
+                        "mime_type": "image/png",
+                        "data_base64": png_b64,
+                        "viewport": {"width": 1, "height": 1},
+                    }
+                raise AssertionError(f"Unexpected op: {operation}")
+
+        backend = FakeBrowserBackend()
+        app.services["browser_runtime"] = backend
+
+        ok_code, ok_body = _http_json(
+            f"{base}/api/features/browser_runtime/map-preview",
+            method="POST",
+            body={"url": "https://map.qq.com/?type=search&word=Beijing&key=STRIP_ME"},
+        )
+        self.assertEqual(ok_code, 200)
+        self.assertTrue(ok_body["ok"])
+        self.assertEqual(ok_body["provider"], "tencent_maps")
+        self.assertEqual(ok_body["final_url"], "https://map.qq.com/?type=search&word=Beijing")
+        self.assertEqual(ok_body["frame"]["mime"], "image/png")
+        self.assertEqual(ok_body["frame"]["data_base64"], png_b64)
+        self.assertEqual(ok_body["width"], 1)
+        self.assertEqual(ok_body["height"], 1)
+        self.assertNotIn("STRIP_ME", backend.nav_url)
+
+        # 5. Redirect off-allowlist refused with HTTP 400
+        backend.redirect_url = "https://evil.com/phishing"
+        redir_code, redir_body = _http_json(
+            f"{base}/api/features/browser_runtime/map-preview",
+            method="POST",
+            body={"url": "https://www.google.com/maps/search/?api=1&query=Tokyo"},
+        )
+        self.assertEqual(redir_code, 400)
+        self.assertEqual(redir_body["error"]["code"], "BROWSER_BAD_REQUEST")
 
 
 if __name__ == "__main__":

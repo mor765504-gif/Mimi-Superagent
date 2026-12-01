@@ -1,0 +1,275 @@
+{
+  "version": 1,
+  "canvas": {
+    "width": 96,
+    "height": 96,
+    "workingSize": 240,
+    "downsample": "NEAREST"
+  },
+  "grid": {
+    "rows": 3,
+    "cols": 4
+  },
+  "layers": {
+    "body-base.png": {
+      "path": "body-base.png",
+      "width": 96,
+      "height": 96,
+      "opaquePixels": 4223,
+      "coverageRatio": 0.4582,
+      "bbox": [
+        9,
+        25,
+        87,
+        89
+      ]
+    },
+    "eyes-round.png": {
+      "path": "eyes-round.png",
+      "width": 96,
+      "height": 96,
+      "opaquePixels": 147,
+      "coverageRatio": 0.016,
+      "bbox": [
+        30,
+        50,
+        66,
+        61
+      ]
+    },
+    "eyes-squint.png": {
+      "path": "eyes-squint.png",
+      "width": 96,
+      "height": 96,
+      "opaquePixels": 110,
+      "coverageRatio": 0.0119,
+      "bbox": [
+        28,
+        52,
+        67,
+        61
+      ]
+    },
+    "eyes-closed.png": {
+      "path": "eyes-closed.png",
+      "width": 96,
+      "height": 96,
+      "opaquePixels": 78,
+      "coverageRatio": 0.0085,
+      "bbox": [
+        27,
+        58,
+        69,
+        62
+      ]
+    },
+    "eyes-half.png": {
+      "path": "eyes-half.png",
+      "width": 96,
+      "height": 96,
+      "opaquePixels": 121,
+      "coverageRatio": 0.0131,
+      "bbox": [
+        28,
+        55,
+        69,
+        61
+      ]
+    },
+    "eyes-wink.png": {
+      "path": "eyes-wink.png",
+      "width": 96,
+      "height": 96,
+      "opaquePixels": 126,
+      "coverageRatio": 0.0137,
+      "bbox": [
+        29,
+        51,
+        66,
+        62
+      ]
+    },
+    "mouth-omega.png": {
+      "path": "mouth-omega.png",
+      "width": 96,
+      "height": 96,
+      "opaquePixels": 39,
+      "coverageRatio": 0.0042,
+      "bbox": [
+        42,
+        61,
+        53,
+        64
+      ]
+    },
+    "mouth-smile.png": {
+      "path": "mouth-smile.png",
+      "width": 96,
+      "height": 96,
+      "opaquePixels": 29,
+      "coverageRatio": 0.0031,
+      "bbox": [
+        44,
+        61,
+        52,
+        64
+      ]
+    },
+    "mouth-open.png": {
+      "path": "mouth-open.png",
+      "width": 96,
+      "height": 96,
+      "opaquePixels": 122,
+      "coverageRatio": 0.0132,
+      "bbox": [
+        43,
+        58,
+        53,
+        70
+      ]
+    },
+    "mouth-frown.png": {
+      "path": "mouth-frown.png",
+      "width": 96,
+      "height": 96,
+      "opaquePixels": 17,
+      "coverageRatio": 0.0018,
+      "bbox": [
+        44,
+        61,
+        50,
+        63
+      ]
+    },
+    "mouth-flat.png": {
+      "path": "mouth-flat.png",
+      "width": 96,
+      "height": 96,
+      "opaquePixels": 18,
+      "coverageRatio": 0.002,
+      "bbox": [
+        45,
+        63,
+        50,
+        65
+      ]
+    },
+    "mouth-sleep.png": {
+      "path": "mouth-sleep.png",
+      "width": 96,
+      "height": 96,
+      "opaquePixels": 28,
+      "coverageRatio": 0.003,
+      "bbox": [
+        45,
+        61,
+        50,
+        66
+      ]
+    },
+    "blush-round.png": {
+      "path": "blush-round.png",
+      "width": 96,
+      "height": 96,
+      "opaquePixels": 231,
+      "coverageRatio": 0.0251,
+      "bbox": [
+        16,
+        59,
+        80,
+        69
+      ]
+    },
+    "blush-slash.png": {
+      "path": "blush-slash.png",
+      "width": 96,
+      "height": 96,
+      "opaquePixels": 239,
+      "coverageRatio": 0.0259,
+      "bbox": [
+        16,
+        60,
+        79,
+        69
+      ]
+    },
+    "acc-question.png": {
+      "path": "acc-question.png",
+      "width": 96,
+      "height": 96,
+      "opaquePixels": 98,
+      "coverageRatio": 0.0106,
+      "bbox": [
+        63,
+        6,
+        73,
+        25
+      ]
+    },
+    "acc-anger.png": {
+      "path": "acc-anger.png",
+      "width": 96,
+      "height": 96,
+      "opaquePixels": 167,
+      "coverageRatio": 0.0181,
+      "bbox": [
+        68,
+        21,
+        84,
+        39
+      ]
+    },
+    "acc-sparkle.png": {
+      "path": "acc-sparkle.png",
+      "width": 96,
+      "height": 96,
+      "opaquePixels": 265,
+      "coverageRatio": 0.0288,
+      "bbox": [
+        5,
+        14,
+        29,
+        43
+      ]
+    },
+    "acc-zzz.png": {
+      "path": "acc-zzz.png",
+      "width": 96,
+      "height": 96,
+      "opaquePixels": 133,
+      "coverageRatio": 0.0144,
+      "bbox": [
+        64,
+        20,
+        86,
+        37
+      ]
+    },
+    "acc-cookie.png": {
+      "path": "acc-cookie.png",
+      "width": 96,
+      "height": 96,
+      "opaquePixels": 837,
+      "coverageRatio": 0.0908,
+      "bbox": [
+        20,
+        66,
+        75,
+        86
+      ]
+    },
+    "acc-hands.png": {
+      "path": "acc-hands.png",
+      "width": 96,
+      "height": 96,
+      "opaquePixels": 545,
+      "coverageRatio": 0.0591,
+      "bbox": [
+        20,
+        69,
+        75,
+        86
+      ]
+    }
+  }
+}

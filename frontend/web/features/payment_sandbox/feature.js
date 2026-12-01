@@ -3,7 +3,7 @@
 // and are NEVER written to GenUI state, chat history, localStorage, or model context.
 
 import { language } from '../../shared/i18n.js';
-import { renderCommercePaymentBlock, esc } from '../../shared/genui/templates/commerce-payment.js';
+import { renderCommercePaymentBlock, renderCardBrandBadgeHTML, esc } from '../../shared/genui/templates/commerce-payment.js';
 
 export const SANDBOX_CARD_BRANDS = Object.freeze(['visa', 'mastercard', 'unionpay']);
 
@@ -209,23 +209,28 @@ export function mountPaymentSandbox(options = {}) {
       const meta = BRAND_META[b];
       const label = en ? meta.en : meta.zh;
       const pressed = b === initialBrand ? 'true' : 'false';
-      return `<button type="button" class="gu-btn${b === initialBrand ? ' is-selected' : ''}" data-brand-option="${esc(b)}" aria-pressed="${pressed}">${esc(label)}</button>`;
+      const badgeHtml = renderCardBrandBadgeHTML(b, { compact: true, en });
+      return `<button type="button" class="gu-btn gu-ps-brand-btn${b === initialBrand ? ' is-selected' : ''}" data-brand-option="${esc(b)}" aria-pressed="${pressed}">${badgeHtml}<span class="gu-ps-brand-name">${esc(label)}</span></button>`;
     }).join('');
 
     modal.innerHTML =
+      `<div class="gu-ps-dialog">` +
       `<header class="gu-ps-head"><div><b>${en ? 'Sandbox User Takeover' : '沙盒支付 · 本人隔离填写'}</b>` +
       `<small>${esc([merchantName, amountDisplay].filter(Boolean).join(' · '))}</small></div>` +
-      `<button type="button" class="gu-btn" data-payment-sandbox-close="true" aria-label="${en ? 'Close' : '关闭'}">×</button></header>` +
+      `<button type="button" class="gu-btn gu-ps-close" data-payment-sandbox-close="true" aria-label="${en ? 'Close' : '关闭'}">×</button></header>` +
       `<div class="gu-ps-brands" role="group" aria-label="${en ? 'Sandbox card brand' : '选择沙盒卡品牌'}">${brandButtonsHtml}</div>` +
       `<p class="gu-text" data-brand-hint="true">${esc(BRAND_META[initialBrand].hint)}</p>` +
       `<form class="gu-ps-form" data-payment-sandbox-form="true" autocomplete="off">` +
       `<label>${en ? 'Card Number' : '沙盒卡号'}<input name="card_number" type="text" inputmode="numeric" autocomplete="off" data-sensitive-field="pan" required></label>` +
+      `<div class="gu-ps-row">` +
       `<label>${en ? 'Expiry (MM/YY)' : '有效期 (MM/YY)'}<input name="expiry" type="text" placeholder="MM/YY" autocomplete="off" data-sensitive-field="expiry" required></label>` +
       `<label>${en ? 'CVV' : '安全码 (CVV)'}<input name="cvv" type="password" inputmode="numeric" autocomplete="off" data-sensitive-field="cvv" required></label>` +
+      `</div>` +
       `<label>${en ? 'Cardholder' : '持卡人姓名'}<input name="cardholder" type="text" autocomplete="off" data-sensitive-field="cardholder" required></label>` +
       `<div class="gu-err" role="alert" data-payment-sandbox-error="true" hidden></div>` +
       `<div class="gu-acts"><button type="submit" class="gu-btn gu-btn-primary" data-payment-sandbox-submit="true">${en ? 'Authorize & Pay (Sandbox)' : '本人确认并完成沙盒支付'}</button>` +
-      `<button type="button" class="gu-btn" data-payment-sandbox-close="true">${en ? 'Cancel' : '取消'}</button></div></form>`;
+      `<button type="button" class="gu-btn" data-payment-sandbox-close="true">${en ? 'Cancel' : '取消'}</button></div></form>` +
+      `</div>`;
 
     const mountTarget = doc.body || root;
     mountTarget.append(modal);
@@ -244,6 +249,10 @@ export function mountPaymentSandbox(options = {}) {
     modal.addEventListener('click', async event => {
       const target = event?.target;
       if (!target) return;
+      if (target === modal) {
+        closeModal();
+        return;
+      }
       const closeBtn = target.closest?.('[data-payment-sandbox-close="true"]');
       if (closeBtn) {
         closeModal();

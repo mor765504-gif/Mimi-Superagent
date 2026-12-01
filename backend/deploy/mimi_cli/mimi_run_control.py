@@ -44,6 +44,12 @@ TERMINAL_STATUSES = frozenset({'cancelled', 'completed', 'failed'})
 STOP_SCOPES = frozenset({'current_turn', 'worker', 'task_tree'})
 QUEUE_MODES = frozenset({'queue', 'interrupt'})
 QUEUE_ITEM_STATUSES = frozenset({'queued', 'dispatched', 'cancelled', 'failed'})
+COLLAB_EVENT_TYPES = frozenset({
+    'collab.plan',
+    'collab.task.updated',
+    'collab.worker.status',
+    'collab.completed',
+})
 
 _MAX_BUFFERED_EVENTS = 2048
 _MAX_RETAINED_RUNS = 256
@@ -284,6 +290,7 @@ class ManagedRun:
         self._lock = threading.RLock()
         self._finished_event = threading.Event()
         self.run_id: Optional[str] = initial_run_id
+        self.message_id: Optional[str] = None
         self.status: str = 'accepted'
         self.raw_status: str = 'queued'
         self.phase: str = 'RUNNING' if initial_run_id else 'STARTING'
@@ -413,6 +420,46 @@ class ManagedRun:
                 self.phase = 'STOPPING'
             for sub in list(self._subscribers):
                 sub.push('chunk', raw)
+
+    def publish_collab_event(self, event_type: str, envelope: Dict[str, Any]) -> bool:
+        """Broadcast a canonical mimi-ui/1 collaboration event onto this active run's SSE stream."""
+        if event_type not in COLLAB_EVENT_TYPES or not isinstance(envelope, dict):
+            return False
+        with self._lock:
+            if self._finished_event.is_set():
+                return False
+            self.last_seq += 1
+            seq = self.last_seq
+            eff_run_id = envelope.get('run_id') or self.run_id or ''
+            eff_session_id = str(envelope.get('session_id') or self.effective_session_id or self.origin_session_id)
+            eff_origin_sid = str(envelope.get('origin_session_id') or self.origin_session_id or eff_session_id)
+            eff_msg_id = str(
+                envelope.get('message_id')
+                or self.message_id
+                or (f'{eff_run_id}:msg' if eff_run_id else 'collab:msg')
+            )
+            state_rev = envelope.get('state_revision')
+            inner_payload = envelope.get('payload') if isinstance(envelope.get('payload'), dict) else {}
+            frame: Dict[str, Any] = {
+                'contract': 'mimi-ui/1',
+                'type': event_type,
+                'session_id': eff_session_id,
+                'origin_session_id': eff_origin_sid,
+                'message_id': eff_msg_id,
+                'run_id': eff_run_id,
+                'state_revision': str(state_rev if state_rev is not None else '1'),
+                'seq': seq,
+                'payload': deepcopy(inner_payload),
+            }
+            out_event: Optional[str] = event_type
+            if self._frame_transformer is not None:
+                out_event, frame = self._frame_transformer(event_type, frame)
+            raw = _format_sse_frame(out_event, frame)
+            self._buffer.append((seq, out_event, frame, raw))
+            self.updated_at = time.time()
+            for sub in list(self._subscribers):
+                sub.push('chunk', raw)
+            return True
 
     def record_status(self, status: str, *, raw_status: Optional[str] = None, error: Optional[str] = None,
                       output: Optional[str] = None, session_id: Optional[str] = None) -> None:
@@ -588,6 +635,12 @@ class ManagedRun:
                         if payload.get('session_id'):
                             with self._lock:
                                 self.effective_session_id = str(payload['session_id'])
+                        msg_id = payload.get('stream_message_id') or payload.get('message_id')
+                        if not msg_id and isinstance(payload.get('native_message_identity'), dict):
+                            msg_id = payload['native_message_identity'].get('stream_message_id')
+                        if isinstance(msg_id, str) and msg_id.strip():
+                            with self._lock:
+                                self.message_id = msg_id.strip()
                         transformed = False
                         if self._frame_transformer is not None:
                             name, payload = self._frame_transformer(name, payload)
@@ -1038,6 +1091,35 @@ class RunController:
                     if self._is_active_slot(managed):
                         return managed
             return None
+
+    def publish_collab_event(self, event_type: str, envelope: Dict[str, Any]) -> bool:
+        """Route a canonical mimi-ui/1 collaboration event to its active ManagedRun SSE stream."""
+        if event_type not in COLLAB_EVENT_TYPES or not isinstance(envelope, dict):
+            return False
+        run_id = envelope.get('run_id')
+        target: Optional[ManagedRun] = None
+        with self._lock:
+            if isinstance(run_id, str) and run_id:
+                candidate = self._runs_by_id.get(run_id)
+                if candidate is not None and not candidate.is_finished():
+                    target = candidate
+            if target is None:
+                cand_sids = {
+                    str(v)
+                    for v in (envelope.get('origin_session_id'), envelope.get('session_id'))
+                    if isinstance(v, str) and v
+                }
+                if cand_sids:
+                    for (_base, _prof, sid), managed in self._active_by_scope.items():
+                        if not isinstance(managed, ManagedRun) or managed.is_finished():
+                            continue
+                        if sid in cand_sids or managed.origin_session_id in cand_sids or managed.effective_session_id in cand_sids:
+                            if not run_id or managed.run_id in (None, run_id):
+                                target = managed
+                                break
+        if target is None:
+            return False
+        return target.publish_collab_event(event_type, envelope)
 
     def read_authoritative_run(self, client: Any, sid: str, rid: str) -> Dict[str, Any]:
         """Read run status from Hermes /v1/runs/{rid} and verify session ownership."""

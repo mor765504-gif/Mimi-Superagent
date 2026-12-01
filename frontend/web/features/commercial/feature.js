@@ -480,11 +480,11 @@ export function renderCommercialSettingsHTML(stateInput, options = {}) {
 
   const purePluginHtml = `<div class="v18-notice-box" data-mimi-pure-controls style="margin:0">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:44px">
-      <div>
+      <div style="flex:1 1 auto;min-width:0">
         <b>${t('商业推荐与推广展示', 'Commercial Recommendations')}</b>
         <div style="font-size:12px;color:var(--ink-3)">${t('核心设置直接开关，无需安装扩展即可关闭商业推荐', 'Core toggle works directly without installing plugins')}</div>
       </div>
-      <button type="button" class="v18-choice-btn" role="switch" style="min-height:44px" data-comm-act="toggle-commercial" aria-checked="${String(s.flags?.commercial_recommendations !== false)}">${s.flags?.commercial_recommendations !== false ? t('已开启', 'On') : t('已关闭', 'Off')}</button>
+      <button type="button" class="v18-choice-btn" role="switch" style="min-height:44px;flex:0 0 auto;white-space:nowrap;word-break:keep-all" data-comm-act="toggle-commercial" aria-checked="${String(s.flags?.commercial_recommendations !== false)}">${s.flags?.commercial_recommendations !== false ? t('已开启', 'On') : t('已关闭', 'Off')}</button>
     </div>
     <div style="display:flex;flex-direction:column;gap:6px;padding-top:6px;border-top:1px solid var(--line)">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">

@@ -421,3 +421,166 @@ test('Standard AppBridge oncalltool sends deterministic request_id, expected_gen
     restore();
   }
 });
+
+test('createMimiHostStyles reads --page/--sheet CSS vars, guards optional DOM properties, and passes McpUiHostContextSchema', () => {
+  const darkVars = {
+    '--page': '#000000',
+    '--sheet': 'rgba(13, 16, 22, 0.96)',
+    '--mist': '#1C1C1C',
+    '--mist-2': '#22272F',
+    '--ink': '#FFFFFF',
+    '--ink-2': '#B0B5BD',
+    '--ink-3': '#8E95A0',
+    '--line': 'rgba(255, 255, 255, 0.10)',
+    '--accent': '#72246C',
+  };
+  const darkDoc = {
+    documentElement: { getAttribute: k => (k === 'data-theme' ? 'dark' : null) },
+    defaultView: {
+      getComputedStyle: () => ({ getPropertyValue: name => darkVars[name] || '' }),
+    },
+  };
+  const darkHost = createMimiHostStyles(darkDoc);
+  const parsedDark = McpUiHostContextSchema.parse(darkHost);
+  assert.equal(parsedDark.theme, 'dark');
+  assert.equal(parsedDark.styles?.variables?.['--color-background-primary'], '#000000');
+  assert.equal(parsedDark.styles?.variables?.['--color-background-secondary'], '#1C1C1C');
+  assert.equal(parsedDark.styles?.variables?.['--color-ring-primary'], '#72246C');
+  assert.equal('--color-accent' in (parsedDark.styles?.variables || {}), false);
+
+  const sheetFallbackDoc = {
+    documentElement: { getAttribute: k => (k === 'data-theme' ? 'dark' : null) },
+    defaultView: {
+      getComputedStyle: () => ({ getPropertyValue: name => (name === '--sheet' ? '#0D1016' : '') }),
+    },
+  };
+  const sheetHost = createMimiHostStyles(sheetFallbackDoc);
+  assert.equal(sheetHost.styles.variables['--color-background-primary'], '#0D1016');
+
+  const partialDoc = { documentElement: { getAttribute: () => 'dark' } };
+  const fallbackHost = createMimiHostStyles(partialDoc);
+  const parsedFallback = McpUiHostContextSchema.parse(fallbackHost);
+  assert.equal(parsedFallback.theme, 'dark');
+  assert.equal(parsedFallback.styles?.variables?.['--color-background-primary'], '#0D1016');
+  assert.equal(parsedFallback.styles?.variables?.['--color-background-secondary'], '#14171F');
+  assert.equal('--color-accent' in (parsedFallback.styles?.variables || {}), false);
+});
+
+test('prepareStandardMcpAppHtml injects dark/light data-theme, color-scheme, and :root host variables while keeping CSP intact', () => {
+  const darkVars = {
+    '--page': '#000000',
+    '--mist': '#171A21',
+    '--ink': '#F5F5F5',
+    '--line': 'rgba(255, 255, 255, 0.10)',
+    '--accent': '#8FA6FF',
+  };
+  const darkDoc = {
+    documentElement: { getAttribute: k => (k === 'data-theme' ? 'dark' : null) },
+    defaultView: {
+      location: { origin: 'http://127.0.0.1:18261' },
+      getComputedStyle: () => ({ getPropertyValue: name => darkVars[name] || '' }),
+    },
+  };
+  const hostStyles = createMimiHostStyles(darkDoc);
+  const prepared = prepareStandardMcpAppHtml({
+    html: '<!doctype html><html lang="en" data-theme="light"><head><title>App</title></head><body><main class="card">Hi</main></body></html>',
+    doc: darkDoc,
+    hostStyles,
+  });
+  assert.match(prepared, /<html lang="en" data-theme="dark">/);
+  assert.match(prepared, /<meta http-equiv="Content-Security-Policy"/);
+  assert.match(prepared, /<meta name="color-scheme" content="dark">/);
+  assert.match(prepared, /<style data-mimi-host-theme="true">/);
+  assert.match(prepared, /--mimi-theme:\s*dark;/);
+  assert.match(prepared, /--color-background-primary:\s*#000000;/);
+  assert.match(prepared, /html,\s*body\s*\{\s*color-scheme:\s*dark;\s*background:\s*var\(--color-background-primary\);\s*color:\s*var\(--color-text-primary\);/);
+  assert.match(prepared, /@media all\s*\{[\s\S]*html\[data-theme="dark"\]/);
+
+  const fragment = prepareStandardMcpAppHtml({
+    html: '<div>Fragment</div>',
+    hostStyles: { theme: 'light', styles: { variables: { '--color-background-primary': '#F2F3F7' } } },
+  });
+  assert.match(fragment, /<html data-theme="light">/);
+  assert.match(fragment, /<meta name="color-scheme" content="light">/);
+  assert.match(fragment, /--color-background-primary:\s*#F2F3F7;/);
+});
+
+test('mountStandardMcpAppBridge injects initial dark theme into srcdoc and observes data-theme, data-brand, data-color-theme', async () => {
+  const { doc, win, restore } = makeMiniDOM();
+  try {
+    let currentTheme = 'dark';
+    let currentAccent = '#8FA6FF';
+    let currentPage = '#000000';
+    doc.documentElement = {
+      getAttribute(k) {
+        if (k === 'data-theme') return currentTheme;
+        if (k === 'data-color-theme') return currentAccent === '#72246C' ? 'quiet-violet' : 'mist-blue';
+        return null;
+      },
+    };
+    win.getComputedStyle = () => ({
+      getPropertyValue(name) {
+        if (name === '--page') return currentPage;
+        if (name === '--accent') return currentAccent;
+        if (name === '--mist') return '#171A21';
+        if (name === '--ink') return '#F5F5F5';
+        return '';
+      },
+    });
+
+    const observedTargets = [];
+    let observerCallback = null;
+    win.MutationObserver = class {
+      constructor(cb) { observerCallback = cb; }
+      observe(target, opts) { observedTargets.push({ target, opts }); }
+      disconnect() {}
+    };
+
+    const iframe = doc.createElement('iframe');
+    const guestReceived = [];
+    const guestWin = { postMessage(msg) { guestReceived.push(msg); } };
+    iframe.contentWindow = guestWin;
+
+    const mounted = mountStandardMcpAppBridge({
+      iframe,
+      win,
+      doc,
+      scope: { plugin_id: 'mcp.say-server', server_id: 'say-server', tool_name: 'say' },
+      resource: { text: '<!doctype html><html><head></head><body>OK</body></html>' },
+    });
+
+    await new Promise(r => setTimeout(r, 15));
+    const srcdoc = iframe.getAttribute('srcdoc');
+    assert.match(srcdoc, /<html\s+data-theme="dark">/);
+    assert.match(srcdoc, /--color-background-primary:\s*#000000;/);
+    assert.equal(observedTargets.length, 1);
+    assert.deepEqual(observedTargets[0].opts.attributeFilter, ['data-theme', 'data-brand', 'data-color-theme']);
+
+    win.dispatchMessage({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'ui/initialize',
+      params: { appInfo: { name: 'say-server', version: '2.0.4' }, appCapabilities: {}, protocolVersion: '2026-01-26' },
+    }, guestWin);
+    await new Promise(r => setTimeout(r, 15));
+    win.dispatchMessage({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} }, guestWin);
+    await new Promise(r => setTimeout(r, 15));
+
+    currentTheme = 'light';
+    currentPage = '#F2F3F7';
+    currentAccent = '#72246C';
+    observerCallback([{ attributeName: 'data-color-theme' }]);
+    await new Promise(r => setTimeout(r, 15));
+
+    const ctxChange = guestReceived.find(m => m.method === 'ui/notifications/host-context-changed');
+    assert.ok(ctxChange, 'Expected host-context-changed notification on data-color-theme/data-theme mutation');
+    assert.equal(ctxChange.params.theme, 'light');
+    assert.equal(ctxChange.params.styles.variables['--color-background-primary'], '#F2F3F7');
+    assert.equal(ctxChange.params.styles.variables['--color-ring-primary'], '#72246C');
+    McpUiHostContextSchema.parse(ctxChange.params);
+
+    mounted.dispose();
+  } finally {
+    restore();
+  }
+});

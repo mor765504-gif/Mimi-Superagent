@@ -1634,14 +1634,24 @@ export function mapMapRouteResult(toolName, result) {
     String(toolName || '').trim().toLowerCase() === 'tencent_maps' ? 'tencent_maps'
       : (String(toolName || '').trim().toLowerCase() === 'google_maps' ? 'google_maps' : 'tencent_maps')
   );
+  const rawStatus = rawOptionalString(d.status);
   const authState = rawOptionalString(d.auth_state || d.status) || 'WAIT_AUTH';
+  const normalizedAuth = authState.toUpperCase();
+  const normalizedStatus = (rawStatus || authState).toUpperCase();
+  const isReady = (normalizedAuth === 'READY' || normalizedAuth === 'READY_DIRECT_URL')
+    && normalizedStatus !== 'WAIT_AUTH'
+    && normalizedStatus !== 'ERROR';
+  const renderMode = rawOptionalString(d.render_mode) || (normalizedAuth === 'READY_DIRECT_URL' ? 'direct_url' : '');
+  const mapUrl = rawOptionalString(d.map_url || d.deep_link);
+  const embedUrl = rawOptionalString(d.embed_url);
+  const previewFrameDataUrl = rawOptionalString(d.preview_frame_data_url);
   const title = rawOptionalString(d.destination)
     ? `${routedProvider === 'google_maps' ? 'Google Maps' : '腾讯地图'} · ${d.destination}`
     : (routedProvider === 'google_maps' ? 'Google Maps' : '腾讯地图');
   return {
     template: 'map_route',
     title,
-    status: authState.toLowerCase(),
+    status: isReady ? 'ready' : authState.toLowerCase(),
     tool: env.tool || routedProvider,
     as_of: env.as_of || rawOptionalString(d.fetched_at),
     error: env.error || rawOptionalString(d.error_code),
@@ -1650,6 +1660,10 @@ export function mapMapRouteResult(toolName, result) {
       __normalized: 'map_route',
       routed_provider: routedProvider,
       auth_state: authState,
+      ...(renderMode ? { render_mode: renderMode } : {}),
+      ...(mapUrl ? { map_url: mapUrl } : {}),
+      ...(embedUrl ? { embed_url: embedUrl } : {}),
+      ...(previewFrameDataUrl ? { preview_frame_data_url: previewFrameDataUrl } : {}),
     },
     actions: [],
   };

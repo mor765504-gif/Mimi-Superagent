@@ -8,11 +8,90 @@ const LABEL_EN={RESERVED:'Reserved',STARTING:'Starting',RUNNING:'Running',CANCEL
 export const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, x =>
   ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[x]));
 
+const WAIT_AUTH_REASONS = new Set([
+  'waiting_auth', 'wait_auth', 'auth_required', 'routine_auth_required',
+  'waiting_user', 'wait_user', 'waiting_takeover', 'wait_takeover',
+]);
+const BLOCKED_WAIT_REASONS = new Set([
+  'wait_capability', 'wait_environment', 'wait_provider', 'wait_input',
+  'reconciling', 'unknown', 'deadline_exceeded', 'result_verification_failed',
+  'acceptance_failed', 'effect_class_blocks_auto_retry',
+]);
+
+/**
+ * Resolve a canonical Wanzi expression state (`idle | thinking | running | done | blocked | wait_auth | sleeping`)
+ * from a canonical multi-agent status, backend `mimi_orchestration` state, or task/worker record.
+ * Enforces contract §2.3 fail-closed rules: UNKNOWN, RECONCILING, and TERMINAL with quiet=false
+ * never map to `idle` or `done`.
+ */
+export function resolveWanziStateFromTaskStatus(taskOrStatus, attempt = null) {
+  if (typeof taskOrStatus === 'string') {
+    const token = taskOrStatus.trim();
+    const lower = token.toLowerCase();
+    const upper = token.toUpperCase();
+    if (lower === 'idle' || upper === 'PLANNED' || upper === 'READY' || upper === 'RESERVED') return 'idle';
+    if (lower === 'thinking' || upper === 'BOUND' || upper === 'STARTING') return 'thinking';
+    if (lower === 'running' || upper === 'RUNNING' || upper === 'AWAITING_QUIET' || upper === 'NATIVE_AWAITING_QUIET' || upper === 'REVIEW_READY' || upper === 'INTEGRATION_READY' || upper === 'NATIVE_OPEN') return 'running';
+    if (lower === 'done' || lower === 'completed' || upper === 'SATISFIED' || upper === 'NATIVE_SATISFIED' || upper === 'ACCEPTED' || upper === 'EXITED' || upper === 'SUCCEEDED') return 'done';
+    if (lower === 'wait_auth' || lower === 'waiting_user' || WAIT_AUTH_REASONS.has(lower)) return 'wait_auth';
+    if (lower === 'sleeping' || lower === 'cancelled' || lower === 'canceled' || upper === 'CANCEL_REQUESTED' || upper === 'STOPPING' || upper === 'CANCELLED' || upper === 'NATIVE_CANCELLED' || upper === 'WAIT_HOLD' || upper === 'DEFERRED_QUIET_HOURS') return 'sleeping';
+    if (lower === 'blocked' || lower === 'failed' || upper === 'FAILED' || upper === 'FAILED_ACCEPTANCE' || upper === 'BLOCKED' || upper === 'NATIVE_FAILED' || upper === 'RECONCILING' || upper === 'UNKNOWN' || upper === 'NATIVE_UNKNOWN') return 'blocked';
+    return 'blocked';
+  }
+  if (!taskOrStatus || typeof taskOrStatus !== 'object') return 'idle';
+
+  const rec = taskOrStatus;
+  const att = attempt && typeof attempt === 'object' ? attempt : (rec.attempt && typeof rec.attempt === 'object' ? rec.attempt : null);
+  const waitReason = String(rec.waiting_reason ?? att?.waiting_reason ?? rec.repair_needed?.kind ?? '').trim().toLowerCase();
+  const stopReq = Boolean(rec.stop_requested || att?.stop_requested);
+  const held = Boolean(rec.admission_held || att?.admission_held);
+  const quiet = rec.quiet ?? att?.quiet;
+  const phase = String(att?.state ?? att?.phase ?? rec.phase ?? rec.state ?? '').trim().toUpperCase();
+  const disp = String(rec.disposition ?? rec.state ?? '').trim().toUpperCase();
+  const rawStatus = String(rec.status ?? '').trim().toLowerCase();
+
+  if (rec.takeover?.pending || WAIT_AUTH_REASONS.has(waitReason) || rawStatus === 'wait_auth' || rawStatus === 'waiting_user') {
+    return 'wait_auth';
+  }
+  if (stopReq || held || ['STOPPING', 'CANCEL_REQUESTED', 'CANCELLED', 'NATIVE_CANCELLED', 'WAIT_HOLD', 'DEFERRED_QUIET_HOURS'].includes(phase) || ['CANCELLED', 'NATIVE_CANCELLED'].includes(disp) || rawStatus === 'cancelled' || rawStatus === 'sleeping' || waitReason === 'wait_hold') {
+    return 'sleeping';
+  }
+  if (phase === 'UNKNOWN' || phase === 'RECONCILING' || disp === 'UNKNOWN' || disp === 'NATIVE_UNKNOWN' || disp === 'RECONCILING' || BLOCKED_WAIT_REASONS.has(waitReason)) {
+    return 'blocked';
+  }
+  if (phase === 'FAILED' || disp === 'FAILED' || disp === 'FAILED_ACCEPTANCE' || disp === 'NATIVE_FAILED' || disp === 'BLOCKED' || rawStatus === 'blocked' || rawStatus === 'failed') {
+    return 'blocked';
+  }
+  if (phase === 'AWAITING_QUIET' || disp === 'NATIVE_AWAITING_QUIET' || (phase === 'TERMINAL' && quiet === false)) {
+    return 'running';
+  }
+  if (disp === 'SATISFIED' || disp === 'NATIVE_SATISFIED' || disp === 'ACCEPTED' || (phase === 'EXITED' && quiet !== false) || (phase === 'TERMINAL' && quiet === true) || rawStatus === 'done' || rawStatus === 'completed') {
+    return 'done';
+  }
+  if (phase === 'RUNNING' || rawStatus === 'running') return 'running';
+  if (['BOUND', 'STARTING'].includes(phase) || rawStatus === 'thinking') return 'thinking';
+  if (phase === 'RESERVED') return att || rec.current_attempt_id ? 'thinking' : 'idle';
+  if (disp === 'PLANNED' || disp === 'READY' || (disp === 'OPEN' && !att) || (disp === 'NATIVE_OPEN' && !att) || rawStatus === 'idle') {
+    return 'idle';
+  }
+  return 'idle';
+}
+
 export function projectWorkers(snapshot) {
-  const tasksById = new Map((snapshot?.tasks || []).map(t => [t.spec?.task_id, t]));
+  const tasksById = new Map((snapshot?.tasks || []).map(t => [t.spec?.task_id ?? t.task_id, t]));
   return (snapshot.workers || []).map(w => {
     const task = tasksById.get(w.task_id);
+    const taskId = w.task_id ?? task?.spec?.task_id ?? task?.task_id ?? null;
+    const attemptId = w.attempt_id ?? task?.current_attempt_id ?? null;
+    const seatId = w.seat_id ?? w.seat ?? w.execution_profile_ref ?? w.executor ?? task?.seat_id ?? task?.seat ?? w.runner_ref ?? null;
+    const agentId = w.agent_id ?? w.runtime ?? task?.agent_id ?? seatId ?? null;
+    const agentName = w.agent_name ?? w.seat_name ?? task?.agent_name ?? seatId ?? null;
     return {...w, id: w.attempt_id, pkg: w.task_id,
+      task_id: taskId,
+      attempt_id: attemptId,
+      seat_id: seatId,
+      agent_id: agentId,
+      agent_name: agentName,
       parent_task_id: w.parent_task_id ?? task?.parent_task_id ?? null,
       seat: w.seat ?? w.executor ?? task?.seat ?? null,
       environment_id: w.environment_id ?? task?.environment_id ?? null,
@@ -29,6 +108,7 @@ export function projectWorkers(snapshot) {
       admission_held: w.admission_held ?? task?.admission_held ?? false,
       hold_reason: w.hold_reason ?? task?.hold_reason ?? null,
       model: w.model ?? '模型未知', model_missing: w.model == null, t: new Date(w.observed_at * 1000).toLocaleString(),
+      wanziState: resolveWanziStateFromTaskStatus(w, task),
       st: w.quiet === true ? 'done' : w.stop_requested || w.state === 'CANCEL_REQUESTED' ? 'cancel' :
         w.state === 'TERMINAL' ? 'wait' : w.state === 'RUNNING' ? 'run' : TERMINAL.has(w.state) ? 'done' : 'unknown',
       what: w.stop_requested ? (w.quiet===true?'停止请求已记录 · 静默已确认':'停止请求已记录 · 等待静默确认') : w.state==='TERMINAL' ? (w.quiet===true?'静默已确认':'终止结果已见，等待静默确认') : LABELS[w.state] ?? w.state};

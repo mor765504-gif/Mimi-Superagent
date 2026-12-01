@@ -306,13 +306,15 @@ async def _maybe_await(value):
 class MimiKernel:
     def __init__(self, *, host, port, api_key, owner, core_socket, lineage_socket, socket_recovery=None,
                  execution_catalog=None, execution_authorize=None, restore_heartbeat=True,
-                 privacy_controller=None):
+                 privacy_controller=None, collab_event_sink=None):
         if host != '127.0.0.1' or type(port) is not int or not 1 <= port <= 65535:
             raise ValueError('kernel_loopback_listener_required')
         if not isinstance(api_key, str) or len(api_key) < 32 or not owner:
             raise ValueError('kernel_owned_identity_required')
         if type(restore_heartbeat) is not bool:
             raise ValueError('kernel_restore_heartbeat_boolean_required')
+        if collab_event_sink is not None and not callable(collab_event_sink):
+            raise ValueError('kernel_collab_event_sink_callable_required')
         self.host, self.port, self.api_key, self.owner = host, port, api_key, owner
         self.core_socket, self.lineage_socket = core_socket, lineage_socket
         self.runner = self.adapter = self.lineage = None
@@ -322,7 +324,22 @@ class MimiKernel:
         self.execution_catalog, self.execution_authorize = execution_catalog, execution_authorize
         self.restore_heartbeat = restore_heartbeat
         self.privacy_controller = privacy_controller
+        self._collab_event_sink = collab_event_sink
         self._heartbeat_started = False
+
+    def set_collab_event_sink(self, sink):
+        """Attach or replace the host collaboration SSE sink without restarting the kernel."""
+        if sink is not None and not callable(sink):
+            raise ValueError('kernel_collab_event_sink_callable_required')
+        self._collab_event_sink = sink
+        if self.runner is not None:
+            self.runner._mimi_collab_event_sink = self._dispatch_collab_event
+
+    def _dispatch_collab_event(self, event_type, envelope):
+        sink = self._collab_event_sink
+        if callable(sink):
+            return sink(event_type, envelope)
+        return False
 
     def _bind_api_adapter(self):
         if self.runner is None or self.adapter is None:
@@ -609,6 +626,7 @@ class MimiKernel:
             self.runner._mimi_execution_catalog = self.execution_catalog
             self.runner._mimi_execution_authorize = self.execution_authorize
             self.runner._mimi_privacy_controller = self.privacy_controller
+            self.runner._mimi_collab_event_sink = self._dispatch_collab_event
             if self.runner._session_db is None:
                 raise RuntimeError('kernel_session_database_unavailable')
             from .mimi_context_features import session_dbs

@@ -374,7 +374,7 @@ async function withShellEnv({ innerWidth = 1440, lang = 'zh-CN' } = {}, fn) {
           <div class="brand"><b>工坊</b><span style="display:flex;gap:2px"><button class="ghost" data-act="roster-toggle"></button><button class="ghost" data-act="find"></button><button class="ghost" data-act="view" data-id="org"></button><button class="ghost" data-act="new-group"></button></span></div>
           <div class="find" id="find"><input id="find-in"></div>
           <div class="agents" id="list"></div>
-          <div class="roster-foot"><button class="mebtn" data-act="settings"><span class="who"><b>你</b></span></button><button class="iconbtn" data-act="theme"><svg class="ico"><use id="theme-ico" href="#i-moon"/></svg></button></div>
+          <div class="roster-foot"><button class="mebtn" data-act="settings"><span class="who"><b>你</b></span></button><button type="button" class="ghost rs-foot-gear" data-act="settings"><svg class="ico"><use href="#i-gear"/></svg></button></div>
         </aside>
         <main class="sheet">
           <header class="head"><div class="ident" id="ident"></div><div class="tools"><button id="pbtn" data-act="panel"><svg><use/></svg><span>详情</span></button></div></header>
@@ -625,7 +625,11 @@ test('4. Top-flow sidebars, independent left/right collapse & R2 semantic task c
         list.querySelectorAll('.rs-layer-primary [data-desktop-nav]').map(n => n.dataset.desktopNav),
         ['mimi', 'workshop', 'library', 'capabilities'],
       );
+      assert.ok(list.querySelector('[data-list-key="agents"] .rs-agent-row .wanzi-avatar'));
+      assert.equal(list.querySelector('.rs-today-btn'), null);
       assert.ok(env.document.querySelector('.roster > .roster-foot .mebtn[data-act="settings"]'));
+      assert.ok(env.document.querySelector('.roster > .roster-foot .rs-foot-gear[data-act="settings"]'));
+      assert.equal(env.document.querySelector('.roster > .roster-foot .rs-controls-capsule'), null);
 
       // Independent left/right collapse: collapsing left never collapses right, and vice versa
       assert.equal(app.classList.contains('no-roster'), false);

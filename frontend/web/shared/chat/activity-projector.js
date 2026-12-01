@@ -149,7 +149,7 @@ export const ACTIVITY_EVENT_COVERAGE = Object.freeze([
   Object.freeze({
     event_class: 'subagent',
     ag_ui_reference: Object.freeze(['CUSTOM:subagent', 'STEP_STARTED', 'STEP_FINISHED']),
-    mimi_ui_events: Object.freeze(['tool.status', 'genui.state']),
+    mimi_ui_events: Object.freeze(['tool.status', 'genui.state', 'collab.plan', 'collab.task.updated', 'collab.worker.status']),
     runtime_events: Object.freeze([
       'subagent.spawn_requested',
       'subagent.start',
@@ -162,6 +162,9 @@ export const ACTIVITY_EVENT_COVERAGE = Object.freeze([
       'subagent.completed',
       'subagent.failed',
       'subagent.cancelled',
+      'collab.plan',
+      'collab.task.updated',
+      'collab.worker.status',
     ]),
     projected_types: Object.freeze(['external_agent']),
     projected_statuses: Object.freeze(['running', 'completed', 'failed', 'waiting_user', 'cancelled', 'unknown']),
@@ -210,8 +213,8 @@ export const ACTIVITY_EVENT_COVERAGE = Object.freeze([
   Object.freeze({
     event_class: 'completed',
     ag_ui_reference: Object.freeze(['RUN_FINISHED']),
-    mimi_ui_events: Object.freeze(['turn.completed']),
-    runtime_events: Object.freeze(['run.completed']),
+    mimi_ui_events: Object.freeze(['turn.completed', 'collab.completed']),
+    runtime_events: Object.freeze(['run.completed', 'collab.completed']),
     projected_types: Object.freeze(ACTIVITY_TYPES),
     projected_statuses: Object.freeze(['completed']),
   }),
@@ -219,6 +222,18 @@ export const ACTIVITY_EVENT_COVERAGE = Object.freeze([
 
 const ACTIVITY_TYPE_SET = new Set(ACTIVITY_TYPES);
 const ACTIVITY_STATUS_SET = new Set(ACTIVITY_STATUSES);
+export const COLLAB_STATUSES = Object.freeze([
+  'idle',
+  'thinking',
+  'running',
+  'done',
+  'blocked',
+  'wait_auth',
+  'sleeping',
+  'cancelled',
+]);
+const COLLAB_STATUS_SET = new Set(COLLAB_STATUSES);
+const STRICT_COLLAB_TERMINAL_STATUSES = new Set(['done', 'blocked', 'cancelled']);
 export const TERMINAL_ACTIVITY_STATUSES = Object.freeze(
   new Set(['completed', 'failed', 'cancelled', 'unknown']),
 );
@@ -662,6 +677,58 @@ export function normalizeObservedStatus(rawStatus, fallback = 'running') {
   return fallback;
 }
 
+export function normalizeCollabStatus(rawStatus, fallback = 'running') {
+  if (typeof rawStatus !== 'string' || !rawStatus.trim()) return fallback;
+  const token = rawStatus.trim().toLowerCase();
+  if (COLLAB_STATUS_SET.has(token)) return token;
+  if (['planned', 'ready', 'reserved', 'queued'].includes(token)) return 'idle';
+  if (['bound', 'starting'].includes(token)) return 'thinking';
+  if (['running', 'in_progress', 'active', 'accepted', 'awaiting_quiet', 'native_awaiting_quiet', 'native_open', 'review_ready', 'integration_ready', 'executing'].includes(token)) {
+    return 'running';
+  }
+  if (['ok', 'done', 'completed', 'complete', 'success', 'succeeded', 'satisfied', 'native_satisfied', 'verified', 'settled', 'exited'].includes(token)) {
+    return 'done';
+  }
+  if ([
+    'wait_auth', 'waiting_auth', 'auth_required', 'auth.required', 'routine_auth_required',
+    'wait_user', 'waiting_user', 'waiting_takeover', 'wait_takeover', 'takeover_required',
+    'needs_authorization', 'waiting_for_approval', 'approval_required', 'pending_approval',
+  ].includes(token)) {
+    return 'wait_auth';
+  }
+  if (['sleeping', 'wait_hold', 'deferred_quiet_hours', 'held', 'paused'].includes(token)) {
+    return 'sleeping';
+  }
+  if (['cancelled', 'canceled', 'stopped', 'stopping', 'cancel_requested', 'native_cancelled', 'interrupted', 'aborted', 'withdrawn'].includes(token)) {
+    return 'cancelled';
+  }
+  if ([
+    'blocked', 'failed', 'failed_acceptance', 'native_failed', 'error', 'errored',
+    'rejected', 'conflict', 'denied', 'expired', 'timed_out', 'timeout',
+    'reconciling', 'unknown', 'native_unknown', 'unverified', 'unavailable',
+    'wait_capability', 'wait_environment', 'wait_provider', 'wait_input',
+  ].includes(token)) {
+    return 'blocked';
+  }
+  return fallback;
+}
+
+function collabStatusToActivityStatus(collabStatus) {
+  switch (collabStatus) {
+    case 'done': return 'completed';
+    case 'blocked': return 'failed';
+    case 'wait_auth': return 'waiting_user';
+    case 'sleeping': return 'waiting_user';
+    case 'cancelled': return 'cancelled';
+    case 'idle':
+    case 'thinking':
+    case 'running':
+      return 'running';
+    default:
+      return 'unknown';
+  }
+}
+
 export function classifyActivityType(payload = {}) {
   if (typeof payload.activity_type === 'string' && ACTIVITY_TYPE_SET.has(payload.activity_type)) {
     return payload.activity_type;
@@ -669,7 +736,7 @@ export function classifyActivityType(payload = {}) {
   const toolName = String(payload.tool || payload.tool_name || payload.name || '').trim();
   const lowerTool = toolName.toLowerCase();
 
-  if (payload.task_recovery || /^(resume_task|mimi_orchestration_resume_task|recover_task|task_recovery)$/.test(lowerTool)) {
+  if (payload.task_recovery || /^(resume_task|mimi_resume_task|mimi_orchestration_resume_task|recover_task|task_recovery)$/.test(lowerTool)) {
     return 'task_recovery';
   }
   if (
@@ -684,7 +751,7 @@ export function classifyActivityType(payload = {}) {
     || payload.oar
     || payload.backend_kind === 'oar'
     || payload.native_ref?.backend_kind === 'oar'
-    || /^(oar(?:_.*)?|delegate(?:_task|_agent)?|subagent(?:_.*)?|spawn_subagent|invoke_subagent|check_subagent|submit_plan|amend_task|append_context|stop_task|mimi_orchestration_(?:submit_plan|amend_task|append_context|stop_task|status|list_tasks|get_task|cancel_task|dispatch_task)|external_agent.*)$/.test(lowerTool)
+    || /^(oar(?:_.*)?|delegate(?:_task|_agent)?|subagent(?:_.*)?|spawn_subagent|invoke_subagent|check_subagent|submit_plan|amend_task|append_context|stop_task|mimi_(?:submit_plan|amend_task|append_context|stop_task|status|list_tasks)|mimi_orchestration_(?:submit_plan|amend_task|append_context|stop_task|status|list_tasks|get_task|cancel_task|dispatch_task)|external_agent.*)$/.test(lowerTool)
   ) {
     return 'external_agent';
   }
@@ -705,7 +772,7 @@ export function classifyActivityType(payload = {}) {
   ) {
     return 'search';
   }
-  if (payload.mcp || payload.mcp_server || /^(mcp__|mcp_|mcp:)/.test(lowerTool)) {
+  if (payload.mcp || payload.mcp_server || /^(?:mcp__|mcp_|mcp:|mimi_mcp_app_read$)/.test(lowerTool)) {
     return 'mcp';
   }
   if (payload.skill || payload.skill_name || /^(skill__|skill_|use_skill|run_skill|load_skill|skill_view)$/.test(lowerTool)) {
@@ -868,6 +935,27 @@ function buildCanonicalItem(fields) {
   if (typeof fields.agent_name === 'string' && fields.agent_name.trim()) {
     item.agent_name = sanitizeSecretText(fields.agent_name);
   }
+  if (typeof fields.task_id === 'string' && fields.task_id.trim()) {
+    item.task_id = sanitizeSecretText(fields.task_id);
+  }
+  if (typeof fields.attempt_id === 'string' && fields.attempt_id.trim()) {
+    item.attempt_id = sanitizeSecretText(fields.attempt_id);
+  }
+  if (typeof fields.parent_task_id === 'string' && fields.parent_task_id.trim()) {
+    item.parent_task_id = sanitizeSecretText(fields.parent_task_id);
+  }
+  if (typeof fields.seat_id === 'string' && fields.seat_id.trim()) {
+    item.seat_id = sanitizeSecretText(fields.seat_id);
+  }
+  if (typeof fields.model === 'string' && fields.model.trim()) {
+    item.model = sanitizeSecretText(fields.model);
+  }
+  if (typeof fields.collab_status === 'string' && COLLAB_STATUS_SET.has(fields.collab_status)) {
+    item.collab_status = fields.collab_status;
+  }
+  if (fields.avatar_spec && typeof fields.avatar_spec === 'object' && !Array.isArray(fields.avatar_spec)) {
+    item.avatar_spec = sanitizeEventObject(fields.avatar_spec);
+  }
   if (typeof fields.progress === 'string' && fields.progress.trim()) {
     item.progress = sanitizeSecretText(fields.progress);
   }
@@ -900,6 +988,7 @@ function buildCanonicalItem(fields) {
 function clonePublicItem(item) {
   return {
     ...item,
+    ...(item.avatar_spec ? { avatar_spec: { ...item.avatar_spec } } : {}),
     ...(item.sources ? { sources: item.sources.map(s => ({ ...s })) } : {}),
     ...(item.steps ? { steps: item.steps.map(s => ({ ...s, ...(s.sources ? { sources: s.sources.map(src => ({ ...src })) } : {}) })) } : {}),
     ...(item.summary_blocks ? { summary_blocks: [...item.summary_blocks] } : {}),
@@ -1007,6 +1096,7 @@ export class ActivityProjector {
       items: new Map(),
       unkeyedTools: new Map(),
       nextUnkeyedSeq: 0,
+      collabPlan: null,
     };
     this.runs.set(storageKey, runState);
     return runState;
@@ -1086,6 +1176,13 @@ export class ActivityProjector {
       tool_name: nextFields.tool_name !== undefined ? nextFields.tool_name : existing?.tool_name,
       agent_id: nextFields.agent_id !== undefined ? nextFields.agent_id : existing?.agent_id,
       agent_name: nextFields.agent_name !== undefined ? nextFields.agent_name : existing?.agent_name,
+      task_id: nextFields.task_id !== undefined ? nextFields.task_id : existing?.task_id,
+      attempt_id: nextFields.attempt_id !== undefined ? nextFields.attempt_id : existing?.attempt_id,
+      parent_task_id: nextFields.parent_task_id !== undefined ? nextFields.parent_task_id : existing?.parent_task_id,
+      seat_id: nextFields.seat_id !== undefined ? nextFields.seat_id : existing?.seat_id,
+      model: nextFields.model !== undefined ? nextFields.model : existing?.model,
+      collab_status: nextFields.collab_status !== undefined ? nextFields.collab_status : existing?.collab_status,
+      avatar_spec: nextFields.avatar_spec !== undefined ? nextFields.avatar_spec : existing?.avatar_spec,
       progress: nextFields.progress !== undefined ? nextFields.progress : existing?.progress,
       sources: mergedSources,
       steps: mergedSteps,
@@ -1176,13 +1273,47 @@ export class ActivityProjector {
     ).trim() || undefined;
 
     const rawExplicitAid = String(rawSubagent.activity_id || '').trim();
+    const taskId = String(rawSubagent.task_id || safePayload.task_id || '').trim() || undefined;
+    const attemptId = String(rawSubagent.attempt_id || safePayload.attempt_id || '').trim() || undefined;
+    const parentTaskId = String(rawSubagent.parent_task_id || safePayload.parent_task_id || '').trim() || undefined;
+    const seatId = String(
+      rawSubagent.seat_id
+      || rawSubagent.seat
+      || rawSubagent.execution_profile_ref
+      || rawSubagent.executor
+      || rawSubagent.runner_ref
+      || safePayload.seat_id
+      || safePayload.seat
+      || '',
+    ).trim() || undefined;
+    const agentName = String(
+      rawSubagent.agent_name
+      || rawSubagent.seat_name
+      || rawSubagent.name
+      || safePayload.agent_name
+      || '',
+    ).trim() || undefined;
+    const modelId = String(
+      rawSubagent.execution_binding?.model
+      || rawSubagent.model
+      || safePayload.execution_binding?.model
+      || safePayload.model
+      || '',
+    ).trim() || undefined;
+    const avatarSpec = (rawSubagent.avatar_spec && typeof rawSubagent.avatar_spec === 'object' && !Array.isArray(rawSubagent.avatar_spec))
+      ? rawSubagent.avatar_spec
+      : (safePayload.avatar_spec && typeof safePayload.avatar_spec === 'object' && !Array.isArray(safePayload.avatar_spec)
+        ? safePayload.avatar_spec
+        : undefined);
     let aid;
     if (rawExplicitAid) {
       aid = rawExplicitAid;
     } else if (subagentId) {
       aid = `subagent:${subagentId}`;
-    } else if (rawSubagent.attempt_id) {
-      aid = String(rawSubagent.attempt_id);
+    } else if (attemptId) {
+      aid = attemptId;
+    } else if (taskId) {
+      aid = `collab:${taskId}`;
     } else if (rawSubagent.native_ref?.execution_id) {
       aid = String(rawSubagent.native_ref.execution_id);
     } else if (delegationId && taskIndex !== null) {
@@ -1245,7 +1376,13 @@ export class ActivityProjector {
       summary: typeof summaryCandidate === 'string' && summaryCandidate.trim() ? summaryCandidate : undefined,
       provider,
       agent_id: agentId,
-      agent_name: typeof rawSubagent.agent_name === 'string' ? rawSubagent.agent_name : undefined,
+      agent_name: agentName,
+      task_id: taskId,
+      attempt_id: attemptId,
+      parent_task_id: parentTaskId,
+      seat_id: seatId,
+      model: modelId,
+      avatar_spec: avatarSpec,
       progress: progressParts.length ? progressParts.join(' · ') : undefined,
       started_at: startedAt,
       finished_at: finishedAt,
@@ -1253,6 +1390,284 @@ export class ActivityProjector {
       error: errorText,
       raw_record: rawSubagent,
     });
+  }
+
+  _ensureCollabPlan(runState, rawMeta = {}, { eventTime } = {}) {
+    if (!runState.collabPlan) {
+      runState.collabPlan = {
+        run_id: runState.runId,
+        session_id: runState.sessionId,
+        origin_session_id: runState.originSessionId || runState.sessionId,
+        title: '协同执行计划',
+        summary: '',
+        status: 'running',
+        tasks: new Map(),
+        taskOrder: [],
+        completedCount: 0,
+        totalCount: 0,
+        updatedAt: eventTime ?? null,
+      };
+    }
+    const plan = runState.collabPlan;
+    if (runState.sessionId) plan.session_id = runState.sessionId;
+    if (runState.originSessionId) plan.origin_session_id = runState.originSessionId;
+    if (typeof rawMeta.title === 'string' && rawMeta.title.trim()) {
+      plan.title = sanitizeSecretText(rawMeta.title.trim());
+    }
+    if (typeof rawMeta.summary === 'string' && rawMeta.summary.trim()) {
+      plan.summary = sanitizeSecretText(stripReasoningScratchpad(rawMeta.summary.trim()));
+    }
+    if (rawMeta.updated_at !== undefined && rawMeta.updated_at !== null) {
+      plan.updatedAt = rawMeta.updated_at;
+    } else if (eventTime !== undefined) {
+      plan.updatedAt = eventTime;
+    }
+    return plan;
+  }
+
+  _recomputeCollabCounts(plan, explicit = {}) {
+    const tasks = [...plan.tasks.values()];
+    const derivedCompleted = tasks.filter(t => t.status === 'done').length;
+    const derivedTotal = tasks.length;
+    if (Number.isInteger(explicit.total_count) && explicit.total_count >= derivedTotal) {
+      plan.totalCount = explicit.total_count;
+    } else {
+      plan.totalCount = derivedTotal;
+    }
+    if (Number.isInteger(explicit.completed_count) && derivedTotal === 0) {
+      plan.completedCount = explicit.completed_count;
+    } else {
+      plan.completedCount = derivedCompleted;
+    }
+  }
+
+  _upsertCollabTask(runState, rawTask, { defaultStatus = 'idle', eventTime, allowTerminalOverride = false } = {}) {
+    if (!rawTask || typeof rawTask !== 'object' || Array.isArray(rawTask)) return false;
+    const plan = this._ensureCollabPlan(runState, {}, { eventTime });
+    const taskId = String(rawTask.task_id || rawTask.id || '').trim();
+    if (!taskId) return false;
+
+    const existing = plan.tasks.get(taskId);
+    const nextAttemptId = rawTask.attempt_id !== undefined
+      ? (rawTask.attempt_id ? String(rawTask.attempt_id).trim() : null)
+      : (existing?.attempt_id ?? null);
+    const attemptChanged = Boolean(existing && nextAttemptId && existing.attempt_id && nextAttemptId !== existing.attempt_id);
+
+    let nextCollabStatus = rawTask.status !== undefined
+      ? normalizeCollabStatus(rawTask.status, existing?.status || defaultStatus)
+      : (existing?.status || defaultStatus);
+
+    if (!allowTerminalOverride && !attemptChanged && existing && STRICT_COLLAB_TERMINAL_STATUSES.has(existing.status)) {
+      if (!STRICT_COLLAB_TERMINAL_STATUSES.has(nextCollabStatus)) {
+        nextCollabStatus = existing.status;
+      }
+    }
+
+    const agentId = String(
+      rawTask.agent_id
+      || rawTask.runtime
+      || rawTask.native_ref?.runtime
+      || existing?.agent_id
+      || '',
+    ).trim() || null;
+    const seatId = String(
+      rawTask.seat_id
+      || rawTask.seat
+      || rawTask.execution_profile_ref
+      || rawTask.executor
+      || rawTask.runner_ref
+      || existing?.seat_id
+      || agentId
+      || '',
+    ).trim() || null;
+    const agentName = String(
+      rawTask.agent_name
+      || rawTask.seat_name
+      || rawTask.name
+      || existing?.agent_name
+      || seatId
+      || agentId
+      || '',
+    ).trim() || null;
+    const model = rawTask.execution_binding?.model !== undefined
+      ? (rawTask.execution_binding.model ? String(rawTask.execution_binding.model).trim() : null)
+      : rawTask.model !== undefined
+        ? (rawTask.model ? String(rawTask.model).trim() : null)
+        : (existing?.model ?? null);
+
+    const parentTaskId = rawTask.parent_task_id !== undefined
+      ? (rawTask.parent_task_id ? String(rawTask.parent_task_id).trim() : null)
+      : (existing?.parent_task_id ?? null);
+
+    const rawTitle = rawTask.title || rawTask.goal || existing?.title || agentName || taskId;
+    const title = sanitizeSecretText(String(rawTitle)).slice(0, 160) || taskId;
+    const rawSummary = rawTask.result_capsule?.summary
+      ?? rawTask.summary
+      ?? rawTask.activity
+      ?? rawTask.goal;
+    const summary = typeof rawSummary === 'string' && rawSummary.trim()
+      ? sanitizeSecretText(stripReasoningScratchpad(rawSummary.trim()))
+      : (existing?.summary ?? null);
+    const rawDetail = rawTask.detail
+      ?? rawTask.takeover?.reason
+      ?? rawTask.takeover?.prompt
+      ?? rawTask.failure?.error
+      ?? rawTask.cancellation?.reason
+      ?? rawTask.error;
+    const detail = typeof rawDetail === 'string' && rawDetail.trim()
+      ? sanitizeSecretText(stripReasoningScratchpad(rawDetail.trim()))
+      : (existing?.detail ?? null);
+    const progress = typeof rawTask.progress === 'string' && rawTask.progress.trim()
+      ? sanitizeSecretText(rawTask.progress.trim())
+      : (existing?.progress ?? null);
+    const avatarSpec = rawTask.avatar_spec && typeof rawTask.avatar_spec === 'object' && !Array.isArray(rawTask.avatar_spec)
+      ? sanitizeEventObject(rawTask.avatar_spec)
+      : (existing?.avatar_spec ?? null);
+
+    const incomingLogs = [];
+    if (Array.isArray(rawTask.logs)) {
+      for (const line of rawTask.logs) {
+        const cleaned = sanitizeSecretText(stripReasoningScratchpad(String(line ?? '')));
+        if (cleaned) incomingLogs.push(cleaned);
+      }
+    } else if (typeof rawTask.output_delta === 'string' && rawTask.output_delta) {
+      const cleaned = sanitizeSecretText(stripReasoningScratchpad(rawTask.output_delta));
+      if (cleaned) incomingLogs.push(...(existing?.logs || []), cleaned);
+    } else if (typeof rawTask.logs === 'string' && rawTask.logs.trim()) {
+      const cleaned = sanitizeSecretText(stripReasoningScratchpad(rawTask.logs));
+      if (cleaned) incomingLogs.push(cleaned);
+    }
+    const logs = incomingLogs.length ? incomingLogs.slice(-50) : (existing?.logs || []);
+
+    const updatedAt = rawTask.updated_at ?? eventTime ?? existing?.updated_at ?? null;
+    const nextTask = {
+      task_id: taskId,
+      attempt_id: nextAttemptId,
+      run_id: runState.runId,
+      parent_task_id: parentTaskId,
+      agent_id: agentId,
+      seat_id: seatId,
+      agent_name: agentName,
+      model,
+      status: nextCollabStatus,
+      title,
+      summary,
+      detail,
+      progress,
+      logs,
+      avatar_spec: avatarSpec,
+      updated_at: updatedAt,
+    };
+
+    if (!plan.taskOrder.includes(taskId)) plan.taskOrder.push(taskId);
+    const prevJson = existing ? JSON.stringify(existing) : '';
+    plan.tasks.set(taskId, nextTask);
+    this._recomputeCollabCounts(plan, rawTask);
+
+    const aid = String(rawTask.activity_id || '').trim() || `collab:${taskId}`;
+    const activityStatus = collabStatusToActivityStatus(nextCollabStatus);
+    const activityChanged = this._upsert(runState, {
+      activity_id: aid,
+      type: 'external_agent',
+      title,
+      status: activityStatus,
+      collab_status: nextCollabStatus,
+      summary: summary || undefined,
+      provider: rawTask.provider || undefined,
+      agent_id: agentId || undefined,
+      agent_name: agentName || undefined,
+      task_id: taskId,
+      attempt_id: nextAttemptId || undefined,
+      parent_task_id: parentTaskId || undefined,
+      seat_id: seatId || undefined,
+      model: model || undefined,
+      avatar_spec: avatarSpec || undefined,
+      progress: progress || undefined,
+      started_at: rawTask.started_at ?? (nextCollabStatus === 'running' ? eventTime : undefined),
+      finished_at: rawTask.finished_at ?? (STRICT_COLLAB_TERMINAL_STATUSES.has(nextCollabStatus) ? eventTime : undefined),
+      error: nextCollabStatus === 'blocked' ? (detail || undefined) : undefined,
+      raw_record: rawTask,
+    }, { allowTerminalOverride: allowTerminalOverride || attemptChanged || STRICT_COLLAB_TERMINAL_STATUSES.has(nextCollabStatus) });
+
+    return activityChanged || prevJson !== JSON.stringify(nextTask);
+  }
+
+  _consumeCollabPlan(runState, safePayload, { eventTime, allowTerminalOverride = false } = {}) {
+    const plan = this._ensureCollabPlan(runState, safePayload, { eventTime });
+    if (typeof safePayload.status === 'string' && safePayload.status.trim()) {
+      const nextPlanStatus = normalizeCollabStatus(safePayload.status, plan.status || 'running');
+      if (allowTerminalOverride || !STRICT_COLLAB_TERMINAL_STATUSES.has(plan.status) || STRICT_COLLAB_TERMINAL_STATUSES.has(nextPlanStatus)) {
+        plan.status = nextPlanStatus;
+      }
+    }
+    let changed = false;
+    const tasks = Array.isArray(safePayload.tasks) ? safePayload.tasks : [];
+    for (const rawTask of tasks) {
+      changed = this._upsertCollabTask(runState, rawTask, {
+        defaultStatus: 'idle',
+        eventTime,
+        allowTerminalOverride,
+      }) || changed;
+    }
+    this._recomputeCollabCounts(plan, safePayload);
+    return changed || tasks.length > 0;
+  }
+
+  _consumeCollabTask(runState, safePayload, { eventTime } = {}) {
+    const plan = this._ensureCollabPlan(runState, {}, { eventTime });
+    const changed = this._upsertCollabTask(runState, safePayload, {
+      defaultStatus: 'running',
+      eventTime,
+    });
+    this._recomputeCollabCounts(plan, safePayload);
+    if (plan.totalCount > 0 && plan.completedCount === plan.totalCount && !STRICT_COLLAB_TERMINAL_STATUSES.has(plan.status)) {
+      plan.status = 'done';
+    } else if ([...plan.tasks.values()].some(t => t.status === 'blocked') && ![...plan.tasks.values()].some(t => t.status === 'running' || t.status === 'thinking')) {
+      plan.status = 'blocked';
+    }
+    return changed;
+  }
+
+  _consumeCollabWorkerStatus(runState, safePayload, { eventTime } = {}) {
+    if (safePayload.task_id || safePayload.id) {
+      return this._consumeCollabTask(runState, safePayload, { eventTime });
+    }
+    return this._consumeSubagentPayload(runState, safePayload, safePayload, {
+      defaultStatus: 'running',
+      eventTime,
+    });
+  }
+
+  _consumeCollabCompleted(runState, safePayload, { eventTime } = {}) {
+    const plan = this._ensureCollabPlan(runState, safePayload, { eventTime });
+    const finalCollabStatus = normalizeCollabStatus(safePayload.status, 'done');
+    const settledFallback = STRICT_COLLAB_TERMINAL_STATUSES.has(finalCollabStatus) ? finalCollabStatus : 'done';
+    let changed = false;
+
+    if (Array.isArray(safePayload.tasks)) {
+      for (const rawTask of safePayload.tasks) {
+        changed = this._upsertCollabTask(runState, rawTask, {
+          defaultStatus: settledFallback,
+          eventTime,
+          allowTerminalOverride: true,
+        }) || changed;
+      }
+    }
+
+    for (const [taskId, task] of plan.tasks.entries()) {
+      if (!STRICT_COLLAB_TERMINAL_STATUSES.has(task.status)) {
+        changed = this._upsertCollabTask(runState, {
+          ...task,
+          task_id: taskId,
+          status: settledFallback,
+          updated_at: safePayload.updated_at ?? eventTime ?? task.updated_at,
+        }, { defaultStatus: settledFallback, eventTime, allowTerminalOverride: true }) || changed;
+      }
+    }
+
+    plan.status = settledFallback;
+    this._recomputeCollabCounts(plan, safePayload);
+    return changed || true;
   }
 
   _consumeApprovalPayload(runState, rawApproval, { defaultStatus = 'waiting_user', eventTime } = {}) {
@@ -1636,7 +2051,7 @@ export class ActivityProjector {
       : (Number.isInteger(safePayload.seq) ? safePayload.seq : null);
     const isTerminalControlFrame = [
       'run.failed', 'turn.failed', 'run.cancelled', 'turn.cancelled', 'run.interrupted',
-      'run.completed', 'turn.completed', 'error', 'done',
+      'run.completed', 'turn.completed', 'collab.completed', 'error', 'done',
       'approval.responded', 'approval.resolved', 'approval:updated',
     ].includes(eventType)
       || Boolean(safePayload.cancelled || safePayload.interrupted || safePayload.failed || safePayload.error);
@@ -1835,6 +2250,22 @@ export class ActivityProjector {
           { status: defaultStatus, ...safePayload },
           { eventTime },
         );
+      }
+
+      case 'collab.plan': {
+        return this._consumeCollabPlan(runState, safePayload, { eventTime });
+      }
+
+      case 'collab.task.updated': {
+        return this._consumeCollabTask(runState, safePayload, { eventTime });
+      }
+
+      case 'collab.worker.status': {
+        return this._consumeCollabWorkerStatus(runState, safePayload, { eventTime });
+      }
+
+      case 'collab.completed': {
+        return this._consumeCollabCompleted(runState, safePayload, { eventTime });
       }
 
       case 'subagent.spawn_requested':
@@ -2312,14 +2743,35 @@ export class ActivityProjector {
     }
 
     const rows = Array.isArray(history?.data) ? history.data : [];
+
+    // Hydrate authoritative persisted `collab_runs` map (top-level or row-embedded) per contract §4.1.
+    const hydrateCollabRunMap = (collabRuns, fallbackSid = sid) => {
+      if (!collabRuns || typeof collabRuns !== 'object' || Array.isArray(collabRuns)) return;
+      for (const [keyRunId, rawPlan] of Object.entries(collabRuns)) {
+        if (!rawPlan || typeof rawPlan !== 'object' || Array.isArray(rawPlan)) continue;
+        const planRunId = String(rawPlan.run_id || keyRunId || '').trim();
+        if (!planRunId) continue;
+        const planSid = String(rawPlan.session_id || fallbackSid || '').trim();
+        const planOriginSid = String(rawPlan.origin_session_id || planSid || '').trim();
+        if (sid && planSid && planSid !== sid && planOriginSid !== sid) continue;
+        const planRunState = this._ensureRun(planRunId, planSid || sid, planOriginSid);
+        this._consumeCollabPlan(planRunState, sanitizeEventObject(rawPlan), {
+          eventTime: validTimestamp(rawPlan.updated_at),
+        });
+      }
+    };
+    hydrateCollabRunMap(history?.collab_runs, sid);
+
     for (let idx = 0; idx < rows.length; idx++) {
       const row = rows[idx];
       if (!row || row.role !== 'assistant') continue;
       const rowSid = String(row.session_id || sid || '');
       if (sid && rowSid && rowSid !== sid) continue;
 
-      const calls = Array.isArray(row.tool_calls) ? row.tool_calls : [];
       const rowMeta = row.display_metadata && typeof row.display_metadata === 'object' ? row.display_metadata : {};
+      hydrateCollabRunMap(row.collab_runs ?? rowMeta.mimi_collab_runs_v1, rowSid);
+
+      const calls = Array.isArray(row.tool_calls) ? row.tool_calls : [];
       const persistedVisReasoning = extractVisibleReasoningSummary({
         reasoning_summary: row.reasoning_summary ?? rowMeta.mimi_reasoning_summary_v1 ?? rowMeta.reasoning_summary,
         started_at: row.started_at,
@@ -2507,6 +2959,51 @@ export class ActivityProjector {
     if (!runState) return [];
     if (sid && runState.sessionId && runState.sessionId !== sid) return [];
     return [...runState.items.values()].map(clonePublicItem);
+  }
+
+  _cloneCollabPlan(plan) {
+    if (!plan) return null;
+    const tasks = plan.taskOrder
+      .map(id => plan.tasks.get(id))
+      .filter(Boolean)
+      .map(t => ({
+        ...t,
+        logs: Array.isArray(t.logs) ? [...t.logs] : [],
+        ...(t.avatar_spec ? { avatar_spec: { ...t.avatar_spec } } : { avatar_spec: null }),
+      }));
+    return {
+      run_id: plan.run_id,
+      session_id: plan.session_id,
+      origin_session_id: plan.origin_session_id,
+      title: plan.title,
+      summary: plan.summary,
+      status: plan.status,
+      tasks,
+      completedCount: plan.completedCount,
+      totalCount: plan.totalCount,
+      updatedAt: plan.updatedAt,
+    };
+  }
+
+  getCollabPlan(runId, sessionId = '') {
+    if (!runId) return null;
+    const rid = String(runId);
+    const sid = String(sessionId || '');
+    const runState = this._findRunState(rid, sid);
+    if (!runState || !runState.collabPlan) return null;
+    if (sid && runState.sessionId && runState.sessionId !== sid) return null;
+    return this._cloneCollabPlan(runState.collabPlan);
+  }
+
+  getSessionCollabPlans(sessionId = this.sessionId) {
+    const out = [];
+    const sid = sessionId ? String(sessionId) : '';
+    for (const runState of this.runs.values()) {
+      if (sid && runState.sessionId && runState.sessionId !== sid) continue;
+      if (!runState.collabPlan) continue;
+      out.push(this._cloneCollabPlan(runState.collabPlan));
+    }
+    return out;
   }
 
   getSessionActivities(sessionId = this.sessionId) {

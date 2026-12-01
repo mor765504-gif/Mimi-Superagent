@@ -39,7 +39,7 @@ export function renderPersonalizationHTML(state, { doc } = {}) {
     <div class="v18-settings-group" data-personalization-list>
       <section class="v18-pers-item" data-personalization-section="custom_instructions">
         <div class="v18-pers-head">
-          <div>
+          <div class="v18-pers-meta">
             <b>${esc(say('自定义指令', 'Custom Instructions'))}</b>
             <small>${esc(say('设定秘秘的默认回答风格、角色约束与工作规范', 'Configure default response style, constraints, and workspace conventions'))}</small>
           </div>
@@ -53,7 +53,7 @@ export function renderPersonalizationHTML(state, { doc } = {}) {
 
       <section class="v18-pers-item" data-personalization-section="memory">
         <div class="v18-pers-head">
-          <div>
+          <div class="v18-pers-meta">
             <b>${esc(say('记忆', 'Memory'))}</b>
             <small>${esc(say('查看或管理秘秘的四层长期记忆与记忆范围', 'Inspect and manage Mimi’s 4-layer long-term memories and scopes'))}</small>
           </div>
@@ -63,7 +63,7 @@ export function renderPersonalizationHTML(state, { doc } = {}) {
 
       <section class="v18-pers-item" data-personalization-section="import_and_migration">
         <div class="v18-pers-head">
-          <div>
+          <div class="v18-pers-meta">
             <b>${esc(say('导入与迁移', 'Import and Migration'))}</b>
             <small data-personalization-import-subtitle>${esc(subtitle)}</small>
           </div>
@@ -74,7 +74,7 @@ export function renderPersonalizationHTML(state, { doc } = {}) {
 
       <section class="v18-pers-item" data-personalization-section="interaction_preferences">
         <div class="v18-pers-head">
-          <div>
+          <div class="v18-pers-meta">
             <b>${esc(say('交互偏好', 'Interaction Preferences'))}</b>
             <small>${esc(say('调整默认回复方式、确认节奏与界面反馈', 'Adjust default response cadence, confirmations, and interaction style'))}</small>
           </div>

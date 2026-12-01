@@ -141,9 +141,123 @@ export default {
     const slotEl=img.closest?.('[data-media-slot="true"]');
     if(slotEl)updateMediaSlotElement(slotEl,'error');
   }
+  function isSafeGoogleEmbedUrl(rawUrl){
+    if(typeof rawUrl!=='string'||!rawUrl.trim())return false;
+    try{
+      const parsed=new URL(rawUrl.trim());
+      return parsed.protocol==='https:'&&parsed.hostname.toLowerCase()==='maps.google.com'&&parsed.pathname.startsWith('/maps');
+    }catch{return false;}
+  }
+  async function requestMapPreview(url){
+    if(typeof ctx.http==='function'){
+      return ctx.http('/api/features/browser_runtime/map-preview',{method:'POST',body:{url}});
+    }
+    const fetchFn=win?.fetch||globalThis.fetch;
+    if(typeof fetchFn==='function'){
+      const res=await fetchFn('/api/features/browser_runtime/map-preview',{
+        method:'POST',
+        credentials:'same-origin',
+        headers:{Accept:'application/json','Content-Type':'application/json'},
+        body:JSON.stringify({url}),
+      });
+      const data=await res.json();
+      return res.ok?data:{ok:false,error:data?.error?.code||`HTTP_${res.status}`};
+    }
+    return {ok:false,error:'browser_preview_unavailable'};
+  }
+  async function hydrateMapViewport(viewportEl,force=false){
+    if(!viewportEl||disposed)return;
+    if(!force&&viewportEl.dataset?.mapHydrated)return;
+    const previewUrl=viewportEl.dataset?.mapPreviewUrl||'';
+    const embedUrl=viewportEl.dataset?.mapEmbedUrl||'';
+    const provider=viewportEl.dataset?.mapProvider||'';
+    if(!previewUrl)return;
+    viewportEl.dataset.mapHydrated='pending';
+    viewportEl.dataset.mapState='loading';
+    const en=language(doc)==='en';
+    const img=viewportEl.querySelector?.('.gu-map-preview-img');
+    const statusEl=viewportEl.querySelector?.('[data-map-viewport-status="true"]');
+    if(statusEl){
+      statusEl.textContent=en?'Loading live map via built-in browser...':'正在通过内置浏览器加载实时地图...';
+      statusEl.hidden=false;
+    }
+    let data=null;
+    try{
+      data=await requestMapPreview(previewUrl);
+    }catch(err){
+      data={ok:false,error:err?.code||'browser_preview_unavailable'};
+    }
+    if(disposed)return;
+    const b64=data?.frame?.data_base64||data?.data_base64;
+    if(data?.ok!==false&&typeof b64==='string'&&/^[A-Za-z0-9+/=]+$/.test(b64)){
+      if(img){
+        img.src=`data:image/png;base64,${b64}`;
+        img.hidden=false;
+        img.removeAttribute?.('hidden');
+      }
+      viewportEl.querySelector?.('.gu-map-embed-frame')?.remove?.();
+      if(statusEl)statusEl.hidden=true;
+      viewportEl.dataset.mapState='live';
+      viewportEl.dataset.mapHydrated='true';
+      return;
+    }
+    if(provider==='google_maps'&&isSafeGoogleEmbedUrl(embedUrl)&&doc?.createElement){
+      let iframe=viewportEl.querySelector?.('.gu-map-embed-frame');
+      if(!iframe){
+        iframe=doc.createElement('iframe');
+        iframe.className='gu-map-embed-frame';
+        iframe.setAttribute('sandbox','allow-scripts allow-same-origin');
+        iframe.setAttribute('referrerpolicy','no-referrer');
+        iframe.setAttribute('loading','lazy');
+        iframe.setAttribute('title','Google Maps');
+        iframe.style.cssText='width:100%;height:280px;border:0;border-radius:10px;';
+        const actionsEl=viewportEl.querySelector?.('.gu-map-viewport-actions');
+        if(actionsEl&&viewportEl.insertBefore)viewportEl.insertBefore(iframe,actionsEl);
+        else viewportEl.append?.(iframe);
+      }
+      iframe.src=embedUrl;
+      if(img)img.hidden=true;
+      if(statusEl)statusEl.hidden=true;
+      viewportEl.dataset.mapState='embed';
+      viewportEl.dataset.mapHydrated='true';
+      return;
+    }
+    if(img)img.hidden=true;
+    if(statusEl){
+      statusEl.hidden=false;
+      statusEl.textContent=en
+        ?'Built-in browser preview unavailable; open in built-in browser or external map.'
+        :'内置浏览器实时预览暂不可用，请点击下方按钮在内置浏览器或外部地图中打开。';
+    }
+    viewportEl.dataset.mapState='unavailable';
+    viewportEl.dataset.mapHydrated='true';
+  }
+  function hydrateMapViewports(scopeEl){
+    const container=scopeEl||ctx.root;
+    if(disposed||!container?.querySelectorAll)return;
+    for(const vp of container.querySelectorAll('.gu-map-viewport[data-map-preview-url]:not([data-map-hydrated])')){
+      void hydrateMapViewport(vp,false);
+    }
+  }
   function onDelegatedClick(event){
     const target=event?.target;
     if(!target?.closest)return;
+    const mapRefreshBtn=target.closest('[data-map-refresh]');
+    if(mapRefreshBtn){
+      const viewportEl=mapRefreshBtn.closest?.('[data-map-viewport="true"]');
+      if(viewportEl)void hydrateMapViewport(viewportEl,true);
+      return;
+    }
+    const mapOpenBtn=target.closest('[data-map-open-browser]');
+    if(mapOpenBtn){
+      const url=mapOpenBtn.dataset?.mapOpenBrowser||mapOpenBtn.getAttribute?.('data-map-open-browser')||'';
+      const viewportEl=mapOpenBtn.closest?.('[data-map-viewport="true"]');
+      const provider=viewportEl?.dataset?.mapProvider||'';
+      const cardEl=mapOpenBtn.closest?.('[data-template="map_route"]');
+      const sessionId=cardEl?.dataset?.sessionId||'';
+      emitSeamlessEvent('browser:action-receipt',{action:'map_open_browser',url,provider,session_id:sessionId},mapOpenBtn);
+      return;
+    }
     const mediaBtn=target.closest('[data-mimi-media-open]');
     if(mediaBtn){
       const d=mediaBtn.dataset||{};
@@ -271,6 +385,7 @@ export default {
     try{leaves.media?.bindMediaInteractions?.(slot,leafCtx);}catch{}
     try{leaves.artifacts?.bindArtifactActions?.(slot,leafCtx);}catch{}
     try{leaves.research?.bindResearchInteractions?.(slot,leafCtx);}catch{}
+    hydrateMapViewports(slot);
     boundLeafSlots.set(slot,rev);
   }
   function observe(detail){
@@ -527,6 +642,7 @@ export default {
     const reduced=win.matchMedia?.('(prefers-reduced-motion: reduce)').matches||perfMode;
     yield* guMorphWork(slot,target,ops,detail=>observe({...detail,...correlation}));
     bindLeavesToSlot(slot,record);
+    hydrateMapViewports(slot);
     if(slot.querySelector?.('[data-commerce-tag],[data-order-ref]')){
       ctx.emit('payment_sandbox:hydrate',{session_id:record.session_id,message_id:record.message_id});
     }
@@ -636,7 +752,13 @@ export default {
   });
   const onLanguage=()=>{for(const button of ctx.root.querySelectorAll('.gu-tabs [data-act="gu-tab"]')) if(copy[button.dataset.v])button.textContent=t(button.dataset.v)};
   doc?.addEventListener?.('mimi:language',onLanguage);
-  return ()=>{retireRendering('unmount');disposed=true;for(const observer of sizeObservers.values())observer.disconnect();sizeObservers.clear();clearRenderStamps();untrack();if(ctx.root.removeEventListener){ctx.root.removeEventListener('load',onMediaLoad,true);ctx.root.removeEventListener('error',onMediaError,true);ctx.root.removeEventListener('click',onDelegatedClick);ctx.root.removeEventListener('keydown',onTabKeydown);ctx.root.removeEventListener('input',onControlInput);ctx.root.removeEventListener('toggle',onFoldToggle,true);}doc?.removeEventListener?.('visibilitychange',visible);if(frame!==null){win.cancelAnimationFrame?.(frame.raf);win.clearTimeout(frame.timer);}pending.clear();indexed.clear();nodesByKey.clear();textCache.clear();received.clear();patchJobs.clear();preparedJobs.clear();lastCommitFrames.clear();resizeJobs.clear();doc?.removeEventListener?.('mimi:language',onLanguage);off.forEach(fn=>fn());for(const [name,fn]of Object.entries(originals))ctx.prototype.set(name,fn);injectedStylesheet?.remove?.();const idx=activeStores.indexOf(store);if(idx>=0)activeStores.splice(idx,1);instances.delete(ctx.root)};
+  let mapSlotObserver=null;
+  if(typeof win.MutationObserver==='function'&&ctx.root){
+    mapSlotObserver=new win.MutationObserver(()=>{hydrateMapViewports(ctx.root);});
+    try{mapSlotObserver.observe(ctx.root,{childList:true,subtree:true});}catch{mapSlotObserver=null;}
+  }
+  hydrateMapViewports(ctx.root);
+  return ()=>{retireRendering('unmount');disposed=true;mapSlotObserver?.disconnect?.();for(const observer of sizeObservers.values())observer.disconnect();sizeObservers.clear();clearRenderStamps();untrack();if(ctx.root.removeEventListener){ctx.root.removeEventListener('load',onMediaLoad,true);ctx.root.removeEventListener('error',onMediaError,true);ctx.root.removeEventListener('click',onDelegatedClick);ctx.root.removeEventListener('keydown',onTabKeydown);ctx.root.removeEventListener('input',onControlInput);ctx.root.removeEventListener('toggle',onFoldToggle,true);}doc?.removeEventListener?.('visibilitychange',visible);if(frame!==null){win.cancelAnimationFrame?.(frame.raf);win.clearTimeout(frame.timer);}pending.clear();indexed.clear();nodesByKey.clear();textCache.clear();received.clear();patchJobs.clear();preparedJobs.clear();lastCommitFrames.clear();resizeJobs.clear();doc?.removeEventListener?.('mimi:language',onLanguage);off.forEach(fn=>fn());for(const [name,fn]of Object.entries(originals))ctx.prototype.set(name,fn);injectedStylesheet?.remove?.();const idx=activeStores.indexOf(store);if(idx>=0)activeStores.splice(idx,1);instances.delete(ctx.root)};
  },
  actions:{
   // Await this dispatch before a producer releases its control/action queue.
