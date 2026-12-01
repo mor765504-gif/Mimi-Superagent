@@ -60,7 +60,7 @@ class ExportClosureTests(unittest.TestCase):
         test=(frontend/'tests/integration/i0/import.test.mjs').read_bytes()
         original=json.loads(manifest)
         self.assertEqual(original['original_body_sha256'], '14411047748058872f23314ec5aafcc5d6ef42c0c6368eec7fce72ccc5449c92')
-        self.assertEqual(original['reviewed_body_sha256'], 'c8ca971b3e57bfb6c510a1aaf7e27b3be793a1277f8b1c684e5e3f46d4480b06')
+        self.assertEqual(original['reviewed_body_sha256'], '17f21b04c5777bfdea523186f8279579ba8f51b7a9080646d47bc3daa3d295fb')
         self.assertTrue(original['reviewed_body_reason'])
         public=builder.inspect_text(frontend/'index.html','frontend/index.html',privacy,backend,rules,[],[],{}).decode()
         result, rewritten=builder.release_body_baseline(html,public,manifest,test)
