@@ -69,8 +69,9 @@ function validateControlValue(node,type,value,X,state,{allowEmptyDraft=false,abs
  }
  throw new Error('Not a local control');
 }
-export function createBlockStore({onChange=()=>{},onDirty,localInteraction=false,authoritative= !onDirty,observe=()=>{},leaves=null,resolveRef=null,catalog=null,emit:emitHook=null,onFlushDraft=null,secretKey=undefined,hostOrders=undefined,trustedHandoff=false}={}) {
+export function createBlockStore({onChange=()=>{},onDirty,localInteraction=false,authoritative= !onDirty,observe=()=>{},leaves=null,resolveRef=null,catalog=null,emit:emitHook=null,onFlushDraft=null,secretKey=undefined,hostOrders=undefined,trustedHandoff=false,trustCoreCommerceHtml=false}={}) {
   const internal=new WeakMap();let authEpoch=0,authorized=true,eventSeq=0,compileSeq=0,renderRev=0;
+  const coreVerifiedCommerce=new WeakMap();
   let currentLeaves=leaves?{...leaves}:null;
   let customResolveRef=typeof resolveRef==='function'?resolveRef:null;
   let flushHandler=typeof onFlushDraft==='function'?onFlushDraft:null;
@@ -211,6 +212,30 @@ export function createBlockStore({onChange=()=>{},onDirty,localInteraction=false
         session_id:m.session_id,message_id:m.message_id,run_id:m.run_id,
         stream_message_id:m.stream_message_id,native_identity:m.native_identity,presentation_key:m.presentation_key,
         catalog_version:prior?.catalog_version||CATALOG_VERSION,status,state_revision:prior?.state_revision||0};
+      const verifiedCore=(trustCoreCommerceHtml===true && !compileOpts.secretKey && authorized && x.core &&
+        m.native_identity==='verified' && m.terminal==='completed' && m.final_received && !m.failure && b.closed)
+        ? coreVerifiedCommerce.get(m)?.get(b.block_id) : null;
+      if(verifiedCore && verifiedCore.raw_markup===b.raw_markup) {
+        const block={
+          ...fields,
+          state:structuredClone(committed),
+          committed_state:structuredClone(committed),
+          valid:true,
+          render_ready:true,
+          local_interactive:false,
+          action_ready:Boolean(verifiedCore.actions_enabled),
+          controls:{},
+          actions_enabled:Boolean(verifiedCore.actions_enabled),
+          diagnostics:[],
+          html:verifiedCore.html,
+          plain_text:verifiedCore.plain_text,
+          actions:{},
+          commerce_blocks:structuredClone(verifiedCore.commerce_blocks),
+        };
+        syntax.signature=signature;
+        nextBlocks.push(block);
+        continue;
+      }
       const base=yield* compileBlockWork({...fields,state:committed},syntax.parsed,compileOpts);
       const state=structuredClone(base.state);let conflict=false;
       for(const [name,edit]of drafts){
@@ -285,12 +310,27 @@ export function createBlockStore({onChange=()=>{},onDirty,localInteraction=false
     if(name==='run.failed'||name==='error') {m.terminal='failed';m.failure='failed';}
     if(name==='run.cancelled') {m.terminal='cancelled';m.failure='cancelled';}
     if(name==='done'&&!m.terminal) {m.terminal='interrupted';m.failure='interrupted';}
-    if(Object.keys(authorityFacts).some(field=>authorityFacts[field]!==m[field]))meta(m).core=false;emit(m,name,name==='assistant.delta'?m.content.length-p.delta.length:0);return true;
+    if(Object.keys(authorityFacts).some(field=>authorityFacts[field]!==m[field])){meta(m).core=false;coreVerifiedCommerce.delete(m);}emit(m,name,name==='assistant.delta'?m.content.length-p.delta.length:0);return true;
   }
   function snapshot(session_id,message_id) { const m=find(session_id,message_id);if(m)rebuild(m);return copy(m); }
   function restore(record,{provenance}={}) {
     if(!authorized)throw new Error('UI authority retired');
     if(!record?.session_id||!hasID(record.message_id??record.stream_message_id)||typeof record.content!=='string')throw new TypeError('Invalid block history');
+    const coreCommerceMap=new Map();
+    if(trustCoreCommerceHtml===true && provenance==='core') {
+      for(const b of (record.blocks||[])) {
+        if(b && b.valid===true && Array.isArray(b.commerce_blocks) && b.commerce_blocks.length>0 &&
+           typeof b.html==='string' && b.html.includes('data-commerce-valid="true"') && typeof b.raw_markup==='string') {
+          coreCommerceMap.set(b.block_id,{
+            raw_markup:b.raw_markup,
+            html:b.html,
+            plain_text:typeof b.plain_text==='string'?b.plain_text:'',
+            actions_enabled:Boolean(b.actions_enabled),
+            commerce_blocks:structuredClone(b.commerce_blocks),
+          });
+        }
+      }
+    }
     const m=structuredClone(record);
     m.origin_session_id ||= m.session_id;
     const trusted=provenance==='core'||provenance==='native-history';
@@ -342,6 +382,13 @@ export function createBlockStore({onChange=()=>{},onDirty,localInteraction=false
     if(m.native_identity!=='verified'){m.message_id=null;if(hasID(locator))aliases.set(key(m.session_id,locator),m);}
     if(prior){internal.set(m,meta(prior));}
     const x=meta(m);for(const syntax of x.syntax.values())delete syntax.signature;if(!prior)x.generation=record.content_generation||0;x.core=authorized&&(provenance==='core'||(provenance==='native-history'&&x.core&&prior?.content===m.content));
+    if(trustCoreCommerceHtml===true && x.core) {
+      if(provenance==='core' && coreCommerceMap.size>0) coreVerifiedCommerce.set(m,coreCommerceMap);
+      else if(provenance==='native-history' && prior && prior.content===m.content && coreVerifiedCommerce.has(prior)) coreVerifiedCommerce.set(m,coreVerifiedCommerce.get(prior));
+      else coreVerifiedCommerce.delete(m);
+    } else {
+      coreVerifiedCommerce.delete(m);
+    }
     emit(m,'restore');rebuild(m);return copy(m);
   }
   function setControl(sid,mid,bid,name,value,expected_revision) {

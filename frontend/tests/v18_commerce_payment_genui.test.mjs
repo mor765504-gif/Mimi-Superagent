@@ -28,6 +28,7 @@ import {
   renderCommercePaymentBlock,
   redactSensitivePaymentFields,
 } from '../web/shared/genui/templates/commerce-payment.js';
+import { createBlockStore } from '../web/shared/genui-state.js';
 import {
   SANDBOX_CARD_BRANDS,
   mountPaymentSandbox,
@@ -744,4 +745,88 @@ test('PAY02 trustedHandoff renders Visa/Mastercard/UnionPay takeover trigger, is
       controller.dispose();
     }
   }
+});
+
+test('browser genui-state preserves Core-verified commerce HTML only for provenance=core and fails closed otherwise', () => {
+  const gate = signCommercePayload({
+    type: 'UserTakeoverGate',
+    order_ref: 'ord-core-preserve-1',
+    provider: 'stripe',
+    merchant_id: 'm-1',
+    merchant_name: 'Core Shop',
+    amount_minor: 1500,
+    amount_display: '$15.00 USD',
+    currency: 'USD',
+    takeover_nonce: 'nonce-core-1',
+    supported_brands: 'visa,mastercard,unionpay',
+    pause_observation: true,
+    mgrs_policy: 'E3_G12_USER_FINAL_TAKEOVER',
+    sandbox_mode: true,
+  }, SECRET_KEY);
+  const rendered = renderCommercePaymentBlock(gate, { secretKey: SECRET_KEY, trustedHandoff: true });
+  assert.equal(rendered.valid, true);
+  assert.match(rendered.html, /data-host-takeover-confirm="true"/);
+
+  const rawMarkup =
+    `<UserTakeoverGate order_ref="ord-core-preserve-1" provider="stripe" merchant_id="m-1" ` +
+    `merchant_name="Core Shop" amount_minor="1500" amount_display="$15.00 USD" currency="USD" ` +
+    `takeover_nonce="nonce-core-1" supported_brands="visa,mastercard,unionpay" ` +
+    `pause_observation="true" mgrs_policy="E3_G12_USER_FINAL_TAKEOVER" sandbox_mode="true" ` +
+    `host_signature="${gate.host_signature}" signature_alg="hmac-sha256" />\n`;
+  const coreRecord = {
+    session_id: 's-pay',
+    origin_session_id: 's-pay',
+    run_id: 'run-pay-1',
+    message_id: 'msg-pay-1',
+    stream_message_id: 'msg-pay-1',
+    native_identity: 'verified',
+    terminal: 'completed',
+    final_received: true,
+    failure: null,
+    content: 'Checkout:\n```mimi-ui\n' + rawMarkup + '```',
+    blocks: [
+      {
+        block_id: 'ui_0',
+        raw_markup: rawMarkup,
+        valid: true,
+        actions_enabled: true,
+        html: rendered.html,
+        plain_text: rendered.plain_text,
+        commerce_blocks: rendered.blocks,
+      },
+    ],
+  };
+
+  // (a) Default store (trustCoreCommerceHtml: false) MUST still fail closed without secretKey
+  const defaultStore = createBlockStore({ authoritative: false });
+  const defaultSnap = defaultStore.restore(coreRecord, { provenance: 'core' });
+  assert.equal(defaultSnap.blocks[0].valid, false);
+  assert.match(defaultSnap.blocks[0].html, /payment_signature_verifier_missing_fail_closed/);
+
+  // (b) Browser store with trustCoreCommerceHtml: true preserves Core-verified HTML for provenance='core'
+  const browserStore = createBlockStore({ authoritative: false, trustCoreCommerceHtml: true });
+  const coreSnap = browserStore.restore(coreRecord, { provenance: 'core' });
+  assert.equal(coreSnap.blocks[0].valid, true);
+  assert.equal(coreSnap.blocks[0].actions_enabled, true);
+  assert.match(coreSnap.blocks[0].html, /data-host-takeover-confirm="true"/);
+
+  // Subsequent same-content native-history refresh keeps Core-verified HTML
+  const histAfterCore = browserStore.restore({ ...coreRecord, blocks: [] }, { provenance: 'native-history' });
+  assert.equal(histAfterCore.blocks[0].valid, true);
+  assert.match(histAfterCore.blocks[0].html, /data-host-takeover-confirm="true"/);
+
+  // (c) Non-core native-history (without prior Core verification) MUST fail closed
+  const untrustedStore = createBlockStore({ authoritative: false, trustCoreCommerceHtml: true });
+  const spoofSnap = untrustedStore.restore(coreRecord, { provenance: 'native-history' });
+  assert.equal(spoofSnap.blocks[0].valid, false);
+  assert.match(spoofSnap.blocks[0].html, /payment_signature_verifier_missing_fail_closed/);
+
+  // (d) Tampered raw_markup even inside a Core record MUST fail closed
+  const tamperedStore = createBlockStore({ authoritative: false, trustCoreCommerceHtml: true });
+  const tamperedSnap = tamperedStore.restore({
+    ...coreRecord,
+    content: coreRecord.content.replace('amount_minor="1500"', 'amount_minor="1"'),
+  }, { provenance: 'core' });
+  assert.equal(tamperedSnap.blocks[0].valid, false);
+  assert.match(tamperedSnap.blocks[0].html, /payment_signature_verifier_missing_fail_closed/);
 });
