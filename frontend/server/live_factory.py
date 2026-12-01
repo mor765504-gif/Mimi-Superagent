@@ -137,6 +137,14 @@ def build(core_host, root, state_root, *, config=None, application_options=None,
     def local_login(password):
         return isinstance(password, str) and secrets.compare_digest(password.encode('utf-8'), token)
     app.services['local_login'] = local_login
+    def remote_identity_for(principal, profile):
+        if (principal, profile) != scope:
+            return None
+        return shared_current(selector)
+    def remote_principal(password):
+        return shared_current(selector) if local_login(password) else None
+    app.services['remote_principal'] = remote_principal
+    app.services['remote_identity_for'] = remote_identity_for
     profiles = app.services['mimi_profiles']
     loop = asyncio.new_event_loop()
     thread = threading.Thread(target=loop.run_forever, name='ui26-native-bridge', daemon=True)

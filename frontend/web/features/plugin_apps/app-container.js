@@ -40,11 +40,11 @@ function createEl(doc, tag, className = '', attrs = {}) {
 function statusMetaForState(state, doc) {
   switch (state) {
     case 'initializing':
-      return { tone: 'neutral', label: tr(doc, '受限沙箱待就绪', 'Confined · Connecting'), spinning: false };
+      return { tone: 'neutral', label: tr(doc, '正在连接…', 'Connecting…'), spinning: false };
     case 'busy':
-      return { tone: 'busy', label: tr(doc, '执行受控调用…', 'Running brokered action…'), spinning: true };
+      return { tone: 'busy', label: tr(doc, '正在处理…', 'Working…'), spinning: true };
     case 'ready':
-      return { tone: 'ok', label: tr(doc, '受限沙箱已就绪', 'Confined · Ready'), spinning: false };
+      return { tone: 'ok', label: tr(doc, '已就绪', 'Ready'), spinning: false };
     case 'error':
       return { tone: 'bad', label: tr(doc, '调用被拒或失败', 'Action failed'), spinning: false };
     case 'unknown':
@@ -55,7 +55,7 @@ function statusMetaForState(state, doc) {
       return { tone: 'neutral', label: tr(doc, '视图已关闭', 'Closed'), spinning: false };
     case 'fallback':
     default:
-      return { tone: 'unverified', label: tr(doc, '已降级摘要', 'Fallback summary'), spinning: false };
+      return { tone: 'unverified', label: tr(doc, '仅显示摘要', 'Summary only'), spinning: false };
   }
 }
 
@@ -229,13 +229,20 @@ export function mountPluginAppContainer(
     ? tr(doc, `ext-apps/${EXT_APPS_SDK_VERSION} · MGRS 受控沙箱`, `ext-apps/${EXT_APPS_SDK_VERSION} · MGRS confined`)
     : tr(doc, '受限沙箱 · 无宿主凭据', 'sandbox=allow-scripts · isolated');
 
-  metaRow.append(pluginChip, toolChip, originChip, sandboxChip);
+  const technicalDetails = createEl(doc, 'details', 'plugin-app-technical-details', {
+    'data-plugin-technical-details': 'true',
+  });
+  const technicalSummary = createEl(doc, 'summary', 'plugin-app-technical-summary');
+  technicalSummary.textContent = tr(doc, '技术详情', 'Technical details');
+  const technicalMeta = createEl(doc, 'div', 'gu-art-meta plugin-app-technical-meta');
+  technicalMeta.append(pluginChip, toolChip, originChip, sandboxChip);
+  technicalDetails.append(technicalSummary, technicalMeta);
   if (extAppMeta?.is_demo_dataset || extAppMeta?.data_nature === 'demo_dataset') {
     const demoChip = createEl(doc, 'span', 'gu-art-chip plugin-app-chip plugin-app-chip-demo', {
       'data-demo-dataset-disclosure': 'true',
       title: String(extAppMeta.data_disclaimer_zh || ''),
     });
-    demoChip.textContent = tr(doc, '官方演示数据 · 非真实业务数据', 'Official Demo Data · Non-production');
+    demoChip.textContent = tr(doc, '演示数据 · 非真实业务数据', 'Demo data · Non-production');
     metaRow.append(demoChip);
   } else if (extAppMeta?.data_disclaimer_zh) {
     const dataChip = createEl(doc, 'span', 'gu-art-chip plugin-app-chip', {
@@ -244,7 +251,7 @@ export function mountPluginAppContainer(
     dataChip.textContent = tr(doc, extAppMeta.data_disclaimer_zh, extAppMeta.data_disclaimer_en || extAppMeta.data_disclaimer_zh);
     metaRow.append(dataChip);
   }
-  titleWrap.append(titleStrong, metaRow);
+  titleWrap.append(titleStrong, metaRow, technicalDetails);
 
   // Badges & Explicit Controls
   const controlsWrap = createEl(doc, 'div', 'gu-gh-badges plugin-app-controls', {
@@ -349,13 +356,13 @@ export function mountPluginAppContainer(
       noticeEl.textContent = isRevoked
         ? tr(
             doc,
-            `已撤销该插件交互授权${detail.reason ? `（${sanitizeBridgeMessage(detail.reason)}）` : ''}，受限桥接已立即失效。`,
-            `Capability grant revoked${detail.reason ? ` (${sanitizeBridgeMessage(detail.reason)})` : ''}; confined MCP App bridge has been invalidated.`,
+            `已撤销该插件交互授权${detail.reason ? `（${sanitizeBridgeMessage(detail.reason)}）` : ''}。该应用已停止运行。`,
+            `Capability grant revoked${detail.reason ? ` (${sanitizeBridgeMessage(detail.reason)})` : ''}. This app has stopped.`,
           )
         : tr(
             doc,
-            '该受限交互视图已关闭，后续桥接消息不再转发。',
-            'This confined MCP App view has been closed; late bridge messages are rejected.',
+            '此应用已关闭。',
+            'This app is closed.',
           );
       noticeEl.hidden = false;
       noticeEl.removeAttribute?.('hidden');
@@ -390,8 +397,12 @@ export function mountPluginAppContainer(
   card.append(header, noticeEl, stageEl);
   hostEl?.append?.(card);
 
-  // Support lightweight non-browser DOM harnesses via optional `createContentWindow` factory
-  if (!iframe.contentWindow && typeof createContentWindow === 'function') {
+  // Publish the initial state before either bridge can report a newer state.
+  syncStatusUi('initializing');
+
+  // The standard SDK needs a window as its transport target. The confined
+  // bridge can bind first and must boot a synthetic guest with its actual srcdoc.
+  if (isStandardExtApp && !iframe.contentWindow && typeof createContentWindow === 'function') {
     iframe.contentWindow = createContentWindow(iframe, '');
   }
 
@@ -439,8 +450,6 @@ export function mountPluginAppContainer(
       iframe.contentWindow = createContentWindow(iframe, srcdoc);
     }
   }
-
-  syncStatusUi('initializing');
 
   const onFullscreenClick = ev => {
     ev?.preventDefault?.();

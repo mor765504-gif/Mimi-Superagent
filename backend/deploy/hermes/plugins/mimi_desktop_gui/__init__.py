@@ -23,6 +23,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from deploy.mimi_cli.desktop_window_grant import WindowReadRuntime
 from deploy.mimi_cli.native_gui_runtime import (
     TOOLSET_NAME,
     TOOL_NAME,
@@ -42,6 +43,10 @@ _LOG = logging.getLogger(__name__)
 DESKTOP_GUI_SCHEMA: dict[str, Any] = {
     "name": TOOL_NAME,
     "description": (
+        "In a selected read-only window turn, read the approved window with "
+        "{\"action\":\"capture\",\"mode\":\"vision\"} or observe; omit app, pid and window_id "
+        "because the host already supplies the approved target. Redundant selectors must match exactly. "
+        "Such turns allow only capture/observe, with no desktop capture, discovery or input. "
         "Built-in native desktop GUI control via Cua Driver (>=0.20.0), at the same native tier "
         "as Shell, Files, and Browser (never a Skill). Bound to the task's active execution "
         "environment (environment_id/node_id/session_id/window_id) with zero silent host fallback. "
@@ -87,14 +92,14 @@ DESKTOP_GUI_SCHEMA: dict[str, Any] = {
                 "enum": ["som", "vision", "ax"],
                 "description": "Capture mode (som=screenshot+AX overlays, vision=image only, ax=tree only).",
             },
-            "app": {"type": "string", "description": "Target application name or bundle ID (or 'screen' for full screen)."},
+            "app": {"type": "string", "description": "Omit in selected read-only window turns. Otherwise target application name or bundle ID (or 'screen' for full screen)."},
             "name": {"type": "string", "description": "Application display name for launch_app."},
             "bundle_id": {"type": "string", "description": "Application bundle identifier for launch_app (e.g. com.apple.TextEdit)."},
             "urls": {"type": "array", "items": {"type": "string"}, "description": "Optional URLs/files for launch_app."},
             "additional_arguments": {"type": "array", "items": {"type": "string"}, "description": "Optional launch args."},
             "creates_new_application_instance": {"type": "boolean", "description": "Force a new app instance on launch_app."},
-            "pid": {"type": "integer", "description": "Exact process ID target."},
-            "window_id": {"type": "integer", "description": "Exact native window ID target."},
+            "pid": {"type": "integer", "description": "Exact process ID target; omit in selected read-only window turns."},
+            "window_id": {"type": "integer", "description": "Exact native window ID target; omit in selected read-only window turns."},
             "element": {"type": "integer", "description": "1-based SOM/AX element index from the latest capture."},
             "coordinate": {
                 "type": "array",
@@ -140,13 +145,38 @@ DESKTOP_GUI_SCHEMA: dict[str, Any] = {
 }
 
 
-def _format_tool_response(result: dict[str, Any]) -> Any:
+def _window_tool_result(result: dict[str, Any], action: str) -> dict[str, Any]:
+    """Expose approved window content, not host storage/binding or driver diagnostics."""
+    if result.get('ok') is not True:
+        code = result.get('code')
+        if not isinstance(code, str) or code not in {
+            'WINDOW_GRANT_ACTION_DENIED', 'WINDOW_GRANT_SCOPE_DENIED',
+            'WINDOW_GRANT_CHANGED', 'WINDOW_IDENTITY_CHANGED', 'DESKTOP_AUTHORITY_DENIED',
+            'WINDOW_CAPTURE_UNAVAILABLE',
+        }:
+            code = 'WINDOW_CAPTURE_UNAVAILABLE'
+        return dict(ok=False, action=action, status='failed', code=code)
+    fields = {
+        'mode', 'app', 'pid', 'window_id', 'window_title', 'width', 'height',
+        'elements', 'total_elements', 'truncated_elements', 'screenshot_sha256',
+        'artifact_id', 'png_bytes_len', 'image_mime_type', 'screen_unchanged', 'png_b64',
+    }
+    return dict({k: v for k, v in result.items() if k in fields}, ok=True, action=action)
+
+
+def _format_tool_response(result: dict[str, Any], *, window_bound: bool = False) -> Any:
     """Return multimodal envelope when capture includes inline image, else JSON string."""
     png_b64 = result.get("png_b64")
     if isinstance(png_b64, str) and png_b64:
         mime = result.get("image_mime_type") or ("image/jpeg" if png_b64.startswith("/9j/") else "image/png")
         text_payload = {k: v for k, v in result.items() if k != "png_b64"}
         summary = json.dumps(text_payload, ensure_ascii=False)
+        meta = {
+            "screenshot_sha256": result.get("screenshot_sha256"),
+            "artifact_id": result.get("artifact_id"),
+        }
+        if not window_bound:
+            meta.update(binding=result.get("binding"), screenshot_path=result.get("screenshot_path"))
         return {
             "_multimodal": True,
             "content": [
@@ -154,12 +184,7 @@ def _format_tool_response(result: dict[str, Any]) -> Any:
                 {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{png_b64}"}},
             ],
             "text_summary": summary,
-            "meta": {
-                "binding": result.get("binding"),
-                "screenshot_path": result.get("screenshot_path"),
-                "screenshot_sha256": result.get("screenshot_sha256"),
-                "artifact_id": result.get("artifact_id"),
-            },
+            "meta": meta,
         }
     return json.dumps(result, ensure_ascii=False)
 
@@ -211,17 +236,25 @@ def handle_desktop_gui(args: Any, **kwargs: Any) -> Any:
         return _format_tool_response(res)
 
     runtime = turn.runtime or get_active_runtime()
-    res = runtime.execute(
-        action,
-        arguments,
-        environment=turn.environment,
-        session_id=turn.session_id,
-        run_id=turn.run_id,
-        message_id=turn.message_id,
-        state_revision=turn.state_revision,
-        event_sink=turn.event_sink,
-    )
-    return _format_tool_response(res)
+    window_bound = isinstance(runtime, WindowReadRuntime)
+    try:
+        res = runtime.execute(
+            action,
+            arguments,
+            environment=turn.environment,
+            session_id=turn.session_id,
+            run_id=turn.run_id,
+            message_id=turn.message_id,
+            state_revision=turn.state_revision,
+            event_sink=turn.event_sink,
+        )
+    except Exception:
+        if not window_bound:
+            raise
+        res = dict(ok=False)
+    if window_bound:
+        res = _window_tool_result(res, action)
+    return _format_tool_response(res, window_bound=window_bound)
 
 
 def _stop_from_hook(

@@ -169,12 +169,19 @@ def conversation(binding, turn, agent):
         _media_cm = bind_turn_scope(_scope, projector=_proj)
     except Exception:
         _media_cm = nullcontext()
-    with memory_evidence_scope(agent, binding), _media_cm:
+    # Host-only selection service is attached by ProductRuntime, never turn JSON.
+    # Mask unsigned/unselected turns so an outer GUI context cannot leak inward.
+    from deploy.mimi_cli.native_gui_runtime import bind_turn_gui_context
+    desktop = getattr(getattr(binding, 'runner', None), '_mimi_desktop_targets', None)
+    if binding is None or desktop is None:
+        agent._mimi_window_tool_guard = None
+    desktop_cm = desktop.turn(binding, turn, agent) if binding is not None and desktop is not None else bind_turn_gui_context(None)
+    with operation_scope(binding), memory_evidence_scope(agent, binding), _media_cm, desktop_cm:
         if binding is None:
             yield
             return
         from mimi_orchestration.gateway import gateway_turn
-        with operation_scope(binding), gateway_turn(binding.runner, turn, agent):
+        with gateway_turn(binding.runner, turn, agent):
             yield
 
 

@@ -29,6 +29,7 @@ V17M_BOUNDED_EXTENSION_LINES = {
     'Grid': 'Grid: cols:n, gap:s, min_width:n, title:s',
     'Tabs': 'Tabs: active:s, default:s, label:s, name:id, title:s, value:s',
     'Tab': 'Tab: id:s, label:s, name:s, title:s, value:s',
+    'TabPanel': 'TabPanel: id:s, label:s, name:s, title:s, value:s',
     'Fold': 'Fold: expanded:b, label:s, name:id, open:b, summary:s, title:s',
     'TextInput': 'TextInput: default:s, hint:s, label:s, max_length:n, multiline:b, name*:id, placeholder:s, required:b, rows:n, value:s',
     'NumberInput': 'NumberInput: default:n, hint:s, label:s, max:n, min:n, name*:id, placeholder:s, required:b, step:n, unit:s, value:n',

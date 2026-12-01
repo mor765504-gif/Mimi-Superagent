@@ -316,6 +316,7 @@ class EnvironmentIdentity:
     display_id: str = "default"
     driver_cmd: str | None = None
     driver_socket: str | None = None
+    driver_embedded: bool = False
 
     @property
     def supports_gui(self) -> bool:
@@ -341,6 +342,9 @@ class EnvironmentIdentity:
             "workspace_root": self.workspace_root,
             "handoff_dir": self.handoff_dir,
             "display_id": self.display_id,
+            "driver_cmd": self.driver_cmd,
+            "driver_socket": self.driver_socket,
+            "driver_embedded": self.driver_embedded,
         }
 
     @classmethod
@@ -397,6 +401,7 @@ class EnvironmentIdentity:
             display_id=display_id,
             driver_cmd=str(driver_cmd).strip() if isinstance(driver_cmd, str) and driver_cmd.strip() else None,
             driver_socket=str(driver_socket).strip() if isinstance(driver_socket, str) and driver_socket.strip() else None,
+            driver_embedded=raw.get("driver_embedded") is True,
         )
 
 
@@ -949,6 +954,10 @@ def probe_cua_driver_status(
     binary: str | None = None,
     *,
     private_bin_dirs: Sequence[str | Path] = (),
+    socket_path: str | None = None,
+    embedded: bool = False,
+    permission_mode: str = "standard",
+    capability_manifest: str | None = None,
 ) -> dict[str, Any]:
     """Honest OS-aware doctor/readiness report (never fabricates readiness or version)."""
     plat = sys.platform
@@ -965,7 +974,7 @@ def probe_cua_driver_status(
         "contract_reason": contract["reason"] or None,
         "permissions_ready": None,
         "ready": False,
-        "can_grant": plat == "darwin",
+        "can_grant": plat == "darwin" and socket_path is None and not embedded,
         "accessibility": None,
         "screen_recording": None,
         "screen_recording_capturable": None,
@@ -974,6 +983,43 @@ def probe_cua_driver_status(
         "error": contract["reason"] or None,
     }
     if not resolved:
+        return out
+
+    if socket_path is not None or embedded:
+        # An explicitly bound driver must prove its own permissions. Never use
+        # standalone daemon status (or create a replacement daemon) for this lane.
+        out["can_grant"] = False
+        if not socket_path or not contract["ready"]:
+            out["error"] = "BOUND_DRIVER_UNAVAILABLE"
+            return out
+        transport = None
+        try:
+            transport = CuaDriverStdioTransport(
+                resolved, driver_session_id="mimi-permissions-" + uuid.uuid4().hex[:8],
+                socket_path=socket_path, embedded=embedded, permission_mode=permission_mode,
+                capability_manifest=capability_manifest, rpc_timeout=10.0,
+            )
+            result = transport.call_tool("check_permissions", {}, inject_session=False, timeout=10.0)
+            permissions = result.get("structuredContent")
+            if not isinstance(permissions, Mapping):
+                permissions = result.get("data")
+            if not result.get("isError") and isinstance(permissions, Mapping) and permissions.get("ok") is not False:
+                for key in ("accessibility", "screen_recording", "screen_recording_capturable"):
+                    if isinstance(permissions.get(key), bool):
+                        out[key] = permissions[key]
+                out["permissions_ready"] = (
+                    out["accessibility"] is True and out["screen_recording"] is True
+                    and out["screen_recording_capturable"] is not False
+                )
+            out["ready"] = bool(out["platform_supported"] and out["permissions_ready"] is True)
+            out["error"] = None if out["ready"] else "BOUND_DRIVER_PERMISSIONS_UNAVAILABLE"
+        except Exception:
+            # Driver errors may contain private socket paths; expose only a code.
+            out["error"] = "BOUND_DRIVER_PERMISSIONS_UNAVAILABLE"
+        finally:
+            if transport is not None:
+                with suppress(Exception):
+                    transport.stop()
         return out
 
     if out["version"] == "UNKNOWN":
@@ -1317,6 +1363,7 @@ class CuaDriverStdioTransport:
         driver_session_id: str,
         socket_path: str | None = None,
         grant: str | None = None,
+        embedded: bool = False,
         permission_mode: str = "standard",
         capability_manifest: str | None = None,
         no_overlay: bool | None = None,
@@ -1326,6 +1373,9 @@ class CuaDriverStdioTransport:
         self.driver_session_id = driver_session_id
         self.socket_path = socket_path
         self.grant = grant
+        self.embedded = embedded
+        if embedded and (not socket_path or permission_mode != "standard"):
+            raise ValueError("embedded_connection_requires_standard_existing_socket")
         self.permission_mode = permission_mode
         self.capability_manifest = capability_manifest
         self.no_overlay = (sys.platform == "darwin") if no_overlay is None else bool(no_overlay)
@@ -1429,7 +1479,7 @@ class CuaDriverStdioTransport:
         command = mcp_cmd if isinstance(mcp_cmd, str) and _has_path_separator(mcp_cmd) else self.binary
         args = list(contract.get("mcp_args") or ["mcp"])
         sock = self._daemon.socket_path if self._daemon is not None else self.socket_path
-        if self._daemon is not None and "--embedded" not in args:
+        if (self._daemon is not None or self.embedded) and "--embedded" not in args:
             args.append("--embedded")
         if sock:
             args.extend(["--socket", sock])
@@ -2082,6 +2132,7 @@ class NativeGuiRuntime:
             binary,
             driver_session_id=driver_sid,
             socket_path=env.driver_socket,
+            embedded=env.driver_embedded,
             permission_mode=self.permission_mode,
             capability_manifest=self.capability_manifest,
         )
@@ -2179,22 +2230,31 @@ class NativeGuiRuntime:
     def doctor(self, *, environment: EnvironmentIdentity | Mapping[str, Any] | None = None) -> dict[str, Any]:
         """Inspect driver ABI >= 0.20.0, platform capabilities, and environment GUI readiness."""
         env_obj: EnvironmentIdentity | None = None
+        environment_status = None
         if environment is not None:
             env_obj = EnvironmentIdentity.from_mapping(environment)
+            environment_status = env_obj.to_dict()
+            if env_obj.driver_socket is not None:
+                environment_status["driver_socket"] = "[redacted]"
             env_err = self._validate_environment_for_gui(env_obj)
             if env_err is not None:
                 return {
                     "ok": False,
                     "ready": False,
                     "engine": ENGINE_NAME,
-                    "environment": env_obj.to_dict(),
+                    "environment": environment_status,
                     "code": env_err["code"],
                     "error": env_err["error"],
                 }
         binary_override = (env_obj.driver_cmd if env_obj and env_obj.driver_cmd else self.driver_cmd)
-        status = probe_cua_driver_status(binary_override, private_bin_dirs=self.private_bin_dirs)
+        if env_obj and (env_obj.driver_socket is not None or env_obj.driver_embedded):
+            status = probe_cua_driver_status(binary_override, private_bin_dirs=self.private_bin_dirs,
+                socket_path=env_obj.driver_socket, embedded=env_obj.driver_embedded,
+                permission_mode=self.permission_mode, capability_manifest=self.capability_manifest)
+        else:
+            status = probe_cua_driver_status(binary_override, private_bin_dirs=self.private_bin_dirs)
         if env_obj is not None:
-            status["environment"] = env_obj.to_dict()
+            status["environment"] = environment_status
         status["ok"] = bool(status["ready"])
         return status
 
@@ -3228,6 +3288,10 @@ class NativeGuiRuntime:
         sc = out.get("structuredContent") or {}
         window_title = str(sc.get("window_title") or sc.get("title") or "") if isinstance(sc, Mapping) else ""
 
+        if params.get("expected_window_title") is not None and window_title != params["expected_window_title"]:
+            return {"ok": False, "action": "capture", "status": "failed", "code": "WINDOW_IDENTITY_CHANGED"}
+        if params.get("expected_window_title") is not None and mode != "ax" and not png_b64:
+            return {"ok": False, "action": "capture", "status": "failed", "code": "WINDOW_CAPTURE_UNAVAILABLE"}
         binding = self._binding_for(env, session_id, state, window_id=wid, pid=pid, app=target_app)
         shot_path = None
         sha256 = None
@@ -3294,6 +3358,7 @@ class NativeGuiRuntime:
             cap = self._do_capture(
                 state,
                 {
+                    "expected_window_title": params.get("expected_window_title"),
                     "mode": str(params.get("mode") or "ax"),
                     "app": params.get("app") or state.transport.active_target[2] or None,
                     "pid": params.get("pid") or state.transport.active_target[0],
@@ -3697,6 +3762,80 @@ class NativeGuiRuntime:
 # (`hermes_plugin_*`, `mimi_desktop_gui`, `deploy.hermes.plugins.mimi_desktop_gui`)
 # always share the exact same host runtime and ContextVar without module splitting.
 
+class GuardedGuiRuntime:
+    """Per-run capability wrapper; the selection lock fences changes during effects."""
+    def __init__(self, runtime, lock, guard):
+        self.runtime, self.lock, self.guard = runtime, lock, guard
+
+    def execute(self, action, args=None, **kwargs):
+        with self.lock:
+            try:
+                self.guard()
+                if set(args or {}) & {'target_id', 'environment_id', 'node_id', 'session_id',
+                                       'run_id', 'lease_id', 'driver_cmd', 'driver_socket'}:
+                    raise PermissionError('MODEL_TARGET_OVERRIDE_DENIED')
+            except Exception as exc:
+                return {'ok': False, 'status': 'failed', 'action': action,
+                        'code': getattr(exc, 'code', 'DESKTOP_AUTHORITY_DENIED'),
+                        'error': 'Current native desktop authority is unavailable or changed'}
+            return self.runtime.execute(action, args, **kwargs)
+
+
+_WINDOW_TOOL_GUARD = ContextVar("mimi_window_tool_guard", default=None)
+
+
+def enforce_window_turn_tool(name, agent=None):
+    """Final native dispatch fence; never derive authority from tool arguments."""
+    guard = getattr(agent, '_mimi_window_tool_guard', None) if agent is not None else None
+    guard = guard or _WINDOW_TOOL_GUARD.get()
+    if guard is None and _CURRENT_GUI_TURN.get() is not None:
+        call = _native_gui_call_scope(require_desktop=False)
+        if call is not None:
+            with _HOST_BINDING_LOCK:
+                row = _TOOL_GUI_CONTEXTS.get((id(call.get('bridge')), id(call.get('run'))))
+            if row is None:
+                guard = getattr(call.get('run'), '_mimi_window_tool_guard', None)
+            else:
+                scope, ctx = row
+                if (call.get('identity') != scope[2] or call.get('run') is not scope[1]):
+                    raise PermissionError('WINDOW_TURN_IDENTITY_CHANGED')
+                guard = ctx.tool_guard
+    if guard is not None:
+        guard()  # Existing credential/operation/selection/lease guard, every effect.
+        if name != 'desktop_gui':
+            raise PermissionError('WINDOW_TURN_TOOL_DENIED')
+
+
+@contextmanager
+def window_turn_tools(agent, guard):
+    """Bind across executor threads via the agent as well as local ContextVars.
+
+    Retain the closed guard on the old agent after exit: late queued invocations
+    must fail, rather than becoming ordinary unrestricted calls.
+    """
+    old_tools = getattr(agent, 'tools', None)
+    if old_tools is not None and not isinstance(old_tools, list):
+        raise PermissionError('WINDOW_TURN_TOOL_SCHEMA_UNAVAILABLE')
+    selected = [t for t in old_tools or [] if t.get('function', {}).get('name') == 'desktop_gui']
+    if len(selected) != 1:
+        # Keep content chat available with an empty catalog, but reject every
+        # attempted dispatch; never forward a selected task with general tools.
+        selected = []
+        authority_guard = guard
+        def unavailable():
+            authority_guard()
+            raise PermissionError('WINDOW_TURN_TOOL_SCHEMA_UNAVAILABLE')
+        guard = unavailable
+    agent._mimi_window_tool_guard = guard
+    agent.tools = selected
+    token = _WINDOW_TOOL_GUARD.set(guard)
+    try:
+        yield
+    finally:
+        agent.tools = old_tools
+        _WINDOW_TOOL_GUARD.reset(token)
+
+
 @dataclass(frozen=True)
 class TurnGuiContext:
     environment: EnvironmentIdentity
@@ -3706,9 +3845,12 @@ class TurnGuiContext:
     state_revision: str = "0"
     runtime: NativeGuiRuntime | None = None
     event_sink: Callable[[dict[str, Any]], None] | None = None
+    tool_guard: Callable[[], None] | None = None
 
 
-_CURRENT_GUI_TURN: ContextVar[TurnGuiContext | None] = ContextVar("mimi_desktop_gui_turn", default=None)
+_GUI_UNBOUND = object()
+_CURRENT_GUI_TURN = ContextVar("mimi_desktop_gui_turn", default=_GUI_UNBOUND)
+_TOOL_GUI_CONTEXTS = {}
 _HOST_BINDING_LOCK = threading.RLock()
 _HOST_RUNTIME: NativeGuiRuntime | None = None
 _REQUIRE_BOUND_CONTEXT: bool = False
@@ -3746,8 +3888,67 @@ def get_active_runtime() -> NativeGuiRuntime:
         return _LAZY_CLI_RUNTIME
 
 
+def _native_gui_call_scope(*, require_desktop=True):
+    # The native dispatcher binds this in the actual executor thread. Never infer
+    # authority from a model-supplied session id or an ambient global host session.
+    module = sys.modules.get("patch_hermes_approval")
+    if module is None:
+        return None
+    try:
+        runtime = module._approval_runtime() if hasattr(module, "_approval_runtime") else module
+        call = getattr(runtime, "_native_call", None)
+        call = call.get() if call is not None else None
+    except (ImportError, AttributeError):
+        return None
+    if not isinstance(call, dict) or call.get("native") is not True:
+        return None
+    if require_desktop and getattr(call.get("ref"), "name", None) != "desktop_gui":
+        return None
+    return call
+
+
+def native_gui_tool_scope_matches(scope):
+    call = _native_gui_call_scope()
+    return (call is not None and call.get("bridge") is scope[0] and call.get("run") is scope[1]
+            and call.get("identity") == scope[2])
+
+
+@contextmanager
+def bind_native_gui_tool_scope(scope, ctx):
+    if scope is None:
+        yield
+        return
+    key = (id(scope[0]), id(scope[1]))
+    with _HOST_BINDING_LOCK:
+        if key in _TOOL_GUI_CONTEXTS:
+            raise PermissionError("GUI_TOOL_SCOPE_ALREADY_BOUND")
+        _TOOL_GUI_CONTEXTS[key] = (scope, ctx)
+        if ctx.tool_guard is not None:
+            scope[1]._mimi_window_tool_guard = ctx.tool_guard
+    try:
+        yield
+    finally:
+        with _HOST_BINDING_LOCK:
+            _TOOL_GUI_CONTEXTS.pop(key, None)
+
+
 def current_turn_gui_context() -> TurnGuiContext | None:
-    return _CURRENT_GUI_TURN.get()
+    ctx = _CURRENT_GUI_TURN.get()
+    if ctx is not _GUI_UNBOUND:
+        return ctx
+    call = _native_gui_call_scope()
+    if call is None:
+        return None
+    with _HOST_BINDING_LOCK:
+        row = _TOOL_GUI_CONTEXTS.get((id(call.get("bridge")), id(call.get("run"))))
+        if row is None or not native_gui_tool_scope_matches(row[0]):
+            return None
+        scope, ctx = row
+        if (getattr(scope[1], "session_id", None) != ctx.session_id or
+                (call["identity"].get("principal"), call["identity"].get("profile")) !=
+                (scope[2].get("principal"), scope[2].get("profile"))):
+            return None
+        return ctx
 
 
 @contextmanager
@@ -3760,6 +3961,7 @@ def bind_turn_gui_context(
     state_revision: str = "0",
     runtime: NativeGuiRuntime | None = None,
     event_sink: Callable[[dict[str, Any]], None] | None = None,
+    tool_guard: Callable[[], None] | None = None,
 ):
     """Bind the host-verified Seam-4 environment & session identity for this turn.
 
@@ -3768,9 +3970,11 @@ def bind_turn_gui_context(
     """
     if environment is None:
         token = _CURRENT_GUI_TURN.set(None)
+        window_token = _WINDOW_TOOL_GUARD.set(None)
         try:
             yield None
         finally:
+            _WINDOW_TOOL_GUARD.reset(window_token)
             _CURRENT_GUI_TURN.reset(token)
         return
 
@@ -3784,6 +3988,7 @@ def bind_turn_gui_context(
         state_revision=str(state_revision or "0"),
         runtime=runtime,
         event_sink=event_sink,
+        tool_guard=tool_guard,
     )
     token = _CURRENT_GUI_TURN.set(ctx)
     try:

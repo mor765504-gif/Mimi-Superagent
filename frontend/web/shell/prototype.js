@@ -717,7 +717,7 @@ function patchSidebarList(listEl,html){
    h+=`<div class="rs-subs">${grp('g1')?`<button class="rs-sub" data-act="view" data-id="c0" aria-current="${view==='c0'&&panelSub!=='workers'}"><b>${esc(bot("c0").name)}</b></button>`:''}<button class="wsum rs-sub" data-act="workers" aria-current="${panelSub==='workers'}"><span class="t"><b>${ctx.fixture?L(`${WORKERS.length} 个 worker`,`${WORKERS.length} workers`):L('Worker 尚未连接','Workers not connected')}</b><span class="s">${ctx.fixture?L(`${runCount} 在跑`,`${runCount} running`):L('状态不可用','Status unavailable')}</span></span></button></div>`;
   }
   if(!isMigrationHintDismissed()){
-   h+=`<div class="rs-onboard-hint" data-onboarding-migration><button type="button" class="rs-onboard-link" data-open-capabilities data-cap-section="migration">${L('导入已有 AI 环境','Import existing AI setup')}</button><button type="button" class="rs-onboard-dismiss" data-dismiss-migration-hint ${A('隐藏导入提示','Hide import hint')} title="${en?'Hide':'隐藏'}">${ic('close','ico s')}</button></div>`;
+   h+=`<div class="rs-onboard-hint" data-onboarding-migration><button type="button" class="rs-onboard-link" data-act="open-import-migration">${L('导入已有 AI 环境','Import existing AI setup')}</button><button type="button" class="rs-onboard-dismiss" data-dismiss-migration-hint ${A('隐藏导入提示','Hide import hint')} title="${en?'Hide':'隐藏'}">${ic('close','ico s')}</button></div>`;
   }
   const moreOpen=owner?.dataset?.act==='desktop-more'&&menu.classList.contains('open');
   h+=`<button type="button" class="rs-nav rs-desktop-more" data-act="desktop-more" aria-haspopup="menu" aria-expanded="${String(moreOpen)}">${ic('dots','ico')}<span class="l">${esc(moreLabel)}</span></button></div>`;
@@ -741,7 +741,7 @@ function patchSidebarList(listEl,html){
   }
   h+=`<button class="rs-nav" type="button" data-open-capabilities><svg class="ico"><use href="#i-grid"/></svg>${en?'Capabilities':'能力中心'}</button>`;
   if(!isMigrationHintDismissed()){
-   h+=`<div class="rs-onboard-hint" data-onboarding-migration><button type="button" class="rs-onboard-link" data-open-capabilities data-cap-section="migration">${L('导入已有 AI 环境','Import existing AI setup')}</button><button type="button" class="rs-onboard-dismiss" data-dismiss-migration-hint ${A('隐藏导入提示','Hide import hint')} title="${en?'Hide':'隐藏'}">${ic('close','ico s')}</button></div>`;
+   h+=`<div class="rs-onboard-hint" data-onboarding-migration><button type="button" class="rs-onboard-link" data-act="open-import-migration">${L('导入已有 AI 环境','Import existing AI setup')}</button><button type="button" class="rs-onboard-dismiss" data-dismiss-migration-hint ${A('隐藏导入提示','Hide import hint')} title="${en?'Hide':'隐藏'}">${ic('close','ico s')}</button></div>`;
   }
   h+=`<details class="rs-more" data-slim-more${secondaryOpen?' open':''}><summary>${en?'More workspaces':'更多入口'}</summary><div class="rs-more-body"><div class="rs-tiles">${tile('view','a1','nav-find','amber',shellText('discover'),unread,false,view==='a1')}${tile('view','a2','nav-lib','teal',shellText('library'),0,false,view==='a2')}</div><button class="rs-nav" data-act="view" data-id="org" aria-current="${view==='org'}"><svg class="ico"><use href="#i-org"/></svg>${shellText('organization')}</button><button class="rs-nav" data-act="attachment-link"><svg class="ico"><use href="#i-file"/></svg>${en?'Collect link':'收取链接'}</button></div></details></div>`;
   if(pinnedTalks.length){
@@ -763,7 +763,7 @@ function patchSidebarList(listEl,html){
  }
  h+=`<button class="rs-nav" type="button" data-open-capabilities><svg class="ico"><use href="#i-grid"/></svg>${en?'Capabilities':'能力中心'}</button>`;
  if(!isMigrationHintDismissed()){
-  h+=`<div class="rs-onboard-hint" data-onboarding-migration><button type="button" class="rs-onboard-link" data-open-capabilities data-cap-section="migration">${L('导入已有 AI 环境','Import existing AI setup')}</button><button type="button" class="rs-onboard-dismiss" data-dismiss-migration-hint ${A('隐藏导入提示','Hide import hint')} title="${en?'Hide':'隐藏'}">${ic('close','ico s')}</button></div>`;
+  h+=`<div class="rs-onboard-hint" data-onboarding-migration><button type="button" class="rs-onboard-link" data-act="open-import-migration">${L('导入已有 AI 环境','Import existing AI setup')}</button><button type="button" class="rs-onboard-dismiss" data-dismiss-migration-hint ${A('隐藏导入提示','Hide import hint')} title="${en?'Hide':'隐藏'}">${ic('close','ico s')}</button></div>`;
  }
  h+=`<button class="rs-nav" data-act="attachment-link"><svg class="ico"><use href="#i-file"/></svg>${en?'Collect link':'收取链接'}</button></div>`;
  if(pinnedTalks.length){
@@ -1924,7 +1924,7 @@ function scrollViewToTop(){
  scrollByView.set(view,0);
  return scrolled;
 }
-const DESKTOP_SHELL_ACTIONS=new Set(['desktop-more','desktop-helper-mode','desktop-model-picker','desktop-env-picker','desktop-tracking','open-independent-workshop','genui-expand','genui-collapse','task-detail-close','task-detail-copy','backstage-notif-read','backstage-notif-read-all']);
+const DESKTOP_SHELL_ACTIONS=new Set(['desktop-more','desktop-helper-mode','desktop-model-picker','desktop-env-picker','desktop-tracking','open-independent-workshop','open-import-migration','genui-expand','genui-collapse','task-detail-close','task-detail-copy','backstage-notif-read','backstage-notif-read-all']);
 let selectedRuntimeModelLabelCache='';
 let selectedRuntimeEnvLabelCache='';
 function selectedRuntimeModelLabel(){
@@ -1948,8 +1948,8 @@ async function handleAction(e){
   const model=pickModelBtn.dataset.composerModelPick||'';
   if(provider&&model){
    selectedRuntimeModelLabelCache=model;
-   void ctx.http('/api/features/model_roles',{method:'PUT',body:{role:'coordinator',provider_id:provider,model}}).catch(()=>{});
-   ctx.emit?.('model_roles:changed',{role:'coordinator',provider_id:provider,model});
+   void ctx.http('/api/features/model_roles',{method:'PATCH',body:{roles:{coordinator:{provider_id:provider,model_id:model}}}}).catch(()=>{});
+   ctx.emit?.('model_roles:changed',{role:'coordinator',provider_id:provider,model,model_id:model});
   }
   closeMenu(); return;
  }
@@ -1959,8 +1959,8 @@ async function handleAction(e){
   const envId=pickEnvBtn.dataset.composerEnvPick||'';
   if(envId){
    selectedRuntimeEnvLabelCache=pickEnvBtn.dataset.envLabel||envId;
-   void ctx.http('/api/features/environments/select',{method:'POST',body:{environment_id:envId}}).catch(()=>{});
-   ctx.emit?.('environments:selected',{environment_id:envId});
+   void ctx.http('/api/features/environments/active',{method:'POST',body:{env_id:envId}}).catch(()=>{});
+   ctx.emit?.('environments:selected',{environment_id:envId,env_id:envId});
   }
   closeMenu(); return;
  }
@@ -2011,7 +2011,7 @@ async function handleAction(e){
      for(const mod of (p.models||[])){
       const mid=typeof mod==='string'?mod:mod.id;
       if(!mid) continue;
-      const active=current.provider_id===p.id&&current.model===mid;
+      const active=current.provider_id===p.id&&(current.model_id||current.model)===mid;
       items.push(`<button role="menuitem" data-composer-model-pick="${esc(mid)}" data-provider="${esc(p.id)}" aria-pressed="${String(active)}">${esc(mid)}<small>${esc(p.name||p.id)}</small></button>`);
      }
     }
@@ -2160,6 +2160,7 @@ async function handleAction(e){
    closePanel(); break;
   }
   case 'settings': panelSub='settings'; manualBackstageByView.set(view,'expanded'); renderPanel(); showPanelWide(); $('#app').classList.remove('drawer'); break;
+  case 'open-import-migration': panelSub='settings'; manualBackstageByView.set(view,'expanded'); renderPanel(); showPanelWide(); $('#app').classList.remove('drawer'); ctx.emit?.('personalization:open-migration',{expandMigration:true,entrySource:'first_run_onboarding'}); break;
   case 'memory': panelSub='memory'; manualBackstageByView.set(view,'expanded'); renderPanel(); showPanelWide(); $('#app').classList.remove('drawer'); break;
   case 'connect': { const c=CONNECT.find(x=>x.id===id); c.on=!c.on; renderPanel(); break }
   case 'pref': { const q2=PREFS.find(x=>x.id===id); q2.on=!q2.on; renderPanel(); break }

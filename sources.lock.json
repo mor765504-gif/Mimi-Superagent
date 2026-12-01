@@ -22,7 +22,7 @@
   },
   "release_mapping": {
     "repository": "mor765504-gif/assisthub",
-    "source_commit": "0e619a267c9ca324b9689020afe3f4d4682f83d9",
+    "source_commit": "279d4fab2b3e47a31fe282a2eaf60e96c027e246",
     "layout": "paired",
     "visibility": "private",
     "path_mapping": {
@@ -34,8 +34,8 @@
     "scope": "private rebuild, tests, deploy, migrate and maintenance source; unrelated consolidated projects excluded",
     "integration_baseline": "5d06e86955171b6d4254a4aa046f183281f73ace",
     "production": "UNVERIFIED; source mapping is not deployment",
-    "previous_source_commit": "0b1231211b8cc000cd093bdf937bbe557d2c8590",
-    "promotion": "exact accepted paired delta from assisthub VNext18 0b1231211 to 0e619a267 (integration/vnext18-20261128: W16+W04 file-write approval gate & fail-closed privacy egress, PR #495 + W23 Iconify/Lobe/TheSVG/Simple Icons/VSCode Icons + SSRF-safe persistent site favicon cache, providers_env layered readiness + Hermes 4 groups + Cloud PC + ProductRuntime v18_state_root & workspace_roots, DSH MIT file preview & Quick Look, Hermes+LibreChat+Takeout Settings>Personalization migration, R2 17-scene 1184pt symmetric 2-column & Optical Motion V4.1/V4.2 PASS, RET09 payload=791 & lifecycle registry; 12 exclusions, 6 documentation overlays & independent release assets preserved)",
+    "previous_source_commit": "0e619a267c9ca324b9689020afe3f4d4682f83d9",
+    "promotion": "exact accepted paired delta from assisthub VNext18 0e619a267 to 279d4fab2 (integration/vnext18-20261128: AppBridge/payment sandbox lifecycle & copy, mobile scoped Mac window grant & desktop capture, composer model/env picker PATCH/active routes, onboarding migration Settings route, plugin app revoke route, paired mimi-pure fallback, GenUI TabPanel injection & android/ios paired audit mapping; 12 exclusions, 6 documentation overlays & independent release assets preserved)",
     "scope_policy": "docs/SOURCE-PROMOTION.md",
     "excluded_source_paths": [
       "docs/reports/2026-11-11-audit/repository-index.json",

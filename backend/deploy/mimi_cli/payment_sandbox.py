@@ -460,6 +460,16 @@ class SandboxOrder:
     price_reconfirm_required: bool = False
 
 
+
+def _format_sandbox_amount(minor: int, currency: str) -> str:
+    # Accounted zero-decimal currencies in this sandbox. Provider wire units
+    # are a separate contract and are not changed by this display helper.
+    if currency in {"KRW", "JPY"}:
+        return f"{minor} {currency}"
+    major, fraction = divmod(minor, 100)
+    return f"{major}.{fraction:02d} {currency}"
+
+
 class PaymentSandboxService:
     """Server-authoritative sandbox payment & MGRS E3/G12 takeover coordinator."""
 
@@ -581,7 +591,7 @@ class PaymentSandboxService:
                 "merchant_id": order.merchant_id,
                 "merchant_name": order.merchant_name,
                 "amount_minor": order.amount_minor,
-                "amount_display": f"{order.amount_minor / 100:.2f} {order.currency}",
+                "amount_display": _format_sandbox_amount(order.amount_minor, order.currency),
                 "currency": order.currency,
                 "quote_expires_at": order.quote_expires_at.isoformat(),
                 "sandbox_mode": order.sandbox_mode,
@@ -637,8 +647,8 @@ class PaymentSandboxService:
                 "currency": order.currency,
                 "previous_amount_minor": prev,
                 "current_amount_minor": new_minor,
-                "previous_amount_display": f"{prev / 100:.2f} {order.currency}",
-                "current_amount_display": f"{new_minor / 100:.2f} {order.currency}",
+                "previous_amount_display": _format_sandbox_amount(prev, order.currency),
+                "current_amount_display": _format_sandbox_amount(new_minor, order.currency),
                 "requires_reconfirmation": True,
                 "sandbox_mode": order.sandbox_mode,
             }
@@ -689,7 +699,7 @@ class PaymentSandboxService:
                 "merchant_id": order.merchant_id,
                 "merchant_name": order.merchant_name,
                 "amount_minor": order.amount_minor,
-                "amount_display": f"{order.amount_minor / 100:.2f} {order.currency}",
+                "amount_display": _format_sandbox_amount(order.amount_minor, order.currency),
                 "currency": order.currency,
                 "takeover_nonce": nonce,
                 "checkout_url": checkout_url or f"https://sandbox.mimi.local/checkout/{order.provider}/{order.order_id}",
@@ -904,7 +914,7 @@ class PaymentSandboxService:
             "idempotency_key": idempotency_key,
             "provider": order.provider,
             "amount_minor": order.amount_minor,
-            "amount_display": f"{order.amount_minor / 100:.2f} {order.currency}",
+            "amount_display": _format_sandbox_amount(order.amount_minor, order.currency),
             "currency": order.currency,
             "status": "UNKNOWN",
             "reason": reason,
@@ -946,7 +956,7 @@ class PaymentSandboxService:
             "merchant_id": order.merchant_id,
             "merchant_name": order.merchant_name,
             "amount_minor": order.amount_minor,
-            "amount_display": f"{order.amount_minor / 100:.2f} {order.currency}",
+            "amount_display": _format_sandbox_amount(order.amount_minor, order.currency),
             "currency": order.currency,
             "provider_status": "succeeded",
             "issued_at": order.updated_at,

@@ -258,6 +258,33 @@ class PaymentSandboxMGRSTests(unittest.TestCase):
             self.assertTrue(order.passive_observation_paused)
         self.assertFalse(order.passive_observation_paused)
 
+    def test_quotes_takeover_and_reconfirmation_display_currency_units(self):
+        for currency, unit, expected, next_expected in (
+            ("KRW", 2610000, "2610000 KRW", "2610100 KRW"),
+            ("JPY", 500, "500 JPY", "600 JPY"),
+            ("USD", 500, "5.00 USD", "6.00 USD"),
+            ("CNY", 500, "5.00 CNY", "6.00 CNY"),
+        ):
+            with self.subTest(currency=currency):
+                items = [{"sku": "sku", "title": "Fixture", "quantity": 1, "unit_price_minor": unit}]
+                order = self.svc.create_order("user-1", merchant_id="test", merchant_name="Fixture", items=items, currency=currency)
+                quote = self.svc.build_checkout_summary_block(order.order_id, principal="user-1")
+                self.assertEqual((quote["amount_minor"], quote["amount_display"]), (unit, expected))
+                _, gate = self.svc.request_user_takeover(order.order_id, principal="user-1")
+                self.assertEqual((gate["amount_minor"], gate["amount_display"]), (unit, expected))
+                alert = self.svc.check_price_or_refresh(order.order_id, principal="user-1", provider_quote_minor=unit + 100)
+                self.assertEqual(alert["previous_amount_display"], expected)
+                self.assertEqual(alert["current_amount_display"], next_expected)
+                challenge, _ = self.svc.request_user_takeover(order.order_id, principal="user-1")
+                approval = self.svc.confirm_user_takeover(
+                    order.order_id, principal="user-1", takeover_nonce=challenge.takeover_nonce,
+                    actor="user", user_authenticated=True,
+                )
+                receipt = self.svc.execute_payment(
+                    order.order_id, principal="user-1", approval=approval, idempotency_key="currency-test"
+                )["genui_block"]
+                self.assertEqual((receipt["amount_minor"], receipt["amount_display"]), (unit + 100, next_expected))
+
     def test_python_signed_receipt_validates_in_node_validate_mjs(self):
         order = self.svc.create_order(
             "user-1", merchant_id="m-1", merchant_name="KeyShop", items=self.items, currency="USD", provider="stripe"
@@ -269,7 +296,9 @@ class PaymentSandboxMGRSTests(unittest.TestCase):
         res = self.svc.execute_payment(order.order_id, principal="user-1", approval=apr, idempotency_key="xlang-1")
         receipt = res["genui_block"]
 
-        validate_mjs = Path(__file__).resolve().parents[3] / "frontend" / "web" / "shared" / "genui" / "validate.mjs"
+        backend = Path(__file__).resolve().parents[3]
+        product = backend.parent if backend.name == "backend" else backend
+        validate_mjs = product / "frontend" / "web" / "shared" / "genui" / "validate.mjs"
         proc = subprocess.run(
             ["node", str(validate_mjs)],
             input=json.dumps({

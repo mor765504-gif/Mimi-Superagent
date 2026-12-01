@@ -5,12 +5,14 @@ from dataclasses import dataclass, field
 import hashlib
 import hmac
 import importlib.util
+import ipaddress
 import json
 import mimetypes
 from pathlib import Path
 import re
 import secrets
 import ssl
+import socket
 import sys
 import threading
 import time
@@ -62,6 +64,25 @@ class RemoteAccessConfig:
     session_ttl_seconds: int = 86400 * 7
     allow_loopback: bool = True
 
+    def validate(self):
+        if not self.enabled:
+            return
+        if not self.tls_cert or not self.tls_key or not self.allowed_hosts:
+            raise ValueError('Remote HTTPS mode requires tls_cert, tls_key, and non-empty allowed_hosts')
+        if not self.bind_host or self.bind_host in ('*', '0.0.0.0', '::'):
+            raise ValueError('Remote HTTPS mode requires an explicit narrow bind address')
+        for host in self.allowed_hosts:
+            parsed = urlsplit('https://' + host)
+            if (not parsed.hostname or parsed.username or parsed.password or parsed.path
+                    or parsed.query or parsed.fragment or '*' in host or any(c.isspace() for c in host)):
+                raise ValueError('Remote HTTPS allowed_hosts must contain exact hostnames or authorities')
+            parsed.port  # Validate an optional port before opening a socket.
+        for result in socket.getaddrinfo(self.bind_host, None, type=socket.SOCK_STREAM):
+            address = ipaddress.ip_address(result[4][0])
+            address = getattr(address, 'ipv4_mapped', None) or address
+            if address.is_unspecified or address.is_multicast or str(address) == '255.255.255.255':
+                raise ValueError('Remote HTTPS mode requires an explicit narrow bind address')
+
 
 class RemoteSessionRegistry:
     """Server-validated remote HTTPS sessions with principal/profile/grant binding & device revocation."""
@@ -88,7 +109,8 @@ class RemoteSessionRegistry:
                 fh.write(json.dumps(entry, ensure_ascii=False) + '\n')
 
     def issue(self, *, principal, profile=None, allowed_sessions=(), allowed_seats=(),
-              device_id='unknown-device', device_name='Mimi Client', remote_addr='127.0.0.1'):
+              device_id='unknown-device', device_name='Mimi Client', remote_addr='127.0.0.1',
+              follow_owner=False):
         if not principal:
             raise ApiError(401, 'AUTH_REQUIRED', 'Bound principal is required for remote session')
         clean_device_id = re.sub(r'[^A-Za-z0-9._:-]', '', str(device_id or ''))[:64]
@@ -107,6 +129,9 @@ class RemoteSessionRegistry:
             'profile': profile,
             'allowed_sessions': tuple(allowed_sessions or ()),
             'allowed_seats': tuple(allowed_seats or ()),
+            # Only explicit owner pairing follows newly provisioned grants.
+            # Legacy/direct callers retain their issued authorization ceiling.
+            'follow_owner': follow_owner is True,
             'issued_at': now,
             'expires_at': now + self._ttl_seconds,
             'revoked': False,
@@ -302,9 +327,7 @@ class App:
     def _extract_remote_token(headers):
         auth_header = headers.get('Authorization') or headers.get('authorization') or ''
         if auth_header.startswith('Bearer '):
-            token = auth_header[7:].strip()
-            if token.startswith('mimi_rt_'):
-                return token
+            return auth_header[7:].strip()
         cookie_header = headers.get('Cookie') or headers.get('cookie') or ''
         if cookie_header:
             cookie = SimpleCookie()
@@ -316,25 +339,39 @@ class App:
                 return None
         return None
 
+    def _current_remote_identity(self, record):
+        resolver = self.services.get('remote_identity_for')
+        if resolver is not None:
+            facts = resolver(record['principal'], record['profile'])
+        else:
+            # Compatibility for trusted host resolvers that do not need the
+            # credential after pairing. Never retain/replay the password.
+            legacy = self.services.get('remote_principal')
+            facts = legacy(None) if legacy is not None else None
+        facts = normalize(facts)
+        if (not facts['authenticated'] or
+                (facts['principal'], facts['profile']) != (record['principal'], record['profile'])):
+            raise ApiError(401, 'AUTH_REQUIRED', 'Bound remote identity is no longer valid')
+        if record.get('follow_owner') is not True:
+            for key in ('allowed_sessions', 'allowed_seats'):
+                facts[key] = [value for value in facts[key] if value in (record.get(key) or ())]
+        return facts
+
     def handle(self, request):
         request.fixture = self.fixture
         remote_token = self._extract_remote_token(request.headers) if self.remote_config.enabled else None
         remote_record, remote_err = (self.remote_sessions.authenticate(remote_token) if remote_token else (None, None))
         if remote_record is not None:
-            request.auth = normalize({
-                'authenticated': True,
-                'principal': remote_record['principal'],
-                'profile': remote_record['profile'],
-                'allowed_sessions': list(remote_record['allowed_sessions']),
-                'allowed_seats': list(remote_record['allowed_seats']),
-            })
+            request.auth = self._current_remote_identity(remote_record)
         elif remote_token is not None:
-            request.auth = anonymous()
+            if remote_err == 'REVOKED':
+                raise ApiError(401, 'AUTH_RETIRED', 'Remote device session has been revoked')
+            raise ApiError(401, 'AUTH_REQUIRED', 'Valid remote session required')
         else:
             request.auth = normalize(self.auth_provider(request) if self.auth_provider else None)
 
         if request.path == '/api/remote/session' and request.method == 'POST' and self.remote_config.enabled:
-            verifier = self.services.get('remote_pairing') or self.services.get('local_login')
+            verifier = self.services.get('local_login') or self.services.get('remote_pairing')
             if verifier is None:
                 raise ApiError(503, 'FEATURE_UNAVAILABLE', 'Remote sign-in is not configured')
             if not isinstance(request.json, dict):
@@ -342,10 +379,15 @@ class App:
             password = request.json.get('password')
             if not isinstance(password, str) or not verifier(password):
                 raise ApiError(401, 'LOGIN_FAILED', 'Incorrect remote credential')
-            bound_auth = normalize(self.auth_provider(request) if self.auth_provider else None)
-            if not bound_auth.get('authenticated') and 'remote_principal' in self.services:
-                bound_auth = normalize(self.services['remote_principal'](password))
-            principal = bound_auth.get('principal') or 'remote-owner'
+            resolver = self.services.get('remote_principal')
+            bound_auth = normalize(resolver(password) if resolver else
+                                   (self.auth_provider(request) if self.auth_provider else None))
+            if not bound_auth['authenticated'] or not bound_auth['profile']:
+                raise ApiError(503, 'AUTH_UNAVAILABLE', 'Trusted owner identity is not connected')
+            bound_auth = self._current_remote_identity(bound_auth)
+            if not bound_auth['authenticated'] or not bound_auth['profile']:
+                raise ApiError(503, 'AUTH_UNAVAILABLE', 'Current trusted owner identity is not connected')
+            principal = bound_auth['principal']
             token, record = self.remote_sessions.issue(
                 principal=principal,
                 profile=bound_auth.get('profile'),
@@ -354,6 +396,7 @@ class App:
                 device_id=request.json.get('device_id', 'ios-device'),
                 device_name=request.json.get('device_name', 'Mimi iOS'),
                 remote_addr=getattr(request, 'remote_addr', 'remote'),
+                follow_owner=True,
             )
             secure_attr = '; Secure' if self.remote_config.tls_cert else ''
             return 200, Response(
@@ -426,8 +469,6 @@ class App:
                 '/api/features/auth/callback',
             )
             if not self.fixture and not request.auth['authenticated'] and request.path not in _public_auth_routes:
-                if remote_err == 'REVOKED':
-                    raise ApiError(401, 'AUTH_RETIRED', 'Remote device session has been revoked')
                 raise ApiError(401, 'AUTH_REQUIRED', 'Trusted host identity is not connected')
             for method, regex, handler in matching:
                 if method == request.method:
@@ -441,8 +482,19 @@ class App:
 
 def create_server(app, port=18260, remote_config=None):
     remote = remote_config if isinstance(remote_config, RemoteAccessConfig) else app.remote_config
-    if remote.enabled and (not remote.tls_cert or not remote.tls_key or not remote.allowed_hosts):
-        raise ValueError('Remote HTTPS mode requires tls_cert, tls_key, and non-empty allowed_hosts')
+    remote.validate()
+    ctx = None
+    if remote.enabled:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.load_cert_chain(certfile=remote.tls_cert, keyfile=remote.tls_key)
+    # Transport guards and application authentication must use the same config.
+    if app.remote_config != remote:
+        if app.remote_sessions._tokens:
+            raise ValueError('Cannot change remote config after issuing sessions')
+        app.remote_sessions = RemoteSessionRegistry(
+            audit_log_path=remote.audit_log_path, ttl_seconds=remote.session_ttl_seconds)
+    app.remote_config = remote
 
     class Handler(BaseHTTPRequestHandler):
         server_version = 'UI26/1'
@@ -533,11 +585,11 @@ def create_server(app, port=18260, remote_config=None):
 
         def serve(self):
             try:
+                parsed = urlsplit(self.path)
                 # Host binding plus same-origin writes: no identity from request headers.
                 host = self.headers.get('Host')
                 if host not in self._allowed_hosts():
                     raise ApiError(403, 'INVALID_HOST', 'Use the authorized application origin')
-                parsed = urlsplit(self.path)
                 is_vendor_ext_sdk = self.command in ('GET', 'HEAD') and parsed.path.startswith('/web/vendor/ext-apps/')
                 origin = self.headers.get('Origin')
                 if origin and origin not in self._allowed_origins() and not (is_vendor_ext_sdk and origin == 'null'):
@@ -545,10 +597,9 @@ def create_server(app, port=18260, remote_config=None):
                 if remote.enabled and self.command in ('POST', 'PUT', 'PATCH', 'DELETE'):
                     # Remote writes require either valid same-origin Origin or explicit Bearer token + CSRF header
                     has_bearer = (self.headers.get('Authorization') or '').startswith('Bearer mimi_rt_')
-                    if not origin and not (has_bearer and self.headers.get('X-Mimi-CSRF') == '1'):
+                    pairing = parsed.path == '/api/remote/session' and self.command == 'POST'
+                    if not origin and not ((has_bearer or pairing) and self.headers.get('X-Mimi-CSRF') == '1'):
                         raise ApiError(403, 'INVALID_ORIGIN', 'Same-origin or explicit CSRF header required')
-                if not parsed.path:
-                    parsed = urlsplit(self.path)
                 if parsed.path.startswith('/api/'):
                     length_header = self.headers.get('Content-Length', '0')
                     try:
@@ -606,12 +657,15 @@ def create_server(app, port=18260, remote_config=None):
         do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = serve
 
     bind_host = remote.bind_host if remote.enabled else '127.0.0.1'
-    server = ThreadingHTTPServer((bind_host, port), Handler)
-    if remote.enabled and remote.tls_cert and remote.tls_key:
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-        ctx.load_cert_chain(certfile=remote.tls_cert, keyfile=remote.tls_key)
-        server.socket = ctx.wrap_socket(server.socket, server_side=True)
+    class Server(ThreadingHTTPServer):
+        address_family = socket.AF_INET6 if ':' in bind_host else socket.AF_INET
+    server = Server((bind_host, port), Handler)
+    if ctx is not None:
+        try:
+            server.socket = ctx.wrap_socket(server.socket, server_side=True)
+        except BaseException:
+            server.server_close()
+            raise
     return server
 
 

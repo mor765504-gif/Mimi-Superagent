@@ -321,6 +321,7 @@ def register(app):
 
         return _dispatch(request, _run)
 
+    @app.route("POST", "/api/features/plugins/apps/revoke")
     @app.route("POST", "/api/features/plugins/revoke")
     def revoke(request):
         def _run(gw, ident):

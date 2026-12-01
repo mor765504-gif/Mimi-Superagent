@@ -10,7 +10,8 @@ import unittest
 from unittest.mock import patch
 
 from deploy.mimi_cli.mimi_kernel import (
-    owned_web_turn_browser_sources, patch_web_turn_browser_sources, preserve_web_browser_definition, web_turn_tool_kwargs,
+    owned_web_turn_browser_sources, patch_web_turn_browser_sources, patch_window_turn_sources,
+    patch_window_conversation_source, preserve_web_browser_definition, web_turn_tool_kwargs,
 )
 from deploy.mimi_cli.native_browser_bridge import SCHEMA, TOOL_NAME, TOOLSET, mount
 
@@ -68,87 +69,110 @@ class OwnedBrowserSourceUpgradeTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name).resolve()
-        self.kernel = self.root/'kernel'
-        (self.kernel/'gateway/platforms').mkdir(parents=True)
-        (self.kernel/'.ui26-isolated-native').write_bytes(b'mimi-owned\n')
-        self.targets = (self.kernel/'gateway/platforms/api_server.py', self.kernel/'model_tools.py')
-        self.sources = (
-            '# unrelated operator patch\nclass API:\n    def factory(self):\n'
-            '        from ui26_native_turn import factory_kwargs  # ui26-native-turn-v1\n',
-            '# unrelated model patch\nclass Model:\n    def tools(self):\n        if True:\n'
-            '            filtered_tools = assembly.tool_defs\n')
-        for path, source in zip(self.targets, self.sources):
-            path.write_text(source)
+        from deploy.mimi_cli.tests.test_iphone_window_turn_scope import write_owned_kernel
+        self.kernel = write_owned_kernel(self.root)
+        self.relative = ('gateway/platforms/api_server.py', 'model_tools.py',
+                         'agent/tool_executor.py', 'agent/agent_runtime_helpers.py',
+                         'ui26_native_turn.py', 'gateway/platforms/api_server_runs.py')
+        self.targets = tuple(self.kernel/path for path in self.relative)
+        for path in self.targets:
+            path.write_text('# unrelated operator patch\n' + path.read_text())
             path.chmod(0o640)
+        self.sources = tuple(path.read_text() for path in self.targets)
         self.settings = self.root/'hermes-home/config.yaml'
         self.settings.parent.mkdir()
         self.settings.write_bytes(b'custom_operator_settings: preserve-exactly\n')
+
+    def planned_sources(self):
+        sources = dict(zip(self.relative, self.sources))
+        sources[self.relative[0]], sources[self.relative[1]] = patch_web_turn_browser_sources(*self.sources[:2])
+        sources = patch_window_turn_sources(sources)
+        sources['ui26_native_turn.py'] = patch_window_conversation_source(sources['ui26_native_turn.py'])
+        return tuple(sources[path] for path in self.relative)
 
     def read_pair(self):
         return tuple(path.read_text() for path in self.targets)
 
     def test_upgrade_preserves_unrelated_patches_modes_settings_and_retry_is_noop(self):
-        expected = patch_web_turn_browser_sources(*self.sources)
+        expected = self.planned_sources()
         with owned_web_turn_browser_sources(self.root):
             self.assertEqual(self.read_pair(), expected)
         identities = [path.stat().st_ino for path in self.targets]
         with owned_web_turn_browser_sources(self.root):
             self.assertEqual(self.read_pair(), expected)
         self.assertEqual(identities, [path.stat().st_ino for path in self.targets])
-        self.assertEqual([path.stat().st_mode & 0o777 for path in self.targets], [0o640, 0o640])
+        self.assertEqual([path.stat().st_mode & 0o777 for path in self.targets], [0o640] * len(self.targets))
         self.assertEqual(self.settings.read_bytes(), b'custom_operator_settings: preserve-exactly\n')
 
     def test_fresh_prepared_pair_needs_no_writes(self):
-        for path, source in zip(self.targets, patch_web_turn_browser_sources(*self.sources)):
+        for path, source in zip(self.targets, self.planned_sources()):
             path.write_text(source)
         with patch('deploy.mimi_cli.mimi_kernel.os.replace', side_effect=AssertionError('unexpected write')):
             with owned_web_turn_browser_sources(self.root):
                 pass
 
     def test_both_targets_validate_before_any_write(self):
-        for bad in ('# missing model seam\n', self.sources[1] + 'invalid syntax !\n'):
-            self.targets[1].write_text(bad)
-            before = self.read_pair()
-            with self.assertRaises((ValueError, SyntaxError)):
-                with owned_web_turn_browser_sources(self.root):
-                    self.fail('invalid pair accepted')
-            self.assertEqual(self.read_pair(), before)
-        self.targets[1].write_text(self.sources[1])
+        invalid = {
+            0: ['# missing API seam\n'],
+            1: ['# missing model seam\n', self.sources[1] + 'invalid syntax !\n'],
+            2: ['# missing executor seams\n'],
+            3: ['# missing helper seam\n'],
+            4: ['# unknown conversation helper\n'],
+            5: [self.sources[5].replace('turn_author:', 'unknown_author:')],
+        }
+        for index, cases in invalid.items():
+            for bad in cases:
+                with self.subTest(target=self.relative[index], source=bad):
+                    self.targets[index].write_text(bad)
+                    before = self.read_pair()
+                    with self.assertRaises((ValueError, SyntaxError)):
+                        with owned_web_turn_browser_sources(self.root):
+                            self.fail('invalid source set accepted')
+                    self.assertEqual(self.read_pair(), before)
+                    self.targets[index].write_text(self.sources[index])
         with owned_web_turn_browser_sources(self.root):
             pass  # failed validation released the lease
 
     def test_partial_publication_recovers_on_next_entry(self):
         replace = os.replace
-        def interrupt(source, target):
-            if Path(target) == self.targets[1]:
-                raise OSError('injected second replacement failure')
-            replace(source, target)
-        with patch('deploy.mimi_cli.mimi_kernel.os.replace', side_effect=interrupt):
-            with self.assertRaisesRegex(OSError, 'injected'):
+        expected = self.planned_sources()
+        # Each crash boundary leaves precisely the already-published prefix;
+        # no runtime may enter until all six sources have been repaired.
+        for failed in range(1, len(self.targets)):
+            with self.subTest(target=self.relative[failed]):
+                for path, source in zip(self.targets, self.sources):
+                    path.write_text(source)
+                def interrupt(source, target):
+                    if Path(target) == self.targets[failed]:
+                        raise OSError('injected replacement failure')
+                    replace(source, target)
+                with patch('deploy.mimi_cli.mimi_kernel.os.replace', side_effect=interrupt):
+                    with self.assertRaisesRegex(OSError, 'injected'):
+                        with owned_web_turn_browser_sources(self.root):
+                            self.fail('partial publication entered runtime')
+                self.assertEqual(self.read_pair(), expected[:failed] + self.sources[failed:])
+                self.assertFalse(list(self.kernel.rglob('.mimi-browser-*')))
                 with owned_web_turn_browser_sources(self.root):
-                    self.fail('partial publication entered runtime')
-        self.assertEqual(self.targets[0].read_text(), patch_web_turn_browser_sources(*self.sources)[0])
-        self.assertEqual(self.targets[1].read_text(), self.sources[1])
-        self.assertFalse(list(self.kernel.rglob('.mimi-browser-*')))
-        with owned_web_turn_browser_sources(self.root):
-            self.assertEqual(self.read_pair(), patch_web_turn_browser_sources(*self.sources))
+                    self.assertEqual(self.read_pair(), expected)
 
     def test_staging_failure_publishes_neither_target(self):
         import tempfile as temp_module
         mkstemp = temp_module.mkstemp
-        count = 0
-        def fail_second(*args, **kwargs):
-            nonlocal count
-            count += 1
-            if count == 2:
-                raise OSError('injected staging failure')
-            return mkstemp(*args, **kwargs)
-        with patch('deploy.mimi_cli.mimi_kernel.tempfile.mkstemp', side_effect=fail_second):
-            with self.assertRaisesRegex(OSError, 'staging'):
-                with owned_web_turn_browser_sources(self.root):
-                    pass
-        self.assertEqual(self.read_pair(), self.sources)
-        self.assertFalse(list(self.kernel.rglob('.mimi-browser-*')))
+        for failed in range(1, len(self.targets) + 1):
+            with self.subTest(staging_position=failed):
+                count = 0
+                def fail_stage(*args, **kwargs):
+                    nonlocal count
+                    count += 1
+                    if count == failed:
+                        raise OSError('injected staging failure')
+                    return mkstemp(*args, **kwargs)
+                with patch('deploy.mimi_cli.mimi_kernel.tempfile.mkstemp', side_effect=fail_stage):
+                    with self.assertRaisesRegex(OSError, 'staging'):
+                        with owned_web_turn_browser_sources(self.root):
+                            self.fail('staging failure entered runtime')
+                self.assertEqual(self.read_pair(), self.sources)
+                self.assertFalse(list(self.kernel.rglob('.mimi-browser-*')))
 
     def test_lifetime_lease_blocks_another_reader_until_close(self):
         with owned_web_turn_browser_sources(self.root):
@@ -186,24 +210,32 @@ class OwnedBrowserSourceUpgradeTests(unittest.TestCase):
     def test_operator_change_during_staging_is_never_overwritten(self):
         import tempfile as temp_module
         mkstemp = temp_module.mkstemp
-        changed = self.sources[1] + '# new operator edit\n'
-        def stage(*args, **kwargs):
-            result = mkstemp(*args, **kwargs)
-            self.targets[1].write_text(changed)
-            return result
-        with patch('deploy.mimi_cli.mimi_kernel.tempfile.mkstemp', side_effect=stage):
-            with self.assertRaisesRegex(ValueError, 'source_changed_retry'):
-                with owned_web_turn_browser_sources(self.root):
-                    pass
-        self.assertEqual(self.read_pair(), (self.sources[0], changed))
+        for index, target in enumerate(self.targets):
+            with self.subTest(target=self.relative[index]):
+                changed = self.sources[index] + '# new operator edit\n'
+                def stage(*args, **kwargs):
+                    result = mkstemp(*args, **kwargs)
+                    target.write_text(changed)
+                    return result
+                with patch('deploy.mimi_cli.mimi_kernel.tempfile.mkstemp', side_effect=stage):
+                    with self.assertRaisesRegex(ValueError, 'source_changed_retry'):
+                        with owned_web_turn_browser_sources(self.root):
+                            self.fail('concurrent edit overwritten')
+                expected = list(self.sources)
+                expected[index] = changed
+                self.assertEqual(self.read_pair(), tuple(expected))
+                self.assertFalse(list(self.kernel.rglob('.mimi-browser-*')))
+                target.write_text(self.sources[index])
 
     def test_loaded_native_modules_require_restart_before_upgrade(self):
         import sys
-        with patch.dict(sys.modules, {'model_tools': SimpleNamespace()}):
-            with self.assertRaisesRegex(ValueError, 'fresh_imports'):
-                with owned_web_turn_browser_sources(self.root):
-                    pass
-        self.assertEqual(self.read_pair(), self.sources)
+        for name in ('gateway.platforms.api_server', 'model_tools', 'agent.tool_executor',
+                     'agent.agent_runtime_helpers', 'ui26_native_turn', 'gateway.platforms.api_server_runs'):
+            with self.subTest(module=name), patch.dict(sys.modules, {name: SimpleNamespace()}):
+                with self.assertRaisesRegex(ValueError, 'fresh_imports'):
+                    with owned_web_turn_browser_sources(self.root):
+                        self.fail('loaded native module upgraded')
+                self.assertEqual(self.read_pair(), self.sources)
 
     def test_normal_product_entry_upgrades_before_projection_and_releases_failed_entry(self):
         from deploy.mimi_cli.mimi_product_runtime import ProductRuntime
@@ -215,13 +247,17 @@ class OwnedBrowserSourceUpgradeTests(unittest.TestCase):
         reference.touch()
         config = dict(version=1, kernel_commit=COMMIT, provider='deepseek', model='test-model',
                       provider_key_file=str(reference), workspace=str(self.root))
-        runtime = ProductRuntime(self.root, self.root, self.root/'config.json')
+        # Another composition test patches __new__; restoring object.__new__
+        # leaves CPython's constructor slot changed for this shared test process.
+        # Allocate explicitly while exercising the real initializer/start path.
+        runtime = object.__new__(ProductRuntime)
+        ProductRuntime.__init__(runtime, self.root, self.root, self.root/'config.json')
         def private(path):
             if path == runtime.config_path:
                 return json.dumps(config)
             if path == reference:
                 return 'test-only-noncredential'
-            self.assertEqual(self.read_pair(), patch_web_turn_browser_sources(*self.sources))
+            self.assertEqual(self.read_pair(), self.planned_sources())
             with self.assertRaises(BlockingIOError):
                 with owned_web_turn_browser_sources(self.root):
                     pass
@@ -258,6 +294,11 @@ def native_probe():
     kernel = Path(os.environ['MIMI_BROWSER_NATIVE_KERNEL'])
     api_source, model_source = patch_web_turn_browser_sources(
         (kernel/'gateway/platforms/api_server.py').read_text(), (kernel/'model_tools.py').read_text())
+    model_source = patch_window_turn_sources({
+        'model_tools.py': model_source,
+        **{path: (kernel/path).read_text() for path in
+           ('agent/tool_executor.py', 'agent/agent_runtime_helpers.py')},
+    })['model_tools.py']
     # Exercise the real preparation composition on disposable source copies;
     # the pinned product source stays read-only throughout.
     from deploy.mimi_cli.ui26_host import prepare_native_sources
@@ -267,7 +308,7 @@ def native_probe():
     paths = set(CHANGES) | set(EDITS) | set(PATCHERS) | {
         'gateway/platforms/api_server.py', 'gateway/platforms/api_server_runs.py',
         'agent/turn_finalizer.py', 'agent/turn_context.py', 'agent/memory_manager.py',
-        'agent/tool_executor.py', 'tools/approval_gateway_wait.py', 'tools/terminal_tool.py',
+        'agent/tool_executor.py', 'agent/agent_runtime_helpers.py', 'tools/approval_gateway_wait.py', 'tools/terminal_tool.py',
         'gateway/run_startup.py', 'gateway/run_shutdown.py', 'cron/executions.py',
         'cron/scheduler.py', 'cron/scheduler_tick.py', 'model_tools.py'}
     with tempfile.TemporaryDirectory(prefix='browser-prepare-') as directory:

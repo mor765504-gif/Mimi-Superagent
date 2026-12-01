@@ -15,12 +15,14 @@ import {
   validatePluginUiEvent,
 } from '../../../web/features/plugin_apps/index.js';
 
-import {
+import { pathToFileURL } from 'node:url';
+import { pluginHostContracts } from '../../paired-backend-root.mjs';
+const {
   PluginContractError,
   loadFixtures,
-  validateMcpAppBridgeMessage as w02ValidateMcpAppBridgeMessage,
-  validatePluginUiEvent as w02ValidatePluginUiEvent,
-} from '../../../../runtime/plugin-host/contracts/index.mjs';
+  validateMcpAppBridgeMessage: w02ValidateMcpAppBridgeMessage,
+  validatePluginUiEvent: w02ValidatePluginUiEvent,
+} = await import(pathToFileURL(pluginHostContracts).href);
 
 import {
   bootConfinedSrcdocVm,

@@ -226,6 +226,8 @@ class ChatService:
         auth=self.session(request,sid)
         # Native messages return effective (possibly rotated) session identity.
         result=self.client(auth).open('GET','/api/sessions/'+escaped(sid)+'/messages')
+        from .desktop_capture import project_desktop_captures
+        result=project_desktop_captures(self.app,request,sid,result)
         dispatcher=self.config.get('dispatcher')
         projected=dispatcher.project_history(auth,result) if dispatcher else result
         privacy_ctrl=self._privacy_controller()

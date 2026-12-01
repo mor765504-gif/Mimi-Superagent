@@ -224,7 +224,7 @@ export function renderPluginManagementHTML(state, { say, en, theme = 'light', sh
     ? `<div class="plg-error-bar global" role="alert" data-plugin-global-error>
         <span>${esc(state.bannerError)}</span>
         <div class="plg-error-actions">
-          <button type="button" class="plg-btn mini" data-plugin-act="refresh-all">${esc(say('重试回读', 'Retry Readback'))}</button>
+          <button type="button" class="plg-btn mini" data-plugin-act="refresh-all">${esc(say('重试', 'Retry'))}</button>
           <button type="button" class="plg-btn mini ghost" data-plugin-act="clear-global-error">${esc(say('关闭提示', 'Dismiss'))}</button>
         </div>
       </div>`
@@ -267,7 +267,7 @@ export function renderPluginManagementHTML(state, { say, en, theme = 'light', sh
     const installedHtml = installedPlugins.length
       ? `<div class="plg-grid" data-plugin-installed-list>${installedPlugins.map(p => renderInstalledPluginCard(p, state, say, en, theme)).join('')}</div>`
       : `<div class="plg-empty-box" data-plugin-installed-empty>
-          <p>${esc(say('当前尚未安装任何扩展插件；已安装插件默认停用 (installed_disabled)，经显式授权与健康探测通过后方进入已就绪 (READY)。', 'No plugins installed yet. Installed packages commit as installed_disabled and become READY only after explicit grant, enable, and healthy probe.'))}</p>
+          <p>${esc(say('还没有安装插件。安装后，请按提示授权并启用。', 'No plugins installed yet. After installation, follow the prompts to authorize and enable them.'))}</p>
           <button type="button" class="plg-btn primary" data-plugin-tab="discover">${esc(say('浏览插件市场', 'Browse Plugin Market'))}</button>
         </div>`;
 
@@ -296,14 +296,11 @@ export function renderPluginManagementHTML(state, { say, en, theme = 'light', sh
     const extCat = state.extCategory || 'all';
     const filteredExt = extCat === 'all' ? extItems : extItems.filter(it => it.category === extCat);
     const extAppsSectionHtml = extItems.length
-      ? `<section class="plg-extapps-sec" data-ext-apps-section aria-label="${esc(say('内置官方 MCP UI 扩展包', 'Built-in Official MCP Apps'))}">
+      ? `<section class="plg-extapps-sec" data-ext-apps-section aria-label="${esc(say('内置交互应用', 'Built-in interactive apps'))}">
           <div class="plg-sec-head">
             <div>
-              <h4>${esc(say('内置官方 MCP UI 扩展包', 'Built-in Official MCP Apps'))} (${extItems.length})</h4>
-              <small>${esc(say(
-                `锁定 @modelcontextprotocol/ext-apps v${extApps.bundle_version || '2.0.4'} · 标准 AppBridge + GenUI + MGRS 按需启动；已安装 4 套官方 Skills`,
-                `Pinned @modelcontextprotocol/ext-apps v${extApps.bundle_version || '2.0.4'} · AppBridge -> GenUI -> MGRS on-demand; 4 Skills installed`,
-              ))}</small>
+              <h4>${esc(say('内置交互应用', 'Built-in interactive apps'))} (${extItems.length})</h4>
+              <small>${esc(say('需要时打开，首次使用需授权。', 'Open an app when you need it. Authorization is required on first use.'))}</small>
             </div>
             <div class="plg-presets" role="tablist" aria-label="${esc(say('扩展分类筛选', 'Extension categories'))}">
               <button type="button" role="tab" data-ext-cat="all" aria-selected="${String(extCat === 'all')}">${esc(say('全部', 'All'))} (${extItems.length})</button>
@@ -317,28 +314,26 @@ export function renderPluginManagementHTML(state, { say, en, theme = 'light', sh
             ${filteredExt.map(item => {
               const title = en ? item.name_en : item.name_zh;
               const desc = en ? item.description_en : item.description_zh;
-              const runnerBadge = item.runner_kind === 'uv' ? 'uv (Python)' : `npm@${item.pinned_version}`;
               const isBusy = state.extPendingId === item.app_id;
               return `<article class="plg-card ext-app" data-ext-app-card="${esc(item.app_id)}" data-ext-category="${esc(item.category)}" data-runtime-state="${esc(item.runtime_state || 'stopped')}">
                 <div class="plg-card-head">
                   <div class="plg-ident">
                     <div class="plg-ident-text">
                       <b class="plg-title">${esc(title)}</b>
-                      <span class="plg-sub">${esc(item.plugin_id)} · ${esc(en ? item.category : item.category_zh)} · <code>${esc(item.entry_tool)}</code></span>
+                      <span class="plg-sub">${esc(en ? item.category : item.category_zh)}</span>
                     </div>
                   </div>
-                  <span class="plg-badge" data-tone="${item.runtime_state === 'ready' ? 'ok' : 'neutral'}">${esc(item.runtime_state === 'ready' ? say('运行中', 'Ready') : say('按需待命', 'On-demand'))}</span>
+                  <span class="plg-badge" data-tone="${item.runtime_state === 'ready' ? 'ok' : 'neutral'}">${esc(item.runtime_state === 'ready' ? say('运行中', 'Running') : say('未启动', 'Opens on demand'))}</span>
                 </div>
                 <div class="plg-meta-pills">
-                  <span class="plg-meta-pill"><code>${esc(runnerBadge)}</code></span>
                   ${item.is_demo_dataset
                     ? `<span class="plg-meta-pill warn" data-demo-disclosure="true">${esc(say('演示数据 · 非真实业务数据', 'Demo Data · Non-production'))}</span>`
-                    : `<span class="plg-meta-pill">${esc(say('实时执行', 'Live Local/API'))}</span>`}
+                    : ''}
                 </div>
                 <p class="plg-desc">${esc(desc)}</p>
                 <div class="plg-actions">
                   <button type="button" class="plg-btn primary" data-plugin-act="open-ext-app" data-ext-app-id="${esc(item.app_id)}" ${isBusy ? 'disabled' : ''}>
-                    ${esc(isBusy ? say('MGRS 授权启动中…', 'Launching via MGRS…') : say('授权并打开 UI', 'Authorize & Open UI'))}
+                    ${esc(isBusy ? say('正在打开…', 'Opening…') : say('授权并打开', 'Authorize and open'))}
                   </button>
                 </div>
               </article>`;
@@ -350,8 +345,8 @@ export function renderPluginManagementHTML(state, { say, en, theme = 'light', sh
     bodyHtml = `<section class="plg-pane" data-plugin-pane="installed" aria-label="${esc(say('已安装插件与连接器', 'Installed Plugins & Connectors'))}">
       <div class="plg-sec-head">
         <div>
-          <h4>${esc(say('已安装插件实例', 'Installed Plugins'))} (${installedPlugins.length})</h4>
-          <small>${esc(say('严格区分包状态 (package_state) 与运行态 (runtime_state)；仅授权且实测健康时显示已就绪', 'Separates package_state from runtime_state; READY requires active grant and healthy probe'))}</small>
+          <h4>${esc(say('已安装插件', 'Installed Plugins'))} (${installedPlugins.length})</h4>
+          <small>${esc(say('授权、启用并通过检查后，插件才会显示为已就绪。', 'Plugins show as ready after authorization, activation, and a successful check.'))}</small>
         </div>
       </div>
       ${installedHtml}
@@ -367,12 +362,12 @@ export function renderPluginManagementHTML(state, { say, en, theme = 'light', sh
           ${esc(say('已安装与连接器', 'Installed & Connectors'))} (${installedPlugins.length})
         </button>
         <button type="button" role="tab" data-plugin-tab="discover" aria-selected="${String(state.activeTab === 'discover')}">
-          ${esc(say('发现市场 (Discover)', 'Discover Market'))}
+          ${esc(say('发现市场', 'Discover Market'))}
         </button>
       </div>
       <div class="plg-toolbar-right">
-        ${state.loading ? `<span class="plg-sync-tag" data-plugin-syncing>${esc(say('同步宿主回读…', 'Syncing readback…'))}</span>` : ''}
-        <button type="button" class="plg-btn" data-plugin-act="refresh-all" ${state.loading ? 'disabled' : ''}>${esc(say('回读刷新', 'Refresh'))}</button>
+        ${state.loading ? `<span class="plg-sync-tag" data-plugin-syncing>${esc(say('正在同步…', 'Syncing…'))}</span>` : ''}
+        <button type="button" class="plg-btn" data-plugin-act="refresh-all" ${state.loading ? 'disabled' : ''}>${esc(say('刷新', 'Refresh'))}</button>
       </div>
     </div>
     ${topErrorHtml}

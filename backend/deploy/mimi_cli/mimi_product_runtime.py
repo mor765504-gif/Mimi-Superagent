@@ -850,9 +850,33 @@ class ProductRuntime:
             from .native_gui_runtime import mount as mount_native_gui
             native_gui = mount_native_gui(app, self.kernel, private_bin_dirs=(root/'bin',))
             self.native_gui_runtime = native_gui
+            from server.features.desktop_target.feature import DesktopTargets, register as register_desktop_targets
+            from .desktop_window_grant import DesktopWindowGrant
+            window_grant = DesktopWindowGrant(config.get('desktop_window_grant_file'),
+                scope=scope, workspace=workspace, readiness=lambda env: native_gui.doctor(environment=env))
+            app.services['desktop_window_grant'] = window_grant
+            # Install the missing host resolver without replacing an existing authority.
+            app.services.setdefault('mimi_environment', window_grant)
+            # Host configuration grants desktop scope independently of remote login.
+            app.services.setdefault('desktop_target.policy', dict(config.get('desktop_target') or {}))
+            def current_desktop_policy(facts, sid):
+                if (facts.get('principal'), facts.get('profile')) != scope:
+                    return {}
+                policy = app.services.get('desktop_target.policy', {})
+                return policy(facts, sid) if callable(policy) else dict(policy)
+            desktop_targets = DesktopTargets(app, native_gui, selector='live-owner', policy=current_desktop_policy)
+            app.services['desktop_target'] = desktop_targets
+            register_desktop_targets(app)  # explicit product route registration, outside legacy feature index
+            self.kernel.runner._mimi_desktop_targets = desktop_targets
             gui_cleanup = self.ui_cleanup
             def cleanup_native_gui():
                 try:
+                    if getattr(self.kernel.runner, '_mimi_desktop_targets', None) is desktop_targets:
+                        del self.kernel.runner._mimi_desktop_targets
+                    app.services.pop('desktop_target', None)
+                    app.services.pop('desktop_window_grant', None)
+                    if app.services.get('mimi_environment') is window_grant:
+                        app.services.pop('mimi_environment', None)
                     native_gui.close(); self.native_gui_runtime = None
                 except BaseException as gui_error:
                     try: gui_cleanup()

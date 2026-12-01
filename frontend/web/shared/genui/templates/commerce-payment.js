@@ -427,10 +427,7 @@ export function validateCommercePaymentBlock(block, deps = {}) {
     };
   }
 
-  // 1. Sensitive payment field check (PAN, CVV, PIN, secrets)
-  if (containsSensitivePaymentFields(block)) {
-    diagnostics.push('sensitive_payment_field_forbidden');
-  }
+  let signatureVerified = false;
 
   // 2. MGRS E3/G12 self-approval rejection
   if (
@@ -475,12 +472,14 @@ export function validateCommercePaymentBlock(block, deps = {}) {
     if (typeof sig !== 'string' || !sig.trim() || (alg && alg !== 'hmac-sha256')) {
       diagnostics.push('payment_block_unsigned_or_forged');
     } else if (typeof deps.verifySignature === 'function') {
-      if (deps.verifySignature(block) !== true) {
+      signatureVerified = deps.verifySignature(block) === true;
+      if (!signatureVerified) {
         diagnostics.push('payment_block_signature_invalid');
       }
     } else if (typeof deps.secretKey === 'string' && deps.secretKey) {
       const expected = hmacSha256Hex(deps.secretKey, canonicalCommercePayload(block));
-      if (!constantTimeHexEqual(sig, expected)) {
+      signatureVerified = constantTimeHexEqual(sig, expected);
+      if (!signatureVerified) {
         diagnostics.push('payment_block_signature_invalid');
       }
     } else if (deps.allowStaticSchemaOnly === true) {
@@ -508,6 +507,15 @@ export function validateCommercePaymentBlock(block, deps = {}) {
     }
   }
 
+  // Exempt only independently authenticated, fixed-format host metadata;
+  // static validation and raw/unsigned inputs keep the normal redaction policy.
+  const scan = { ...block };
+  if (signatureVerified && block.signature_alg === 'hmac-sha256') {
+    if (typeof block.host_signature === 'string' && /^[0-9a-f]{64}$/.test(block.host_signature)) delete scan.host_signature;
+    if (typeof block.effect_id === 'string' && /^[0-9a-f]{24}$/.test(block.effect_id)) delete scan.effect_id;
+  }
+  if (containsSensitivePaymentFields(scan)) diagnostics.push('sensitive_payment_field_forbidden');
+
   const dedup = [...new Set(diagnostics)];
   return {
     valid: dedup.length === 0,
@@ -532,7 +540,7 @@ function renderSingleCommerceNode(block, deps = {}) {
   }
 
   if (tag === 'CheckoutSummary') {
-    const amt = safe.amount_display || `${(Number(safe.amount_minor) / 100).toFixed(2)} ${safe.currency}`;
+    const amt = formatSandboxAmount(safe.amount_minor, safe.currency);
     const items = Array.isArray(safe.items) ? safe.items : [];
     const itemsHtml = items.length
       ? `<ul class="gu-checkout-items">${items.map(it => `<li><span>${esc(it.title || it.sku)}</span> × ${esc(it.quantity)}</li>`).join('')}</ul>`
@@ -543,7 +551,7 @@ function renderSingleCommerceNode(block, deps = {}) {
   }
 
   if (tag === 'UserTakeoverGate') {
-    const amt = safe.amount_display || `${(Number(safe.amount_minor) / 100).toFixed(2)} ${safe.currency}`;
+    const amt = formatSandboxAmount(safe.amount_minor, safe.currency);
     const checkoutUrl = safeHref(safe.checkout_url || '') || '';
     return `<section class="gu-commerce-card gu-takeover-gate" role="region" aria-label="用户最终支付接管" data-commerce-tag="UserTakeoverGate" data-host-takeover="true" data-pause-agent-observation="true" data-sensitive-input-isolated="true" data-order-ref="${esc(safe.order_ref)}" data-takeover-nonce="${esc(safe.takeover_nonce)}" data-mgrs-policy="E3_G12">` +
       `<header><b>请本人确认并完成支付</b><span>${esc(amt)}</span></header>` +
@@ -552,15 +560,15 @@ function renderSingleCommerceNode(block, deps = {}) {
   }
 
   if (tag === 'PaymentReceipt') {
-    const amt = safe.amount_display || `${(Number(safe.amount_minor) / 100).toFixed(2)} ${safe.currency}`;
+    const amt = formatSandboxAmount(safe.amount_minor, safe.currency);
     return `<section class="gu-commerce-card gu-payment-receipt" data-commerce-tag="PaymentReceipt" data-receipt-id="${esc(safe.receipt_id)}" data-order-ref="${esc(safe.order_ref)}" data-effect-id="${esc(safe.effect_id)}" data-provider-status="${esc(safe.provider_status)}">` +
       `<header><b>支付回执 · ${esc(safe.provider_status)}</b><span>${esc(amt)}</span></header>` +
       `<dl class="gu-tool-kv"><dt>回执号</dt><dd>${esc(safe.receipt_id)}</dd><dt>订单号</dt><dd>${esc(safe.order_ref)}</dd><dt>幂等凭证</dt><dd>${esc(safe.effect_id)}</dd></dl></section>`;
   }
 
   if (tag === 'PriceChangeAlert') {
-    const prev = safe.previous_amount_display || `${(Number(safe.previous_amount_minor) / 100).toFixed(2)} ${safe.currency}`;
-    const curr = safe.current_amount_display || `${(Number(safe.current_amount_minor) / 100).toFixed(2)} ${safe.currency}`;
+    const prev = formatSandboxAmount(safe.previous_amount_minor, safe.currency);
+    const curr = formatSandboxAmount(safe.current_amount_minor, safe.currency);
     return `<section class="gu-commerce-card gu-price-change-alert" role="alert" data-commerce-tag="PriceChangeAlert" data-order-ref="${esc(safe.order_ref)}" data-reconfirm-required="true">` +
       `<header><b>价格发生变动，需重新确认</b></header>` +
       `<p class="gu-text">原报价 ${esc(prev)} → 最新报价 ${esc(curr)}（原确认已失效，请本人重新接管确认）</p></section>`;
@@ -576,14 +584,22 @@ function renderSingleCommerceNode(block, deps = {}) {
   return '';
 }
 
+function formatSandboxAmount(minor, currency) {
+  const code = typeof currency === 'string' ? currency.toUpperCase() : '';
+  if (!Number.isSafeInteger(minor) || minor < 0 || !/^[A-Z]{3}$/.test(code)) return '—';
+  if (code === 'KRW' || code === 'JPY') return `${minor} ${code}`;
+  // Match the sandbox's two-decimal default without floating-point rounding.
+  return `${Math.floor(minor / 100)}.${String(minor % 100).padStart(2, '0')} ${code}`;
+}
+
 function projectCommercePlainText(blocks) {
   return blocks.map(b => {
     const tag = b.type || b.tag;
     if (tag === 'ProductCard') return `[商品] ${b.title} · ${b.price} ${b.currency} (${b.merchant})`;
-    if (tag === 'CheckoutSummary') return `[结算单] ${b.merchant_name} · ${b.amount_display || b.amount_minor} ${b.currency} (order: ${b.order_ref})`;
-    if (tag === 'UserTakeoverGate') return `[待用户接管付款] ${b.order_ref} · ${b.amount_display || b.amount_minor} ${b.currency} (MGRS E3/G12)`;
-    if (tag === 'PaymentReceipt') return `[支付回执] ${b.receipt_id} · ${b.provider_status} · ${b.amount_display || b.amount_minor}`;
-    if (tag === 'PriceChangeAlert') return `[价格变动提醒] ${b.order_ref}：${b.previous_amount_display || b.previous_amount_minor} -> ${b.current_amount_display || b.current_amount_minor}`;
+    if (tag === 'CheckoutSummary') return `[结算单] ${b.merchant_name} · ${formatSandboxAmount(b.amount_minor, b.currency)} (order: ${b.order_ref})`;
+    if (tag === 'UserTakeoverGate') return `[待用户接管付款] ${b.order_ref} · ${formatSandboxAmount(b.amount_minor, b.currency)} (MGRS E3/G12)`;
+    if (tag === 'PaymentReceipt') return `[支付回执] ${b.receipt_id} · ${b.provider_status} · ${formatSandboxAmount(b.amount_minor, b.currency)}`;
+    if (tag === 'PriceChangeAlert') return `[价格变动提醒] ${b.order_ref}：${formatSandboxAmount(b.previous_amount_minor, b.currency)} -> ${formatSandboxAmount(b.current_amount_minor, b.currency)}`;
     if (tag === 'PaymentUnknownReconcile') return `[支付待对账] ${b.order_ref} · effect=${b.effect_id} (禁止重复扣款)`;
     return '';
   }).filter(Boolean).join('\n');

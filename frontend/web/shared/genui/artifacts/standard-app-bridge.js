@@ -52,6 +52,25 @@ export function createMimiHostStyles(doc = globalThis.document) {
   };
 }
 
+function filterCspSources(values) {
+  return Array.isArray(values)
+    ? values.filter(value => typeof value === 'string' && /^https?:\/\/[^\s;&"'<>]+$/i.test(value))
+    : [];
+}
+
+function exactHttpsOrigins(values) {
+  const origins = new Set();
+  for (const value of filterCspSources(values)) {
+    try {
+      const url = new URL(value);
+      if (url.protocol === 'https:' && !url.hostname.includes('*') && value === url.origin) {
+        origins.add(url.origin);
+      }
+    } catch {}
+  }
+  return origins;
+}
+
 /**
  * Prepare official `text/html;profile=mcp-app` HTML for sandboxed iframe `srcdoc` rendering
  * without altering the official UI layout or allowing `allow-same-origin`.
@@ -59,6 +78,7 @@ export function createMimiHostStyles(doc = globalThis.document) {
 export function prepareStandardMcpAppHtml({
   html = '',
   csp = null,
+  approvedFrameOrigins = [],
   doc = globalThis.document,
 } = {}) {
   let out = String(html || '');
@@ -72,14 +92,14 @@ export function prepareStandardMcpAppHtml({
   }
 
   // Honor declared external resource/connect domains inside CSP while keeping strict self/script containment.
-  const resDomains = Array.isArray(csp?.resourceDomains)
-    ? csp.resourceDomains.filter(d => typeof d === 'string' && /^https?:\/\//i.test(d))
-    : [];
-  const connDomains = Array.isArray(csp?.connectDomains)
-    ? csp.connectDomains.filter(d => typeof d === 'string' && /^https?:\/\//i.test(d))
-    : [];
+  const resDomains = filterCspSources(csp?.resourceDomains);
+  const connDomains = filterCspSources(csp?.connectDomains);
+  // Guest metadata is a request, not host approval. Deny nested frames by default.
+  const approved = exactHttpsOrigins(approvedFrameOrigins);
+  const frameDomains = [...exactHttpsOrigins(csp?.frameDomains)].filter(origin => approved.has(origin));
+  const frameSources = frameDomains.length ? frameDomains.join(' ') : "'none'";
   const localOriginSrc = origin && /^https?:\/\//i.test(origin) ? ` ${origin}` : '';
-  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:${localOriginSrc} ${resDomains.join(' ')}; connect-src 'self' data: blob:${localOriginSrc} ${connDomains.join(' ')} ${resDomains.join(' ')}; img-src * data: blob:; media-src * data: blob:; font-src * data: blob:; style-src * 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'">`;
+  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="frame-src ${frameSources}; default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:${localOriginSrc} ${resDomains.join(' ')}; connect-src 'self' data: blob:${localOriginSrc} ${connDomains.join(' ')} ${resDomains.join(' ')}; img-src * data: blob:; media-src * data: blob:; font-src * data: blob:; style-src * 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'">`;
 
   if (/<head[^>]*>/i.test(out)) {
     return out.replace(/<head([^>]*)>/i, `<head$1>\n  ${cspMeta}`);

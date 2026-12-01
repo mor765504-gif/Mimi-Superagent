@@ -39,10 +39,15 @@ def preserve_web_browser_definition(assembled, selected):
     tool that was absent there, or manufacture a schema/handler substitute.
     """
     from .native_browser_bridge import TOOL_NAME
-    if any(td['function']['name'] == TOOL_NAME for td in assembled):
-        return assembled
-    browser = [td for td in selected if td['function']['name'] == TOOL_NAME]
-    return [*assembled, *browser] if browser else assembled
+    # Native desktop must also remain direct when selected by the existing
+    # registry/toolsets; a window-only turn cannot use the generic search bridge.
+    result = assembled
+    for name in (TOOL_NAME, 'desktop_gui'):
+        if not any(td['function']['name'] == name for td in result):
+            direct = [td for td in selected if td['function']['name'] == name]
+            if direct:
+                result = [*result, *direct]
+    return result
 
 
 _WEB_BROWSER_API_ANCHOR = '        from ui26_native_turn import factory_kwargs  # ui26-native-turn-v1\n'
@@ -90,10 +95,12 @@ def patch_web_turn_browser_sources(api_source, model_tools_source):
 
 @contextmanager
 def owned_web_turn_browser_sources(state_root):
-    """Upgrade only the setup-owned copy, before imports, and fence its readers.
+    """Upgrade browser and window dispatch in the owned copy before imports.
+
+    Fence all readers for the runtime lifetime.
 
     Keep the lease until ProductRuntime closes (native imports may be lazy).
-    Both edits are planned/compiled and staged before either atomic replacement.
+    All edits are planned/compiled and staged before atomic replacements.
     A crash between replacements is repaired by the same idempotent planner on
     next entry; no configuration projection or whole-kernel reprepare is needed.
     """
@@ -122,19 +129,28 @@ def owned_web_turn_browser_sources(state_root):
         owned(marker)
         if marker.read_bytes() != b'mimi-owned\n':
             raise ValueError('product_owned_browser_kernel_marker_required')
-        for directory in (kernel/'gateway', kernel/'gateway/platforms'):
+        for directory in (kernel/'gateway', kernel/'gateway/platforms', kernel/'agent'):
             owned(directory, True)
-        targets = (kernel/'gateway/platforms/api_server.py', kernel/'model_tools.py')
+        relative = ('gateway/platforms/api_server.py', 'model_tools.py',
+                    'agent/tool_executor.py', 'agent/agent_runtime_helpers.py', 'ui26_native_turn.py',
+                    'gateway/platforms/api_server_runs.py')
+        targets = tuple(kernel/path for path in relative)
         modes = [stat.S_IMODE(owned(path).st_mode) for path in targets]
         before = [path.read_bytes() for path in targets]
-        planned = patch_web_turn_browser_sources(*(data.decode('utf-8') for data in before))
+        sources = dict(zip(relative, (data.decode('utf-8') for data in before)))
+        sources['gateway/platforms/api_server.py'], sources['model_tools.py'] = patch_web_turn_browser_sources(
+            sources['gateway/platforms/api_server.py'], sources['model_tools.py'])
+        sources = patch_window_turn_sources(sources)
+        sources['ui26_native_turn.py'] = patch_window_conversation_source(sources['ui26_native_turn.py'])
+        planned = tuple(sources[path] for path in relative)
         for path, source in zip(targets, planned):
             compile(source, str(path), 'exec')
         changes = [(path, old, source.encode('utf-8'), mode)
                    for path, old, source, mode in zip(targets, before, planned, modes)
                    if old != source.encode('utf-8')]
         if changes:
-            for name in ('gateway.platforms.api_server', 'model_tools'):
+            for name in ('gateway.platforms.api_server', 'model_tools', 'agent.tool_executor',
+                         'agent.agent_runtime_helpers', 'ui26_native_turn', 'gateway.platforms.api_server_runs'):
                 module = sys.modules.get(name)
                 if module is not None:
                     raise ValueError('browser_kernel_upgrade_requires_fresh_imports: ' + name)
@@ -166,6 +182,119 @@ def owned_web_turn_browser_sources(state_root):
                 temporary.unlink(missing_ok=True)
         finally:
             os.close(fd)
+
+
+def patch_window_conversation_source(source):
+    """Upgrade only the owned conversation seam, preserving unrelated helpers."""
+    canonical = (Path(__file__).parents[1]/'hermes/ui26_native_turn.py').read_text()
+    start = canonical.index('    # Host-only selection service')
+    end = canonical.index('    with operation_scope(binding), memory_evidence_scope', start)
+    block = canonical[start:end]
+    prior_block = block.replace('    if binding is None or desktop is None:\n        agent._mimi_window_tool_guard = None\n', '')
+    old = '    with memory_evidence_scope(agent, binding), _media_cm:\n'
+    prior = '    with memory_evidence_scope(agent, binding), _media_cm, desktop_cm:\n'
+    current = '    with operation_scope(binding), memory_evidence_scope(agent, binding), _media_cm, desktop_cm:\n'
+    if block not in source:
+        if source.count(prior_block) == 1:
+            source = source.replace(prior_block, block, 1)
+        elif source.count(old) == 1 and 'desktop_cm' not in source:
+            source = source.replace(old, block + current, 1)
+        else:
+            raise ValueError('unsupported_window_conversation_seam')
+    if prior in source:
+        source = source.replace(prior, current, 1)
+    source = source.replace('        with operation_scope(binding), gateway_turn(binding.runner, turn, agent):',
+                            '        with gateway_turn(binding.runner, turn, agent):', 1)
+    if source.count(current) != 1 or source.count('        with gateway_turn(binding.runner, turn, agent):') != 1:
+        raise ValueError('unsupported_window_conversation_scope')
+    compile(source, 'ui26_native_turn.py', 'exec')
+    return source
+
+
+_WINDOW_SEAMS = {
+    'agent/tool_executor.py': (
+        ('_parse_tool_call', 'enforce_window_turn_tool(tool_call.function.name, agent)'),
+        ('_dispatch_authorized_once', 'enforce_window_turn_tool(ref.name, agent)'),
+        ('_dispatch_authorized_once._mimi_execute', 'enforce_window_turn_tool(ref.name, agent)'),
+        ('_run_agent_tool_execution_middleware', 'enforce_window_turn_tool(function_name, agent)'),
+    ),
+    'agent/agent_runtime_helpers.py': (('invoke_tool', 'enforce_window_turn_tool(function_name, agent)'),),
+    'model_tools.py': (('handle_function_call', 'enforce_window_turn_tool(function_name)'),
+                       ('_execute_tool._dispatch', 'enforce_window_turn_tool(function_name)'),),
+}
+
+
+def _window_insertion(expression, indent=4):
+    text = ('    # mimi-window-dispatch-v18\n'
+            '    from deploy.mimi_cli.native_gui_runtime import enforce_window_turn_tool\n'
+            '    ' + expression + '\n')
+    return ''.join(' ' * (indent - 4) + line for line in text.splitlines(keepends=True))
+
+
+def unpatch_window_turn_source(source, path):
+    if path == 'gateway/platforms/api_server_runs.py':
+        field = '    _mimi_window_tool_guard: Any = None  # host-owned desktop turn fence\n'
+        if source.count(field) > 1:
+            raise ValueError('duplicate_window_run_field')
+        source = source.replace(field, '', 1)
+    from collections import Counter
+    counts = Counter(expression for _, expression in _WINDOW_SEAMS.get(path, ()))
+    for expression, count in counts.items():
+        import re
+        pattern = r'(?m)^([ ]*)# mimi-window-dispatch-v18\n\1from deploy.mimi_cli.native_gui_runtime import enforce_window_turn_tool\n\1' + re.escape(expression) + r'\n'
+        found = len(re.findall(pattern, source))
+        if found:
+            if found != count:
+                raise ValueError('duplicate_window_dispatch_seam:' + path)
+            source = re.sub(pattern, '', source)
+    if 'mimi-window-dispatch-v18' in source:
+        raise ValueError('changed_window_dispatch_seam:' + path)
+    return source
+
+
+def patch_window_turn_sources(sources):
+    """Owned kernel entry points only; an unknown/missing seam aborts startup."""
+    import ast
+    result = dict(sources)
+    runs_path = 'gateway/platforms/api_server_runs.py'
+    if runs_path in sources:
+        source = sources[runs_path]
+        anchor = '    turn_author: Optional[Dict[str, Any]] = None  # memory-attribution label only; grants nothing\n'
+        field = '    _mimi_window_tool_guard: Any = None  # host-owned desktop turn fence\n'
+        if source.count(anchor) != 1 or (field in source and anchor + field not in source):
+            raise ValueError('unexpected_native_launch_descriptor')
+        if field not in source:
+            result[runs_path] = source.replace(anchor, anchor + field)
+    for path, seams in _WINDOW_SEAMS.items():
+        source = sources[path]
+        clean = unpatch_window_turn_source(source, path)
+        tree = ast.parse(clean)
+        inserts = []
+        for name, expression in seams:
+            parent = tree
+            nodes = []
+            for part in name.split('.'):
+                nodes = [n for n in ast.walk(parent) if n is not parent and isinstance(n, ast.FunctionDef) and n.name == part]
+                if len(nodes) != 1:
+                    break
+                parent = nodes[0]
+            if len(nodes) != 1:
+                raise ValueError('missing_window_dispatch_seam:' + path + ':' + name)
+            node = nodes[0]
+            body = node.body
+            first = 1 if isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) and isinstance(body[0].value.value, str) else 0
+            if len(body) <= first:
+                raise ValueError('empty_window_dispatch_seam:' + name)
+            inserts.append((body[first].lineno - 1, _window_insertion(expression, body[first].col_offset)))
+        lines = clean.splitlines(keepends=True)
+        for offset, insertion in sorted(inserts, reverse=True):
+            lines.insert(offset, insertion)
+        planned = ''.join(lines)
+        if 'mimi-window-dispatch-v18' in source and source != planned:
+            raise ValueError('changed_window_dispatch_placement:' + path)
+        compile(planned, path, 'exec')
+        result[path] = planned
+    return result
 
 
 async def _maybe_await(value):

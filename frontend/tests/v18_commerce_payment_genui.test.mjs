@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 
@@ -21,6 +22,7 @@ import {
 import { compileBlock } from '../web/shared/genui/blocks.js';
 import {
   COMMERCE_PAYMENT_TAGS,
+  canonicalCommercePayload,
   signCommercePayload,
   validateCommercePaymentBlock,
   renderCommercePaymentBlock,
@@ -305,4 +307,39 @@ test('PAY02 validate.mjs and renderCommercePaymentBlock REJECT forged, unsigned,
   const redacted = redactSensitivePaymentFields(withPan);
   assert.equal(redacted.cvv, '[REDACTED]');
   assert.doesNotMatch(redacted.title, /4111/);
+});
+
+test('checkout displays the authoritative amount in the correct currency units', () => {
+  for (const [currency, amount, expected] of [['KRW', 2610000, '2610000 KRW'], ['JPY', 500, '500 JPY'], ['USD', 500, '5.00 USD'], ['CNY', 500, '5.00 CNY']]) {
+    for (const includeDisplay of [true, false]) {
+      const payload = signCommercePayload({
+        type: 'CheckoutSummary', order_ref: 'ord-currency', merchant_name: 'Fixture',
+        currency, amount_minor: amount,
+        ...(includeDisplay ? { amount_display: `${(amount / 100).toFixed(2)} ${currency}` } : {}),
+      }, SECRET_KEY);
+      const result = renderCommercePaymentBlock(payload, { secretKey: SECRET_KEY });
+      assert.equal(result.valid, true, JSON.stringify(result.diagnostics));
+      assert.ok(result.html.includes(expected), result.html);
+      assert.ok(result.plain_text.includes(expected), result.plain_text);
+    }
+  }
+});
+
+test('verified sandbox receipt digest is not mistaken for card data', () => {
+  const base = {
+    type: 'PaymentReceipt', order_ref: 'ord-digest-fixture', receipt_id: 'receipt-fixture',
+    effect_id: 'abcdef123456789012345abc', provider: 'stripe', currency: 'USD',
+    amount_minor: 1200, provider_status: 'succeeded', signature_alg: 'hmac-sha256',
+  };
+  function signed(fields) {
+    return { ...fields, host_signature: createHmac('sha256', SECRET_KEY)
+      .update(canonicalCommercePayload(fields)).digest('hex') };
+  }
+  const deps = { secretKey: SECRET_KEY };
+  const receipt = signed(base);
+  assert.equal(validateCommercePaymentBlock(receipt, deps).valid, true);
+  assert.equal(validateCommercePaymentBlock({ ...receipt, amount_minor: 99 }, deps).valid, false);
+  assert.equal(validateCommercePaymentBlock(receipt).valid, false);
+  assert.equal(validateCommercePaymentBlock(signed({ ...base, card_number: '4111111111111111' }), deps).valid, false);
+  assert.equal(validateCommercePaymentBlock(signed({ ...base, effect_id: '4111111111111111' }), deps).valid, false);
 });

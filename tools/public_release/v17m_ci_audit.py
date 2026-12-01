@@ -155,9 +155,11 @@ ALLOWED_VPS_SNAPSHOT_SYMLINKS: frozenset[str] = frozenset(
 BACKEND_MAPPED_PREFIXES: tuple[str, ...] = (
     "core/",
     "adapters/",
+    "android/",
     "deploy/",
     "attendance/",
     "engineering/",
+    "ios/",
     "plugins/",
     "runtime/",
     "sre/",

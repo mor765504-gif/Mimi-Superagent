@@ -61,7 +61,12 @@ def _load_mimi_pure_module():
     mod = sys.modules.get("mimi_pure")
     if mod is not None:
         return mod
-    plugin_path = Path(__file__).resolve().parents[4] / "plugins" / "mimi-pure" / "mimi_pure.py"
+    repo_root = Path(__file__).resolve().parents[4]
+    plugin_path = repo_root / "plugins" / "mimi-pure" / "mimi_pure.py"
+    if not plugin_path.is_file():
+        paired_path = repo_root / "backend" / "plugins" / "mimi-pure" / "mimi_pure.py"
+        if paired_path.is_file():
+            plugin_path = paired_path
     spec = importlib.util.spec_from_file_location("mimi_pure", plugin_path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"Unable to load mimi_pure plugin from {plugin_path}")

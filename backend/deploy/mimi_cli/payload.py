@@ -356,6 +356,7 @@ DISTRIBUTION_FILES = (INVOCATION_FILES + STUDENT_FILES + FOUNDATION_CORE_FILES +
     'deploy/mimi_cli/mimi_workshop_flags.py',
     'deploy/mimi_cli/native_browser_bridge.py',
     'deploy/mimi_cli/native_gui_runtime.py',
+    'deploy/mimi_cli/desktop_window_grant.py',
     'deploy/mimi_cli/mimi_run_control.py',
     'deploy/mimi_cli/mimi_environment.py',
     'deploy/mimi_cli/mimi_vm_runtime.py',

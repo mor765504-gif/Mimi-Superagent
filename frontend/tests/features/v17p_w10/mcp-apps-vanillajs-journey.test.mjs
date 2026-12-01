@@ -19,10 +19,12 @@ import {
   mountPluginAppContainer,
 } from '../../../web/features/plugin_apps/index.js';
 
-import {
-  validateMcpAppBridgeMessage as w02ValidateMcpAppBridgeMessage,
-  validatePluginInvocationResult as w02ValidatePluginInvocationResult,
-} from '../../../../runtime/plugin-host/contracts/index.mjs';
+import { pathToFileURL } from 'node:url';
+import { backendRoot, pluginHostContracts } from '../../paired-backend-root.mjs';
+const {
+  validateMcpAppBridgeMessage: w02ValidateMcpAppBridgeMessage,
+  validatePluginInvocationResult: w02ValidatePluginInvocationResult,
+} = await import(pathToFileURL(pluginHostContracts).href);
 
 import {
   bootConfinedSrcdocVm,
@@ -31,7 +33,7 @@ import {
 } from './helpers/dom-sandbox-harness.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
-const PINNED_SAMPLES_PATH = path.join(REPO_ROOT, 'runtime/plugin-host/audit/PINNED_SAMPLES.json');
+const PINNED_SAMPLES_PATH = path.join(backendRoot, 'runtime/plugin-host/audit/PINNED_SAMPLES.json');
 const CSS_PATH = path.join(REPO_ROOT, 'frontend/web/features/plugin_apps/plugin-apps.css');
 
 // Pinned `@modelcontextprotocol/server-basic-vanillajs@2.1.0` (`87bcdc8cb626d214917f7485595169d1540db61d`)

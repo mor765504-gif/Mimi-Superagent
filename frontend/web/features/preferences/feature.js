@@ -101,6 +101,8 @@ function state(ctx) {
       },
       enhancementsLoaded: { auth: false, commercial: false, ota: false, privacy: false, settingsCenter: false },
       bindings: null,
+      personalizationHandle: null,
+      pendingMigrationExpand: false,
     });
   }
   return states.get(ctx);
@@ -388,7 +390,11 @@ function renderSettingsEnhancements(ctx) {
   if (host._v18RenderedHtml !== html) {
     host._v18RenderedHtml = html;
     host.innerHTML = html;
-    mountPersonalizationSlot(ctx, host);
+    s.personalizationHandle = mountPersonalizationSlot(ctx, host);
+  }
+  if (s.pendingMigrationExpand && s.personalizationHandle?.openImportAndMigration) {
+    s.pendingMigrationExpand = false;
+    s.personalizationHandle.openImportAndMigration(true);
   }
 }
 function loadSettingsEnhancementsOnDemand(ctx) {
@@ -601,6 +607,25 @@ export default {
         if (detail?.panelSub === 'settings') {
           renderSettingsEnhancements(ctx);
           loadSettingsEnhancementsOnDemand(ctx);
+        }
+      }),
+      ctx.on('personalization:open-migration', detail => {
+        const expand = detail?.expandMigration !== false;
+        s.pendingMigrationExpand = expand;
+        const body = doc?.getElementById?.('p-body');
+        if (!body?.querySelector?.('[data-act="pref"]')) {
+          if (typeof ctx.prototype?.action === 'function') {
+            void ctx.prototype.action('settings');
+          } else if (typeof ctx.dispatch === 'function') {
+            void ctx.dispatch('settings');
+          }
+          return;
+        }
+        renderSettingsEnhancements(ctx);
+        loadSettingsEnhancementsOnDemand(ctx);
+        if (s.personalizationHandle?.openImportAndMigration) {
+          s.pendingMigrationExpand = false;
+          s.personalizationHandle.openImportAndMigration(expand);
         }
       }),
       ctx.on('ota:version-updated', () => {

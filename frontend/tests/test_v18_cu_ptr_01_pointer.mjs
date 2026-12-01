@@ -456,3 +456,48 @@ test('startBrowserProducer forwards guarded.pointer through mountBrowser to V4.2
   dispose();
   stopProducer();
 });
+
+test('agent click fetches one new preview frame without polling screenshots or calling input', async () => {
+  const f = makeOverlayFixture();
+  let state = { version: 'browser-ui/1', handle: 'h-auto', generation: 1, control: 'agent', status: 'confirmed', viewport: { width: 1280, height: 800 } };
+  let pointer = makePointerPayload({ handle: state.handle, generation: 1, event_seq: 1, state: 'move', x: 100, y: 100 });
+  let frames = 0;
+  let captures = 0;
+  let holdFrame = false;
+  let completeFrame;
+  f.win.URL.createObjectURL = () => 'blob:frame-' + (++captures);
+  const dispose = mountBrowser(f.root, { port: {
+    open: async () => state,
+    pointer: async () => pointer,
+    frame: async () => {
+      const result = { state, bytes: new Uint8Array([++frames]) };
+      if (holdFrame) await new Promise(resolve => { completeFrame = resolve; });
+      return result;
+    },
+    takeover: async () => (state = { ...state, generation: 2, control: 'self' }),
+    disconnect: async () => ({}),
+    input: async () => assert.fail('preview must never replay input'),
+  }});
+  const poll = async () => { [...f.timers.values()].at(-1)(); await tick(); await tick(); };
+  try {
+    f.root.children[1].click(); await tick(); await tick();
+    assert.equal(f.root.children[9].src, 'blob:frame-1');
+    pointer = makePointerPayload({ handle: state.handle, generation: 1, event_seq: 2, state: 'click', action_id: 'a', confirmed: false, x: 100, y: 100 });
+    await poll();
+    assert.equal(frames, 1);
+    pointer = makePointerPayload({ handle: state.handle, generation: 1, event_seq: 3, state: 'click', action_id: 'a', confirmed: true, x: 100, y: 100 });
+    await poll();
+    assert.equal(f.root.children[9].src, 'blob:frame-2');
+    await poll();
+    assert.equal(frames, 2);
+    holdFrame = true;
+    pointer = makePointerPayload({ handle: state.handle, generation: 1, event_seq: 4, state: 'click', action_id: 'b', confirmed: true, x: 100, y: 100 });
+    await poll();
+    assert.equal(frames, 3);
+    f.root.children[4].click(); await tick();
+    completeFrame(); await tick(); await tick();
+    assert.equal(captures, 2, 'late agent frame must not be shown after human takeover');
+    await poll();
+    assert.equal(frames, 3, 'no agent captures during human takeover');
+  } finally { dispose(); }
+});

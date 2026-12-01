@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { backendRoot, pairedLayout } from './paired-backend-root.mjs';
 
 import {
   AppBridge,
@@ -15,9 +15,6 @@ import {
 import { McpUiHostContextSchema } from '../web/vendor/ext-apps/app-with-deps.mjs';
 import { mountPluginAppContainer } from '../web/features/plugin_apps/app-container.js';
 import { GU_CAT } from '../web/shared/genui/catalog.js';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, '../..');
 
 function makeMiniDOM() {
   const winListeners = new Map();
@@ -140,8 +137,8 @@ test('Vendor @modelcontextprotocol/ext-apps@2.0.4/app-bridge ESM, 25 base GenUI 
   assert.equal(Object.keys(GU_CAT).length, 25, '25 base GenUI tags preserved');
 
   for (const skill of ['add-app-to-server', 'convert-web-app', 'create-mcp-app', 'migrate-oai-app']) {
-    assert.ok(fs.existsSync(path.join(REPO_ROOT, `.claude/skills/${skill}/SKILL.md`)));
-    assert.ok(fs.existsSync(path.join(REPO_ROOT, `plugins/mcp-apps-official/skills/${skill}/SKILL.md`)));
+    if (!pairedLayout) assert.ok(fs.existsSync(path.join(backendRoot, `.claude/skills/${skill}/SKILL.md`)));
+    assert.ok(fs.existsSync(path.join(backendRoot, `plugins/mcp-apps-official/skills/${skill}/SKILL.md`)));
   }
 
   const localized = prepareStandardMcpAppHtml({
@@ -216,6 +213,14 @@ test('Standard AppBridge inside GenUI mountPluginAppContainer handles handshake,
 
   assert.equal(inst.mode, 'ext_app_bridge');
   assert.ok(inst.element.querySelector('[data-demo-dataset-disclosure="true"]'), 'Demo data badge displayed');
+  const details = inst.element.querySelector('[data-plugin-technical-details]');
+  assert.ok(details, 'Technical disclosure exists');
+  assert.equal(details.getAttribute('open'), null, 'Technical details start collapsed');
+  assert.ok(details.querySelector('[data-plugin-attribution]'));
+  assert.ok(details.querySelector('[data-origin-attribution]'));
+  assert.equal(details.querySelector('[data-demo-dataset-disclosure="true"]'), null);
+  assert.ok(inst.element.querySelector('[data-plugin-app-act="revoke"]'));
+
 
   // Flush connect promise
   await new Promise(r => setTimeout(r, 10));
@@ -240,6 +245,7 @@ test('Standard AppBridge inside GenUI mountPluginAppContainer handles handshake,
   await new Promise(r => setTimeout(r, 20));
   assert.ok(guestReceived.some(m => m.method === 'ui/notifications/tool-input'));
   assert.ok(guestReceived.some(m => m.method === 'ui/notifications/tool-result'));
+  assert.equal(inst.element.querySelector('[data-plugin-app-badge]').textContent, '已就绪');
 
   // 3. Simulate guest `tools/call` -> MGRS `/api/features/plugins/invoke`
   win.dispatchMessage({
@@ -277,4 +283,16 @@ test('Standard AppBridge inside GenUI mountPluginAppContainer handles handshake,
   } finally {
     restore();
   }
+});
+
+test('Standard MCP App nested frames are blocked unless the declared origin is host-approved', () => {
+  const html = '<html><head></head><body>Demo</body></html>';
+  assert.match(prepareStandardMcpAppHtml({ html }), /frame-src 'none';/);
+  const csp = { frameDomains: ['https://maps.example', 'https://other.example'] };
+  assert.match(prepareStandardMcpAppHtml({ html, csp }), /frame-src 'none';/);
+  const approved = prepareStandardMcpAppHtml({
+    html, csp, approvedFrameOrigins: ['https://maps.example', 'https://unused.example'],
+  });
+  assert.match(approved, /frame-src https:\/\/maps\.example;/);
+  assert.doesNotMatch(approved, /other\.example|unused\.example/);
 });
