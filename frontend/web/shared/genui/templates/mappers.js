@@ -1628,7 +1628,8 @@ export function mapGithubResult(toolName, rawResult) {
 
 export function mapMapRouteResult(toolName, result) {
   const env = normalizeEnvelope(toolName, result);
-  const d = env.raw_data && isPlainObject(env.raw_data) ? env.raw_data : {};
+  if (!env) return null;
+  const d = isPlainObject(env.data) ? env.data : {};
   const routedProvider = rawOptionalString(d.routed_provider || d.provider) || (
     String(toolName || '').trim().toLowerCase() === 'tencent_maps' ? 'tencent_maps'
       : (String(toolName || '').trim().toLowerCase() === 'google_maps' ? 'google_maps' : 'tencent_maps')

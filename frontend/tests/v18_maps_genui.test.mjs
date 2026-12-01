@@ -5,6 +5,11 @@ import {
   renderMapRouteBlock,
   projectMapRoutePlainText,
 } from '../web/shared/genui/templates/map-route.js';
+import {
+  mapToolResultToTemplate,
+  renderToolTemplate,
+  toPlainText,
+} from '../web/shared/genui/templates/index.js';
 
 test('V18 Map GenUI: tencent_maps READY renders badge, routing_reason, POI selection & safe map.qq.com link', () => {
   const payload = {
@@ -146,4 +151,107 @@ test('V18 Map GenUI: WAIT_AUTH is fail-closed (never shows fake POIs) and XSS/se
   assert.equal(plain.includes('FABRICATED_POI'), false);
   assert.equal(plain.includes('FAKE_STEP'), false);
   assert.equal(plain.includes('javascript:'), false);
+});
+
+test('V18 Map GenUI pipeline: mapToolResultToTemplate -> renderToolTemplate -> toPlainText preserves READY & WAIT_AUTH', () => {
+  const readyCnPayload = {
+    result_id: 'map-cn-pipe-1',
+    routed_provider: 'tencent_maps',
+    routing_reason: 'cn_mainland_destination_match',
+    destination_region: 'cn_mainland',
+    auth_state: 'READY',
+    status: 'READY',
+    origin: '北京南站',
+    destination: '北京国贸',
+    deep_link: 'https://map.qq.com/?type=search&word=%E5%8C%97%E4%BA%AC%E5%9B%BD%E8%B4%B8',
+    items: [
+      {
+        id: 'poi-cn-1',
+        name: '国贸大厦',
+        address: '北京市朝阳区建国门外大街1号',
+        category: '写字楼',
+        lat: 39.9087,
+        lng: 116.4585,
+        distance_m: 180,
+      },
+    ],
+  };
+
+  const mappedCn = mapToolResultToTemplate('tencent_maps', readyCnPayload);
+  assert.equal(mappedCn.template, 'map_route');
+  assert.equal(mappedCn.data.routed_provider, 'tencent_maps');
+  assert.equal(mappedCn.data.auth_state, 'READY');
+  assert.equal(mappedCn.data.destination, '北京国贸');
+  assert.equal(mappedCn.data.items.length, 1);
+  assert.equal(mappedCn.data.items[0].name, '国贸大厦');
+
+  const htmlCn = renderToolTemplate(mappedCn);
+  assert.ok(htmlCn.includes('data-template="map_route"'));
+  assert.ok(htmlCn.includes('data-map-provider="tencent_maps"'));
+  assert.ok(htmlCn.includes('腾讯地图'));
+  assert.ok(htmlCn.includes('国贸大厦'));
+  assert.ok(htmlCn.includes('北京国贸'));
+
+  const plainCn = toPlainText(mappedCn);
+  assert.ok(plainCn.includes('北京国贸'));
+  assert.ok(plainCn.includes('国贸大厦'));
+
+  const readyGooglePayload = {
+    result_id: 'map-gl-pipe-2',
+    routed_provider: 'google_maps',
+    routing_reason: 'overseas_destination_match',
+    destination_region: 'overseas',
+    auth_state: 'READY',
+    status: 'READY',
+    origin: 'Kings Cross',
+    destination: 'Heathrow Terminal 5',
+    deep_link: 'https://www.google.com/maps/dir/?api=1&origin=Kings+Cross&destination=Heathrow',
+    items: [],
+    route: {
+      origin: 'Kings Cross',
+      destination: 'Heathrow Terminal 5',
+      distance_m: 31200,
+      duration_s: 2400,
+      summary: 'M4',
+      steps: [
+        { instruction: 'Merge onto A40 Westway', distance_m: 4500, duration_s: 360 },
+      ],
+    },
+  };
+
+  const mappedGoogle = mapToolResultToTemplate('map_route', {
+    tool: 'google_maps',
+    status: 'ok',
+    data: readyGooglePayload,
+  });
+  assert.equal(mappedGoogle.data.routed_provider, 'google_maps');
+  assert.equal(mappedGoogle.data.auth_state, 'READY');
+  assert.equal(mappedGoogle.data.route.steps.length, 1);
+
+  const htmlFromSerializedProps = renderToolTemplate(
+    { template: 'map_route', data: JSON.stringify(readyGooglePayload) },
+    { lang: 'en' },
+  );
+  assert.ok(htmlFromSerializedProps.includes('data-map-provider="google_maps"'));
+  assert.ok(htmlFromSerializedProps.includes('Google Maps'));
+  assert.ok(htmlFromSerializedProps.includes('Merge onto A40 Westway'));
+
+  const waitAuthPayload = {
+    result_id: 'map-wait-pipe-3',
+    routed_provider: 'google_maps',
+    routing_reason: 'overseas_destination_match',
+    destination_region: 'overseas',
+    auth_state: 'WAIT_AUTH',
+    status: 'WAIT_AUTH',
+    destination: 'Paris CDG',
+    error_code: 'MAP_API_KEY_MISSING',
+    items: [{ id: 'fake-poi', name: 'SHOULD_NOT_APPEAR' }],
+    route: { steps: [{ instruction: 'SHOULD_NOT_APPEAR_STEP' }] },
+  };
+  const mappedWait = mapToolResultToTemplate('google_maps', waitAuthPayload);
+  assert.equal(mappedWait.data.auth_state, 'WAIT_AUTH');
+  const htmlWait = renderToolTemplate(mappedWait);
+  assert.ok(htmlWait.includes('data-map-auth-state="WAIT_AUTH"'));
+  assert.equal(htmlWait.includes('SHOULD_NOT_APPEAR'), false);
+  assert.equal(htmlWait.includes('SHOULD_NOT_APPEAR_STEP'), false);
 });
