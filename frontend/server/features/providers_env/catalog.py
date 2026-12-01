@@ -335,6 +335,38 @@ class CodexAuthInspector:
             return Path(codex_home).expanduser() / "auth.json"
         return Path.home() / ".codex" / "auth.json"
 
+    def read_runtime_credentials(self) -> tuple[str | None, str | None]:
+        """Read Codex OAuth access token and chatgpt_account_id in-memory only."""
+        path = self.resolve_auth_path()
+        if not path.is_file():
+            return None, None
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+            return None, None
+        if not isinstance(raw, dict):
+            return None, None
+        tokens = raw.get("tokens") if isinstance(raw.get("tokens"), dict) else raw
+        access_tok = tokens.get("access_token") if isinstance(tokens, dict) else None
+        if not (isinstance(access_tok, str) and access_tok.strip()):
+            api_key = raw.get("OPENAI_API_KEY")
+            access_tok = api_key if isinstance(api_key, str) and api_key.strip() else None
+        else:
+            access_tok = access_tok.strip()
+        id_tok = tokens.get("id_token") if isinstance(tokens, dict) else None
+        claims = _decode_jwt_claims_nonsecret(access_tok or "")
+        id_claims = _decode_jwt_claims_nonsecret(id_tok or "")
+        auth_claims = claims.get("https://api.openai.com/auth")
+        if not isinstance(auth_claims, dict):
+            auth_claims = id_claims.get("https://api.openai.com/auth")
+        if not isinstance(auth_claims, dict):
+            auth_claims = {}
+        account_id = (
+            tokens.get("account_id") if isinstance(tokens, dict) else None
+        ) or auth_claims.get("chatgpt_account_id")
+        clean_account = str(account_id).strip() if isinstance(account_id, str) and account_id.strip() else None
+        return access_tok, clean_account
+
     def inspect(self, *, probe_cli: bool = False) -> dict[str, Any]:
         """Return sanitized Codex auth readiness metadata (never raw tokens)."""
         path = self.resolve_auth_path()

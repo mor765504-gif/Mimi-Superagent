@@ -745,6 +745,100 @@ class ProvidersEnvE2ETests(unittest.TestCase):
         finally:
             verify_store.close()
 
+    def test_codex_responses_dispatch_sse_and_zero_leak(self) -> None:
+        from frontend.server.features.providers_env.providers_store import (
+            ProvidersStore,
+            _default_http_post,
+        )
+
+        # 1. Verify _default_http_post parses text/event-stream SSE responses cleanly
+        sse_captured: dict = {}
+
+        class SSEHandler(BaseHTTPRequestHandler):
+            def log_message(self, format, *args):  # noqa: A002
+                pass
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                sse_captured["auth"] = self.headers.get("Authorization")
+                sse_captured["account"] = self.headers.get("chatgpt-account-id")
+                sse_captured["body"] = json.loads(self.rfile.read(length).decode("utf-8"))
+                chunks = (
+                    'event: response.output_text.delta\n'
+                    'data: {"type":"response.output_text.delta","delta":"CODEX_SOL62_"}\n\n'
+                    'event: response.output_text.delta\n'
+                    'data: {"type":"response.output_text.delta","delta":"HIGH_OK"}\n\n'
+                    'event: response.completed\n'
+                    'data: {"type":"response.completed","response":{"id":"resp_1","model":"gpt-6.2-sol","status":"completed"}}\n\n'
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Content-Length", str(len(chunks)))
+                self.end_headers()
+                self.wfile.write(chunks)
+
+        sse_srv = ThreadingHTTPServer(("127.0.0.1", 0), SSEHandler)
+        threading.Thread(target=sse_srv.serve_forever, daemon=True).start()
+        try:
+            # Verify ProvidersStore.dispatch_test_completion routes to https://chatgpt.com/backend-api/codex/responses
+            seen_requests: list[dict] = []
+
+            def proxy_post(url: str, headers: dict[str, str], body: dict, timeout: float):
+                seen_requests.append({
+                    "url": url,
+                    "headers": dict(headers),
+                    "body": dict(body),
+                    "timeout": timeout,
+                })
+                return _default_http_post(
+                    f"http://127.0.0.1:{sse_srv.server_address[1]}/responses",
+                    headers,
+                    body,
+                    timeout,
+                )
+
+            codex_state = self.tmp / "codex_dispatch_state"
+            store = ProvidersStore(
+                codex_state,
+                codex_inspector=CodexAuthInspector(auth_path=self.codex_auth),
+                http_post=proxy_post,
+            )
+            try:
+                store.reuse_codex_auth(model_id="gpt-6.2-sol", reasoning_effort="high")
+                res = store.dispatch_test_completion("coordinator", "ping", allow_fallback=False)
+                self.assertTrue(res["ok"])
+                self.assertEqual(res["http_status"], 200)
+                self.assertEqual(res["endpoint"], "https://chatgpt.com/backend-api/codex/responses")
+                self.assertEqual(res["response"]["output_text"], "CODEX_SOL62_HIGH_OK")
+                self.assertTrue(bool(res["inference_verified_at"]))
+
+                self.assertEqual(len(seen_requests), 1)
+                req = seen_requests[0]
+                self.assertEqual(req["url"], "https://chatgpt.com/backend-api/codex/responses")
+                self.assertEqual(req["timeout"], 45.0)
+                self.assertEqual(req["headers"]["chatgpt-account-id"], "acct_9988776655")
+                self.assertTrue(req["headers"]["Authorization"].startswith("Bearer "))
+                self.assertEqual(req["headers"]["Accept"], "text/event-stream")
+                self.assertEqual(req["body"]["model"], "gpt-6.2-sol")
+                self.assertEqual(req["body"]["reasoning"], {"effort": "high"})
+                self.assertIs(req["body"]["store"], False)
+                self.assertIs(req["body"]["stream"], True)
+                self.assertEqual(req["body"]["input"], [{"role": "user", "content": "ping"}])
+
+                # Zero token leakage in response or SQLite
+                res_json = json.dumps(res, ensure_ascii=False)
+                self.assertNotIn("fakesig", res_json)
+                self.assertNotIn("rt_secret_do_not_leak_123456", res_json)
+                db_bytes = (codex_state / "providers_env.sqlite3").read_bytes()
+                self.assertNotIn(b"fakesig", db_bytes)
+                self.assertNotIn(b"rt_secret_do_not_leak_123456", db_bytes)
+                self.assertEqual(list((codex_state / "secrets").iterdir()), [])
+            finally:
+                store.close()
+        finally:
+            sse_srv.shutdown()
+            sse_srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

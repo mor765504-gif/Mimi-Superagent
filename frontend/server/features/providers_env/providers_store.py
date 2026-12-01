@@ -145,6 +145,48 @@ def _default_http_probe(url: str, headers: dict[str, str], timeout: float = 4.0)
         raise ProvidersStoreError(502, "PROVIDER_PROBE_FAILED", f"Probe failed: {type(exc).__name__}") from None
 
 
+def _parse_sse_response(raw_text: str) -> dict[str, Any]:
+    """Parse SSE text/event-stream payload from Codex Responses into a single response dict."""
+    deltas: list[str] = []
+    completed: dict[str, Any] | None = None
+    last_event: dict[str, Any] | None = None
+    for line in raw_text.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("data:"):
+            continue
+        payload_str = stripped[5:].strip()
+        if not payload_str or payload_str == "[DONE]":
+            continue
+        try:
+            ev = json.loads(payload_str)
+        except Exception:
+            continue
+        if not isinstance(ev, dict):
+            continue
+        last_event = ev
+        ev_type = str(ev.get("type") or "")
+        if ev_type == "response.output_text.delta" and isinstance(ev.get("delta"), str):
+            deltas.append(ev["delta"])
+        elif ev_type in ("response.completed", "response.done"):
+            resp_obj = ev.get("response")
+            completed = dict(resp_obj) if isinstance(resp_obj, dict) else dict(ev)
+        elif isinstance(ev.get("response"), dict) and completed is None:
+            completed = dict(ev["response"])
+    result: dict[str, Any] = completed or (dict(last_event) if last_event else {})
+    if not isinstance(result.get("output_text"), str) or not result.get("output_text"):
+        extracted: list[str] = []
+        for item in result.get("output") or []:
+            if not isinstance(item, dict):
+                continue
+            for block in item.get("content") or []:
+                if isinstance(block, dict) and isinstance(block.get("text"), str):
+                    extracted.append(block["text"])
+        text = "".join(extracted) or "".join(deltas)
+        if text:
+            result["output_text"] = text
+    return result
+
+
 def _default_http_post(url: str, headers: dict[str, str], body: dict[str, Any], timeout: float = 10.0) -> tuple[int, dict[str, Any]]:
     encoded = json.dumps(body, ensure_ascii=False).encode("utf-8")
     req = urllib_request.Request(
@@ -156,14 +198,19 @@ def _default_http_post(url: str, headers: dict[str, str], body: dict[str, Any], 
     try:
         with urllib_request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read(512 * 1024)
-            data = json.loads(raw.decode("utf-8")) if raw else {}
+            content_type = str(resp.headers.get("Content-Type") or "").lower()
+            text = raw.decode("utf-8", errors="replace") if raw else ""
+            if "text/event-stream" in content_type or text.lstrip().startswith(("event:", "data:")):
+                data = _parse_sse_response(text)
+            else:
+                data = json.loads(text) if text.strip() else {}
             return int(resp.status), data if isinstance(data, dict) else {}
     except urllib_error.HTTPError as exc:
         raw = exc.read(64 * 1024)
         try:
             err_body = json.loads(raw.decode("utf-8")) if raw else {}
         except Exception:
-            err_body = {}
+            err_body = {"raw_error": raw.decode("utf-8", errors="replace")[:500]} if raw else {}
         return int(exc.code), err_body if isinstance(err_body, dict) else {}
     except Exception as exc:
         raise ProvidersStoreError(502, "PROVIDER_DISPATCH_FAILED", f"Inference dispatch failed: {type(exc).__name__}") from None
@@ -877,6 +924,7 @@ class ProvidersStore:
                 headers["Authorization"] = f"Bearer {secret}"
 
         base = route["base_url"].rstrip("/")
+        dispatch_timeout = 10.0
         if route["protocol"] == "anthropic_messages":
             endpoint = f"{base}/v1/messages" if not base.endswith("/v1") else f"{base}/messages"
             payload = {
@@ -884,6 +932,27 @@ class ProvidersStore:
                 "max_tokens": 64,
                 "messages": [{"role": "user", "content": prompt.strip()}],
             }
+        elif route["protocol"] == "codex_responses":
+            access_tok = secret
+            account_id: str | None = None
+            if access_tok is None:
+                access_tok, account_id = self.codex.read_runtime_credentials()
+            if not access_tok:
+                raise ProvidersStoreError(409, "PROVIDER_NOT_READY", "Codex OAuth credential is unavailable")
+            headers["Authorization"] = f"Bearer {access_tok}"
+            headers["Accept"] = "text/event-stream"
+            if account_id:
+                headers["chatgpt-account-id"] = account_id
+            endpoint = base if base.endswith("/responses") else f"{base}/responses"
+            payload = {
+                "model": route["model_id"],
+                "instructions": "You are Mimi, a helpful assistant. Reply concisely.",
+                "input": [{"role": "user", "content": prompt.strip()}],
+                "reasoning": {"effort": route.get("reasoning_effort") or "high"},
+                "store": False,
+                "stream": True,
+            }
+            dispatch_timeout = 45.0
         elif route["protocol"] == "openai_responses":
             endpoint = f"{base}/responses"
             payload = {
@@ -898,7 +967,7 @@ class ProvidersStore:
                 "max_tokens": 64,
             }
 
-        status_code, resp_body = self._http_post(endpoint, headers, payload, 10.0)
+        status_code, resp_body = self._http_post(endpoint, headers, payload, dispatch_timeout)
         verified_at = _utc_now_iso()
         if not (200 <= status_code < 300):
             fail_record = {
