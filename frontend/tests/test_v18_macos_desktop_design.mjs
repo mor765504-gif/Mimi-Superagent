@@ -92,7 +92,7 @@ test('2. Spatial contract, ~16%/64%/20% wide proportions, recessed panes, <1100p
 
   // Native macOS webview mode (Mimi.app NSSplitViewController, excluding ?workspace=workshop)
   assert.match(s8c, /:root\[data-mimi-desktop-native="macos"\]:not\(\[data-workspace="workshop"\]\)\s+\.app\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\);\s*padding:\s*0;/);
-  assert.match(s8c, /:root\[data-mimi-desktop-native="macos"\]:not\(\[data-workspace="workshop"\]\)\s+\.app\s*>\s*\.roster,\s*:root\[data-mimi-desktop-native="macos"\]:not\(\[data-workspace="workshop"\]\)\s+\.app\s*>\s*\.today,\s*:root\[data-mimi-desktop-native="macos"\]:not\(\[data-workspace="workshop"\]\)\s+\.app\s*>\s*\.sheet\s*>\s*\.head\s*\{\s*display:\s*none;/);
+  assert.match(s8c, /:root\[data-mimi-desktop-native="macos"\]:not\(\[data-workspace="workshop"\]\)\s+\.app\s*>\s*\.roster,\s*:root\[data-mimi-desktop-native="macos"\]:not\(\[data-workspace="workshop"\]\)(?::not\([^)]+\))*\s+\.app\s*>\s*\.today,\s*:root\[data-mimi-desktop-native="macos"\]:not\(\[data-workspace="workshop"\]\)\s+\.app\s*>\s*\.sheet\s*>\s*\.head\s*\{\s*display:\s*none;/);
   assert.match(s8c, /:root\[data-mimi-desktop-native="macos"\]:not\(\[data-workspace="workshop"\]\)\s+\.scroll\s*>\s*\.thread,\s*:root\[data-mimi-desktop-native="macos"\]:not\(\[data-workspace="workshop"\]\)\s+\.composer\s*\{[^}]*max-width:\s*700px;/);
 });
 

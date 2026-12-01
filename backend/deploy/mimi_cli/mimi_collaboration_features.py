@@ -232,6 +232,8 @@ class OwnedBrowser:
             try:
                 await driver.start()
                 await driver.navigate(url)
+                if self._backend_factory is None:
+                    await asyncio.sleep(6.0)
                 actual_url = await driver.current_url()
                 raw_png = await driver.screenshot()
                 return raw_png, actual_url
