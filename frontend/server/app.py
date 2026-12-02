@@ -21,8 +21,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 # Feature modules importing Response must see this executable's exact class.
-if __name__ == '__main__':
-    sys.modules['server.app'] = sys.modules[__name__]
+if __name__ in ('__main__', 'frontend.server.app'):
+    sys.modules.setdefault('server.app', sys.modules[__name__])
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -332,6 +332,31 @@ class App:
             from server.features.payment_sandbox.feature import register as register_payment_sandbox
             register_payment_sandbox(self)
             self.features.append('payment_sandbox')
+
+        if 'mimi_life' in self.services or 'v18_state_root' in self.services:
+            from server.features.mimi_life.feature import register as register_mimi_life
+            register_mimi_life(self)
+            self.features.append('mimi_life')
+
+        if 'payment_handoff' in self.services or 'v18_state_root' in self.services:
+            from server.features.payment_handoff.feature import register as register_payment_handoff
+            register_payment_handoff(self)
+            self.features.append('payment_handoff')
+
+        if 'apple_services' in self.services or 'v18_state_root' in self.services:
+            from server.features.apple_services.feature import register as register_apple_services
+            register_apple_services(self)
+            self.features.append('apple_services')
+
+        if 'affiliate' in self.services or 'v18_state_root' in self.services:
+            from server.features.affiliate.feature import register as register_affiliate
+            register_affiliate(self)
+            self.features.append('affiliate')
+
+        if 'early_access' in self.services or 'v18_state_root' in self.services:
+            from server.features.early_access.feature import register as register_early_access
+            register_early_access(self)
+            self.features.append('early_access')
 
     @staticmethod
     def _extract_remote_token(headers):

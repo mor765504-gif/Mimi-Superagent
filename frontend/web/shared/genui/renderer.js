@@ -6,6 +6,7 @@ import { renderIconHTML } from '../icons/resolve.js';
 import { getCachedSiteFavicon, enqueueSiteFaviconResolution } from '../icons/site-favicon-client.js';
 import { websiteHostname } from '../icons/site-identity.js';
 import { renderCommercePaymentBlock } from './templates/commerce-payment.js';
+import { LIFE_APPLE_CLOUD_TAGS, renderLifeAppleCloudBlock } from './templates/life-apple-cloud.js';
 
 export const esc = v => String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ic = name => `<svg class="ico"><use href="#i-${esc(name)}"/></svg>`;
@@ -784,9 +785,22 @@ const GU_R={
   if(/commerce|payment|checkout|order/i.test(String(props.template||''))){
    const payload=(parsedData&&typeof parsedData==='object'&&!Array.isArray(parsedData))?parsedData:{};
    const tmpl=String(props.template||'').toLowerCase();
+   const explicitTag=payload.type||payload.tag;
+   if(explicitTag && Object.prototype.hasOwnProperty.call(LIFE_APPLE_CLOUD_TAGS, explicitTag)){
+    const res=renderLifeAppleCloudBlock({type:explicitTag,...payload},{...leafCtxOf(n,X),resolveRef:X.resolveRef});
+    if(res&&typeof res.html==='string'&&res.html.trim()) return wrapLeafHTML(res.html,n,X,'gu-tool-card');
+   }
    const guessedTag=tmpl.includes('takeover')?'UserTakeoverGate':tmpl.includes('receipt')?'PaymentReceipt':tmpl.includes('price')?'PriceChangeAlert':tmpl.includes('unknown')?'PaymentUnknownReconcile':tmpl.includes('product')?'ProductCard':'CheckoutSummary';
-   const res=renderCommercePaymentBlock({type:payload.type||payload.tag||guessedTag,...payload},{...leafCtxOf(n,X),resolveRef:X.resolveRef});
+   const res=renderCommercePaymentBlock({type:explicitTag||guessedTag,...payload},{...leafCtxOf(n,X),resolveRef:X.resolveRef});
    if(res&&typeof res.html==='string'&&res.html.trim()) return wrapLeafHTML(res.html,n,X,'gu-tool-card');
+  }
+  {
+   const payload=(parsedData&&typeof parsedData==='object'&&!Array.isArray(parsedData))?parsedData:{};
+   const explicitTag=payload.type||payload.tag||props.template;
+   if(explicitTag && Object.prototype.hasOwnProperty.call(LIFE_APPLE_CLOUD_TAGS, explicitTag)){
+    const res=renderLifeAppleCloudBlock({type:explicitTag,...payload},{...leafCtxOf(n,X),resolveRef:X.resolveRef});
+    if(res&&typeof res.html==='string'&&res.html.trim()) return wrapLeafHTML(res.html,n,X,'gu-tool-card');
+   }
   }
   let bodyHtml='';
   if(parsedData&&typeof parsedData==='object'&&!Array.isArray(parsedData)){

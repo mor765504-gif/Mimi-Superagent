@@ -4,6 +4,7 @@ import CoreMedia
 import CoreVideo
 import CryptoKit
 import Darwin
+import LocalAuthentication
 import Quartz
 import QuartzCore
 import Security
@@ -1137,6 +1138,58 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                     let mode = MimiAppearanceMode(rawValue: (opts["theme"] as? String) ?? (opts["mode"] as? String) ?? "") ?? themeState.mode
                     applyTheme(brand: brand, mode: mode, dispatchToJS: false)
                 }
+            case "payment_handoff_cashier":
+                guard let rawUrl = body["cashier_url"] as? String,
+                      let url = URL(string: rawUrl),
+                      url.scheme?.lowercased() == "https",
+                      let host = url.host, !host.isEmpty else {
+                    self.dispatchToTargetWeb(message.webView, action: "payment_handoff_state", payload: [
+                        "ok": false,
+                        "code": "UNTRUSTED_CASHIER_ORIGIN",
+                        "fallback": "raw_qr_or_manual_takeover",
+                    ])
+                    return
+                }
+                let opened = NSWorkspace.shared.open(url)
+                self.dispatchToTargetWeb(message.webView, action: "payment_handoff_state", payload: [
+                    "ok": opened,
+                    "handoff_id": (body["handoff_id"] as? String) ?? "",
+                    "state": opened ? "LOCAL_CASHIER_OR_QR" : "FALLBACK_MANUAL_TAKEOVER",
+                    "can_claim_paid": false,
+                ])
+            case "payment_handoff_to_phone":
+                let handoffId = (body["handoff_id"] as? String) ?? ""
+                let deviceId = (body["paired_device_id"] as? String) ?? ""
+                self.dispatchToTargetWeb(message.webView, action: "payment_handoff_state", payload: [
+                    "ok": !handoffId.isEmpty,
+                    "handoff_id": handoffId,
+                    "paired_device_id": deviceId,
+                    "state": (!handoffId.isEmpty && !deviceId.isEmpty) ? "DISPATCHED_TO_DEVICE" : "FALLBACK_MANUAL_TAKEOVER",
+                    "qr_fallback_preserved": true,
+                    "can_claim_paid": false,
+                ])
+            case "apple_ecosystem_capabilities":
+                let laCtx = LAContext()
+                var laErr: NSError?
+                let biometryOrPasscode = laCtx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &laErr)
+                self.dispatchToTargetWeb(message.webView, action: "apple_ecosystem_capabilities", payload: [
+                    "sole_map_provider": "apple_maps",
+                    "local_auth_available": biometryOrPasscode,
+                    "quick_look_available": true,
+                    "vision_ocr_available": true,
+                    "apple_developer_program": "WAIT_APPLE_DEVELOPER_PROGRAM",
+                ])
+            case "apple_local_auth":
+                let reason = (body["reason"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let prompt = (reason?.isEmpty == false) ? reason! : "Confirm payment or security handoff"
+                let laCtx = LAContext()
+                laCtx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: prompt) { ok, err in
+                    self.dispatchToTargetWeb(message.webView, action: "apple_local_auth_result", payload: [
+                        "ok": ok,
+                        "handoff_id": (body["handoff_id"] as? String) ?? "",
+                        "error": err?.localizedDescription ?? "",
+                    ])
+                }
             default:
                 break
             }
@@ -1212,7 +1265,19 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     }
 
     func handleMimiScheme(_ url: URL) {
-        guard url.scheme?.lowercased() == "mimi", url.host?.lowercased() == "settings",
+        guard url.scheme?.lowercased() == "mimi" else { return }
+        if url.host?.lowercased() == "payment-handoff", url.path == "/return" {
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let handoffId = items.first(where: { $0.name == "handoff_id" })?.value ?? ""
+            guard !handoffId.isEmpty, handoffId.count <= 96 else { return }
+            dispatchToWeb(action: "payment_handoff_return", payload: [
+                "handoff_id": handoffId,
+                "state": "RETURNED_PENDING_MERCHANT_READBACK",
+                "can_claim_paid": false,
+            ])
+            return
+        }
+        guard url.host?.lowercased() == "settings",
               url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else { return }
         let path = url.path
         guard path == "/capabilities" || path == "/plugins" || path == "/migration" || path.hasPrefix("/connections/") else { return }

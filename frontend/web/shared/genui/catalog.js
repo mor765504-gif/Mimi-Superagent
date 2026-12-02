@@ -67,10 +67,21 @@ import {
   COMMERCE_PAYMENT_EXTENSION_VERSION,
   COMMERCE_PAYMENT_TAGS,
 } from './templates/commerce-payment.js';
+import {
+  LIFE_APPLE_CLOUD_EXTENSION_VERSION,
+  LIFE_APPLE_CLOUD_TAGS,
+} from './templates/life-apple-cloud.js';
 
 export const V18_COMMERCE_EXTENSION_VERSION = COMMERCE_PAYMENT_EXTENSION_VERSION;
 export const V18_COMMERCE_TAGS = COMMERCE_PAYMENT_TAGS;
+export const V18_LIFE_APPLE_CLOUD_EXTENSION_VERSION = LIFE_APPLE_CLOUD_EXTENSION_VERSION;
+export const V18_LIFE_APPLE_CLOUD_TAGS = LIFE_APPLE_CLOUD_TAGS;
 
-export const GU_EXTENDED_CAT = freeze({ ...GU_CAT, ...V17M_EXTENSION_TAGS, ...V18_COMMERCE_TAGS });
+export const GU_EXTENDED_CAT = freeze({
+  ...GU_CAT,
+  ...V17M_EXTENSION_TAGS,
+  ...V18_COMMERCE_TAGS,
+  ...V18_LIFE_APPLE_CLOUD_TAGS,
+});
 // Derived alias for consumers expecting a catalog default export.
 export default GU_CAT;

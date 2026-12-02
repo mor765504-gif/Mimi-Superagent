@@ -3,6 +3,7 @@ import { guBuild, guHTML, guPlainText, guEval, guScope, guV, guN, guPrepareSynta
 import { projectBlockPlainText } from './plain-projector.js';
 import { actionKind } from '../../features/gu_actions/actions.js';
 import { hasCommercePaymentTags, renderCommercePaymentBlock } from './templates/commerce-payment.js';
+import { hasLifeAppleCloudTags, LIFE_APPLE_CLOUD_TAGS, renderLifeAppleCloudBlock } from './templates/life-apple-cloud.js';
 
 const CONTROL_TAGS = new Set(['Slider', 'Choice', 'Checklist', 'TextInput', 'NumberInput', 'Tabs', 'Fold']);
 const RAW_DATA_ATTRS = Object.freeze({
@@ -105,6 +106,43 @@ export function* compileBlockWork(block, parsed, options = {}) {
       plain_text: rendered.plain_text,
       actions: {},
       commerce_blocks: rendered.blocks,
+    };
+  }
+  if (block && (block.kind === 'life_apple_cloud' || block.life_apple_cloud_block || (block.type && Object.prototype.hasOwnProperty.call(LIFE_APPLE_CLOUD_TAGS, block.type)) || hasLifeAppleCloudTags(block.raw_markup))) {
+    const state = structuredClone(block.state || { __cl: {} });
+    state.__cl ||= {};
+    const {
+      leaves: _l, resolveRef: _r, catalog: _c, emit: _e,
+      secretKey: _sk, secret_key: _sk2, ...cleanBlock
+    } = block;
+    const isStructured = Boolean(block.life_apple_cloud_block || block.type) && typeof block.raw_markup !== 'string';
+    const rawTarget = block.life_apple_cloud_block && typeof block.life_apple_cloud_block === 'object'
+      ? block.life_apple_cloud_block
+      : cleanBlock;
+    const rendered = renderLifeAppleCloudBlock(rawTarget, { resolveRef: options?.resolveRef });
+    const diagnostics = [...(rendered.diagnostics || [])];
+    if (!isStructured) {
+      if (cleanBlock.closed === false) diagnostics.push('mimi-ui 围栏尚未闭合');
+      if (cleanBlock.catalog_version !== CATALOG_VERSION) diagnostics.push('目录版本不匹配');
+    }
+    const valid = diagnostics.length === 0 && rendered.valid;
+    const identityReady = cleanBlock.native_identity === undefined || (cleanBlock.native_identity === 'verified' && cleanBlock.message_id != null);
+    const statusVal = cleanBlock.status || (isStructured ? 'complete' : 'incomplete');
+    const enabled = valid && rendered.actions_enabled && statusVal === 'complete' && identityReady && cleanBlock.core_confirmed !== false;
+    return {
+      ...cleanBlock,
+      state,
+      valid,
+      render_ready: rendered.blocks.length > 0,
+      local_interactive: false,
+      action_ready: enabled,
+      controls: {},
+      actions_enabled: enabled,
+      diagnostics,
+      html: rendered.html,
+      plain_text: rendered.plain_text,
+      actions: {},
+      life_apple_cloud_blocks: rendered.blocks,
     };
   }
   const catalog = options?.catalog ?? block.catalog;
