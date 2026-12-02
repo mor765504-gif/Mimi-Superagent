@@ -28,7 +28,8 @@ from adapters.browser_runtime.selkies_stream import (
     probe_encoder_capabilities,
     run_ws_loopback_probe,
 )
-from adapters.browser_runtime.takeover import AtomicSessionAuthority, HandoffCoordinator, REDACTED_VALUE
+from adapters.browser_runtime.perception import REDACTED_VALUE
+from adapters.browser_runtime.takeover import AtomicSessionAuthority, HandoffCoordinator
 from adapters.browser_runtime.wpe_driver import InMemoryWPEBackend, _png_bytes
 
 
@@ -261,7 +262,8 @@ class TrackBWpeDriverAndContractTests(unittest.TestCase):
             },
         ]
         redacted = redact_ax_tree(raw_nodes)
-        self.assertIn(REDACTED_VALUE, redacted[0]['value'])
+        self.assertIn('REDACTED', redacted[0]['value'])
+        self.assertNotIn('abcdefgh123456', redacted[0]['value'])
         self.assertEqual(redacted[1]['value'], REDACTED_VALUE)
         snap = normalize_atspi_tree(
             raw_nodes,

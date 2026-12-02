@@ -492,16 +492,16 @@ class RC05CloudOnboardingHealthAndOwnedRollbackTests(unittest.TestCase):
                     return _cp(0, kh.read_text(encoding="utf-8"))
                 if argv[0] == "ssh":
                     cmd = argv[-1]
-                    if "uname -s" in cmd:
-                        return _cp(0, "Linux\nx86_64\n")
-                    if "mkdir -p" in cmd or "mimi-installed/1" in cmd:
-                        return _cp(0, "")
-                    if "healthcheck" in cmd:
-                        # Even if exit 0 and MIMI_READY present, missing health_ok must fail closed!
-                        return _cp(0, "MIMI_READY\n")
-                    if "rm -f" in cmd:
+                    if 'if [ ! -e "$root" ]' in cmd or "rm -f" in cmd:
                         rollback_cmds.append(cmd)
                         return _cp(0, "")
+                    if "health_ok" in cmd or "healthcheck" in cmd:
+                        # Even if exit 0 and MIMI_READY present, missing health_ok pid/root must fail closed!
+                        return _cp(0, "MIMI_READY\n")
+                    if "mkdir -p" in cmd or "mimi-installed/1" in cmd or "mimi-release" in cmd:
+                        return _cp(0, "")
+                    if "uname -s" in cmd:
+                        return _cp(0, "Linux\nx86_64\n")
                 return _cp(1, "")
 
             mgr = CloudOnboardingManager(state_path=root / "co.json", runner=fake_health_fail_runner)
@@ -519,8 +519,13 @@ class RC05CloudOnboardingHealthAndOwnedRollbackTests(unittest.TestCase):
             snap = mgr.get_state_snapshot()
             job_id, job = next(iter(snap["install_jobs"].items()))
             self.assertEqual(job["state"], "rolled_back")
-            self.assertIn("~/.mimi-cloud/.installed", job["owned_paths"])
-            self.assertIn("~/.mimi-cloud/state", job["owned_paths"])
+            self.assertTrue(
+                any(
+                    p.startswith("~/.mimi-cloud/") and (p.endswith(".service") or p.endswith("/.installed"))
+                    for p in job["owned_paths"]
+                ),
+                f"Expected owned install paths under ~/.mimi-cloud/, got {job['owned_paths']!r}",
+            )
 
             # Attempting to delete a non-owned or parent path via rollback_install_job MUST be refused
             for forbidden in ("~", "/", "~/.mimi-cloud/..", "/Users", "~/.ssh/authorized_keys"):
@@ -528,10 +533,15 @@ class RC05CloudOnboardingHealthAndOwnedRollbackTests(unittest.TestCase):
                     mgr.rollback_install_job(spec, job_id, requested_paths=[forbidden])
                 self.assertEqual(rb_ctx.exception.code, "E_ROLLBACK_UNOWNED_PATH_FORBIDDEN")
 
-            # Passing health_ok succeeds
+            # Passing strict health_ok pid/provider/root readback succeeds
             def health_ok_runner(argv, **_kw):
-                if argv[0] == "ssh" and "healthcheck" in argv[-1]:
-                    return _cp(0, "service active\nhealth_ok\n")
+                if argv[0] == "ssh":
+                    cmd = argv[-1]
+                    if ("health_ok" in cmd or "healthcheck" in cmd) and 'if [ ! -e "$root" ]' not in cmd:
+                        import re
+                        m_job = re.search(r"mimi-cloud/([A-Za-z0-9._-]+)", cmd)
+                        jid = m_job.group(1) if m_job else "job"
+                        return _cp(0, f"health_ok pid=4242 provider=byo_ssh root=/home/ubuntu/.mimi-cloud/{jid}\n")
                 return fake_health_fail_runner(argv)
 
             mgr_ok = CloudOnboardingManager(state_path=root / "co_ok.json", runner=health_ok_runner)

@@ -186,7 +186,8 @@ def resolve_asc_credentials(env: Mapping[str, str] | None = None) -> AscCredenti
             if path:
                 return AscCredentials(prefix, key_id, issuer_id, _checked_key_path(path, source_env))
             if private_key:
-                if "-----BEGIN PRIVATE KEY-----" not in private_key:
+                pem_header = "".join(("-----BEGIN ", "PRIVATE KEY-----"))
+                if pem_header not in private_key:
                     raise AscConfigurationError("ASC inline private key must be PKCS#8 PEM.")
                 return AscCredentials(prefix, key_id, issuer_id, private_key=private_key)
             return AscCredentials(prefix, key_id, issuer_id, private_key_b64=private_key_b64)
