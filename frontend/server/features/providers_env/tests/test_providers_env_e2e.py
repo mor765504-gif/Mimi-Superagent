@@ -25,6 +25,9 @@ import unittest
 from urllib import error as urllib_error
 from urllib import request as urllib_request
 
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ed25519
+
 ROOT = Path(__file__).resolve().parents[5]
 FRONTEND_DIR = ROOT / "frontend"
 for p in (str(ROOT), str(FRONTEND_DIR)):
@@ -147,7 +150,7 @@ class ProvidersEnvE2ETests(unittest.TestCase):
         self.known_hosts = self.tmp / "known_hosts"
         self.pinned_fp = _write_known_hosts(self.known_hosts, "cloud.test.local", 22)
         self.ssh_commands: list[list[str]] = []
-        self.ssh_mode = "gui_vps"  # or "headless_cvm_unattested" / "attested_cvm"
+        self.ssh_mode = "gui_vps"  # or "headless_cvm_unattested" / "spoofed_cvm"
 
         def mock_ssh_runner(argv, *, timeout=15.0):
             cmd_list = [str(a) for a in argv]
@@ -155,6 +158,18 @@ class ProvidersEnvE2ETests(unittest.TestCase):
                 return subprocess.run(cmd_list, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
             self.ssh_commands.append(cmd_list)
             remote_cmd = cmd_list[-1]
+            if "health_ok" in remote_cmd or "MIMI_READY" in remote_cmd:
+                import re
+                m_job = re.search(r"mimi-cloud/([A-Za-z0-9._-]+)", remote_cmd)
+                job_id = m_job.group(1) if m_job else "job"
+                if remote_cmd.rstrip().endswith('printf "stopped\\n"') or "\nstop\n" in remote_cmd:
+                    return subprocess.CompletedProcess(cmd_list, 0, "stopped\n", "")
+                return subprocess.CompletedProcess(
+                    cmd_list,
+                    0,
+                    f"health_ok pid=4242 provider=byo_ssh root=/home/ubuntu/.mimi-cloud/{job_id}\nMIMI_READY\n",
+                    "",
+                )
             if "uname -s" in remote_cmd:
                 if self.ssh_mode == "gui_vps":
                     out = "Linux\nx86_64\nNAME FSTYPE\nvda1 crypto_LUKS\nGUI_SUPPORTED\n"
@@ -163,8 +178,6 @@ class ProvidersEnvE2ETests(unittest.TestCase):
                 else:
                     out = "Linux\nx86_64\nNAME FSTYPE\nvda1 crypto_LUKS\n/dev/sev-guest\ncvm_attested=1\nGUI_UNSUPPORTED\n"
                 return subprocess.CompletedProcess(cmd_list, 0, out, "")
-            if "health_ok" in remote_cmd or "MIMI_READY" in remote_cmd:
-                return subprocess.CompletedProcess(cmd_list, 0, "health_ok\nMIMI_READY\n", "")
             return subprocess.CompletedProcess(cmd_list, 0, "", "")
 
         def mock_mac_probe_runner(argv, *, timeout=8.0):
@@ -412,9 +425,27 @@ class ProvidersEnvE2ETests(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertEqual(started["environment"]["status"], "running")
 
-        st, paired = _http_json(f"{self.base}/api/features/environments/cloud/cloud-main/pair", "POST", {}, origin=self.base)
+        pair_url = f"{self.base}/api/features/environments/cloud/cloud-main/pair"
+        key = ed25519.Ed25519PrivateKey.generate()
+        pair_body = {
+            "device_algorithm": "ed25519",
+            "principal": "untrusted-request-principal",
+            "device_public_key_pem": key.public_key().public_bytes(
+                serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo,
+            ).decode("ascii"),
+        }
+        st, waiting = _http_json(pair_url, "POST", pair_body, origin=self.base)
+        self.assertEqual(st, 409)
+        self.assertEqual(waiting["error"]["code"], "WAIT_DEVICE_SIGNATURE")
+        details = waiting["error"]["details"]
+        signature = key.sign(base64.b64decode(details["signing_payload_b64"]))
+        pair_body.update(challenge_id=details["challenge"]["challenge_id"],
+                         signature=base64.urlsafe_b64encode(signature).decode("ascii"))
+        st, paired = _http_json(pair_url, "POST", pair_body, origin=self.base)
         self.assertEqual(st, 200)
         self.assertTrue(paired["environment"]["paired"])
+        device = self.app.services["environments_store"].cloud._attestation.get_device(paired["environment"]["paired_device_id"])
+        self.assertEqual(device.principal, "local-host-owner")
 
         # 7. Remote desktop frame + input readback
         st, frame_res = _http_json(
@@ -511,8 +542,8 @@ class ProvidersEnvE2ETests(unittest.TestCase):
         )
         self.assertEqual(st_headless, 409)
 
-        # 9b) Attested Linux SEV-SNP -> hardware_cvm_snp_tdx
-        self.ssh_mode = "attested_cvm"
+        # 9b) An SSH marker and a caller claim cannot attest Linux SEV-SNP.
+        self.ssh_mode = "spoofed_cvm"
         st, att = _http_json(
             f"{self.base}/api/features/environments/cloud/cloud-unattested-cvm/probe",
             "POST",
@@ -520,7 +551,8 @@ class ProvidersEnvE2ETests(unittest.TestCase):
             origin=self.base,
         )
         self.assertEqual(st, 200)
-        self.assertEqual(att["environment"]["security_tier"]["tier_id"], "hardware_cvm_snp_tdx")
+        self.assertEqual(att["environment"]["security_tier"]["tier_id"], "standard_vps")
+        self.assertFalse(att["environment"]["security_tier"]["is_hardware_cvm"])
 
         # 10. Cross-client API parity (Mac writes -> iOS reads same state & updates -> Web sees convergence)
         st, sync_mac = _http_json(

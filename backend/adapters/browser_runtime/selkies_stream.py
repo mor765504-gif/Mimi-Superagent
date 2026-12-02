@@ -472,6 +472,9 @@ class SelkiesStreamManager:
     def bind_pointer(self, session_id, tracker):
         """Use the execution tracker for both live stream readers and legacy snapshots."""
         with self._lock:
+            bound = self._pointers.get(session_id)
+            if bound is not None and bound is not tracker:
+                raise SelkiesTransportError('STREAM_SESSION_CONFLICT', 'session already has an execution tracker')
             stream = self._sessions.get(session_id)
             if stream is not None and stream.pointer is not tracker:
                 stream.pointer.mark_paused(reason_state='disconnected')
@@ -527,6 +530,8 @@ class SelkiesStreamManager:
         with self._lock:
             existing = self._sessions.get(session_id)
             if existing is not None:
+                if (existing.environment_id, existing.profile_dir) != (environment_id, profile_dir):
+                    raise SelkiesTransportError('STREAM_SESSION_CONFLICT', 'session already has a stream binding')
                 return existing.to_dict()
             stream = SelkiesStreamSession(
                 stream_id=f'str_{secrets.token_hex(8)}',

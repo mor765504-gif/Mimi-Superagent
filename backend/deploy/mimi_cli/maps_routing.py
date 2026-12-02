@@ -1,4 +1,4 @@
-"""V18 Contract C1: Destination-aware Maps Routing (Tencent LBS for CN mainland, Google Maps for overseas)."""
+"""Destination-aware map, transit, and weather routing."""
 from __future__ import annotations
 
 from contextlib import closing
@@ -12,14 +12,30 @@ import re
 import sqlite3
 import tempfile
 import threading
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
 
+if TYPE_CHECKING:
+    from .apple_services import AppleEcosystemService
 
 SUPPORTED_QUERY_TYPES = frozenset({"search_poi", "route_plan", "geocode", "weather_now"})
+APPLE_MAPS = "apple_maps"
+REGIONAL_MAP_PROVIDERS = {"cn_mainland": "tencent_maps", "overseas": "google_maps"}
+NATIVE_MAP_PLATFORMS = frozenset({"ios", "macos"})
+CLIENT_PLATFORMS = NATIVE_MAP_PLATFORMS | {"web", "android"}
+MAP_PROVIDER_PREFERENCES = frozenset({"auto", "tencent_maps", "google_maps", APPLE_MAPS, "amap"})
+TRAVEL_MODES = frozenset({"transit", "subway", "driving", "walking", "bicycling"})
+TRANSIT_MODES = frozenset({"transit", "subway"})
+WAIT_WEATHER_CREDENTIALS = "WAIT_WEATHER_CREDENTIALS"
+_UPSTREAM_EXCEPTIONS = (OSError, ValueError, RuntimeError, AttributeError, TypeError)
+
+
+class _WeatherCredentialsRejected(RuntimeError):
+    pass
+
 
 # Overseas / HK / MO / TW keywords take precedence over generic CN text/coord heuristics.
 _HK_MO_TW_ZH = (
@@ -174,6 +190,24 @@ def _is_finite_coord(lat: Any, lng: Any) -> bool:
     )
 
 
+def _coordinate_pair(value: str | None) -> tuple[float, float] | None:
+    parts = (value or "").split(",")
+    if len(parts) != 2:
+        return None
+    try:
+        first, second = map(float, parts)
+    except ValueError:
+        return None
+    return (first, second)
+
+
+def _option(name: str, value: str, allowed: frozenset[str]) -> str:
+    clean = value.strip().lower() if isinstance(value, str) else ""
+    if clean not in allowed:
+        raise ValueError(f"unsupported_{name}")
+    return clean
+
+
 def _classify_coords(lat: float, lng: float) -> tuple[str, str, str]:
     # HK / MO / TW bounding boxes (kept distinct from Shenzhen Nanshan/Futian at ~22.53+ N)
     if (
@@ -240,6 +274,42 @@ def _parse_duration_seconds(raw: Any) -> int | None:
     return None
 
 
+def _minutes_to_seconds(raw: Any) -> int | None:
+    return int(raw * 60) if isinstance(raw, (int, float)) else _parse_duration_seconds(raw)
+
+
+def _parse_number(raw: Any) -> float | None:
+    if isinstance(raw, bool):
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if math.isfinite(value) else None
+
+
+def _current_weather(condition: Any, temperature: Any, as_of: str | None = None) -> dict[str, Any] | None:
+    degrees = _parse_number(temperature)
+    if not condition and degrees is None:
+        return None
+    return {"condition_code": condition, "temperature_c": degrees, "as_of": as_of}
+
+
+def _google_current_weather(data: dict[str, Any]) -> dict[str, Any] | None:
+    condition = data.get("weatherCondition") or {}
+    return _current_weather(
+        (condition.get("description") or {}).get("text") or condition.get("type"),
+        (data.get("temperature") or {}).get("degrees"), data.get("currentTime"),
+    )
+
+
+def _google_waypoint(place: str) -> dict[str, Any]:
+    coords = _coordinate_pair(place)
+    if coords and _is_finite_coord(*coords):
+        return {"location": {"latLng": {"latitude": coords[0], "longitude": coords[1]}}}
+    return {"address": place}
+
+
 def _build_deep_link(
     provider: str,
     query_type: str,
@@ -247,21 +317,48 @@ def _build_deep_link(
     origin: str | None = None,
     lat: float | None = None,
     lng: float | None = None,
+    travel_mode: str = "driving",
 ) -> str:
-    dest_q = urllib.parse.quote(destination or "", safe="")
+    coordinates_only = not destination and _is_finite_coord(lat, lng)
+    destination = destination or (f"{lat},{lng}" if _is_finite_coord(lat, lng) else "")
+    dest_q = urllib.parse.quote(destination, safe="")
+    is_route = query_type == "route_plan"
+    if provider == APPLE_MAPS:
+        if is_route:
+            flags = {"driving": "d", "walking": "w", "bicycling": "c", "transit": "r", "subway": "r"}
+            params = {"daddr": destination, "dirflg": flags[travel_mode]}
+            if origin:
+                params["saddr"] = origin
+        else:
+            params = {"q": destination}
+        return f"https://maps.apple.com/?{urllib.parse.urlencode(params)}"
+    if provider == "amap":
+        return f"https://uri.amap.com/search?keyword={dest_q}"
     if provider == "tencent_maps":
-        if query_type == "route_plan" and origin:
-            orig_q = urllib.parse.quote(origin, safe="")
-            return f"https://map.qq.com/?type=route&from={orig_q}&to={dest_q}"
-        if _is_finite_coord(lat, lng) and not destination:
-            return f"https://map.qq.com/?type=marker&coord={lat},{lng}"
-        return f"https://map.qq.com/?type=search&word={dest_q}"
+        if is_route:
+            # The public map's route share handler uses type=bus for public transit.
+            params = {"type": "bus" if travel_mode in TRANSIT_MODES else "nav", "from": origin or "", "to": destination}
+            for name, place in (("fromcoord", origin), ("tocoord", destination)):
+                coords = _coordinate_pair(place) if place else None
+                if coords and _is_finite_coord(*coords):
+                    params[name] = f"{coords[1]},{coords[0]}"
+            return f"https://map.qq.com/?{urllib.parse.urlencode(params, quote_via=urllib.parse.quote)}"
+        if coordinates_only:
+            return f"https://map.qq.com/?type=marker&pointx={lng}&pointy={lat}"
+        return f"https://map.qq.com/?type=search&what={dest_q}"
 
-    if query_type == "route_plan" and origin:
-        orig_q = urllib.parse.quote(origin, safe="")
-        return f"https://www.google.com/maps/dir/?api=1&origin={orig_q}&destination={dest_q}"
-    if _is_finite_coord(lat, lng) and not destination:
-        return f"https://www.google.com/maps/search/?api=1&query={lat},{lng}"
+    if is_route:
+        if travel_mode in TRANSIT_MODES:
+            params = {"dirflg": "r", "daddr": destination}
+            if origin:
+                params["saddr"] = origin
+            return f"https://maps.google.com/?{urllib.parse.urlencode(params)}"
+        params = {"api": "1", "destination": destination}
+        if origin:
+            params["origin"] = origin
+        if travel_mode != "driving":
+            params["travelmode"] = travel_mode
+        return f"https://www.google.com/maps/dir/?{urllib.parse.urlencode(params)}"
     return f"https://www.google.com/maps/search/?api=1&query={dest_q}"
 
 
@@ -272,25 +369,29 @@ def _build_embed_url(
     origin: str | None = None,
     lat: float | None = None,
     lng: float | None = None,
+    travel_mode: str = "driving",
 ) -> str:
     """Build a clean, key-free public embed/web-map URL for live card rendering."""
     clean_dest = str(destination or "").strip()
     clean_orig = str(origin or "").strip()
-    if provider == "tencent_maps":
+    if provider != "google_maps":
         return _build_deep_link(
-            "tencent_maps",
+            provider,
             intent,
             clean_dest,
             origin=clean_orig or None,
             lat=lat,
             lng=lng,
+            travel_mode=travel_mode,
         )
 
     if intent == "route_plan" and clean_orig:
-        params = urllib.parse.urlencode(
-            {"saddr": clean_orig, "daddr": clean_dest, "output": "embed"}
-        )
-        return f"https://maps.google.com/maps?{params}"
+        params = {"saddr": clean_orig, "daddr": clean_dest, "output": "embed"}
+        if travel_mode != "driving":
+            params["dirflg"] = {"walking": "w", "bicycling": "b", "transit": "r", "subway": "r"}[travel_mode]
+        return f"https://maps.google.com/maps?{urllib.parse.urlencode(params)}"
+    if intent == "route_plan":
+        return _build_deep_link(provider, intent, clean_dest, lat=lat, lng=lng, travel_mode=travel_mode)
     if _is_finite_coord(lat, lng) and not clean_dest:
         params = urllib.parse.urlencode(
             {"q": f"{float(lat)},{float(lng)}", "output": "embed"}
@@ -310,6 +411,9 @@ class MapsRoutingService:
         google_key_provider: Callable[[], str | None] | None = None,
         http_client: Any = None,
         timeout: float = 10.0,
+        *,
+        credential_provider: Callable[[str], str | None] | None = None,
+        apple_service: AppleEcosystemService | None = None,
     ) -> None:
         if state_db_path is None:
             base = os.environ.get("MIMI_V18_STATE_ROOT")
@@ -322,6 +426,8 @@ class MapsRoutingService:
 
         self._tencent_key_provider = tencent_key_provider
         self._google_key_provider = google_key_provider
+        self._credential_provider = credential_provider or os.environ.get
+        self._apple_service = apple_service
         self._http_client = http_client or _default_http_client
         self._timeout = float(timeout)
         self._lock = threading.RLock()
@@ -368,6 +474,7 @@ class MapsRoutingService:
             error_code TEXT,
             fetched_at TEXT NOT NULL,
             request_fingerprint TEXT NOT NULL,
+            routing_details_json TEXT NOT NULL DEFAULT '{}',
             UNIQUE (principal, profile, request_key)
         );
         CREATE INDEX IF NOT EXISTS idx_map_results_scope
@@ -375,6 +482,7 @@ class MapsRoutingService:
         """
         def _migrate(conn: sqlite3.Connection) -> None:
             conn.executescript(ddl)
+            conn.execute("BEGIN IMMEDIATE")
             cols = {row[1] for row in conn.execute("PRAGMA table_info(map_query_results)").fetchall()}
             if "render_mode" not in cols:
                 conn.execute("ALTER TABLE map_query_results ADD COLUMN render_mode TEXT NOT NULL DEFAULT 'api'")
@@ -382,6 +490,8 @@ class MapsRoutingService:
                 conn.execute("ALTER TABLE map_query_results ADD COLUMN map_url TEXT")
             if "embed_url" not in cols:
                 conn.execute("ALTER TABLE map_query_results ADD COLUMN embed_url TEXT")
+            if "routing_details_json" not in cols:
+                conn.execute("ALTER TABLE map_query_results ADD COLUMN routing_details_json TEXT NOT NULL DEFAULT '{}'")
 
         with self._lock:
             if self.state_db_path == ":memory:":
@@ -392,19 +502,59 @@ class MapsRoutingService:
                 with closing(self._connect()) as conn, conn:
                     _migrate(conn)
 
+    def _credential(self, name: str) -> str:
+        raw = self._credential_provider(name)
+        return raw.strip() if isinstance(raw, str) else ""
+
     def _resolve_key(self, provider: str) -> str:
         if provider == "tencent_maps":
-            raw = self._tencent_key_provider() if callable(self._tencent_key_provider) else os.environ.get("TENCENT_MAPS_KEY", "")
+            raw = self._tencent_key_provider() if callable(self._tencent_key_provider) else self._credential("TENCENT_MAPS_KEY")
         elif provider == "google_maps":
-            raw = self._google_key_provider() if callable(self._google_key_provider) else os.environ.get("GOOGLE_MAPS_API_KEY", "")
+            raw = self._google_key_provider() if callable(self._google_key_provider) else self._credential("GOOGLE_MAPS_API_KEY")
+        elif provider == "amap":
+            raw = self.licensed_amap_key(self._credential)
         else:
             raw = ""
         return raw.strip() if isinstance(raw, str) else ""
 
+    @staticmethod
+    def licensed_amap_key(credential: Callable[[str], str]) -> str:
+        if credential("AMAP_COMMERCIAL_LICENSE").lower() in {"1", "true"}:
+            return credential("AMAP_MAPS_KEY")
+        return ""
+
+    @staticmethod
+    def map_provider_policy(amap_configured: bool) -> dict[str, Any]:
+        return {
+            "regional_providers": dict(REGIONAL_MAP_PROVIDERS),
+            "native_preview_provider": APPLE_MAPS,
+            "native_preview_platforms": sorted(NATIVE_MAP_PLATFORMS),
+            "providers": {
+                "tencent_maps": {"active": True, "status": "REGIONAL_PRIMARY", "region": "cn_mainland"},
+                "google_maps": {"active": True, "status": "REGIONAL_PRIMARY", "region": "overseas"},
+                APPLE_MAPS: {"active": True, "status": "NATIVE_PREVIEW_AND_EXPLICIT_PROVIDER"},
+                "amap": {"active": amap_configured, "status": "READY" if amap_configured else "WAIT_COMMERCIAL"},
+            },
+        }
+
+    def _apple(self) -> AppleEcosystemService:
+        from .apple_services import AppleEcosystemService
+
+        with self._lock:
+            if self._apple_service is None:
+                self._apple_service = AppleEcosystemService(
+                    state_db_path=":memory:",
+                    credential_provider=self._credential_provider,
+                    http_client=self._http_client,
+                    timeout=self._timeout,
+                )
+            return self._apple_service
+
     def status(self) -> dict[str, dict[str, Any]]:
-        """Return non-secret configuration/auth readiness for both map providers."""
+        """Return non-secret map provider readiness."""
         tc = bool(self._resolve_key("tencent_maps"))
         gg = bool(self._resolve_key("google_maps"))
+        amap = bool(self._resolve_key("amap"))
         return {
             "tencent_maps": {
                 "configured": True,
@@ -418,19 +568,27 @@ class MapsRoutingService:
                 "direct_url_enabled": True,
                 "auth_state": "READY" if gg else "READY_DIRECT_URL",
             },
+            APPLE_MAPS: {"configured": True, "direct_url_enabled": True, "auth_state": "READY_DIRECT_URL",
+                         "native_preview_platforms": sorted(NATIVE_MAP_PLATFORMS)},
+            "amap": {"configured": amap, "key_configured": amap, "direct_url_enabled": amap,
+                     "auth_state": "READY" if amap else "WAIT_COMMERCIAL"},
         }
 
+    @staticmethod
     def classify_destination(
-        self,
         destination: str,
         *,
         origin: str | None = None,
         lat: float | None = None,
         lng: float | None = None,
+        region_hint: str | None = None,
     ) -> dict[str, str]:
         """Deterministically route CN mainland -> tencent_maps; HK/MO/TW & overseas -> google_maps."""
         dest = str(destination or "").strip()
         orig = str(origin or "").strip()
+        if region_hint in REGIONAL_MAP_PROVIDERS:
+            return {"region": region_hint, "provider": REGIONAL_MAP_PROVIDERS[region_hint],
+                    "reason": f"explicit_region_hint_{region_hint}"}
         if not dest and not _is_finite_coord(lat, lng):
             raise ValueError("destination_or_coordinates_required")
 
@@ -444,6 +602,9 @@ class MapsRoutingService:
                 return {"region": "cn_mainland", "provider": "tencent_maps", "reason": "cn_mainland_destination_match"}
 
         # 2. Explicit coordinates check.
+        dest_coord = _coordinate_pair(dest)
+        if dest_coord and _is_finite_coord(*dest_coord):
+            lat, lng = dest_coord
         if _is_finite_coord(lat, lng):
             region, provider, reason = _classify_coords(float(lat), float(lng))
             return {"region": region, "provider": provider, "reason": reason}
@@ -509,6 +670,7 @@ class MapsRoutingService:
         origin: str | None,
         lat: float | None,
         lng: float | None,
+        travel_mode: str = "driving",
     ) -> tuple[str, str, list[dict[str, Any]], dict[str, Any] | None, str | None]:
         if query_type == "search_poi":
             boundary = (
@@ -545,14 +707,19 @@ class MapsRoutingService:
             return "READY", "READY", items, None, None
 
         if query_type == "route_plan":
-            params = urllib.parse.urlencode(
-                {
-                    "from": origin or (f"{lat},{lng}" if _is_finite_coord(lat, lng) else destination),
-                    "to": destination,
-                    "key": key,
-                }
-            )
-            url = f"https://apis.map.qq.com/ws/direction/v1/driving?{params}"
+            endpoints = []
+            for place in (origin, destination):
+                coords = _coordinate_pair(place)
+                if not coords or not _is_finite_coord(*coords):
+                    coords = self._geocode_for_provider("tencent_maps", key, place)
+                if coords is None:
+                    return "ERROR", "ERROR", [], None, "MAP_ROUTE_LOCATION_UNRESOLVED"
+                endpoints.append(f"{coords[0]},{coords[1]}")
+            params = {"from": endpoints[0], "to": endpoints[1], "key": key}
+            if travel_mode == "subway":
+                params["policy"] = "SUBWAY_FIRST"
+            endpoint = "transit" if travel_mode in TRANSIT_MODES else travel_mode
+            url = f"https://apis.map.qq.com/ws/direction/v1/{endpoint}/?{urllib.parse.urlencode(params)}"
             status_code, data = self._invoke_http("GET", url)
             if status_code >= 400:
                 return "ERROR", "ERROR", [], None, f"MAP_UPSTREAM_HTTP_{status_code}"
@@ -563,15 +730,17 @@ class MapsRoutingService:
                 return "READY", "READY", [], None, None
             r0 = routes[0]
             dur_raw = r0.get("duration")
-            duration_s = int(dur_raw) * 60 if isinstance(dur_raw, (int, float)) else _parse_duration_seconds(dur_raw)
+            duration_s = _minutes_to_seconds(dur_raw)
             steps = []
             for s in r0.get("steps") or []:
-                s_dur = s.get("duration")
+                lines = s.get("lines") or []
+                line = lines[0] if lines else {}
                 steps.append(
                     {
-                        "instruction": str(s.get("instruction") or ""),
+                        "instruction": str(s.get("instruction") or line.get("title") or ""),
                         "distance_m": s.get("distance"),
-                        "duration_s": int(s_dur) * 60 if isinstance(s_dur, (int, float)) else _parse_duration_seconds(s_dur),
+                        "duration_s": _minutes_to_seconds(s.get("duration")),
+                        **({"transit_line": line.get("title"), "vehicle_type": line.get("vehicle")} if line else {}),
                     }
                 )
             route = {
@@ -580,7 +749,7 @@ class MapsRoutingService:
                 "destination": destination,
                 "distance_m": r0.get("distance"),
                 "duration_s": duration_s,
-                "summary": str(r0.get("mode") or "driving"),
+                "summary": str(r0.get("mode") or endpoint),
                 "steps": steps,
             }
             return "READY", "READY", [], route, None
@@ -598,7 +767,7 @@ class MapsRoutingService:
             if data.get("status") != 0:
                 return "ERROR", "ERROR", [], None, f"TENCENT_LBS_STATUS_{data.get('status', 'ERR')}"
             res = data.get("result") or {}
-            loc = res.get("location") or {}
+            loc = (res.get("location") or {}) if destination else {"lat": lat, "lng": lng}
             title = str(res.get("title") or (res.get("formatted_addresses") or {}).get("recommend") or destination)
             address = str(res.get("address") or title)
             items = [
@@ -614,37 +783,7 @@ class MapsRoutingService:
             ]
             return "READY", "READY", items, None, None
 
-        # weather_now
-        q = {"key": key}
-        if _is_finite_coord(lat, lng):
-            q["location"] = f"{float(lat)},{float(lng)}"
-        else:
-            q["address"] = destination
-        url = f"https://apis.map.qq.com/ws/weather/v1/?{urllib.parse.urlencode(q)}"
-        status_code, data = self._invoke_http("GET", url)
-        if status_code >= 400:
-            return "ERROR", "ERROR", [], None, f"MAP_UPSTREAM_HTTP_{status_code}"
-        if data.get("status") != 0:
-            return "ERROR", "ERROR", [], None, f"TENCENT_LBS_STATUS_{data.get('status', 'ERR')}"
-        realtime = (data.get("result") or {}).get("realtime") or []
-        items = []
-        for entry in realtime:
-            infos = entry.get("infos") or {}
-            city = str(entry.get("city") or destination)
-            weather = str(infos.get("weather") or "")
-            temp = infos.get("temperature")
-            items.append(
-                {
-                    "id": "",
-                    "name": city,
-                    "address": f"{weather} {temp}°C".strip() if temp is not None else weather,
-                    "weather": weather,
-                    "temperature": temp,
-                    "provider": "tencent_maps",
-                    "map_url": _build_deep_link("tencent_maps", "weather_now", city),
-                }
-            )
-        return "READY", "READY", items, None, None
+        raise ValueError("unsupported_tencent_query")
 
     def _query_google(
         self,
@@ -655,6 +794,7 @@ class MapsRoutingService:
         origin: str | None,
         lat: float | None,
         lng: float | None,
+        travel_mode: str = "driving",
     ) -> tuple[str, str, list[dict[str, Any]], dict[str, Any] | None, str | None]:
         if query_type == "search_poi":
             body_obj: dict[str, Any] = {"textQuery": destination}
@@ -698,24 +838,23 @@ class MapsRoutingService:
             return "READY", "READY", items, None, None
 
         if query_type == "route_plan":
-            origin_payload = (
-                {"address": origin}
-                if origin
-                else (
-                    {"location": {"latLng": {"latitude": float(lat), "longitude": float(lng)}}}
-                    if _is_finite_coord(lat, lng)
-                    else {"address": destination}
-                )
-            )
+            modes = {"driving": "DRIVE", "walking": "WALK", "bicycling": "BICYCLE",
+                     "transit": "TRANSIT", "subway": "TRANSIT"}
             body_obj = {
-                "origin": origin_payload,
-                "destination": {"address": destination},
-                "travelMode": "DRIVE",
+                "origin": _google_waypoint(origin),
+                "destination": _google_waypoint(destination),
+                "travelMode": modes[travel_mode],
             }
+            fields = ("routes.duration,routes.distanceMeters,routes.description,routes.legs.steps.navigationInstruction,"
+                      "routes.legs.steps.distanceMeters,routes.legs.steps.staticDuration")
+            if travel_mode in TRANSIT_MODES:
+                fields += ",routes.legs.steps.transitDetails"
+            if travel_mode == "subway":
+                body_obj["transitPreferences"] = {"allowedTravelModes": ["SUBWAY"]}
             headers = {
                 "Content-Type": "application/json",
                 "X-Goog-Api-Key": key,
-                "X-Goog-FieldMask": "routes.duration,routes.distanceMeters,routes.description,routes.legs.steps.navigationInstruction,routes.legs.steps.distanceMeters,routes.legs.steps.staticDuration",
+                "X-Goog-FieldMask": fields,
             }
             status_code, data = self._invoke_http(
                 "POST",
@@ -733,11 +872,14 @@ class MapsRoutingService:
             for leg in r0.get("legs") or []:
                 for st in leg.get("steps") or []:
                     nav = st.get("navigationInstruction") or {}
+                    line = (st.get("transitDetails") or {}).get("transitLine") or {}
                     steps.append(
                         {
                             "instruction": str(nav.get("instructions") or ""),
                             "distance_m": st.get("distanceMeters"),
                             "duration_s": _parse_duration_seconds(st.get("staticDuration")),
+                            **({"transit_line": line.get("nameShort") or line.get("name"),
+                                "vehicle_type": (line.get("vehicle") or {}).get("type")} if line else {}),
                         }
                     )
             route = {
@@ -746,7 +888,7 @@ class MapsRoutingService:
                 "destination": destination,
                 "distance_m": r0.get("distanceMeters"),
                 "duration_s": _parse_duration_seconds(r0.get("duration")),
-                "summary": str(r0.get("description") or "DRIVE"),
+                "summary": str(r0.get("description") or modes[travel_mode]),
                 "steps": steps,
             }
             return "READY", "READY", [], route, None
@@ -781,32 +923,296 @@ class MapsRoutingService:
                 )
             return "READY", "READY", items, None, None
 
-        # weather_now
-        q = {"key": key}
-        if _is_finite_coord(lat, lng):
-            q["location.latitude"] = float(lat)
-            q["location.longitude"] = float(lng)
+        raise ValueError("unsupported_google_query")
+
+    def _geocode_for_provider(self, provider: str, key: str, destination: str) -> tuple[float, float] | None:
+        lookup = self._query_tencent if provider == "tencent_maps" else self._query_google
+        _, status, items, _, _ = lookup(
+            key=key, query_type="geocode", destination=destination, origin=None, lat=None, lng=None,
+        )
+        if status == "READY" and items:
+            lat, lng = items[0].get("lat"), items[0].get("lng")
+            if _is_finite_coord(lat, lng):
+                return float(lat), float(lng)
+        return None
+
+    def _amap_get(self, endpoint: str, key: str, **params: Any) -> dict[str, Any]:
+        query = urllib.parse.urlencode({**params, "key": key})
+        status, data = self._invoke_http("GET", f"https://restapi.amap.com/{endpoint}?{query}")
+        ok = data.get("errcode") == 0 if endpoint.startswith("v4/") else str(data.get("status")) == "1"
+        if status >= 400 or not ok:
+            raise RuntimeError("amap_upstream_error")
+        return data
+
+    def _amap_location(self, key: str, place: str) -> dict[str, Any]:
+        pair = _coordinate_pair(place)
+        if pair and _is_finite_coord(*pair):
+            lat, lng = pair
+            location = f"{lng:.6f},{lat:.6f}"
+            data = self._amap_get("v3/geocode/regeo", key, location=location).get("regeocode") or {}
+            return {**(data.get("addressComponent") or {}), "location": location,
+                    "formatted_address": data.get("formatted_address")}
+        data = self._amap_get("v3/geocode/geo", key, address=place)
+        return next(iter(data.get("geocodes") or []), {})
+
+    def _query_amap(
+        self, *, key: str, query_type: str, destination: str, origin: str | None,
+        lat: float | None, lng: float | None, travel_mode: str,
+    ) -> tuple[str, str, list[dict[str, Any]], dict[str, Any] | None, str | None]:
+        if query_type == "route_plan":
+            start = self._amap_location(key, origin)
+            end = self._amap_location(key, destination)
+            if not start.get("location") or not end.get("location"):
+                return "ERROR", "ERROR", [], None, "MAP_ROUTE_LOCATION_UNRESOLVED"
+            params = {"origin": start["location"], "destination": end["location"]}
+            if travel_mode in TRANSIT_MODES:
+                city = start.get("citycode") or start.get("city") or start.get("province")
+                cityd = end.get("citycode") or end.get("city") or end.get("province")
+                if not city or not cityd:
+                    return "ERROR", "ERROR", [], None, "AMAP_TRANSIT_CITY_UNRESOLVED"
+                data = self._amap_get("v3/direction/transit/integrated", key, city=city, cityd=cityd, **params)
+                paths = (data.get("route") or {}).get("transits") or []
+                if travel_mode == "subway":
+                    paths = [path for path in paths if any(
+                        "地铁" in str(line.get("type") or "")
+                        for segment in path.get("segments") or []
+                        for line in (segment.get("bus") or {}).get("buslines") or []
+                    )]
+            elif travel_mode == "bicycling":
+                data = self._amap_get("v4/direction/bicycling", key, **params)
+                paths = (data.get("data") or {}).get("paths") or []
+            else:
+                data = self._amap_get(f"v3/direction/{travel_mode}", key, **params)
+                paths = (data.get("route") or {}).get("paths") or []
+            if not paths:
+                return "READY", "READY", [], None, None
+            path = paths[0]
+            steps = [
+                {"instruction": step.get("instruction") or "", "distance_m": _parse_number(step.get("distance")),
+                 "duration_s": _parse_number(step.get("duration"))}
+                for step in path.get("steps") or []
+            ]
+            for segment in path.get("segments") or []:
+                steps.extend(
+                    {"instruction": line.get("name") or "", "transit_line": line.get("name"),
+                     "vehicle_type": line.get("type"), "distance_m": _parse_number(line.get("distance")),
+                     "duration_s": _parse_number(line.get("duration"))}
+                    for line in (segment.get("bus") or {}).get("buslines") or []
+                )
+            link_modes = {"subway": "bus", "transit": "bus", "driving": "car", "walking": "walk",
+                          "bicycling": "ride"}
+            link_params = urllib.parse.urlencode({
+                "from": f"{params['origin']},{origin}", "to": f"{params['destination']},{destination}",
+                "mode": link_modes[travel_mode], "src": "Mimi",
+            })
+            return "READY", "READY", [], {
+                "provider": "amap", "origin": origin, "destination": destination,
+                "distance_m": _parse_number(path.get("distance")), "duration_s": _parse_number(path.get("duration")),
+                "summary": travel_mode, "steps": steps, "map_url": f"https://uri.amap.com/navigation?{link_params}",
+            }, None
+
+        if query_type == "geocode":
+            place = destination or f"{lat},{lng}"
+            row = self._amap_location(key, place)
+            rows = [row] if row else []
         else:
-            q["address"] = destination
-        url = f"https://weather.googleapis.com/v1/currentConditions:lookup?{urllib.parse.urlencode(q)}"
-        status_code, data = self._invoke_http("GET", url)
-        if status_code >= 400:
-            return "ERROR", "ERROR", [], None, f"MAP_UPSTREAM_HTTP_{status_code}"
-        cond = (data.get("weatherCondition") or {}).get("description") or {}
-        desc = str(cond.get("text") if isinstance(cond, dict) else cond or "")
-        temp = (data.get("temperature") or {}).get("degrees")
-        items = [
-            {
-                "id": "",
-                "name": destination,
-                "address": f"{desc} {temp}°C".strip() if temp is not None else desc,
-                "weather": desc,
-                "temperature": temp,
-                "provider": "google_maps",
-                "map_url": _build_deep_link("google_maps", "weather_now", destination),
-            }
-        ]
+            if _is_finite_coord(lat, lng):
+                data = self._amap_get("v3/place/around", key, keywords=destination, location=f"{lng},{lat}")
+            else:
+                data = self._amap_get("v3/place/text", key, keywords=destination)
+            rows = data.get("pois") or []
+        items = []
+        for row in rows:
+            pair = _coordinate_pair(str(row.get("location") or ""))
+            if pair and _is_finite_coord(pair[1], pair[0]):
+                name = row.get("name") or row.get("formatted_address") or destination
+                items.append({
+                    "provider": "amap", "id": row.get("id") or "", "name": name,
+                    "address": row.get("formatted_address") or row.get("address") or "",
+                    "lat": pair[1], "lng": pair[0],
+                    "map_url": _build_deep_link("amap", query_type, name, lat=pair[1], lng=pair[0]),
+                })
         return "READY", "READY", items, None, None
+
+    def _query_apple(
+        self, *, query_type: str, destination: str, origin: str | None, lat: float | None, lng: float | None,
+        travel_mode: str, apple_service: AppleEcosystemService | None,
+    ) -> dict[str, Any]:
+        apple = apple_service or self._apple()
+        if query_type == "route_plan":
+            modes = {"driving": "Automobile", "walking": "Walking", "bicycling": "Cycling"}
+            return apple.plan_route(origin=origin, destination=destination, transport_type=modes[travel_mode])
+        if query_type == "geocode":
+            return apple.geocode_place(query=destination, lat=lat, lng=lng)
+        return apple.search_places(query=destination or f"{lat},{lng}", lat=lat, lng=lng)
+
+    def _weather_json(self, url: str) -> dict[str, Any]:
+        code, data = self._invoke_http("GET", url)
+        if code in (401, 403):
+            raise _WeatherCredentialsRejected()
+        if code >= 400:
+            raise RuntimeError("weather_http_error")
+        return data
+
+    def _fallback_weather_data(
+        self, provider: str, key: str, coords: tuple[float, float], data_set: str, language: str,
+    ) -> Any:
+        lat, lng = coords
+        if provider == "tencent_maps":
+            mode, collection = {
+                "currentWeather": ("now", "realtime"),
+                "forecastHourly": ("hours", "forecast_hours"),
+                "forecastDaily": ("future", "forecast"),
+            }[data_set]
+            params = urllib.parse.urlencode({"key": key, "location": f"{lat},{lng}", "type": mode})
+            data = self._weather_json(f"https://apis.map.qq.com/ws/weather/v1/?{params}")
+            if data.get("status") != 0:
+                return None
+            entry = next(iter((data.get("result") or {}).get(collection) or []), {})
+            infos = entry.get("infos") or {}
+            if data_set == "currentWeather":
+                return _current_weather(infos.get("weather"), infos.get("temperature"), entry.get("update_time"))
+            if data_set == "forecastHourly":
+                return [
+                    {**weather, "forecast_start": row["hour"]}
+                    for row in infos if row.get("hour") and (info := row.get("info"))
+                    and (weather := _current_weather(info.get("weather"), info.get("temperature")))
+                ]
+            return [
+                {"forecast_start": row["date"], "condition_code": row["day"].get("weather"),
+                 "temperature_day_c": _parse_number(row["day"].get("temperature")),
+                 "temperature_night_c": _parse_number((row.get("night") or {}).get("temperature"))}
+                for row in infos if row.get("date") and row.get("day")
+            ]
+        if provider == "google_maps":
+            endpoint = {"currentWeather": "currentConditions", "forecastHourly": "forecast/hours",
+                        "forecastDaily": "forecast/days"}[data_set]
+            params = {"key": key, "location.latitude": lat, "location.longitude": lng,
+                      "unitsSystem": "METRIC", "languageCode": language}
+            if data_set == "forecastHourly":
+                params["hours"] = 24
+            if data_set == "forecastDaily":
+                params["days"] = 5
+            data = self._weather_json(f"https://weather.googleapis.com/v1/{endpoint}:lookup?{urllib.parse.urlencode(params)}")
+            if data_set == "currentWeather":
+                return _google_current_weather(data)
+            if data_set == "forecastHourly":
+                return [
+                    {**weather, "forecast_start": (row.get("interval") or {}).get("startTime")}
+                    for row in data.get("forecastHours") or []
+                    if (weather := _google_current_weather(row)) is not None
+                ]
+            return [
+                {"forecast_start": (row.get("interval") or {}).get("startTime"),
+                 "condition_code": ((row.get("daytimeForecast") or {}).get("weatherCondition") or {}).get("type"),
+                 "temperature_max_c": _parse_number((row.get("maxTemperature") or {}).get("degrees")),
+                 "temperature_min_c": _parse_number((row.get("minTemperature") or {}).get("degrees"))}
+                for row in data.get("forecastDays") or []
+                if row.get("maxTemperature") or row.get("minTemperature")
+            ]
+        token = urllib.parse.quote(key, safe="")
+        data = self._weather_json(f"https://api.caiyunapp.com/v2.6/{token}/{lng},{lat}/realtime")
+        if data.get("status") == "ok":
+            real = (data.get("result") or {}).get("realtime") or {}
+            return _current_weather(real.get("skycon"), real.get("temperature"))
+        return None
+
+    def get_weather(
+        self, *, lat: float | None = None, lng: float | None = None, destination: str = "",
+        data_sets: tuple[str, ...] | list[str] | None = None, language: str = "en",
+        country_code: str | None = None, use_case: str = "general",
+        apple_service: AppleEcosystemService | None = None,
+    ) -> dict[str, Any]:
+        """Query WeatherKit first, then the regional weather source and Caiyun."""
+        from .apple_services import (
+            WEATHERKIT_DEFAULT_DATA_SETS, WEATHERKIT_SUPPORTED_DATA_SETS, _validate_use_case,
+        )
+
+        use_case = _validate_use_case(use_case)
+        requested = list(dict.fromkeys(str(ds).strip() for ds in (data_sets or WEATHERKIT_DEFAULT_DATA_SETS)))
+        if not requested or any(ds not in WEATHERKIT_SUPPORTED_DATA_SETS for ds in requested):
+            raise ValueError("unsupported_weatherkit_data_sets")
+        if (lat is not None or lng is not None) and not _is_finite_coord(lat, lng):
+            raise ValueError("invalid_coordinates")
+        region_hint = "overseas" if str(country_code or "").upper() in {"HK", "MO", "TW"} else None
+        classification = self.classify_destination(destination, lat=lat, lng=lng, region_hint=region_hint)
+        regional = classification["provider"]
+        map_key = self._resolve_key(regional)
+        coords = (float(lat), float(lng)) if _is_finite_coord(lat, lng) else _coordinate_pair(destination)
+        if coords and not _is_finite_coord(*coords):
+            coords = None
+        geocode_failed = False
+        if coords is None and map_key:
+            try:
+                coords = self._geocode_for_provider(regional, map_key, destination)
+            except _UPSTREAM_EXCEPTIONS:
+                pass
+            geocode_failed = coords is None
+        result = {
+            "ok": False, "status": WAIT_WEATHER_CREDENTIALS, "capability": "weather", "provider": None,
+            "use_case": use_case, "lat": coords[0] if coords else None, "lng": coords[1] if coords else None,
+            "current": None, "hourly": [], "daily": [],
+            "available_data_sets": [], "missing_data_sets": requested,
+        }
+        if coords is None:
+            if geocode_failed:
+                result.update(status="UPSTREAM_ERROR", error_code="WEATHER_LOCATION_UNRESOLVED")
+            else:
+                result["error_code"] = "WEATHER_GEOCODER_REQUIRED"
+            return result
+
+        apple = apple_service or self._apple()
+        try:
+            apple_result = apple.fetch_weatherkit(
+                lat=coords[0], lng=coords[1], data_sets=requested, language=language,
+                country_code=country_code, use_case=use_case,
+            )
+        except _UPSTREAM_EXCEPTIONS:
+            apple_result = {"ok": False, "status": "UPSTREAM_ERROR", "error_code": "WEATHERKIT_INVALID_RESPONSE"}
+        if apple_result["ok"]:
+            return {**result, **apple_result}
+        if apple_result.get("missing_credentials"):
+            result["missing_credentials"] = apple_result["missing_credentials"]
+        apple_error = apple_result.get("error_code")
+        if apple_error:
+            result["error_code"] = apple_error
+
+        regional_key = self._credential("TENCENT_WEATHER_API_KEY" if regional == "tencent_maps"
+                                        else "GOOGLE_WEATHER_API_KEY") or map_key
+        targets = (("currentWeather", "current"), ("forecastHourly", "hourly"), ("forecastDaily", "daily"))
+        upstream_failed = apple_result["status"] == "UPSTREAM_ERROR" and apple_error not in {
+            "WEATHERKIT_HTTP_401", "WEATHERKIT_HTTP_403",
+        }
+        for provider, key in ((regional, regional_key), ("caiyun", self._credential("CAIYUN_WEATHER_TOKEN"))):
+            if not key:
+                continue
+            available, values = [], {}
+            for data_set, field in targets:
+                if data_set not in requested or (provider == "caiyun" and data_set != "currentWeather"):
+                    continue
+                try:
+                    value = self._fallback_weather_data(provider, key, coords, data_set, language)
+                except _WeatherCredentialsRejected:
+                    break
+                except _UPSTREAM_EXCEPTIONS:
+                    upstream_failed = True
+                    continue
+                if value:
+                    available.append(data_set)
+                    values[field] = value
+                else:
+                    upstream_failed = True
+            if available:
+                result.pop("error_code", None)
+                result.pop("missing_credentials", None)
+                return {
+                    **result, **values, "ok": True, "status": "READY", "provider": provider,
+                    "available_data_sets": available,
+                    "missing_data_sets": [ds for ds in requested if ds not in available],
+                }
+        if upstream_failed:
+            result.update(status="UPSTREAM_ERROR", error_code="WEATHER_UPSTREAM_UNAVAILABLE")
+        return result
 
     @staticmethod
     def _row_to_dict(row: sqlite3.Row, *, deduplicated: bool) -> dict[str, Any]:
@@ -818,7 +1224,7 @@ class MapsRoutingService:
         map_url = (row["map_url"] if "map_url" in keys and row["map_url"] else None) or row["deep_link"]
         embed_url = (
             row["embed_url"]
-            if "embed_url" in keys and row["embed_url"]
+            if "embed_url" in keys and row["embed_url"] is not None
             else _build_embed_url(
                 row["routed_provider"],
                 row["query_type"],
@@ -826,11 +1232,17 @@ class MapsRoutingService:
                 origin=row["origin"],
             )
         )
+        details = json.loads(row["routing_details_json"])
+        routed_provider = details["weather"]["provider"] if "weather" in details else row["routed_provider"]
         return {
+            "client_platform": "web",
+            "preferred_provider": "auto",
+            "travel_mode": "driving",
+            **details,
             "result_id": row["result_id"],
             "request_key": row["request_key"],
             "deduplicated": deduplicated,
-            "routed_provider": row["routed_provider"],
+            "routed_provider": routed_provider,
             "routing_reason": row["routing_reason"],
             "destination_region": row["destination_region"],
             "auth_state": auth_state,
@@ -864,6 +1276,10 @@ class MapsRoutingService:
         lat: float | None = None,
         lng: float | None = None,
         require_api_key: bool = False,
+        client_platform: str = "web",
+        preferred_provider: str = "auto",
+        travel_mode: str = "driving",
+        apple_service: AppleEcosystemService | None = None,
     ) -> dict[str, Any]:
         """Route by destination, support direct-URL mode or API mode, and persist in SQLite."""
         clean_principal = str(principal or "").strip()
@@ -886,22 +1302,26 @@ class MapsRoutingService:
         if not clean_dest and not _is_finite_coord(lat, lng):
             raise ValueError("destination_or_coordinates_required")
 
+        if (lat is not None or lng is not None) and not _is_finite_coord(lat, lng):
+            raise ValueError("invalid_coordinates")
+        client_platform = _option("client_platform", client_platform, CLIENT_PLATFORMS)
+        preferred_provider = _option("preferred_provider", preferred_provider, MAP_PROVIDER_PREFERENCES)
+        travel_mode = _option("travel_mode", travel_mode, TRAVEL_MODES)
+        options = {
+            "client_platform": client_platform, "preferred_provider": preferred_provider, "travel_mode": travel_mode,
+        }
+        fingerprint_fields = {
+            "query_type": clean_qtype, "destination": clean_dest, "origin": clean_origin,
+            "lat": float(lat) if lat is not None else None, "lng": float(lng) if lng is not None else None,
+            "require_api_key": bool(require_api_key),
+        }
+        # Default options retain the fingerprint of requests persisted before this upgrade.
+        defaults = {"client_platform": "web", "preferred_provider": "auto", "travel_mode": "driving"}
+        fingerprint_fields.update({name: value for name, value in options.items() if value != defaults[name]})
         fingerprint = hashlib.sha256(
-            json.dumps(
-                {
-                    "query_type": clean_qtype,
-                    "destination": clean_dest,
-                    "origin": clean_origin,
-                    "lat": float(lat) if _is_finite_coord(lat, lng) else None,
-                    "lng": float(lng) if _is_finite_coord(lat, lng) else None,
-                    "require_api_key": bool(require_api_key),
-                },
-                sort_keys=True,
-                ensure_ascii=False,
-            ).encode("utf-8")
+            json.dumps(fingerprint_fields, sort_keys=True, ensure_ascii=False).encode("utf-8")
         ).hexdigest()
 
-        # Check persisted idempotency record first (zero upstream calls on replay).
         with self._lock:
             existing_row = self._fetch_by_request_key(clean_principal, clean_profile, clean_req_key)
             if existing_row is not None:
@@ -909,75 +1329,118 @@ class MapsRoutingService:
                     raise ValueError("request_key_conflict")
                 return self._row_to_dict(existing_row, deduplicated=True)
 
-        classification = self.classify_destination(
-            clean_dest,
-            origin=clean_origin,
-            lat=lat,
-            lng=lng,
-        )
-        provider = classification["provider"]
+        classification = self.classify_destination(clean_dest, origin=clean_origin, lat=lat, lng=lng)
+        regional = classification["provider"]
+        provider = regional if preferred_provider == "auto" else preferred_provider
         region = classification["region"]
         reason = classification["reason"]
-        deep_link = _build_deep_link(provider, clean_qtype, clean_dest, origin=clean_origin, lat=lat, lng=lng)
-        embed_url = _build_embed_url(provider, clean_qtype, clean_dest, origin=clean_origin, lat=lat, lng=lng)
+        native = client_platform in NATIVE_MAP_PLATFORMS
+        details: dict[str, Any] = {**options, "regional_map_provider": regional}
+        if lat is not None:
+            details.update(lat=lat, lng=lng)
+        if native and clean_qtype != "weather_now":
+            details["native_preview_provider"] = APPLE_MAPS
 
-        api_key = self._resolve_key(provider)
-        if not api_key:
-            if require_api_key:
-                # FAIL-CLOSED: never fabricate POIs or routes when API key is explicitly required.
-                auth_state = "WAIT_AUTH"
-                status = "WAIT_AUTH"
-                render_mode = "wait_auth"
-                items: list[dict[str, Any]] = []
-                route: dict[str, Any] | None = None
-                error_code: str | None = "MAP_API_KEY_MISSING"
-            else:
-                # Direct web-map URL mode: zero upstream API calls and zero fabricated POIs/routes.
-                auth_state = "READY_DIRECT_URL"
+        is_route = clean_qtype == "route_plan"
+        if is_route and travel_mode in TRANSIT_MODES and provider == APPLE_MAPS:
+            # Apple Maps Server API directions supports driving, walking and cycling.
+            provider = regional
+            reason = "regional_transit_for_apple_preference"
+        elif preferred_provider != "auto":
+            reason = "explicit_provider_preference"
+
+        coord_text = f"{lat},{lng}" if lat is not None else ""
+        route_origin = clean_origin or (coord_text if clean_dest else "")
+        route_dest = clean_dest or coord_text
+        link_provider = regional if clean_qtype == "weather_now" else provider
+        link_args = {
+            "origin": route_origin if is_route else clean_origin,
+            "lat": lat, "lng": lng, "travel_mode": travel_mode,
+        }
+        deep_link = _build_deep_link(link_provider, clean_qtype, route_dest if is_route else clean_dest, **link_args)
+        embed_url = _build_embed_url(link_provider, clean_qtype, route_dest if is_route else clean_dest, **link_args)
+        if provider == APPLE_MAPS:
+            details["regional_map_url"] = _build_deep_link(
+                regional, clean_qtype, route_dest if is_route else clean_dest, **link_args,
+            )
+        items: list[dict[str, Any]] = []
+        route: dict[str, Any] | None = None
+        error_code: str | None = None
+        render_mode = "api"
+        api_key = self._resolve_key(provider) if clean_qtype != "weather_now" else ""
+
+        if clean_qtype == "weather_now":
+            weather = self.get_weather(lat=lat, lng=lng, destination=clean_dest, data_sets=("currentWeather",),
+                                       apple_service=apple_service)
+            details["weather"] = weather
+            provider = weather["provider"] or regional
+            reason = "weather_provider_priority"
+            status = auth_state = weather["status"]
+            render_mode = "api" if weather["ok"] else "wait_auth" if status == WAIT_WEATHER_CREDENTIALS else "api"
+            error_code = weather.get("error_code") or (status if not weather["ok"] else None)
+            if current := weather["current"]:
+                condition, temperature = current.get("condition_code") or "", current.get("temperature_c")
+                items = [{
+                    "id": "", "name": clean_dest, "address": f"{condition} {temperature}°C".strip()
+                    if temperature is not None else condition,
+                    "weather": condition, "temperature": temperature, "provider": provider, "map_url": deep_link,
+                }]
+        elif provider == "amap" and (region != "cn_mainland" or not api_key):
+            status = auth_state = "WAIT_COMMERCIAL" if region == "cn_mainland" else "UNSUPPORTED_REGION"
+            error_code = "AMAP_LICENSE_OR_KEY_MISSING" if region == "cn_mainland" else "AMAP_MAINLAND_ONLY"
+            deep_link = embed_url = ""
+            render_mode = "wait_auth"
+        elif is_route and not route_origin:
+            status = auth_state = "WAIT_ORIGIN" if require_api_key or provider == "amap" else "READY_DIRECT_URL"
+            if status == "READY_DIRECT_URL":
                 status = "READY"
-                render_mode = "direct_url"
-                items = []
-                route = None
-                error_code = ""
-        else:
-            render_mode = "api"
+            else:
+                error_code = "MAP_ROUTE_ORIGIN_REQUIRED"
+            render_mode = "direct_url"
+        elif provider == APPLE_MAPS:
             try:
-                if provider == "tencent_maps":
-                    auth_state, status, items, route, error_code = self._query_tencent(
-                        key=api_key,
-                        query_type=clean_qtype,
-                        destination=clean_dest,
-                        origin=clean_origin,
-                        lat=lat,
-                        lng=lng,
-                    )
-                else:
-                    auth_state, status, items, route, error_code = self._query_google(
-                        key=api_key,
-                        query_type=clean_qtype,
-                        destination=clean_dest,
-                        origin=clean_origin,
-                        lat=lat,
-                        lng=lng,
-                    )
-            except (urllib.error.URLError, TimeoutError, ValueError, RuntimeError, OSError) as exc:
+                apple = self._query_apple(
+                    query_type=clean_qtype, destination=route_dest if is_route else clean_dest,
+                    origin=route_origin, lat=lat, lng=lng, travel_mode=travel_mode, apple_service=apple_service,
+                )
+            except _UPSTREAM_EXCEPTIONS as exc:
+                apple = {"status": "UPSTREAM_ERROR", "error_code": f"MAP_UPSTREAM_FAILED:{type(exc).__name__}"}
+            status = auth_state = apple["status"]
+            error_code = apple.get("error_code")
+            if apple.get("ok"):
+                items, route = apple.get("items", []), apple.get("route")
+            elif status == "WAIT_APPLE_DEVELOPER_PROGRAM" and not require_api_key:
+                status, auth_state = "READY", "READY_DIRECT_URL"
+                render_mode = "native_mapkit" if native else "direct_url"
+            elif status == "WAIT_APPLE_DEVELOPER_PROGRAM":
+                render_mode = "wait_auth"
+                error_code = "MAP_API_KEY_MISSING"
+        elif not api_key:
+            status = "WAIT_AUTH" if require_api_key else "READY"
+            auth_state = "WAIT_AUTH" if require_api_key else "READY_DIRECT_URL"
+            render_mode = "wait_auth" if require_api_key else "direct_url"
+            error_code = "MAP_API_KEY_MISSING" if require_api_key else ""
+        else:
+            lookup = {"tencent_maps": self._query_tencent, "google_maps": self._query_google, "amap": self._query_amap}
+            try:
+                auth_state, status, items, route, error_code = lookup[provider](
+                    key=api_key, query_type=clean_qtype, destination=route_dest if is_route else clean_dest,
+                    origin=route_origin, lat=lat, lng=lng, travel_mode=travel_mode,
+                )
+            except _UPSTREAM_EXCEPTIONS as exc:
                 safe_type = _scrub_secret(type(exc).__name__, api_key)
-                auth_state = "ERROR"
-                status = "ERROR"
-                items = []
-                route = None
+                auth_state = status = "ERROR"
                 error_code = f"MAP_UPSTREAM_FAILED:{safe_type}"
+
+        if route is not None:
+            route["travel_mode"] = travel_mode
+            if provider == "amap":
+                deep_link = embed_url = route["map_url"]
 
         result_id = f"map-{uuid.uuid4().hex[:16]}"
         fetched_at = _utc_now_iso()
 
         with self._lock:
-            again = self._fetch_by_request_key(clean_principal, clean_profile, clean_req_key)
-            if again is not None:
-                if again["request_fingerprint"] != fingerprint:
-                    raise ValueError("request_key_conflict")
-                return self._row_to_dict(again, deduplicated=True)
-
             self._insert_result(
                 result_id=result_id,
                 principal=clean_principal,
@@ -1002,31 +1465,12 @@ class MapsRoutingService:
                 error_code=error_code,
                 fetched_at=fetched_at,
                 request_fingerprint=fingerprint,
+                routing_details=details,
             )
-
-        return {
-            "result_id": result_id,
-            "request_key": clean_req_key,
-            "deduplicated": False,
-            "routed_provider": provider,
-            "routing_reason": reason,
-            "destination_region": region,
-            "auth_state": auth_state,
-            "status": status,
-            "render_mode": render_mode,
-            "items": items,
-            "route": route,
-            "map_url": deep_link,
-            "embed_url": embed_url,
-            "deep_link": deep_link,
-            "error_code": error_code,
-            "fetched_at": fetched_at,
-            "query_type": clean_qtype,
-            "destination": clean_dest,
-            "origin": clean_origin,
-            "session_id": clean_session,
-            "message_id": clean_msg_id,
-        }
+            saved = self._fetch_by_request_key(clean_principal, clean_profile, clean_req_key)
+            if saved["request_fingerprint"] != fingerprint:
+                raise ValueError("request_key_conflict")
+            return self._row_to_dict(saved, deduplicated=saved["result_id"] != result_id)
 
     def _fetch_by_request_key(
         self, principal: str, profile: str, request_key: str
@@ -1067,14 +1511,16 @@ class MapsRoutingService:
         error_code: str | None,
         fetched_at: str,
         request_fingerprint: str,
+        routing_details: dict[str, Any],
     ) -> None:
         sql = """
         INSERT INTO map_query_results (
             result_id, principal, profile, session_id, message_id, request_key,
             query_type, destination, origin, routed_provider, routing_reason,
             destination_region, auth_state, status, render_mode, items_json, route_json,
-            deep_link, map_url, embed_url, error_code, fetched_at, request_fingerprint
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            deep_link, map_url, embed_url, error_code, fetched_at, request_fingerprint, routing_details_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (principal, profile, request_key) DO NOTHING
         """
         params = (
             result_id,
@@ -1100,6 +1546,7 @@ class MapsRoutingService:
             error_code,
             fetched_at,
             request_fingerprint,
+            json.dumps(routing_details, ensure_ascii=False),
         )
         if self.state_db_path == ":memory:":
             conn = self._connect()

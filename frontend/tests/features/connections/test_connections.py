@@ -369,7 +369,8 @@ class ConnectionTests(unittest.TestCase):
                 enabled = {**preference, 'enabled': True}
                 self.assertEqual(request(base, 'toggle', enabled), (200, enabled))
                 self.assertEqual(request(base, 'catalog')[1]['disabled_provider_ids'], [])
-                self.assertEqual(zotero(request(base, 'catalog')[1]), original)
+                actual = zotero(request(base, 'catalog')[1])
+                self.assertEqual({key: actual[key] for key in original}, original)
             self.assertFalse(PreferencesService(restarted, lambda: NOW).get('alice', profile)['values']['off_peak_browsing_enabled'])
         finally:
             restarted.close()

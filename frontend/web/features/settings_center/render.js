@@ -178,6 +178,22 @@ function renderModelRolesSection(state, en) {
     </div>`;
 }
 
+function renderRuntimeMetrics(metrics, en) {
+  if (!metrics) return `<span>${en ? 'Remote metrics unavailable' : '远端用量暂不可用'}</span>`;
+  const unknown = en ? 'unknown' : '未知';
+  const gib = value => Number.isFinite(value) ? `${(value / 2 ** 30).toFixed(1)} GiB` : unknown;
+  const cpu = Number.isFinite(metrics.cpu_percent) ? `${metrics.cpu_percent}%` : unknown;
+  const memory = Number.isFinite(metrics.memory_available_bytes)
+    ? metrics.memory_total_bytes - metrics.memory_available_bytes : null;
+  const uptime = seconds => Number.isFinite(seconds)
+    ? `${Math.floor(seconds / 3600)}h ${Math.floor(seconds / 60) % 60}m ${seconds % 60}s` : unknown;
+  return `<span data-sc-env-metrics>CPU ${cpu} (${Number.isInteger(metrics.cpu_count) ? metrics.cpu_count : unknown})
+    · RAM ${gib(memory)} / ${gib(metrics.memory_total_bytes)}
+    · ${en ? 'Disk' : '磁盘'} ${gib(metrics.disk_used_bytes)} / ${gib(metrics.disk_total_bytes)}
+    · ${en ? 'Runtime uptime' : '服务时长'} ${uptime(metrics.runtime_uptime_seconds)}
+    · ${en ? 'Session uptime' : '会话时长'} ${uptime(metrics.session_uptime_seconds)}</span>`;
+}
+
 function renderEnvironmentsSection(state, en) {
   const t = (zh, english) => (en ? english : zh);
   const envState = state.environments || {};
@@ -188,6 +204,8 @@ function renderEnvironmentsSection(state, en) {
   const envRows = envs.map(env => {
     const isActive = env.env_id === activeId;
     const isLocal = env.kind === 'local';
+    const metrics = envState.runtimeMetrics?.[env.env_id];
+    const status = metrics ? (metrics.service_running ? 'running' : 'stopped') : env.status;
     const caps = env.capabilities || {};
     const capsText = ['shell', 'files', 'browser', 'gui']
       .map(c => `${c}:${caps[c] ? '✓' : '✗'}`)
@@ -197,8 +215,9 @@ function renderEnvironmentsSection(state, en) {
         <div class="sc-row-main">
           <div class="sc-row-text">
             <b>${esc(env.label)} ${isActive ? `<span class="sc-badge" data-tone="accent">${t('当前活动', 'Active')}</span>` : ''}</b>
-            <span>${esc(env.status)} · ${esc(env.os_name || '?')}/${esc(env.arch || '?')} · ${esc(capsText)}</span>
+            <span>${esc(status)} · ${esc(env.os_name || '?')}/${esc(env.arch || '?')} · ${esc(capsText)}</span>
             <div style="margin-top:4px">${renderSecurityTierBadge(env.security_tier, en)}</div>
+            ${!isLocal && env.install_job_id ? renderRuntimeMetrics(metrics, en) : ''}
           </div>
         </div>
         <div class="sc-row-actions">
@@ -208,7 +227,7 @@ function renderEnvironmentsSection(state, en) {
             : `
               <button type="button" class="sc-btn" data-sc-act="probe-cloud" data-env-id="${esc(env.env_id)}">${t('探测', 'Probe')}</button>
               <button type="button" class="sc-btn" data-sc-act="install-cloud" data-env-id="${esc(env.env_id)}">${t('安装', 'Install')}</button>
-              <button type="button" class="sc-btn" data-sc-act="${env.status === 'running' ? 'stop-cloud' : 'start-cloud'}" data-env-id="${esc(env.env_id)}">${env.status === 'running' ? t('停止', 'Stop') : t('启动', 'Start')}</button>
+              <button type="button" class="sc-btn" data-sc-act="${status === 'running' ? 'stop-cloud' : 'start-cloud'}" data-env-id="${esc(env.env_id)}">${status === 'running' ? t('停止', 'Stop') : t('启动', 'Start')}</button>
               <button type="button" class="sc-btn" data-sc-act="pair-cloud" data-env-id="${esc(env.env_id)}">${t('配对', 'Pair')}</button>
               <button type="button" class="sc-btn" data-sc-act="open-desktop" data-env-id="${esc(env.env_id)}">${t('远程桌面', 'Desktop')}</button>
               ${env.install_job_id ? `<button type="button" class="sc-btn sc-btn-danger" data-sc-act="confirm-rollback-cloud" data-env-id="${esc(env.env_id)}" data-label="${esc(env.label)}">${t('回滚', 'Rollback')}</button>` : ''}
@@ -221,38 +240,16 @@ function renderEnvironmentsSection(state, en) {
   const desktop = envState.activeDesktop;
   const desktopHtml = desktop ? `
     <div class="sc-desktop-viewport" data-sc-remote-desktop="${esc(desktop.env_id)}">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-        <b>${t('远程桌面视口', 'Remote Desktop Viewport')} · ${esc(desktop.env_id)}</b>
-        <span class="sc-badge" data-tone="${desktop.supported ? 'ok' : 'warn'}">${desktop.supported ? esc(desktop.transport) : esc(desktop.reason || 'GUI_UNSUPPORTED')}</span>
+      <div class="sc-row">
+        <b>${t('远程桌面', 'Remote desktop')} · ${esc(desktop.env_id)}</b>
+        <button type="button" class="sc-btn" data-sc-act="close-desktop">${t('关闭', 'Close')}</button>
       </div>
-      <div class="sc-desktop-canvas">
-        ${desktop.supported
-          ? `<span>${t('视口', 'Viewport')}: ${Number(desktop.viewport?.width || 0)}×${Number(desktop.viewport?.height || 0)} · ${desktop.frame ? `Frame #${desktop.frame.frame_seq} (${esc(desktop.frame.content_sha256?.slice(0, 12) || '')})` : t('等待首帧推流', 'Waiting for frame readback')}</span>`
-          : `<span>${t('当前无头环境不支持 GUI 远程桌面（不伪造画面）', 'Headless environment does not support GUI desktop')}</span>`}
-      </div>
-      ${desktop.supported ? `
-        <form class="sc-field-grid" data-sc-form="desktop-input" data-env-id="${esc(desktop.env_id)}">
-          <input class="sc-input" name="x" type="number" value="120" min="0" placeholder="X">
-          <input class="sc-input" name="y" type="number" value="80" min="0" placeholder="Y">
-          <button type="submit" class="sc-btn sc-btn-primary" data-sc-act="desktop-click" data-env-id="${esc(desktop.env_id)}">${t('发送点击并回读', 'Send Click & Readback')}</button>
-        </form>` : ''}
-      ${desktop.last_input_receipt ? `<span class="sc-sub" data-sc-desktop-receipt>${t('输入回执', 'Input receipt')}: #${desktop.last_input_receipt.input_seq} · ack=${String(desktop.last_input_receipt.acked)} · ${esc(JSON.stringify(desktop.last_input_receipt.echo))}</span>` : ''}
+      ${desktop.supported
+        ? '<div class="brw-preview-root" data-sc-wpe-viewport></div>'
+        : `<span role="status">${esc(desktop.reason)} · ${desktop.reason === 'GUI_UNSUPPORTED_HEADLESS'
+          ? t('此无头环境没有可用的图形会话。', 'This headless host has no graphical session.')
+          : t('在此环境运行聊天任务后打开视口。', 'Start a chat task on this environment to open its viewport.')}</span>`}
     </div>` : '';
-
-  const run = envState.activeRun;
-  const runHtml = `
-    <div class="sc-row" data-sc-run-continuity>
-      <div class="sc-row-text">
-        <b>${t('后台任务断线重连连续性', 'Reconnectable Background Run Continuity')}</b>
-        <span data-sc-run-status>${run
-          ? `${esc(run.run_id)} · ${esc(run.status)} · seq=${Number(run.seq || 0)} · connected=${String(run.client_connected)} · events=${Number(run.total_events || run.events?.length || 0)}`
-          : t('在活动环境启动后台任务，客户端断线后任务不中断，重连可补全全部事件。', 'Start a background run on active environment; continues across client disconnect & reconnect.')}</span>
-      </div>
-      <div class="sc-row-actions">
-        <button type="button" class="sc-btn" data-sc-act="start-run">${t('启动后台任务', 'Start Run')}</button>
-        ${run ? `<button type="button" class="sc-btn" data-sc-act="disconnect-run">${t('模拟断线', 'Disconnect')}</button><button type="button" class="sc-btn sc-btn-primary" data-sc-act="reconnect-run">${t('重连回读', 'Reconnect')}</button>` : ''}
-      </div>
-    </div>`;
 
   const pairedHtml = pairedDevices.length
     ? pairedDevices.map(dev => `
@@ -271,7 +268,14 @@ function renderEnvironmentsSection(state, en) {
     <div class="sc-group">
       ${envRows}
       ${desktopHtml}
-      ${runHtml}
+      <div class="sc-row">
+        <div class="sc-row-text">
+          <b>${t('账单', 'Billing')}</b>
+          <span>${t('官方 T0 · 通过秘秘计费的官方模型用量', 'Official T0 · Official model usage billed by Mimi')}</span>
+          <span>${t('BYOK · 自带密钥的模型用量由模型提供商计费', 'BYOK · Model usage billed by your model provider')}</span>
+          <span>${t('云主机 · 用户直接付费给云服务商，独立于 T0 余额。未接入实时账单。', 'Cloud host · You pay the cloud provider directly. Charges are separate from your T0 balance. Live billing is unavailable.')}</span>
+        </div>
+      </div>
     </div>
     <div class="sc-section-head"><h4 class="sc-section-title">${t('云电脑 SSH 导入（严禁上传私钥原文，仅使用 known_hosts 固定指纹）', 'Cloud PC SSH Import (Pinned known_hosts, no raw private keys)')}</h4></div>
     <div class="sc-group">

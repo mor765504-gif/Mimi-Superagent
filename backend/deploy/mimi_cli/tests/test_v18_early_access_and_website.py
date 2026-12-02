@@ -1,17 +1,24 @@
 """VNext18 Tests: Early Access Waitlist, Anti-Abuse, Fail-Closed Apple TestFlight, & Website SPA."""
 from __future__ import annotations
 
+import base64
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
-from urllib.request import Request as UrlRequest, urlopen
+from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, Request as UrlRequest, build_opener, urlopen
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 FRONTEND_DIR = REPO_ROOT / "frontend"
@@ -21,16 +28,21 @@ for p in (str(REPO_ROOT), str(REPO_ROOT / "core"), str(FRONTEND_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
+from deploy.mimi_cli import apple_asc_config  # noqa: E402
 from deploy.mimi_cli.early_access import (  # noqa: E402
     ACCOUNT_AGE_AUTO_APPROVE_DAYS,
     AppleDeveloperBlockedError,
     AppleDeveloperConfig,
+    EarlyAccessError,
     EarlyAccessService,
     EmailVerificationRequiredError,
     GitHubOAuthConfig,
     InvalidApplicationError,
     InvalidConfigError,
     OAuthConfigBlockedError,
+    OAUTH_CALLBACK_PATH,
+    OAUTH_SESSION_TTL,
+    OAUTH_STATE_TTL,
     RateLimitExceededError,
     STATUS_AUTO_APPROVED_PENDING_APPLE,
     STATUS_INVITED,
@@ -45,7 +57,170 @@ from server.app import App, create_server  # noqa: E402
 from server.features.early_access.feature import register as register_early_access  # noqa: E402
 
 
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class _GitHubFetch:
+    def __init__(self):
+        self.calls = []
+        self.used_codes = []
+        self.profiles = {}
+
+    def add(self, code, github_id, login, created_at, email):
+        self.profiles[code] = (
+            {"id": github_id, "login": login, "created_at": created_at},
+            [{"email": email, "verified": True},
+             {"email": "unverified@example.com", "verified": False}],
+        )
+
+    def __call__(self, request):
+        self.calls.append(request)
+        parsed = urlsplit(request.full_url)
+        if parsed.netloc == "github.com":
+            assert parsed.path == "/login/oauth/access_token"
+            assert request.get_method() == "POST"
+            form = parse_qs(request.data.decode("ascii"))
+            assert form["client_id"] == ["test-client"]
+            assert form["client_secret"] == ["test-secret"]
+            assert "code_verifier" in form
+            code = form["code"][0]
+            self.used_codes.append(code)
+            return {"access_token": "mock-" + code} if code in self.profiles else {"error": "bad_verification_code"}
+        assert parsed.netloc == "api.github.com"
+        assert request.get_method() == "GET"
+        profile, emails = self.profiles[request.get_header("Authorization").removeprefix("Bearer mock-")]
+        if parsed.path == "/user":
+            return profile
+        assert parsed.path == "/user/emails"
+        return emails
+
+
 class EarlyAccessDomainAndConfigTests(unittest.TestCase):
+    def test_self_hosted_docs_commands_run_from_checkout(self):
+        commands = {item["id"]: item["command"] for item in build_self_hosted_docs_model()["commands"]}
+        with tempfile.TemporaryDirectory() as temporary_home:
+            env = {
+                **os.environ, "HOME": str(Path(temporary_home).resolve()),
+                "PATH": f"{Path(sys.executable).parent}:{os.environ['PATH']}",
+            }
+            for command_id, expected_key in (("clone_and_setup", "state"), ("doctor_check", "initialized")):
+                run = subprocess.run(
+                    ["/bin/sh", "-c", commands[command_id]], cwd=REPO_ROOT, env=env,
+                    capture_output=True, text=True, timeout=15,
+                )
+                self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
+                self.assertIn(expected_key, json.loads(run.stdout))
+
+    def test_asc_env_and_keychain_inviter_dispatch_and_fail_closed(self):
+        common = {
+            "MIMI_APPLE_DEVELOPER_PROGRAM_ACTIVE": "1",
+            "APPLE_CONNECT_APP_ID": "123456",
+            "APPLE_TESTFLIGHT_GROUP_ID": "private-group",
+            "MIMI_GITHUB_CLIENT_SECRET": "not-for-asc",
+            "ASC_BEARER_TOKEN_COMMAND": "unexpected-override",
+            "ASC_PROFILE": "fixture",
+        }
+        legacy = {
+            "APPLE_APP_STORE_CONNECT_KEY_ID": "env-key",
+            "APPLE_APP_STORE_CONNECT_ISSUER_ID": "env-issuer",
+            "APPLE_APP_STORE_CONNECT_PRIVATE_KEY_B64": "fixture-key",
+        }
+        profile = {"name": "fixture", "keyId": "keychain-key", "storedIn": "keychain"}
+        for stored, source, expected_key in (
+            ([], legacy, "env-key"),
+            ([profile], legacy, "keychain-key"),
+            ([{**profile, "storedIn": "config"}], {}, ""),
+            ([], {"ASC_KEY_ID": "partial", "APPLE_CONNECT_ISSUER_ID": "other"}, ""),
+            ([], {}, ""),
+        ):
+            with self.subTest(expected_key=expected_key, stored=stored):
+                responses = {
+                    ("auth", "doctor"): {
+                        "summary": {"errors": 0},
+                        "sections": [{"title": "Storage", "checks": [
+                            {"status": "ok", "message": "System keychain is available"},
+                        ]}],
+                    },
+                    ("auth", "status"): {"credentials": stored, "environmentCredentialsComplete": True},
+                    ("testflight", "testers"): {
+                        "invitationId": "inv-1", "appId": "123456", "email": "tester@example.com",
+                    },
+                }
+
+                def run_cli(argv, **kwargs):
+                    return subprocess.CompletedProcess(argv, 0, json.dumps(responses[tuple(argv[1:3])]), "")
+
+                with (
+                    patch.dict(os.environ, {**common, **source}, clear=True),
+                    patch.object(apple_asc_config.shutil, "which", return_value="/fixture/asc"),
+                    patch.object(apple_asc_config.subprocess, "run", side_effect=run_cli) as run,
+                    patch.object(apple_asc_config, "resolve_asc_credentials",
+                                 wraps=apple_asc_config.resolve_asc_credentials) as resolve,
+                ):
+                    cfg = AppleDeveloperConfig.from_env()
+                    self.assertEqual(cfg.key_id, expected_key)
+                    expected = (True, None) if expected_key else (False, WAIT_APPLE_DEVELOPER_PROGRAM)
+                    self.assertEqual(cfg.is_ready(), expected)
+                    result = cfg.asc_cli_inviter({"testflight_email": "Tester@example.com"})
+                    self.assertEqual(resolve.call_count, 2)
+                    mutations = [call for call in run.call_args_list if call.args[0][1] == "testflight"]
+                    if not expected_key:
+                        self.assertEqual(result, {"status": "REJECTED", "reason": WAIT_APPLE_DEVELOPER_PROGRAM})
+                        self.assertEqual(mutations, [])
+                        continue
+                    self.assertEqual(result, {"status": "INVITED", "invitation_id": "inv-1"})
+                    self.assertEqual(len(mutations), 1)
+                    args, kwargs = mutations[0]
+                    self.assertEqual(args[0], [
+                        "/fixture/asc", "testflight", "testers", "invite", "--app=123456",
+                        "--email=tester@example.com", "--group=private-group", "--output", "json",
+                    ])
+                    self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+                    child_env = kwargs["env"]
+                    self.assertNotIn("MIMI_GITHUB_CLIENT_SECRET", child_env)
+                    self.assertNotIn("ASC_BEARER_TOKEN_COMMAND", child_env)
+                    if stored:
+                        self.assertEqual(child_env["ASC_PROFILE"], "fixture")
+                        self.assertNotIn("ASC_KEY_ID", child_env)
+                    else:
+                        self.assertEqual(child_env["ASC_KEY_ID"], "env-key")
+                        self.assertEqual(child_env["ASC_ISSUER_ID"], "env-issuer")
+                        self.assertEqual(child_env["ASC_PRIVATE_KEY_B64"], "fixture-key")
+
+    def test_asc_inviter_requires_matching_receipt_and_never_retries_uncertain_outcomes(self):
+        env = {
+            "MIMI_APPLE_DEVELOPER_PROGRAM_ACTIVE": "1",
+            "ASC_APP_ID": "123456",
+            "ASC_TESTFLIGHT_GROUP_ID": "private-group",
+            "ASC_KEY_ID": "fixture-key",
+            "ASC_ISSUER_ID": "fixture-issuer",
+            "ASC_PRIVATE_KEY_B64": "fixture-private-key",
+        }
+        for failure, reason in (
+            (subprocess.TimeoutExpired("asc", 60), "ASC_INVITE_TIMEOUT"),
+            (subprocess.CompletedProcess([], 1, "", "private stderr"), "ASC_INVITE_FAILED"),
+            (subprocess.CompletedProcess([], 0, "invalid json", ""), "ASC_INVITE_RECEIPT_MISSING"),
+            (subprocess.CompletedProcess(
+                [], 0, '{"invitationId":"inv-1","appId":"different-app","email":"tester@example.com"}', "",
+            ), "ASC_INVITE_RECEIPT_MISSING"),
+        ):
+            with (
+                self.subTest(reason=reason),
+                patch.dict(os.environ, env, clear=True),
+                patch.object(apple_asc_config.shutil, "which", return_value="/fixture/asc"),
+                patch.object(apple_asc_config, "_keychain_credentials", return_value=None),
+                patch.object(apple_asc_config.subprocess, "run", side_effect=[failure]) as run,
+            ):
+                cfg = AppleDeveloperConfig.from_env()
+                self.assertEqual(cfg.is_ready(recheck_credentials=True), (True, None))
+                self.assertEqual(
+                    cfg.asc_cli_inviter({"testflight_email": "tester@example.com"}),
+                    {"status": "UNKNOWN", "reason": reason},
+                )
+                run.assert_called_once()
+
     def test_site_base_url_is_configurable_and_zero_hardcoded_domains(self):
         prev = os.environ.pop("MIMI_SITE_BASE_URL", None)
         prev_pub = os.environ.pop("MIMI_PUBLIC_BASE_URL", None)
@@ -105,6 +280,117 @@ class EarlyAccessWaitlistLogicTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
+
+    def test_oauth_pkce_and_session_survive_reload_and_expire(self):
+        fetcher = _GitHubFetch()
+        fetcher.add("ok", 19, "verified-user", "2020-01-01T00:00:00Z", "verified@example.com")
+        config = GitHubOAuthConfig(client_id="test-client", client_secret="test-secret")
+
+        def service():
+            return EarlyAccessService(
+                self.svc.db_path, site_base_url="https://example.org", oauth_config=config,
+                oauth_fetcher=fetcher, now_fn=lambda: self.fixed_now,
+            )
+
+        callback = "https://example.org" + OAUTH_CALLBACK_PATH
+        starter = service()
+        flow, browser_nonce = starter.begin_github_oauth(redirect_uri=callback)
+        oauth_query = parse_qs(urlsplit(flow["authorize_url"]).query)
+        self.assertEqual(oauth_query["redirect_uri"], [callback])
+        self.assertEqual(oauth_query["state"], [flow["state"]])
+        self.assertEqual(oauth_query["code_challenge_method"], ["S256"])
+        self.assertNotIn(browser_nonce, flow["authorize_url"])
+        reloaded = service()
+        with self.assertRaisesRegex(EarlyAccessError, "INVALID_OAUTH_STATE"):
+            reloaded.finish_github_oauth(state=flow["state"], code="ok", browser_nonce="a" * 43)
+        self.assertEqual(fetcher.calls, [])
+
+        def redeem(svc):
+            try:
+                return svc.finish_github_oauth(state=flow["state"], code="ok", browser_nonce=browser_nonce)
+            except EarlyAccessError as exc:
+                return exc.code
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            result = list(workers.map(redeem, (reloaded, starter)))
+        self.assertEqual(result.count("INVALID_OAUTH_STATE"), 1)
+        token, = [value for value in result if value != "INVALID_OAUTH_STATE"]
+        self.assertEqual(fetcher.used_codes, ["ok"])
+        form = parse_qs(fetcher.calls[0].data.decode("ascii"))
+        self.assertEqual(form["redirect_uri"], [callback])
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(form["code_verifier"][0].encode()).digest())
+        self.assertEqual(oauth_query["code_challenge"], [challenge.decode().rstrip("=")])
+        self.assertFalse(service().get_applicant_status(token=token)["found"])
+
+        stale, stale_cookie = starter.begin_github_oauth()
+        self.fixed_now += timedelta(seconds=OAUTH_STATE_TTL)
+        with self.assertRaisesRegex(EarlyAccessError, "INVALID_OAUTH_STATE"):
+            reloaded.finish_github_oauth(state=stale["state"], code="ok", browser_nonce=stale_cookie)
+        self.assertEqual(fetcher.used_codes, ["ok"])
+        self.fixed_now += timedelta(seconds=OAUTH_SESSION_TTL - OAUTH_STATE_TTL)
+        with self.assertRaisesRegex(EarlyAccessError, "OAUTH_SESSION_REQUIRED"):
+            reloaded.get_applicant_status(token=token)
+
+        failed, failed_cookie = starter.begin_github_oauth()
+        with self.assertRaisesRegex(EarlyAccessError, "OAUTH_EXCHANGE_FAILED"):
+            reloaded.finish_github_oauth(state=failed["state"], code="invalid", browser_nonce=failed_cookie)
+        with self.assertRaisesRegex(EarlyAccessError, "INVALID_OAUTH_STATE"):
+            reloaded.finish_github_oauth(state=failed["state"], code="ok", browser_nonce=failed_cookie)
+
+    def test_legacy_application_needs_reverification_and_unknown_invite_stays_fenced(self):
+        created_at = (self.fixed_now - timedelta(days=20)).isoformat()
+        legacy = self.svc.apply(
+            github_id="19", github_login="verified-user", github_created_at=created_at,
+            testflight_email="legacy@example.com", email_verified=True, device_model="iPhone 16", os_version="iOS 18",
+        )["application"]
+        self.svc.review_application(github_id="19", decision="approve")
+        with sqlite3.connect(self.svc.db_path) as conn:
+            conn.execute("ALTER TABLE early_access_applications DROP COLUMN identity_verified")
+
+        invite_calls = []
+
+        def unknown_invite(record):
+            invite_calls.append(record)
+            return {"status": "UNKNOWN", "reason": "ASC_INVITE_TIMEOUT"}
+
+        config = AppleDeveloperConfig(
+            program_active=True, key_id="key", issuer_id="issuer", team_id="team",
+            testflight_group_id="group", asc_cli_inviter=unknown_invite,
+        )
+        fetcher = _GitHubFetch()
+        fetcher.add("ok", 19, "verified-user", created_at, "verified@example.com")
+
+        def service():
+            return EarlyAccessService(
+                self.svc.db_path, apple_config=config,
+                oauth_config=GitHubOAuthConfig(client_id="test-client", client_secret="test-secret"),
+                oauth_fetcher=fetcher, now_fn=lambda: self.fixed_now,
+            )
+
+        svc = service()
+        self.assertFalse(svc.get_application(github_id="19")["identity_verified"])
+        self.assertEqual(svc.invite_batch()["invited"], 0)
+        self.assertFalse(invite_calls)
+        flow, cookie = svc.begin_github_oauth()
+        token = svc.finish_github_oauth(state=flow["state"], code="ok", browser_nonce=cookie)
+        self.assertFalse(svc.get_applicant_status(token=token)["found"])
+        verified = svc.apply_with_oauth(
+            token=token, testflight_email="verified@example.com", device_model="iPhone 16", os_version="iOS 18",
+        )["application"]
+        self.assertEqual(verified["application_id"], legacy["application_id"])
+        self.assertEqual(verified["status"], STATUS_MANUAL_REVIEW_QUEUE)
+        self.assertIsNone(verified["review_decision"])
+        self.assertTrue(svc.get_applicant_status(token=token)["found"])
+        svc.review_application(github_id="19", decision="approve", reviewer="admin-owner")
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            batches = list(workers.map(lambda instance: instance.invite_batch(), (svc, service())))
+        self.assertEqual(sum(batch["invited"] for batch in batches), 0)
+        failures = [record for batch in batches for record in batch["failed_records"]]
+        self.assertEqual([item["status"] for item in failures], ["UNKNOWN"])
+        self.assertEqual(service().invite_batch()["failed"], 0)
+        self.assertEqual([call["testflight_email"] for call in invite_calls], ["verified@example.com"])
+        with self.assertRaisesRegex(EarlyAccessError, "INVITE_RECONCILIATION_REQUIRED"):
+            svc.review_application(github_id="19", decision="reject")
 
     def test_90_day_account_age_threshold_and_voluntary_star_independence(self):
         # Exactly 90 days old + verified email + starred_repo=False -> WAITLIST_APPROVED_PENDING_APPLE
@@ -403,150 +689,225 @@ class EarlyAccessServerAndWebsiteTests(unittest.TestCase):
         register_early_access(app)
         return app
 
-    def _http(self, base_url: str, method: str, path: str, body: dict | None = None, headers: dict | None = None):
+    def _http(self, base_url, method, path, body=None, headers=None, *, follow_redirects=True):
         data = json.dumps(body).encode("utf-8") if body is not None else None
         req_headers = {**(headers or {})}
         if data is not None:
             req_headers["Content-Type"] = "application/json"
         req = UrlRequest(f"{base_url}{path}", data=data, method=method, headers=req_headers)
         try:
-            with urlopen(req, timeout=5) as resp:
+            open_request = urlopen if follow_redirects else build_opener(_NoRedirect()).open
+            with open_request(req, timeout=5) as resp:
                 return resp.status, dict(resp.headers), resp.read()
         except HTTPError as err:
             return err.code, dict(err.headers), err.read()
 
-    def test_http_endpoints_auth_fail_closed_and_static_website_serving(self):
+    @contextmanager
+    def _server(self, *, admin_config=("admin-owner",), oauth_config=None, fetcher=None):
+        auth = {"authenticated": False}
         with tempfile.TemporaryDirectory() as td:
-            state_root = Path(td)
-            auth_state = {"authenticated": False, "principal": "admin-owner"}
-            app = self._build_app(state_root, auth_state)
-            httpd = create_server(app, port=0)
-            thread = threading.Thread(target=httpd.serve_forever, daemon=True)
-            thread.start()
-            base_url = f"http://127.0.0.1:{httpd.server_port}"
+            app = self._build_app(Path(td), auth, {
+                "early_access_admins": admin_config,
+                "apple_developer_config": AppleDeveloperConfig(),
+                "github_oauth_config": oauth_config or GitHubOAuthConfig(),
+                "early_access_oauth_fetcher": fetcher,
+                "site_base_url": "",
+            })
 
-            try:
-                # 1. Unauthenticated access denied
-                st, _, raw = self._http(base_url, "GET", "/api/features/early_access/config")
-                self.assertEqual(st, 401)
-                self.assertEqual(json.loads(raw)["error"]["code"], "AUTH_REQUIRED")
+            @app.route("GET", "/api/features/test_host_boundary/private")
+            def private_route(request):
+                return {"principal": request.auth["principal"]}
 
-                # 2. Authenticated config & status
-                auth_state["authenticated"] = True
-                st, _, raw = self._http(base_url, "GET", "/api/features/early_access/config")
-                self.assertEqual(st, 200)
-                cfg = json.loads(raw)
-                self.assertFalse(cfg["apple_developer_program_active"])
-                self.assertEqual(cfg["blocked_reason"], WAIT_APPLE_DEVELOPER_PROGRAM)
-                self.assertIsNone(cfg["public_testflight_url"])
-                self.assertFalse(cfg["star_required"])
+            with create_server(app, port=0) as httpd:
+                thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    yield f"http://127.0.0.1:{httpd.server_port}", auth
+                finally:
+                    httpd.shutdown()
+                    thread.join(timeout=5)
 
-                # 3. Apply (>=90d auto-queued & <90d manual review)
-                old_created = (datetime.now(timezone.utc) - timedelta(days=150)).isoformat()
-                new_created = (datetime.now(timezone.utc) - timedelta(days=15)).isoformat()
-                st, _, raw = self._http(
-                    base_url,
-                    "POST",
-                    "/api/features/early_access/apply",
-                    {
-                        "github_id": "91001",
-                        "github_login": "senior-user",
-                        "github_created_at": old_created,
-                        "testflight_email": "senior@example.com",
-                        "email_verified": True,
-                        "device_model": "iPhone 16 Pro",
-                        "os_version": "iOS 18.2",
-                        "starred_repo": False,
-                    },
-                )
-                self.assertEqual(st, 200, raw)
-                self.assertEqual(json.loads(raw)["application"]["status"], STATUS_AUTO_APPROVED_PENDING_APPLE)
-
-                st, _, raw = self._http(
-                    base_url,
-                    "POST",
-                    "/api/features/early_access/apply",
-                    {
-                        "github_id": "91002",
-                        "github_login": "junior-user",
-                        "github_created_at": new_created,
-                        "testflight_email": "junior@example.com",
-                        "email_verified": True,
-                        "device_model": "iPhone 15",
-                        "os_version": "iOS 18.1",
-                        "starred_repo": True,
-                    },
-                )
-                self.assertEqual(st, 200, raw)
-                self.assertEqual(json.loads(raw)["application"]["status"], STATUS_MANUAL_REVIEW_QUEUE)
-
-                # 4. Non-admin denied on review / invite_batch / include_applications
-                st, _, raw = self._http(
-                    base_url,
-                    "POST",
-                    "/api/features/early_access/review",
-                    {"github_id": "91002", "decision": "approve"},
-                    headers={"X-Test-Principal": "regular-user"},
-                )
-                self.assertEqual(st, 403)
-                self.assertEqual(json.loads(raw)["error"]["code"], "ADMIN_REQUIRED")
-
-                # 5. Admin review succeeds; invite_batch fails closed with WAIT_APPLE_DEVELOPER_PROGRAM
-                st, _, raw = self._http(
-                    base_url,
-                    "POST",
-                    "/api/features/early_access/review",
-                    {"github_id": "91002", "decision": "approve"},
-                )
-                self.assertEqual(st, 200, raw)
-                self.assertEqual(json.loads(raw)["application"]["status"], STATUS_AUTO_APPROVED_PENDING_APPLE)
-
-                st, _, raw = self._http(
-                    base_url,
-                    "POST",
-                    "/api/features/early_access/invite_batch",
-                    {"limit": 20},
-                )
-                self.assertEqual(st, 409)
-                err_payload = json.loads(raw)
-                self.assertEqual(err_payload["error"]["code"], WAIT_APPLE_DEVELOPER_PROGRAM)
-                self.assertEqual(err_payload["error"]["details"]["invited"], 0)
-
-                # 6. OAuth start fails closed when unconfigured
-                st, _, raw = self._http(base_url, "GET", "/api/features/early_access/oauth/start")
-                self.assertEqual(st, 503)
+    def test_public_config_status_and_website_with_internal_auth_intact(self):
+        prefix = "/api/features/early_access"
+        with self._server() as (url, _):
+            status, _, raw = self._http(url, "GET", prefix + "/config")
+            self.assertEqual(status, 200)
+            cfg = json.loads(raw)
+            self.assertFalse(cfg["apple_developer_program_active"])
+            self.assertEqual(cfg["blocked_reason"], WAIT_APPLE_DEVELOPER_PROGRAM)
+            self.assertIsNone(cfg["public_testflight_url"])
+            self.assertFalse(cfg["star_required"])
+            status, _, raw = self._http(url, "GET", prefix + "/status")
+            self.assertEqual(status, 200)
+            self.assertNotIn("application", json.loads(raw))
+            for route in ("/oauth/start", "/oauth/callback"):
+                status, _, raw = self._http(url, "GET", prefix + route)
+                self.assertEqual(status, 503)
                 self.assertEqual(json.loads(raw)["error"]["code"], WAIT_OAUTH_CONFIG)
+            status, _, _ = self._http(url, "GET", "/api/features/test_host_boundary/private")
+            self.assertEqual(status, 401)
+            status, hdrs, raw = self._http(url, "GET", prefix + "/site")
+            self.assertEqual(status, 200)
+            self.assertIn("text/html", hdrs.get("Content-Type", ""))
+            self.assertIn(b'<base href="/api/features/early_access/site/">', raw)
+            self.assertIn(b'id="apple-wait-banner"', raw)
+            self.assertNotIn(b"WAIT_APPLE_DEVELOPER_PROGRAM", raw)
+            for asset, content_type in (
+                ("config.js", "application/javascript"),
+                ("i18n.js", "application/javascript"),
+                ("styles.css", "text/css"),
+                ("app.js", "application/javascript"),
+                ("early-access", "text/html"),
+            ):
+                status, hdrs, raw = self._http(url, "GET", f"{prefix}/site/{asset}")
+                self.assertEqual(status, 200, asset)
+                self.assertIn(content_type, hdrs.get("Content-Type", ""))
+                self.assertGreater(len(raw), 50)
+            status, _, _ = self._http(url, "GET", prefix + "/site/..%2Fserver%2Fapp.py")
+            self.assertEqual(status, 404)
+            status, _, _ = self._http(url, "POST", prefix + "/site")
+            self.assertEqual(status, 405)
 
-                # 7. Website static & SPA serving
-                st, hdrs, body = self._http(base_url, "GET", "/api/features/early_access/site")
-                self.assertEqual(st, 200)
-                self.assertIn("text/html", hdrs.get("Content-Type", ""))
-                html_text = body.decode("utf-8")
-                self.assertIn('<base href="/api/features/early_access/site/">', html_text)
-                self.assertIn("WAIT_APPLE_DEVELOPER_PROGRAM", html_text)
+    def test_unconfigured_and_nonadmin_requests_fail_closed(self):
+        prefix = "/api/features/early_access"
+        with patch.dict(os.environ, {"MIMI_EARLY_ACCESS_ADMIN_TOKEN": "", "MIMI_EARLY_ACCESS_ADMINS": ""}):
+            for admins in (None, ("another-owner",), ("admin-owner",)):
+                with self.subTest(admins=admins), self._server(admin_config=admins) as (url, auth):
+                    for authenticated in (False, True):
+                        auth.update(authenticated=authenticated, principal="regular-user")
+                        for method, route in (
+                            ("POST", "/review"), ("POST", "/invite_batch"),
+                            ("GET", "/status?include_applications=1"),
+                            ("GET", "/site/%61dmin"), ("GET", "/site?asset=admin"),
+                        ):
+                            status, _, raw = self._http(
+                                url, method, prefix + route, headers={
+                                    "X-Early-Access-Admin-Token": "unconfigured",
+                                    "Authorization": "Bearer applicant-token",
+                                },
+                            )
+                            self.assertEqual(status, 403, (route, raw))
+                            self.assertEqual(json.loads(raw)["error"]["code"], "ADMIN_REQUIRED")
 
-                for asset, expected_ct in (
-                    ("config.js", "application/javascript"),
-                    ("i18n.js", "application/javascript"),
-                    ("styles.css", "text/css"),
-                    ("app.js", "application/javascript"),
-                    ("early-access", "text/html"),
-                ):
-                    st, hdrs, asset_bytes = self._http(
-                        base_url,
-                        "GET",
-                        f"/api/features/early_access/site/{asset}",
-                    )
-                    self.assertEqual(st, 200, asset)
-                    self.assertIn(expected_ct, hdrs.get("Content-Type", ""))
-                    self.assertGreater(len(asset_bytes), 50)
+    def test_admin_token_requires_trusted_host_identity(self):
+        path = "/api/features/early_access/status?include_applications=1"
+        with patch.dict(os.environ, {"MIMI_EARLY_ACCESS_ADMIN_TOKEN": "admin-secret"}):
+            with self._server(admin_config=()) as (url, auth):
+                header = {"X-Early-Access-Admin-Token": "admin-secret"}
+                self.assertEqual(self._http(url, "GET", path, headers=header)[0], 403)
+                auth.update(authenticated=True, principal="host-operator")
+                self.assertEqual(self._http(url, "GET", path)[0], 403)
+                status, _, raw = self._http(url, "GET", path, headers=header)
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(raw)["applications"], [])
 
-                # Traversal blocked
-                st, _, _ = self._http(base_url, "GET", "/api/features/early_access/site/..%2Fserver%2Fapp.py")
-                self.assertEqual(st, 404)
-            finally:
-                httpd.shutdown()
-                httpd.server_close()
+    def _start_oauth(self, url):
+        status, headers, raw = self._http(url, "GET", "/api/features/early_access/oauth/start")
+        self.assertEqual(status, 200, raw)
+        self.assertIn("HttpOnly; SameSite=Lax", headers["Set-Cookie"])
+        return json.loads(raw), headers["Set-Cookie"].split(";", 1)[0]
+
+    def _login(self, url, *, code, method):
+        flow, cookie = self._start_oauth(url)
+        data = {"state": flow["state"], "code": code}
+        if method == "GET":
+            status, headers, raw = self._http(
+                url, "GET", OAUTH_CALLBACK_PATH + "?" + urlencode(data), headers={"Cookie": cookie},
+                follow_redirects=False,
+            )
+            self.assertEqual(status, 303, raw)
+            self.assertEqual(headers["Location"], "/api/features/early_access/site/early-access")
+            self.assertNotIn("mock-", str(headers))
+        else:
+            status, headers, raw = self._http(url, "POST", OAUTH_CALLBACK_PATH, data, {"Cookie": cookie})
+            self.assertEqual(status, 200, raw)
+            self.assertTrue(json.loads(raw)["oauth_session_token"])
+            self.assertNotIn(b"mock-", raw)
+        self.assertIn("HttpOnly; SameSite=Strict", headers["Set-Cookie"])
+        return headers["Set-Cookie"].split(";", 1)[0]
+
+    def test_public_oauth_apply_owned_status_and_host_admin_operations(self):
+        prefix = "/api/features/early_access"
+        fetcher = _GitHubFetch()
+        now = datetime.now(timezone.utc)
+        fetcher.add("senior", 91001, "senior-user", (now - timedelta(days=150)).isoformat(), "senior@example.com")
+        fetcher.add("junior", 91002, "junior-user", (now - timedelta(days=15)).isoformat(), "junior@example.com")
+        cfg = GitHubOAuthConfig(client_id="test-client", client_secret="test-secret")
+        with self._server(oauth_config=cfg, fetcher=fetcher) as (url, auth):
+            status, _, raw = self._http(url, "GET", prefix + "/oauth/start?redirect_uri=https://example.com/callback")
+            self.assertEqual(status, 400)
+            self.assertEqual(json.loads(raw)["error"]["code"], "INVALID_OAUTH_REDIRECT")
+            senior_cookie = self._login(url, code="senior", method="GET")
+            junior_cookie = self._login(url, code="junior", method="POST")
+            body = {"device_model": "iPhone 16", "os_version": "iOS 18.2", "testflight_email": "senior@example.com"}
+            self.assertEqual(self._http(url, "POST", prefix + "/apply", body)[0], 401)
+            for field, value in (
+                ("github_id", "91001"), ("github_login", "senior-user"),
+                ("github_created_at", "2020-01-01"), ("email_verified", True),
+            ):
+                status, _, raw = self._http(
+                    url, "POST", prefix + "/apply", {**body, field: value}, {"Cookie": senior_cookie},
+                )
+                self.assertEqual(status, 400)
+                self.assertEqual(json.loads(raw)["error"]["code"], "CLIENT_IDENTITY_FORBIDDEN")
+            for email in ("unverified@example.com", "junior@example.com"):
+                status, _, raw = self._http(
+                    url, "POST", prefix + "/apply", {**body, "testflight_email": email}, {"Cookie": senior_cookie},
+                )
+                self.assertEqual(status, 400)
+                self.assertEqual(json.loads(raw)["error"]["code"], "EMAIL_VERIFICATION_REQUIRED")
+
+            token = senior_cookie.split("=", 1)[1]
+            forged = token[:-1] + ("1" if token.endswith("0") else "0")
+            self.assertEqual(
+                self._http(url, "POST", prefix + "/apply", body, {"Authorization": "Bearer " + forged})[0], 401,
+            )
+            status, _, raw = self._http(url, "POST", prefix + "/apply", body, {"Authorization": "Bearer " + token})
+            self.assertEqual(status, 200, raw)
+            senior = json.loads(raw)["application"]
+            self.assertEqual(senior["github_id"], "91001")
+            self.assertEqual(senior["github_login"], "senior-user")
+            self.assertTrue(senior["email_verified"])
+            self.assertEqual(senior["status"], STATUS_AUTO_APPROVED_PENDING_APPLE)
+            self.assertNotIn("source_ip", senior)
+
+            status, _, raw = self._http(
+                url, "POST", prefix + "/apply",
+                {**body, "testflight_email": "junior@example.com", "starred_repo": True},
+                {"Cookie": junior_cookie},
+            )
+            self.assertEqual(status, 200, raw)
+            self.assertEqual(json.loads(raw)["application"]["status"], STATUS_MANUAL_REVIEW_QUEUE)
+
+            own_path = prefix + "/status?application_id=" + senior["application_id"]
+            self.assertEqual(self._http(url, "GET", own_path)[0], 401)
+            for route in (own_path, prefix + "/status?github_id=91001"):
+                status, _, raw = self._http(url, "GET", route, headers={"Cookie": junior_cookie})
+                self.assertEqual(status, 200)
+                self.assertFalse(json.loads(raw)["found"])
+                self.assertIsNone(json.loads(raw)["application"])
+            status, _, raw = self._http(url, "GET", own_path, headers={"Cookie": senior_cookie})
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(raw)["application"], senior)
+            self.assertEqual(
+                self._http(url, "GET", prefix + "/status?include_applications=1", headers={"Cookie": senior_cookie})[0],
+                403,
+            )
+
+            auth["authenticated"] = True
+            status, _, raw = self._http(
+                url, "POST", prefix + "/review", {"github_id": "91002", "decision": "approve"},
+            )
+            self.assertEqual(status, 200, raw)
+            self.assertEqual(json.loads(raw)["application"]["status"], STATUS_AUTO_APPROVED_PENDING_APPLE)
+            status, _, raw = self._http(url, "GET", prefix + "/status?include_applications=yes")
+            self.assertEqual(status, 200, raw)
+            self.assertEqual(len(json.loads(raw)["applications"]), 2)
+            status, _, raw = self._http(url, "POST", prefix + "/invite_batch", {"limit": 20})
+            self.assertEqual(status, 409)
+            failure = json.loads(raw)["error"]
+            self.assertEqual(failure["code"], WAIT_APPLE_DEVELOPER_PROGRAM)
+            self.assertEqual(failure["details"]["invited"], 0)
 
     def test_website_js_syntax_i18n_routes_and_config_via_node(self):
         for js_name in ("config.js", "i18n.js", "app.js"):
@@ -588,9 +949,11 @@ class EarlyAccessServerAndWebsiteTests(unittest.TestCase):
         for (const lang of i18n.SUPPORTED_LANGS) {
           assert.deepStrictEqual(Object.keys(i18n.TRANSLATIONS[lang]).sort(), enKeys, 'Mismatch keys for ' + lang);
         }
-        assert.ok(i18n.t('zh-CN', 'banner.appleWaitTitle').includes('WAIT_APPLE_DEVELOPER_PROGRAM'));
-        assert.ok(i18n.t('zh-TW', 'banner.appleWaitTitle').includes('WAIT_APPLE_DEVELOPER_PROGRAM'));
-        assert.ok(i18n.t('en', 'banner.appleWaitTitle').includes('WAIT_APPLE_DEVELOPER_PROGRAM'));
+        for (const lang of i18n.SUPPORTED_LANGS) {
+          const title = i18n.t(lang, 'banner.appleWaitTitle');
+          assert.ok(title && title.length > 0, 'Missing appleWaitTitle for ' + lang);
+          assert.ok(!title.includes('WAIT_APPLE_DEVELOPER_PROGRAM'), 'RR01 raw code leaked in ' + lang);
+        }
         """
         proc = subprocess.run(
             ["node", "--input-type=module", "-e", node_script],

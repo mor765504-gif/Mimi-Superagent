@@ -6,6 +6,8 @@ profiles, executable paths and diagnostics are never caller-supplied or returned
 from __future__ import annotations
 
 import base64
+from contextlib import contextmanager
+import fcntl
 import ipaddress
 import json
 import locale
@@ -16,6 +18,7 @@ import queue
 import re
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -173,6 +176,48 @@ def key_actions(name):
             + [{'type': 'keyUp', 'value': value} for value in reversed(pressed)])
 
 
+def driver_loopback_ports(proc_dir):
+    """Find IPv4 loopback listeners belonging to this WebDriver process."""
+    sockets = set()
+    for fd in (proc_dir / 'fd').iterdir():
+        try:
+            target = os.readlink(fd)
+        except FileNotFoundError:
+            continue  # A connection may have closed since the directory read.
+        if target.startswith('socket:['):
+            sockets.add(target)
+    ports = []
+    with (proc_dir / 'net' / 'tcp').open() as table:
+        next(table)
+        for line in table:
+            fields = line.split()
+            address, port = fields[1].split(':')
+            if address == '0100007F' and fields[3] == '0A' and f'socket:[{fields[9]}]' in sockets:
+                ports.append(int(port, 16))
+    return ports
+
+
+@contextmanager
+def browser_launch_lock(directory='/tmp'):
+    """Fence WebKit's internal inspector port allocation through session creation."""
+    uid = os.geteuid()
+    path = Path(directory) / f'mimi-wpe-launch-{uid}.lock'
+    with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600), 'rb+') as lock:
+        info = os.fstat(lock.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != uid or info.st_mode & 0o077:
+            raise RuntimeError('invalid WPE launch lock')
+        deadline = time.monotonic() + 15
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError('WPE launch lock timeout') from None
+                time.sleep(.05)
+        yield
+
+
 class GuestAgent:
     def __init__(self):
         self.temp = None
@@ -183,15 +228,17 @@ class GuestAgent:
         self.window = None
         self.prepared = False
         self.navigation_url = None
+        self.launching_driver = False
+        self.stop_requested = False
         # Explicitly bypass all proxy env variables, including lowercase variants.
         self.http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-    def request(self, method, route, data=None):
+    def request(self, method, route, data=None, *, timeout=25):
         body = None if data is None else json.dumps(data).encode()
         req = urllib.request.Request(self.endpoint + route, data=body, method=method,
                                      headers={'Content-Type': 'application/json'})
         try:
-            with self.http.open(req, timeout=25) as response:
+            with self.http.open(req, timeout=timeout) as response:
                 raw = response.read(24 * 1024 * 1024 + 1)
                 if len(raw) > 24 * 1024 * 1024:
                     raise RuntimeError('response limit')
@@ -215,6 +262,38 @@ class GuestAgent:
         if not self.session:
             raise RuntimeError('session missing')
         return self.request(method, '/session/' + self.session + route, data)
+
+    def start_driver(self, driver, env, root):
+        # The kernel chooses the port as WebDriver binds it. Probe only ports
+        # owned by this child, since WebDriver may also start a BiDi listener.
+        self.launching_driver = True
+        try:
+            self.driver = subprocess.Popen([driver, '--host=127.0.0.1', '--port=0'],
+                                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                           stderr=subprocess.DEVNULL, env=env, cwd=root,
+                                           start_new_session=True)
+        finally:
+            self.launching_driver = False
+        if self.stop_requested:
+            raise SystemExit(1)
+        proc_dir = Path('/proc') / str(self.driver.pid)
+        deadline = time.monotonic() + 8
+        while self.driver.poll() is None and time.monotonic() < deadline:
+            try:
+                ports = driver_loopback_ports(proc_dir)
+            except FileNotFoundError:
+                break  # The process exited while /proc was being read.
+            for port in ports:
+                self.endpoint = f'http://127.0.0.1:{port}'
+                try:
+                    status = self.request('GET', '/status', timeout=.25)
+                except (OSError, ValueError, KeyError, Unsupported, RuntimeError):
+                    continue
+                if isinstance(status, dict) and status.get('ready') is True and self.driver.poll() is None:
+                    return
+            self.endpoint = None
+            time.sleep(.05)
+        raise RuntimeError('webdriver startup unconfirmed')
 
     def prepare(self, viewport):
         if self.prepared or self.temp is not None or os.geteuid() == 0:
@@ -272,32 +351,14 @@ class GuestAgent:
                'WPE_DISPLAY': 'headless', 'LIBGL_ALWAYS_SOFTWARE': '1'}
         for name in ('home', 'config', 'data', 'cache', 'run', 'tmp', 'profile'):
             (root / name).mkdir(mode=0o700)
-        # The port is never accepted from/returned to the host or reused by it.
-        with socket.socket() as sock:
-            sock.bind(('127.0.0.1', 0))
-            port = sock.getsockname()[1]
-        self.endpoint = 'http://127.0.0.1:' + str(port)
-        self.driver = subprocess.Popen([driver, '--host=127.0.0.1', '--port=' + str(port)],
-                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                       stderr=subprocess.DEVNULL, env=env, cwd=root,
-                                       start_new_session=True)
-        deadline = time.monotonic() + 10
-        while True:
-            if self.driver.poll() is not None:
-                raise RuntimeError('webdriver startup failed')
-            try:
-                self.request('GET', '/status')
-                break
-            except Exception:
-                if time.monotonic() >= deadline:
-                    raise RuntimeError('webdriver startup timeout') from None
-                time.sleep(.1)
-        created = self.request('POST', '/session', {'capabilities': {'alwaysMatch': {
-            'browserName': 'MiniBrowser', 'acceptInsecureCerts': False,
-            'proxy': {'proxyType': 'direct'},
-            'wpe:browserOptions': {'binary': browser,
-                'args': ['--headless', '--automation', '--size=' + str(viewport['width']) + 'x' + str(viewport['height']),
-                         '--profile-dir=' + str(root / 'profile')]}}}})
+        self.start_driver(driver, env, root)
+        with browser_launch_lock():
+            created = self.request('POST', '/session', {'capabilities': {'alwaysMatch': {
+                'browserName': 'MiniBrowser', 'acceptInsecureCerts': False,
+                'proxy': {'proxyType': 'direct'},
+                'wpe:browserOptions': {'binary': browser,
+                    'args': ['--headless', '--automation', '--size=' + str(viewport['width']) + 'x' + str(viewport['height']),
+                             '--profile-dir=' + str(root / 'profile')]}}}})
         sid = created.get('sessionId')
         if not isinstance(sid, str) or not re.fullmatch(r'[A-Za-z0-9-]{1,128}', sid):
             raise RuntimeError('invalid session')
@@ -461,6 +522,11 @@ class GuestAgent:
         # Kill only this child's process group, including browser descendants;
         # no global pkill, profile removal, VM mutation or attach/reuse.
         if self.driver is not None:
+            if self.session and self.endpoint and self.driver.poll() is None:
+                try:
+                    self.request('DELETE', '/session/' + self.session, timeout=1)
+                except Exception:
+                    pass  # Group teardown still runs if WebDriver is unavailable.
             try:
                 os.killpg(self.driver.pid, signal.SIGTERM)
             except ProcessLookupError:
@@ -475,6 +541,7 @@ class GuestAgent:
                 pass
             self.driver.wait(timeout=2)
             self.driver = None
+        self.endpoint = None
         self.session = None
         self.navigation_url = None
         self.prepared = False
@@ -488,7 +555,10 @@ def main():
     inbox = queue.Queue(maxsize=4)
 
     def stop(_signum, _frame):
-        raise SystemExit(1)
+        if not agent.stop_requested:
+            agent.stop_requested = True
+            if not agent.launching_driver:
+                raise SystemExit(1)
 
     for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGALRM):
         signal.signal(sig, stop)
@@ -499,13 +569,15 @@ def main():
                 line = sys.stdin.buffer.readline(MAX_PACKET + 1)
                 if not line or len(line) > MAX_PACKET:
                     break
-                inbox.put(line)
+                inbox.put_nowait(line)
+        except queue.Full:
+            pass  # A peer flooding the single-request channel is disconnected.
         finally:
             # EOF interrupts a blocked HTTP request as well as an idle session.
             os.kill(os.getpid(), signal.SIGTERM)
 
-    threading.Thread(target=reader, daemon=True).start()
     try:
+        threading.Thread(target=reader, daemon=True).start()
         while True:
             line = inbox.get()
             ident = None
@@ -531,6 +603,7 @@ def main():
             finally:
                 signal.alarm(0)
     finally:
+        agent.stop_requested = True
         signal.alarm(0)
         agent.close()
 

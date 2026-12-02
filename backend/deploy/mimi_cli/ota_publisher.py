@@ -1181,7 +1181,7 @@ class OtaPublisher:
             prev_targets = self._read_metadata("targets.json")
             versions = self._resign_online_chain(
                 targets_map=prev_targets["signed"].get("targets", {}),
-                targets_version=prev_targets["signed"]["version"] + (1 if rotate_online_roles else 0),
+                targets_version=prev_targets["signed"]["version"] + 1,
                 now=ts_now,
                 channel_policies=prev_targets["signed"].get("x_mimi_channels"),
             )

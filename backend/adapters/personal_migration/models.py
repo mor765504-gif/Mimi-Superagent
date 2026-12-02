@@ -80,16 +80,12 @@ ITEM_KINDS = frozenset((
 
 
 def resolve_destination_route(kind: str, sanitized_config: Mapping[str, Any] | None = None) -> str:
-    """Resolve the canonical 4-way destination route for an item without altering legacy defaults."""
-    if isinstance(sanitized_config, Mapping):
-        explicit = sanitized_config.get("destination_route")
-        if isinstance(explicit, str) and explicit in DESTINATION_ROUTES:
-            return explicit
-    if kind in ("memory_entry",):
+    """Route by the item kind and keep legacy instructions with classified entries in Memory."""
+    if kind == "memory_entry":
         return "memory_management"
-    if kind in ("attachment",):
+    if kind == "attachment":
         return "library"
-    if kind == "agent_history" and isinstance(sanitized_config, Mapping) and isinstance(sanitized_config.get("messages"), list):
+    if kind == "agent_history":
         return "chat_history"
     if kind == "instruction" and isinstance(sanitized_config, Mapping) and sanitized_config.get("memory_entries"):
         return "memory_management"
@@ -158,9 +154,19 @@ _EXTRA_SECRET_VALUE_PATTERNS = (
     re.compile(r"\b(?:ntn_[A-Za-z0-9]{10,}|secret_[A-Za-z0-9]{10,}|glpat-[A-Za-z0-9_-]{10,})\b"),
     re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{8,}", re.IGNORECASE),
     re.compile(r"\bBasic\s+[A-Za-z0-9+/=]{12,}", re.IGNORECASE),
-    re.compile(r"-----BEGIN\s+[A-Z0-9 ]*PRIVATE KEY-----"),
+    re.compile(r"-----BEGIN\s+[A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END\s+[A-Z0-9 ]*PRIVATE KEY-----|\Z)"),
     re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"),
 )
+
+_INLINE_CREDENTIAL = re.compile(
+    r"""(?ix)\b(?:authorization|(?:set[-_])?cookies?|(?:x[-_])?api[-_]?key|"""
+    r"""(?:access[-_]?|refresh[-_]?|id[-_]?|session[-_]?|auth[-_]?)token|"""
+    r"""credential[-_]?(?:ref(?:[-_]?id)?|s)?|client[-_]?secret|private[-_]?key|"""
+    r"""password|passwd|pwd|secret|passcode|otp|totp)\b["']?\s*[:=]"""
+    r"""(?!\s*null\s*[,}])[ \t]*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\r\n,;}]+)"""
+)
+_INLINE_URL = re.compile(r"(?:https?|wss?)://[^\s\"'<>]+", re.IGNORECASE)
+_CREDENTIAL_QUERY_KEYS = frozenset({"auth", "key", "sig", "signature", "x-amz-signature", "x-goog-signature"})
 
 
 def utc_now_iso() -> str:
@@ -196,7 +202,7 @@ class PersonalMigrationError(ValueError):
         super().__init__(safe_msg)
         self.code = str(code or "E_MIGRATION_INVALID")
         self.message = safe_msg
-        self.path = sanitize_error_message(path, max_len=160) if path else None
+        self.path = sanitize_error_message(scrub_inline_secrets(path), max_len=160) if path else None
         self.details = redact_secrets(dict(details)) if isinstance(details, Mapping) else {}
 
     def to_dict(self) -> dict[str, Any]:
@@ -221,7 +227,7 @@ class SymlinkEscapeError(PersonalMigrationError):
 def is_secret_field_name(key: str) -> bool:
     if not isinstance(key, str) or not key:
         return False
-    norm = key.strip().lower().replace("-", "_")
+    norm = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", key.strip()).lower().replace("-", "_")
     if norm in _SAFE_KEY_ALLOWLIST:
         return False
     if norm in SECRET_FIELD_NAMES:
@@ -235,24 +241,24 @@ def has_raw_secret(value: Any) -> bool:
     if isinstance(value, str):
         if not value:
             return False
-        if contains_secret_literal(value):
+        if contains_secret_literal(value) or _INLINE_CREDENTIAL.search(value):
             return True
         if any(p.search(value) is not None for p in _EXTRA_SECRET_VALUE_PATTERNS):
             return True
-        if "://" in value:
+        for url in _INLINE_URL.findall(value):
             try:
-                parsed = urlsplit(value)
+                parsed = urlsplit(url)
                 if parsed.username or parsed.password:
                     return True
                 for qk, qv in parse_qsl(parsed.query, keep_blank_values=True):
-                    if is_secret_field_name(qk) and qv:
+                    if (is_secret_field_name(qk) or qk.lower() in _CREDENTIAL_QUERY_KEYS) and qv:
                         return True
-            except Exception:
-                pass
+            except ValueError:
+                return True
         return False
     if isinstance(value, Mapping):
         for k, v in value.items():
-            if isinstance(k, str) and is_secret_field_name(k) and v not in (None, "", False):
+            if isinstance(k, str) and (has_raw_secret(k) or (is_secret_field_name(k) and v not in (None, "", False))):
                 return True
             if has_raw_secret(v):
                 return True
@@ -265,7 +271,7 @@ def has_raw_secret(value: Any) -> bool:
 def scrub_inline_secrets(text: str) -> str:
     if not isinstance(text, str) or not text:
         return ""
-    out = sanitize_error_message(text, max_len=8192) if len(text) <= 8192 else text
+    out = text
     for pat in _EXTRA_SECRET_VALUE_PATTERNS:
         out = pat.sub("[REDACTED]", out)
     # Scrub URL userinfo or secret query parameters if embedded in text
@@ -274,8 +280,8 @@ def scrub_inline_secrets(text: str) -> str:
         cleaned, _ = scrub_url(raw_url)
         return cleaned
 
-    out = re.sub(r"https?://[^\s\"'<>]+", _clean_url_match, out)
-    return out
+    out = _INLINE_URL.sub(_clean_url_match, out)
+    return _INLINE_CREDENTIAL.sub("[REDACTED]", out)
 
 
 def scrub_url(url: str) -> tuple[str, list[str]]:
@@ -285,23 +291,30 @@ def scrub_url(url: str) -> tuple[str, list[str]]:
     redacted_keys: list[str] = []
     try:
         parsed = urlsplit(url.strip())
-    except Exception:
-        return (scrub_inline_secrets(url), ["url"])
+        port = parsed.port
+    except ValueError:
+        return ("[REDACTED_URL]", ["url"])
 
     netloc = parsed.hostname or ""
-    if parsed.port:
-        netloc = f"{netloc}:{parsed.port}"
+    if ":" in netloc:
+        netloc = f"[{netloc}]"
+    if port is not None:
+        netloc = f"{netloc}:{port}"
     if parsed.username is not None or parsed.password is not None:
         redacted_keys.append("url.userinfo")
 
     clean_query_pairs: list[tuple[str, str]] = []
     for qk, qv in parse_qsl(parsed.query, keep_blank_values=True):
-        if is_secret_field_name(qk) or has_raw_secret(qv):
+        if has_raw_secret(qk):
+            redacted_keys.append("url.query.[REDACTED]")
+        elif is_secret_field_name(qk) or qk.lower() in _CREDENTIAL_QUERY_KEYS or has_raw_secret(qv):
             redacted_keys.append(f"url.query.{qk}")
         else:
             clean_query_pairs.append((qk, qv))
 
     clean_query = urlencode(clean_query_pairs)
+    if parsed.fragment:
+        redacted_keys.append("url.fragment")
     rebuilt = urlunsplit((parsed.scheme, netloc, parsed.path, clean_query, ""))
     if has_raw_secret(rebuilt):
         return ("[REDACTED_URL]", redacted_keys or ["url"])
@@ -321,13 +334,12 @@ def scrub_config_object(
     *,
     path: str = "$",
 ) -> tuple[Any, list[str], str | None]:
-    """Recursively strip all raw secrets/tokens/keys while preserving safe configuration & credential_ref.
+    """Recursively strip source credentials, including source credential handles.
 
-    Returns `(sanitized_value, redacted_secret_key_paths, extracted_credential_ref)`.
+    The third return value is always None, preserving the public tuple shape.
     NEVER includes any raw secret key or secret value in `sanitized_value`.
     """
     redacted_paths: list[str] = []
-    found_cred_refs: list[str] = []
 
     def _walk(val: Any, cur_path: str) -> Any:
         if val is None or isinstance(val, (bool, int, float)):
@@ -376,16 +388,15 @@ def scrub_config_object(
             for raw_k, raw_v in val.items():
                 if not isinstance(raw_k, str):
                     continue
+                if has_raw_secret(raw_k):
+                    redacted_paths.append(f"{cur_path}.[REDACTED]")
+                    continue
                 if raw_k in ("__proto__", "constructor", "prototype", "runtime_state"):
                     continue
                 sub_path = f"{cur_path}.{raw_k}" if cur_path != "$" else raw_k
-                if raw_k in ("credential_ref", "credential_ref_id"):
-                    if raw_v is None or raw_v == "":
-                        continue
-                    if is_valid_credential_ref(raw_v):
-                        found_cred_refs.append(str(raw_v))
-                        out_map["credential_ref"] = str(raw_v)
-                    else:
+                normalized_key = re.sub(r"[-_]", "", raw_k).lower()
+                if normalized_key in ("credentialref", "credentialrefid", "headers", "env", "explicitenvallowlist"):
+                    if raw_v:
                         redacted_paths.append(sub_path)
                     continue
                 if is_secret_field_name(raw_k):
@@ -406,15 +417,7 @@ def scrub_config_object(
         return scrub_inline_secrets(str(val))
 
     sanitized = _walk(raw, path)
-    unique_refs = sorted(set(found_cred_refs))
-    if len(unique_refs) > 1:
-        raise PersonalMigrationError(
-            "E_BAD_MANIFEST",
-            "Conflicting credential_ref and credential_ref_id values in source configuration",
-            path=path,
-        )
-    cred_ref = unique_refs[0] if unique_refs else None
-    return sanitized, sorted(set(redacted_paths)), cred_ref
+    return sanitized, sorted(set(redacted_paths)), None
 
 
 def assert_zero_secrets(value: Any, path: str = "$") -> None:
@@ -429,6 +432,8 @@ def assert_zero_secrets(value: Any, path: str = "$") -> None:
         return
     if isinstance(value, Mapping):
         for k, v in value.items():
+            if has_raw_secret(k):
+                raise PersonalMigrationError("E_SECRET_LEAK_BLOCKED", "Secret literal in migration field name", path=path)
             if isinstance(k, str) and is_secret_field_name(k):
                 raise PersonalMigrationError(
                     "E_SECRET_LEAK_BLOCKED",
@@ -499,6 +504,10 @@ def build_migrated_plugin_id(
     return validate_plugin_id(candidate, "$.target_plugin_id")
 
 
+def _identity_key(principal: str, profile: str) -> str:
+    return ":".join(part.replace("%", "%25").replace(":", "%3A") for part in (principal, profile))
+
+
 def resolve_caller_identity(identity: Any) -> dict[str, Any]:
     """Fail-closed normalization of caller identity (supports UI26 request.auth dicts and HostIdentity)."""
     if identity is None:
@@ -521,7 +530,7 @@ def resolve_caller_identity(identity: Any) -> dict[str, Any]:
             "account": account,
             "task_scope": task_scope,
             "generation": generation,
-            "identity_key": f"{principal}:{profile}",
+            "identity_key": _identity_key(principal, profile),
         }
 
     principal = str(getattr(identity, "principal", "") or "").strip()
@@ -537,7 +546,7 @@ def resolve_caller_identity(identity: Any) -> dict[str, Any]:
             "account": account,
             "task_scope": task_scope,
             "generation": generation,
-            "identity_key": f"{principal}:{profile}",
+            "identity_key": _identity_key(principal, profile),
         }
 
     raise PersonalMigrationError("E_AUTH_REQUIRED", "Unsupported or unauthenticated host identity")

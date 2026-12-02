@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -9,7 +10,9 @@ import io
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
+import sqlite3
 import tarfile
 import tempfile
 import threading
@@ -24,6 +27,7 @@ from deploy.mimi_cli.ota_client import (
     OtaCompatibilityError,
     OtaConcurrencyError,
     OtaDiskSpaceError,
+    OtaHealthCheckError,
     OtaMigrationError,
     OtaPlatformComplianceError,
     enforce_platform_ota_guard,
@@ -34,6 +38,7 @@ from deploy.mimi_cli.ota_publisher import (
     OtaIdempotencyConflictError,
     OtaPublisher,
     OtaPublisherError,
+    _load_role_keys,
 )
 from deploy.mimi_cli.ota_tuf import (
     Ed25519KeyPair,
@@ -47,10 +52,13 @@ from deploy.mimi_cli.ota_tuf import (
     format_utc_timestamp,
     generate_ed25519_keypair,
     parse_metadata_bytes,
+    sha256_bytes,
     sign_metadata,
     verify_tuf_workflow,
 )
 from deploy.mimi_cli.update import ota_apply_update, ota_recover_interrupted
+from deploy.mimi_cli.official_services import OfficialServicesConfigStore
+from frontend.server.features.ota.feature import register as register_ota
 
 
 class _QuietHandler(SimpleHTTPRequestHandler):
@@ -78,6 +86,7 @@ def _build_release_dir_and_archive(
     migration_id: str = "mig-1",
     candidate_sha: str = "cand-sha-001",
     paired_sha: str = "pair-sha-001",
+    preflight_code: str | None = None,
 ) -> Tuple[Path, Path]:
     rel_dir = work_dir / f"src-{version}-{'good' if healthy else 'bad'}"
     if rel_dir.exists():
@@ -105,6 +114,8 @@ def _build_release_dir_and_archive(
             "sys.exit(1)\n"
         )
     (rel_dir / "health.py").write_text(health_code, encoding="utf-8")
+    if preflight_code is not None:
+        (rel_dir / "preflight.py").write_text(preflight_code, encoding="utf-8")
 
     archive_path = work_dir / f"mimi-{version}-{platform}-{arch}-{'good' if healthy else 'bad'}.tar.gz"
     with tarfile.open(archive_path, "w:gz") as tf:
@@ -998,3 +1009,276 @@ def test_check_for_update_discovers_newer_despite_historical_targets(tmp_path: P
     finally:
         server.shutdown()
         server.server_close()
+
+
+@pytest.fixture
+def ota_installation(tmp_path: Path):
+    publisher, _, dirs = _make_publisher_env(tmp_path)
+    build = tmp_path / "build"
+    build.mkdir()
+    baseline, _ = _build_release_dir_and_archive(build, version="1.0.0")
+    client = OtaClient(
+        install_root=tmp_path / "client",
+        repo_urls=[dirs["repo_dir"].as_uri()],
+        channel="alpha",
+        platform="darwin",
+        arch="arm64",
+    )
+    client.bootstrap_installation(
+        version="1.0.0", release_dir=baseline,
+        trusted_root_bytes=(publisher.metadata_dir / "root.json").read_bytes(),
+    )
+    return client, publisher, build
+
+
+def _publish_candidate(publisher, build, version, *, schema=2, **archive_options):
+    migration = f"mig-{schema}"
+    _, archive = _build_release_dir_and_archive(
+        build, version=version, db_schema_version=schema, migration_id=migration, **archive_options,
+    )
+    return publisher.publish_release(
+        actor="release-bot", token="admin-secret-token-xyz", idempotency_key=f"publish-{version}",
+        artifact_path=archive, version=version, channel="alpha", platform="darwin", arch="arm64",
+        candidate_sha="cand-sha-001", paired_sha="pair-sha-001", min_compatible_version="1.0.0",
+        db_schema_version=schema, migration_id=migration, release_notes=version,
+    )
+
+
+@pytest.mark.parametrize("role", ["timestamp", "snapshot", "targets"])
+@pytest.mark.parametrize("replay", ["lower_version", "changed_same_version"])
+def test_tuf_role_floors_survive_root_rotation(ota_installation, role, replay):
+    client, publisher, build = ota_installation
+    _publish_candidate(publisher, build, "1.1.0")
+    trusted = client.sync_tuf_metadata()
+    publisher.rotate_root_keys(actor="release-bot", token="admin-secret-token-xyz", idempotency_key="root-only")
+    metadata = publisher.metadata_dir
+    rotated_root = (metadata / "2.root.json").read_bytes()
+
+    chain = {}
+    child = None
+    for name in ("targets", "snapshot", "timestamp"):
+        signed = parse_metadata_bytes((metadata / f"{name}.json").read_bytes())["signed"]
+        if name == role:
+            prior = getattr(trusted, name)["signed"]
+            signed["version"] = prior["version"] - (replay == "lower_version")
+            signed["x_test_revision"] = "different"
+        if child is not None:
+            child_name, version, raw = child
+            signed["meta"][f"{child_name}.json"] = {
+                "version": version, "length": len(raw), "hashes": {"sha256": sha256_bytes(raw)},
+            }
+        raw = canonical_json(sign_metadata(signed, _load_role_keys(publisher.online_keys_dir, name)))
+        chain[f"{name}_bytes"] = raw
+        child = (name, signed["version"], raw)
+
+    code = "rollback_detected" if replay == "lower_version" else "version_reused"
+    with pytest.raises(TufRollbackError, match=f"{role}_{code}"):
+        verify_tuf_workflow(trusted, root_rotations=[rotated_root], **chain)
+    if replay == "lower_version" and role != "timestamp":
+        partial_state = replace(trusted, **{role: None})
+        with pytest.raises(TufRollbackError, match=f"{role}_{code}"):
+            verify_tuf_workflow(partial_state, root_rotations=[rotated_root], **chain)
+
+    # A real root-only publication retains the floors and advances changed metadata.
+    advanced = client.sync_tuf_metadata()
+    assert advanced.root["signed"]["version"] == 2
+    assert advanced.targets["signed"]["version"] > trusted.targets["signed"]["version"]
+    restarted = OtaClient(install_root=client.install_root, repo_urls=client.repo_urls)
+    assert restarted._load_trusted_tuf_state() == advanced
+
+
+def test_preflight_failure_blocks_switch_and_isolates_candidate(ota_installation):
+    client, publisher, build = ota_installation
+    probe = (
+        "from pathlib import Path\n"
+        "import sqlite3, sys\n"
+        "root = Path(sys.argv[2])\n"
+        "with sqlite3.connect(root / 'data' / 'ota_tasks.sqlite3') as conn:\n"
+        "    conn.execute('DELETE FROM tasks')\n"
+        "assert (root / 'current' / 'manifest.json').is_file()\n"
+        "sys.exit(23)\n"
+    )
+    _publish_candidate(publisher, build, "1.1.0", preflight_code=probe)
+    client.store.add_task(task_id="pending", status="queued", payload={}, effect_idempotency_key="pending-1")
+    initial_link = client.current_link.readlink()
+    with pytest.raises(OtaHealthCheckError, match="preflight_failed.*rc=23"):
+        client.apply_update()
+    assert client.current_link.readlink() == initial_link
+    assert not client.previous_link.is_symlink()
+    assert not client.journal_path.exists()
+    assert client.store.dispatch_mode() == "active"
+    assert client.store.schema_info() == (1, "init-v1")
+    assert client.store.verify_recovery_readback({})["tasks_count"] == 1
+    assert client.check_for_update() is None
+    assert json.loads(client.history_path.read_text().splitlines()[-1])["event"] == "preflight_failed"
+
+    _publish_candidate(publisher, build, "1.1.1")
+    assert client.apply_update()["active_version"] == "1.1.1"
+
+
+def _record_upgrade_activity(client):
+    with sqlite3.connect(client.store.db_path) as conn:
+        conn.execute("INSERT INTO effect_receipts VALUES ('send-1', 'confirmed')")
+        conn.execute("INSERT INTO revocations VALUES ('delegation-1', 7)")
+        conn.execute("UPDATE business_revisions SET revision=12 WHERE id='draft-1'")
+    client.store.add_task(
+        task_id="upgrade-task", status="completed", payload={},
+        effect_idempotency_key="send-1", external_effect_state="confirmed",
+    )
+
+
+def _seed_business_state(client):
+    with sqlite3.connect(client.store.db_path) as conn:
+        conn.executescript("""
+            CREATE TABLE effect_receipts (id TEXT PRIMARY KEY, state TEXT);
+            CREATE TABLE revocations (id TEXT PRIMARY KEY, revision INTEGER);
+            CREATE TABLE business_revisions (id TEXT PRIMARY KEY, revision INTEGER);
+            INSERT INTO business_revisions VALUES ('draft-1', 11);
+        """)
+
+
+def _assert_upgrade_activity(client):
+    with sqlite3.connect(client.store.db_path) as conn:
+        assert conn.execute("SELECT * FROM effect_receipts").fetchall() == [("send-1", "confirmed")]
+        assert conn.execute("SELECT * FROM revocations").fetchall() == [("delegation-1", 7)]
+        assert conn.execute("SELECT id, revision FROM business_revisions").fetchall() == [("draft-1", 12)]
+    assert client.store.verify_recovery_readback({})["tasks"][0]["effect_idempotency_key"] == "send-1"
+
+
+@pytest.mark.parametrize("entrypoint", ["api", "legacy_cli"])
+def test_emergency_rollback_preserves_live_state_pure_and_tuf_revocation(ota_installation, entrypoint, capsys):
+    client, publisher, build = ota_installation
+    _seed_business_state(client)
+    settings_root = client.data_dir / "settings"
+    settings = OfficialServicesConfigStore(settings_root)
+    pure_source = Path(__file__).resolve().parents[3] / "plugins" / "mimi-pure" / "mimi_pure.py"
+    runpy.run_path(str(pure_source))["MimiPurePlugin"]().enable(settings)
+    user_settings = settings.config_path.read_bytes()
+
+    _publish_candidate(publisher, build, "1.1.0")
+    assert client.apply_update()["status"] == "updated"
+    assert OfficialServicesConfigStore(settings_root).config_path.read_bytes() == user_settings
+    _record_upgrade_activity(client)
+    revoked = publisher.revoke_release(
+        actor="release-bot", token="admin-secret-token-xyz", idempotency_key="revoke",
+        version="1.1.0", channel="alpha", platform="darwin", arch="arm64",
+    )
+    before = client.sync_tuf_metadata()
+    audit_before = publisher.audit_log_path.read_bytes()
+    ota_audit_before = client.history_path.read_bytes()
+    if entrypoint == "api":
+        routes = {}
+        app = SimpleNamespace(
+            services={"ota_client": client},
+            route=lambda method, path: lambda handler: routes.setdefault((method, path), handler),
+        )
+        register_ota(app)
+        rollback = routes["POST", "/api/features/ota/rollback"]
+        result = rollback(SimpleNamespace(fixture=False, auth={"authenticated": True, "principal": "test-owner"}))
+    else:
+        from deploy.mimi_cli.__main__ import _run_ota_subcommand
+
+        assert _run_ota_subcommand(["rollback", "--root", str(client.install_root)]) == 0
+        result = json.loads(capsys.readouterr().out)
+
+    assert result["status"] == "rolled_back"
+    assert client.current_version() == "1.0.0"
+    assert client.store.schema_info() == (1, "init-v1")
+    _assert_upgrade_activity(client)
+    reopened = OfficialServicesConfigStore(settings_root)
+    assert reopened.config_path.read_bytes() == user_settings
+    presentation = reopened.get_surface_presentation("model_settings_balance", existing_t0_user=True)
+    assert presentation["pure_mode_enabled"]
+    assert presentation["show_account_billing_access"]
+    assert not presentation["show_purchase_prompt"]
+    assert client._load_trusted_tuf_state() == before
+    for role in ("root", "timestamp", "snapshot", "targets"):
+        assert parse_metadata_bytes((client.tuf_dir / f"{role}.json").read_bytes()) == getattr(before, role)
+    assert before.targets["signed"]["targets"][revoked["target_name"]]["custom"]["rollout"]["revoked"]
+    assert publisher.audit_log_path.read_bytes() == audit_before
+    assert client.history_path.read_bytes().startswith(ota_audit_before)
+    assert client.check_for_update() is None
+
+
+def test_incompatible_partial_fault_requires_forward_fix_without_losing_state(ota_installation):
+    client, publisher, build = ota_installation
+    _seed_business_state(client)
+    _publish_candidate(publisher, build, "1.1.0")
+
+    def interrupted_migration(store, custom):
+        store.apply_forward_migration(custom["db_schema_version"], custom["migration_id"])
+        _record_upgrade_activity(client)
+        with sqlite3.connect(store.db_path) as conn:
+            conn.execute("ALTER TABLE business_revisions ADD COLUMN note TEXT")
+        raise RuntimeError("interrupted after durable writes")
+
+    client._migration_fn = interrupted_migration
+    result = client.apply_update()
+    assert result["status"] == "forward_fix_required"
+    assert client.current_version() == "1.0.0"
+    assert client.store.schema_info() == (2, "mig-2")
+    assert client.store.dispatch_mode() == "draining"
+    assert client.check_for_update() is None
+
+    client._migration_fn = None
+    _publish_candidate(publisher, build, "1.1.1")
+    assert client.apply_update()["active_version"] == "1.1.1"
+    assert client.store.dispatch_mode() == "active"
+    with sqlite3.connect(client.store.db_path) as conn:
+        assert conn.execute("SELECT note FROM business_revisions").fetchall() == [(None,)]
+    _assert_upgrade_activity(client)
+
+
+def test_revocation_blocks_previously_downloaded_candidate(ota_installation, monkeypatch):
+    from deploy.mimi_cli import ota_client
+
+    client, publisher, build = ota_installation
+    _publish_candidate(publisher, build, "1.1.0")
+    staged = client.download_update(client.check_for_update())
+    publisher.revoke_release(
+        actor="release-bot", token="admin-secret-token-xyz", idempotency_key="revoke",
+        version="1.1.0", channel="alpha", platform="darwin", arch="arm64",
+    )
+    atomic_write = ota_client._atomic_write_bytes
+
+    def interrupt_snapshot_write(path, data, mode=0o644):
+        if path == client.tuf_dir / "snapshot.json":
+            raise OSError("interrupted TUF persistence")
+        atomic_write(path, data, mode)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ota_client, "_atomic_write_bytes", interrupt_snapshot_write)
+        with pytest.raises(OSError, match="interrupted TUF persistence"):
+            client.sync_tuf_metadata()
+
+    with pytest.raises(OtaClientError, match="trusted_chain_incomplete"):
+        client.install_update(staged)
+    client.sync_tuf_metadata()
+    with pytest.raises(OtaCompatibilityError, match="staged_release_untrusted"):
+        client.install_update(staged)
+    assert client.current_version() == "1.0.0"
+    assert client.store.dispatch_mode() == "active"
+
+
+def test_interrupted_emergency_rollback_recovers_without_rewinding_data(ota_installation, monkeypatch):
+    from deploy.mimi_cli import ota_client
+
+    client, publisher, build = ota_installation
+    _seed_business_state(client)
+    _publish_candidate(publisher, build, "1.1.0")
+    assert client.apply_update()["status"] == "updated"
+    _record_upgrade_activity(client)
+
+    def interrupted(_target, _link):
+        raise OSError("injected interruption before symlink swap")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ota_client, "_atomic_symlink", interrupted)
+        with pytest.raises(OSError, match="injected interruption"):
+            client.emergency_rollback()
+
+    restarted = OtaClient(install_root=client.install_root, repo_urls=client.repo_urls)
+    assert restarted.recover_interrupted_update()["status"] == "rolled_back"
+    assert restarted.recover_interrupted_update() is None
+    assert restarted.current_version() == "1.0.0"
+    _assert_upgrade_activity(restarted)

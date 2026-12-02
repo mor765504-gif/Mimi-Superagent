@@ -1,12 +1,11 @@
-"""Run against the I0 host read-only, with an explicit control-call fixture."""
+"""Run against the integrated host with an explicit control-call fixture."""
 import importlib.util
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
-I0 = ROOT.parent / 'I0'
-sys.path.insert(0, str(I0))
 sys.path.insert(0, str(ROOT))
 from server.app import App, Request
 from server.shared.transport import ApiError
@@ -27,14 +26,14 @@ class ControlFixture:
 class AdapterTests(unittest.TestCase):
     def setUp(self):
         self.control = ControlFixture()
-        self.app = App(root=I0, services={'workshop_control':self.control,'workshop_redo_repo_id':'repo'})
+        self.app = App(root=ROOT, services={'workshop_control':self.control,'workshop_redo_repo_id':'repo'})
         self.auth = dict(authenticated=True, principal='trusted-user', profile=None,
                          allowed_sessions=[], allowed_seats=[])
         self.app.set_auth_provider(lambda _request:self.auth)
         feature.register(self.app)
 
-    def request(self, body=None, method='POST', suffix='redo'):
-        return self.app.handle(Request(method, feature.PREFIX+'/'+suffix, {}, {}, body))
+    def request(self, body=None, method='POST', suffix='redo', query=None):
+        return self.app.handle(Request(method, feature.PREFIX+'/'+suffix, query or {}, {}, body))
 
     def test_original_body_ids_and_host_identity_forwarded(self):
         body = dict(task_id='native-task', attempt_id='native-attempt', request_key='same', expected_version=12)
@@ -71,6 +70,34 @@ class AdapterTests(unittest.TestCase):
         self.request(None,'GET','tasks')
         self.request(dict(task_id='t',attempt_id='a',request_key='k',expected_version=1),suffix='collect')
         self.assertEqual([c[0] for c in self.control.calls],['workshop_redo.tasks','workshop_redo.collect'])
+
+    def test_filtered_legacy_pages_advance_across_other_windows(self):
+        events = [dict(seq=1, session_id='other'), dict(seq=2, session_id='mine'),
+                  dict(seq=3, session_id='other')]
+
+        def legacy_events(operation, payload, identity):
+            return {'events': [row for row in events if row['seq'] > payload['after_seq']][:payload['limit']]}
+
+        cursor = 0
+        with patch.object(self.control, 'call', side_effect=legacy_events) as call:
+            for expected in ([], [2], [], []):
+                _, page = self.request(method='GET', suffix='events', query={
+                    'after_seq': [str(cursor)], 'limit': ['1'], 'session_id': ['mine'],
+                })
+                self.assertEqual([row['seq'] for row in page['events']], expected)
+                self.assertEqual(page['has_more'], cursor < 3)
+                self.assertEqual(page['next_seq'], min(cursor + 1, 3))
+                self.assertEqual(call.call_args.args[1]['session_id'], 'mine')
+                cursor = page['next_seq']
+
+    def test_malformed_event_page_is_distinct_from_authoritative_empty(self):
+        with patch.object(self.control, 'call', return_value={'events': []}):
+            status, page = self.request(method='GET', suffix='events')
+            self.assertEqual((status, page['events'], page['has_more']), (200, [], False))
+        for result in (None, {'events': [{}]}):
+            with patch.object(self.control, 'call', return_value=result), self.assertRaises(ApiError) as error:
+                self.request(method='GET', suffix='events')
+            self.assertEqual((error.exception.status, error.exception.code), (502, 'INVALID_EVENT_PAGE'))
 
 
 if __name__ == '__main__':

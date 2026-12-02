@@ -28,3 +28,17 @@ gradle assembleDebug
 ```
 
 See [UPSTREAM_REFERENCE.md](UPSTREAM_REFERENCE.md) for pinned Apache-2.0 upstream attribution.
+
+## Payment handoff links
+
+Set the Gradle property `mimiPaymentAppLinkHost` to the bare HTTPS hostname used for payment
+returns. Android matches `/payment-handoff/return` on that host. Publish
+`/.well-known/assetlinks.json` for `com.mimi.android.agent` with the release signing
+certificate fingerprint to enable verified App Links. Development builds default to
+`payment-handoff.invalid`. The custom return URI is `mimi://payment-handoff/return`.
+
+The Android activity accepts a return only after an in-process caller registers a Core-approved
+dispatch. It stores the dispatch binding digest and original expiry in private app storage to
+validate a return after process restart. A matching return consumes the binding and reports
+that merchant verification is pending. The Android host still needs an authenticated Core
+dispatch and callback transport for live PAY03.

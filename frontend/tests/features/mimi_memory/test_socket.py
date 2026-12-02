@@ -7,8 +7,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from test_adapter import AdapterTests, AUTH, GRANT, ROOT, feature
-sys.path[:0] = [str(ROOT/'.local/backend'), str(ROOT/'.local/backend/deploy/hermes/plugins'),
-               '/Users/run176504/.hermes/hermes-agent']
+HERMES = Path(os.environ.get('MIMI_TEST_HERMES_ROOT', Path.home() / '.hermes/hermes-agent'))
+sys.path[:0] = [str(ROOT.parent / 'deploy/hermes/plugins'), str(HERMES)]
 from assisthub_core.server import CoreServer
 from mimi_memory.provider import MimiMemoryProvider
 from agent.memory_manager import MemoryManager

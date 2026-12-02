@@ -17,9 +17,9 @@ from deploy.mimi_cli.apple_services import (
     WEATHERKIT_DEFAULT_DATA_SETS,
     WEATHERKIT_SUPPORTED_DATA_SETS,
     build_apple_maps_chat_card,
-    classify_apple_maps_destination,
 )
 
+from ..maps.feature import resolve_maps_router
 
 _BASE = "/api/features/apple_services"
 
@@ -343,13 +343,15 @@ def register(app):
             raise ApiError(400, "INVALID_WEATHER_REQUEST", "Unsupported use_case")
 
         try:
-            return _resolve_service().get_weather(
+            service = _resolve_service()
+            return resolve_maps_router(app).get_weather(
                 lat=float(lat),
                 lng=float(lng),
                 data_sets=[ds.strip() for ds in data_sets],
                 language=language.strip(),
                 country_code=country_code.strip() if isinstance(country_code, str) else None,
                 use_case=use_case.strip().lower(),
+                apple_service=service,
             )
         except ValueError as exc:
             raise ApiError(400, "INVALID_WEATHER_REQUEST", str(exc)) from None

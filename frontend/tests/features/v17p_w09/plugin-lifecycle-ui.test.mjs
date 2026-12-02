@@ -71,11 +71,16 @@ test('W09 full lifecycle DOM readback: discover -> inspect -> plan -> separate a
     assert.equal(cnCards[1].getAttribute('data-connector-card'), 'tencent_docs');
     assert.equal(cnCards[2].getAttribute('data-connector-card'), 'tencent_cos');
 
-    dom.pluginSlot.querySelector('[data-plugin-preset="global"]').click();
+    const chooseRegion = region => {
+      const picker = dom.pluginSlot.querySelector('[data-capability-region]');
+      picker.value = region;
+      picker.dispatchEvent({ type: 'change', bubbles: true });
+    };
+    chooseRegion('GLOBAL');
     const globalIds = dom.pluginSlot.querySelectorAll('[data-connector-card]').map(el => el.getAttribute('data-connector-card'));
     assert.ok(globalIds.includes('gmail'));
     assert.ok(globalIds.includes('github'));
-    dom.pluginSlot.querySelector('[data-plugin-preset="cn"]').click();
+    chooseRegion('CN');
     assert.equal(dom.pluginSlot.querySelectorAll('[data-connector-card]')[0].getAttribute('data-connector-card'), 'wecom');
 
     // 1. Switch to Discover tab and verify market health banners (malformed, unreachable, stale, ok)

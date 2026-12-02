@@ -40,6 +40,21 @@ with independent size/hash/stat checks (processing MIME gaps do not reject origi
 transient staging/preview; adopted immutable originals/domain data are retained.
 Sent material cancellation rejects; UI chip removal never deletes sent data.
 
+## DSH preview boundary
+
+Workspace routes accept session-relative paths under host-configured, symlink-free
+roots. Each component is opened relative to a pinned directory descriptor.
+The raw and metadata preview routes validate ZIP, TAR, EPUB, DOCX, PPTX and XLSX
+snapshots before handing them to the browser. The preview budgets are 16 MiB
+input, 32 MiB expanded, 8 MiB per archive member, and 4,096 members with at most
+500 listed. ZIP preview supports single-disk stored and deflated entries.
+Workspace originals can be downloaded via `workspace/raw?…&download=1` with the
+same session, path and raw file size checks.
+
+`original?…&preview=1` adds the preview policy result as `preview_error` while
+preserving the authorized original bytes for download. The attachment UI uses
+this result before passing containers to the shared DSH renderer.
+
 Optional existing link host (`adapters.share_intake.service.ShareIntake`): inject app.services['attachment_links'] =
 ShareIntakeMaterials(real_ShareIntake_instance, bindings={
 (principal,profile,session_id):existing_test_channel}). No alternate downloader.

@@ -3,23 +3,22 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import json
+import os
 from pathlib import Path
 import sqlite3
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 import urllib.error
 import urllib.request
 
 from deploy.mimi_cli.mimi_life import (
-    ADAPTER_REGISTRY,
     CrossUserLifeIsolationError,
     LIFE_VERTICALS,
     MimiLifeError,
     MimiLifeService,
     OrganicSortIntegrityError,
-    PINNED_ADAPTERS,
-    SOLE_MAP_ADAPTER_ID,
 )
 from deploy.mimi_cli.payment_sandbox import (
     MGRSE3G12Violation,
@@ -53,87 +52,150 @@ class FakeClock:
         self.now = self.now + timedelta(seconds=seconds)
 
 
-class MimiLifeUnitTests(unittest.TestCase):
+class MimiLifeTestCase(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(
+            os.environ,
+            {key: val for key, val in os.environ.items() if not key.startswith("MIMI_LIFE_")},
+            clear=True,
+        ))
+
+
+class MimiLifeUnitTests(MimiLifeTestCase):
+    def setUp(self):
+        super().setUp()
         self.clock = FakeClock()
-        self.svc = MimiLifeService(state_db_path=":memory:", clock=self.clock)
+        self.svc = MimiLifeService(state_db_path=":memory:", clock=self.clock, seed_sandbox_catalog=True)
 
     def tearDown(self):
         self.svc.close()
 
-    def test_all_section1_adapters_pinned_and_apple_maps_sole_map_choice(self):
-        expected_ids = {
-            "apple_maps",
-            "dsh_shopping_mcp",
-            "shopify_shop_cli",
-            "shopify_ucp_cli",
-            "mcp_dealfinder",
-            "1688_utp",
-            "shopee",
-            "lazada",
-            "coupang",
-            "temu",
-            "didi_official_skill",
-            "uber",
-            "grab",
-            "meituan",
-            "eleme",
-            "jd_waimai",
-            "foodpanda",
-            "grabfood",
-            "ubereats",
-            "deliveroo",
-            "computer_use",
-        }
-        self.assertEqual(set(ADAPTER_REGISTRY.keys()), expected_ids)
-        self.assertEqual(len(PINNED_ADAPTERS), len(expected_ids))
-
-        res = self.svc.list_adapters()
-        self.assertEqual(res["sole_map_choice"], "apple_maps")
-        self.assertEqual(SOLE_MAP_ADAPTER_ID, "apple_maps")
-        self.assertEqual(res["fallback_adapter"], "computer_use")
-
-        required_fields = {
-            "adapter_id",
-            "vertical",
-            "region",
-            "mode",
-            "repo_candidate",
-            "license_status",
-            "verification_status",
-            "fallback_to_computer_use",
-            "credential_gate",
-        }
-        map_adapters = [a for a in res["adapters"] if a["vertical"] == "maps"]
-        self.assertEqual([a["adapter_id"] for a in map_adapters], ["apple_maps"])
-
-        for adapter in res["adapters"]:
-            self.assertTrue(required_fields.issubset(adapter.keys()), f"Missing fields on {adapter['adapter_id']}")
-            if adapter["adapter_id"] not in ("apple_maps", "computer_use"):
-                self.assertIn(adapter["auth_state"], ("WAIT_COMMERCIAL_AUTH", "WAIT_PLATFORM_AUTH"))
-                self.assertEqual(adapter["fallback"], "computer_use")
-                self.assertFalse(adapter["live_ready"])
-
-        # Custom configurable Apple Maps URL (no hardcoded production domain)
-        custom_svc = MimiLifeService(
-            state_db_path=":memory:",
-            apple_maps_base_url="https://maps.example.test",
-            clock=self.clock,
+    def test_official_catalog_and_deferred_delivery(self):
+        catalog = self.svc.list_adapters()
+        entries = {item["adapter_id"]: item for item in catalog["adapters"]}
+        self.assertIsNone(catalog["fallback_adapter"])
+        self.assertTrue({"shopify_shop", "1688_utp", "didi_official_skill", "amap", "amap_ride",
+                         "google_maps", "apple_maps"} <= entries.keys())
+        self.assertEqual(entries["shopify_shop"]["mode"], "official_mcp")
+        self.assertEqual(entries["1688_utp"]["auth_state"], "WAIT_COMMERCIAL_AUTH")
+        self.assertEqual(entries["didi_official_skill"]["auth_state"], "WAIT_COMMERCIAL_AUTH")
+        self.assertEqual(entries["amap_ride"]["auth_state"], "WAIT_COMMERCIAL_AUTH")
+        self.assertEqual({k for k, item in entries.items() if item["vertical"] == "delivery"}, {
+            "foodpanda", "grabfood", "uber_eats", "meituan_waimai", "taobao_shangou", "jd_waimai",
+        })
+        self.assertEqual(entries["meituan"]["vertical"], "local_life")
+        self.assertNotEqual(entries["meituan"]["service_id"], entries["meituan_waimai"]["service_id"])
+        approved_didi = MimiLifeService(
+            state_db_path=":memory:", commercial_auth_provider=lambda adapter: adapter == "didi_official_skill",
         )
-        try:
-            handoff = custom_svc.build_map_handoff(destination="Tokyo Station")
-            self.assertEqual(handoff["map_provider"], "apple_maps")
-            self.assertTrue(handoff["sole_map_choice"])
-            self.assertTrue(handoff["map_url"].startswith("https://maps.example.test/?"))
-        finally:
-            custom_svc.close()
+        self.addCleanup(approved_didi.close)
+        self.assertEqual(approved_didi.get_adapter_status("didi_official_skill")["auth_state"], "WAIT_PLATFORM_AUTH")
+        for forbidden in ("computer_use", "phone_agent", "browser_automation"):
+            with self.assertRaisesRegex(MimiLifeError, "unknown_adapter"):
+                self.svc.get_adapter_status(forbidden)
+        for item in entries.values():
+            self.assertIsNone(item["fallback"])
+            self.assertFalse(item["automation_fallback_allowed"])
+            if item["vertical"] == "delivery":
+                self.assertEqual(item["auth_state"], "DEFERRED_OFFICIAL_API_PENDING")
+                self.assertFalse(item["live_ready"])
+
+    def test_region_filters_catalog_search_and_explicit_adapter(self):
+        def ids(payload):
+            return {item["adapter_id"] for item in payload["adapters"]}
+
+        for location in ({"region": "CN"}, {"region": "mainland China"},
+                         {"city": "Beijing"}, {"lat": 39.9, "lng": 116.4}):
+            with self.subTest(location=location):
+                result = self.svc.search_offers(**location)
+                self.assertTrue({"didi_official_skill", "1688_utp", "amap"} <= ids(result))
+                self.assertTrue({"google_maps", "shopify_shop", "grabfood"}.isdisjoint(ids(result)))
+        for region in ("overseas", "international", "US", "HK", "KR"):
+            with self.subTest(region=region):
+                local = ids(self.svc.list_adapters(region=region))
+                self.assertTrue({"shopify_shop", "google_maps", "apple_maps"} <= local)
+                self.assertTrue({"didi_official_skill", "1688_utp", "meituan", "jd_waimai"}.isdisjoint(local))
+                self.assertNotIn("grabfood", local)
+        self.assertIn("grabfood", ids(self.svc.list_adapters(region="SG")))
+        self.assertIn("foodpanda", ids(self.svc.list_adapters(region="HK")))
+        self.assertIn("uber_eats", ids(self.svc.list_adapters(region="US")))
+        self.assertEqual(self.svc.search_offers()["status"], "REGION_REQUIRED")
+        self.assertEqual(self.svc.search_offers(region="ZZ")["adapters"], [])
+        result = self.svc.search_offers(region="CN", adapter_id="shopify_shop")
+        self.assertEqual(result["status"], "ADAPTER_UNAVAILABLE_IN_REGION")
+        self.assertEqual(result["offers"], [])
+
+    def test_production_search_waits_for_official_binding_and_never_seeds_offers(self):
+        svc = MimiLifeService(state_db_path=":memory:")
+        self.addCleanup(svc.close)
+        result = svc.search_offers(region="US", vertical="shopping", query="keyboard")
+        self.assertEqual(result["status"], "WAIT_PLATFORM_AUTH")
+        self.assertEqual(result["offers"], [])
+        self.assertIsNone(svc.get_offer("offer-shop-shopify-kbd"))
+        delivery = svc.search_offers(region="CN", vertical="delivery", query="lunch")
+        self.assertEqual(delivery["status"], "DEFERRED_OFFICIAL_API_PENDING")
+        self.assertEqual(delivery["offers"], [])
+
+    def test_shopify_search_calls_only_the_configured_official_mcp(self):
+        svc = MimiLifeService(
+            state_db_path=":memory:",
+            base_url_provider=lambda adapter: "https://mcp.shop.com/" if adapter == "shopify_shop" else None,
+        )
+        self.addCleanup(svc.close)
+        with patch("deploy.mimi_cli.mimi_life.HTTPSConnection") as transport:
+            response = transport.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = json.dumps({
+                "jsonrpc": "2.0", "id": 1, "result": {"structuredContent": {
+                    "products": [{"title": "Keyboard", "variants": [{
+                        "id": "official-kbd", "seller": {"name": "Official merchant"},
+                        "price": {"amount": 12900, "currency": "USD"},
+                        "availability": {"available": True},
+                    }]}],
+                    "messages": [{"type": "warning", "content": "Availability is market-specific."}],
+                }},
+            }).encode()
+            self.assertEqual(svc.search_offers(region="CN", vertical="shopping", query="keyboard")["offers"], [])
+            transport.assert_not_called()
+            with self.assertRaisesRegex(MimiLifeError, "sensitive_payment"):
+                svc.search_offers(region="US", vertical="shopping", query="cvv=739")
+            transport.assert_not_called()
+            result = svc.search_offers(region="US", vertical="shopping", query="keyboard")
+            args, kwargs = transport.return_value.request.call_args
+            self.assertEqual(args[:2], ("POST", "/"))
+            self.assertEqual(kwargs["headers"]["Mcp-Name"], "search_catalog")
+            request = json.loads(kwargs["body"])
+            self.assertEqual(request["params"]["arguments"]["catalog"]["context"]["address_country"], "US")
+            transport.assert_called_once_with("mcp.shop.com", timeout=5)
+            self.assertEqual(result["offers"][0]["adapter_id"], "shopify_shop")
+            self.assertEqual(result["offers"][0]["catalog_mode"], "official_mcp")
+            self.assertIsNone(result["offers"][0]["fallback"])
+            self.assertFalse(result["adapters"][0]["live_ready"])
+            self.assertEqual(result["warnings"], ["Availability is market-specific."])
+            response.status = 302
+            failed = svc.search_offers(region="US", vertical="shopping", query="keyboard")
+            self.assertEqual(failed["status"], "UNVERIFIED")
+            self.assertEqual(failed["offers"], [])
+
+    def test_shopify_rejects_nonofficial_endpoint_and_requires_market(self):
+        with patch("deploy.mimi_cli.mimi_life.HTTPSConnection") as transport:
+            for endpoint, status in (
+                ("https://mcp.shop.com.example.test", "WAIT_PLATFORM_AUTH"),
+                ("https://mcp.shop.com", "COUNTRY_REQUIRED"),
+            ):
+                svc = MimiLifeService(state_db_path=":memory:", base_url_provider=lambda _: endpoint)
+                self.addCleanup(svc.close)
+                result = svc.search_offers(region="overseas", vertical="shopping", query="keyboard")
+                self.assertEqual(result["status"], status)
+                self.assertEqual(result["offers"], [])
+            transport.assert_not_called()
 
     def test_organic_search_never_distorted_by_commission_and_compare_offers(self):
         # Insert two competing delivery offers: low commission has HIGHER organic relevance & lower net price
         self.svc.upsert_offer({
             "offer_id": "offer-organic-best",
             "vertical": "delivery",
-            "adapter_id": "meituan",
+            "adapter_id": "meituan_waimai",
             "region": "cn_mainland",
             "merchant_id": "m-best",
             "merchant_name": "Organic Kitchen",
@@ -154,7 +216,7 @@ class MimiLifeUnitTests(unittest.TestCase):
         self.svc.upsert_offer({
             "offer_id": "offer-high-commission",
             "vertical": "delivery",
-            "adapter_id": "eleme",
+            "adapter_id": "jd_waimai",
             "region": "cn_mainland",
             "merchant_id": "m-comm",
             "merchant_name": "High Commission Kitchen",
@@ -173,10 +235,10 @@ class MimiLifeUnitTests(unittest.TestCase):
             "specs": {"cuisine": "Salad"},
         })
 
-        search_res = self.svc.search_offers(query="Matcha Bowl", vertical="delivery", sort_by="organic")
+        search_res = self.svc.search_offers(query="Matcha Bowl", vertical="delivery", region="CN", sort_by="organic")
         self.assertTrue(search_res["organic_sort_guaranteed"])
         self.assertFalse(search_res["commission_distorted"])
-        self.assertEqual(search_res["sole_map_choice"], "apple_maps")
+        self.assertIsNone(search_res["sole_map_choice"])
         ids = [o["offer_id"] for o in search_res["offers"]]
         self.assertEqual(ids[:2], ["offer-organic-best", "offer-high-commission"])
 
@@ -191,60 +253,86 @@ class MimiLifeUnitTests(unittest.TestCase):
         self.assertEqual(cmp_res["fastest_eta_offer_id"], "offer-organic-best")
 
         # Unified search across all 3 verticals under one model
-        all_res = self.svc.search_offers(limit=50)
-        present_verticals = {o["vertical"] for o in all_res["offers"]}
-        self.assertEqual(present_verticals, set(LIFE_VERTICALS))
+        all_res = self.svc.search_offers(region="CN", limit=50)
+        present_verticals = {a["vertical"] for a in all_res["adapters"]}
+        self.assertTrue(set(LIFE_VERTICALS) <= present_verticals)
 
-    def test_honest_credential_and_commercial_gating_on_live_checkout(self):
-        # Unconfigured commercial platform (meituan) must gate with WAIT_COMMERCIAL_AUTH + fallback=computer_use
-        gated_order = self.svc.create_order(
-            principal="alice",
-            profile="default",
-            offer_id="offer-del-meituan-bento",
-            execution_mode="live",
-            actor="user",
-            user_authenticated=True,
-        )
-        self.assertEqual(gated_order["status"], "WAIT_COMMERCIAL_AUTH")
-        self.assertEqual(gated_order["platform_gate_status"], "WAIT_COMMERCIAL_AUTH")
-        self.assertEqual(gated_order["fallback"], "computer_use")
-        self.assertFalse(gated_order["live_executed"])
-        self.assertFalse(gated_order["pay03_handoff"]["ready"])
-
-        # Platform-auth-gated adapter (didi_official_skill) returns WAIT_PLATFORM_AUTH + fallback=computer_use
-        didi_gated = self.svc.create_order(
-            principal="alice",
-            profile="default",
-            offer_id="offer-ride-didi-express",
-            execution_mode="live",
-            actor="user",
-            user_authenticated=True,
-        )
-        self.assertEqual(didi_gated["status"], "WAIT_PLATFORM_AUTH")
-        self.assertEqual(didi_gated["fallback"], "computer_use")
-        self.assertFalse(didi_gated["live_executed"])
-
-        # When both credentials and commercial auth are explicitly provided, adapter reports READY
-        ready_svc = MimiLifeService(
+    def test_live_checkout_never_uses_sandbox_even_with_credentials(self):
+        svc = MimiLifeService(
             state_db_path=":memory:",
-            credential_provider=lambda aid: aid == "meituan",
-            commercial_auth_provider=lambda aid: aid == "meituan",
-            clock=self.clock,
+            credential_provider=lambda _: True,
+            commercial_auth_provider=lambda _: True,
+            seed_sandbox_catalog=True,
         )
-        try:
-            st = ready_svc.get_adapter_status("meituan")
-            self.assertEqual(st["auth_state"], "READY")
-            self.assertTrue(st["live_ready"])
-            self.assertIsNone(st["fallback"])
-        finally:
-            ready_svc.close()
+        self.addCleanup(svc.close)
+        scope = {"principal": "alice", "profile": "default"}
+        for offer_id, expected in (
+            ("offer-del-meituan-bento", "DEFERRED_OFFICIAL_API_PENDING"),
+            ("offer-ride-didi-express", "DEFERRED_OFFICIAL_API_PENDING"),
+            ("offer-shop-shopify-kbd", "DEFERRED_OFFICIAL_API_PENDING"),
+        ):
+            order = svc.create_order(offer_id=offer_id, execution_mode="live", **scope)
+            self.assertEqual(order["status"], expected)
+            self.assertIsNone(order["fallback"])
+            self.assertFalse(order["live_executed"])
+            self.assertIsNone(order["payment_order_id"])
+            self.assertFalse(order["pay03_handoff"]["ready"])
+            key = {**scope, "order_id": order["order_id"]}
+            self.assertEqual(svc.get_tracking(**key)["readback_status"], "UNVERIFIED")
+            self.assertEqual(svc.get_after_sales(**key)["refund_status"]["status"], "NOT_APPLICABLE")
+            with self.assertRaisesRegex(MimiLifeError, expected):
+                svc.cancel_order(**key)
+            with self.assertRaises(MimiLifeError):
+                svc.update_tracking(**key, advance=True)
+            self.assertIsNone(svc.get_order(**key)["cancellation"])
+
+    def test_legacy_live_sandbox_receipts_stay_unverified_after_reopen(self):
+        with tempfile.TemporaryDirectory(prefix="mimi-life-legacy-") as td:
+            path = Path(td) / "mimi_life.sqlite3"
+            sandbox = MimiLifeService(state_db_path=path, seed_sandbox_catalog=True)
+            user = {"principal": "alice", "profile": "default"}
+            order = sandbox.create_order(offer_id="offer-shop-shopify-kbd", **user)
+            sandbox.close()
+            with sqlite3.connect(path) as conn:
+                conn.execute(
+                    """UPDATE life_orders SET execution_mode = 'live', adapter_id = 'shopify_shop_cli',
+                       order_status = 'DELIVERED', fulfillment_status = 'DELIVERED',
+                       platform_gate_status = 'READY', fallback_channel = 'computer_use'
+                       WHERE order_id = ?""",
+                    (order["order_id"],),
+                )
+                conn.execute(
+                    "UPDATE catalog_offers SET adapter_id = 'shopify_shop_cli' WHERE offer_id = ?",
+                    ("offer-shop-shopify-kbd",),
+                )
+
+            service = MimiLifeService(state_db_path=path)
+            try:
+                key = {**user, "order_id": order["order_id"]}
+                fresh = service.get_order(**key)
+                self.assertEqual(fresh["readback_status"], "UNVERIFIED")
+                self.assertEqual(fresh["fulfillment_status"], "UNKNOWN")
+                self.assertEqual(fresh["status"], "DEFERRED_OFFICIAL_API_PENDING")
+                self.assertEqual(fresh["tracking_events"], [])
+                self.assertEqual(fresh["refund_status"]["status"], "UNVERIFIED")
+                self.assertIsNone(fresh["payment_order_id"])
+                self.assertIsNone(fresh["takeover_nonce"])
+                self.assertNotIn("computer_use", json.dumps(fresh))
+                with self.assertRaises(MimiLifeError):
+                    service.cancel_order(**key)
+                with self.assertRaises(MimiLifeError):
+                    service.update_tracking(**key, advance=True)
+                self.assertIsNone(service.get_offer("offer-shop-shopify-kbd"))
+                self.assertEqual(service.search_offers(region="US")["offers"], [])
+            finally:
+                service.close()
 
     def test_server_authoritative_cart_mgrs_gate_pay03_tracking_and_refund_on_cold_sqlite(self):
         with tempfile.TemporaryDirectory(prefix="mimi-life-test-") as td:
             db_path = Path(td) / "mimi_life.sqlite3"
-            svc1 = MimiLifeService(state_db_path=db_path, clock=self.clock)
+            svc1 = MimiLifeService(state_db_path=db_path, clock=self.clock, seed_sandbox_catalog=True)
             try:
-                # 1. Address book + Apple Maps
+                # 1. Address book and mainland map routing
                 addr = svc1.add_address(
                     principal="alice",
                     profile="default",
@@ -258,8 +346,8 @@ class MimiLifeUnitTests(unittest.TestCase):
                     lng=116.3168,
                     is_default=True,
                 )
-                self.assertEqual(addr["map_provider"], "apple_maps")
-                self.assertTrue(addr["apple_maps_url"].startswith("https://maps.apple.com/"))
+                self.assertEqual(addr["map_provider"], "amap")
+                self.assertIsNone(addr["apple_maps_url"])
 
                 # Cross-user address isolation
                 with self.assertRaises(Exception):
@@ -404,7 +492,7 @@ class MimiLifeUnitTests(unittest.TestCase):
                 conn.close()
 
             # Cold restart reload & cancel with refund
-            svc2 = MimiLifeService(state_db_path=db_path, clock=self.clock)
+            svc2 = MimiLifeService(state_db_path=db_path, clock=self.clock, seed_sandbox_catalog=True)
             try:
                 reloaded = svc2.get_order(order_id=order["order_id"], principal="alice", profile="default")
                 self.assertIsNotNone(reloaded)
@@ -427,10 +515,13 @@ class MimiLifeUnitTests(unittest.TestCase):
                 self.assertEqual(cancelled["refund_status"]["status"], "REFUNDED")
                 self.assertEqual(cancelled["refund_status"]["refund_amount_minor"], 6600)
 
-                # Raw DB bytes must not contain PAN or CVV
-                raw = db_path.read_bytes()
-                self.assertNotIn(b"4111111111110006", raw)
-                self.assertNotIn(b"739", raw)
+                # A three-digit substring can occur in an unrelated ID or coordinate.
+                for filename in ("mimi_life.sqlite3", "payment_sandbox.sqlite3"):
+                    for artifact in Path(td).glob(f"{filename}*"):
+                        raw = artifact.read_bytes()
+                        self.assertTrue(b"4111111111110006" not in raw, f"PAN in {artifact.name}")
+                        self.assertTrue(b'"739"' not in raw, f"CVV value in {artifact.name}")
+                        self.assertTrue(b'"cvv"' not in raw, f"CVV field in {artifact.name}")
             finally:
                 svc2.close()
 
@@ -438,7 +529,7 @@ class MimiLifeUnitTests(unittest.TestCase):
         ride_order = self.svc.create_order(
             principal="alice",
             profile="default",
-            offer_id="offer-ride-uber-x",
+            offer_id="offer-ride-didi-express",
             payment_provider="stripe",
             execution_mode="sandbox",
         )
@@ -471,11 +562,11 @@ class MimiLifeUnitTests(unittest.TestCase):
         self.assertEqual(exc.exception.code, "CANNOT_CANCEL_COMPLETED_ORDER")
 
 
-class MimiLifeHttpLoopbackTests(unittest.TestCase):
+class MimiLifeHttpLoopbackTests(MimiLifeTestCase):
     def test_http_routes_auth_principal_isolation_mgrs_and_lifecycle(self):
         with tempfile.TemporaryDirectory(prefix="mimi-life-http-") as td:
             current_auth: dict = {"authenticated": False}
-            app = App(services={"v18_state_root": td})
+            app = App(services={"state_root": td})
             app.set_auth_provider(lambda _req: dict(current_auth))
             register_mimi_life(app)
 
@@ -497,18 +588,46 @@ class MimiLifeHttpLoopbackTests(unittest.TestCase):
             # Adapters endpoint
             code, ad_body = _http_json(f"{base}/api/features/mimi_life/adapters")
             self.assertEqual(code, 200)
-            self.assertEqual(ad_body["sole_map_choice"], "apple_maps")
-            self.assertEqual(ad_body["total"], 21)
+            self.assertIsNone(ad_body["fallback_adapter"])
 
             # Search endpoint (delivery / shopping / ride) + reject commission sort
             code, s_body = _http_json(
                 f"{base}/api/features/mimi_life/search",
                 method="POST",
-                body={"vertical": "shopping", "sort_by": "organic"},
+                body={"vertical": "shopping", "region": "US", "sort_by": "organic"},
             )
             self.assertEqual(code, 200)
             self.assertTrue(s_body["organic_sort_guaranteed"])
-            self.assertGreaterEqual(s_body["total"], 2)
+            self.assertEqual(s_body["status"], "WAIT_PLATFORM_AUTH")
+            self.assertEqual(s_body["offers"], [])
+            for region, allowed, excluded in (
+                ("CN", "didi_official_skill", "shopify_shop"),
+                ("HK", "shopify_shop", "didi_official_skill"),
+            ):
+                status, local = _http_json(f"{base}/api/features/mimi_life/adapters?region={region}")
+                self.assertEqual(status, 200)
+                adapter_ids = {entry["adapter_id"] for entry in local["adapters"]}
+                self.assertIn(allowed, adapter_ids)
+                self.assertNotIn(excluded, adapter_ids)
+            app.services["mimi_life_region_provider"] = lambda principal, profile: (
+                "CN" if (principal, profile) == ("alice", "default") else None
+            )
+            code, local_food = _http_json(
+                f"{base}/api/features/mimi_life/search", method="POST", body={"vertical": "delivery"},
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(local_food["region"], "cn_mainland")
+            self.assertEqual(local_food["status"], "DEFERRED_OFFICIAL_API_PENDING")
+            self.assertEqual(local_food["offers"], [])
+            self.assertIn("meituan_waimai", {entry["adapter_id"] for entry in local_food["adapters"]})
+            self.assertNotIn("meituan", {entry["adapter_id"] for entry in local_food["adapters"]})
+
+            # Attach an explicit sandbox service to exercise PAY03 and persistence on loopback.
+            production = app.services["mimi_life"]
+            self.addCleanup(production.close)
+            sandbox = MimiLifeService(state_db_path=Path(td) / "sandbox.sqlite3", seed_sandbox_catalog=True)
+            self.addCleanup(sandbox.close)
+            app.services["mimi_life"] = sandbox
 
             bad_sort_code, bad_sort_body = _http_json(
                 f"{base}/api/features/mimi_life/search",
@@ -569,8 +688,25 @@ class MimiLifeHttpLoopbackTests(unittest.TestCase):
             )
             self.assertEqual(live_code, 200)
             self.assertEqual(live_body["status"], "WAIT_PLATFORM_AUTH")
-            self.assertEqual(live_body["fallback"], "computer_use")
+            self.assertIsNone(live_body["fallback"])
             self.assertFalse(live_body["live_executed"])
+            live_url = f"{base}/api/features/mimi_life/orders/{live_body['order_id']}"
+            code, tracking = _http_json(f"{live_url}/track")
+            self.assertEqual(code, 200)
+            self.assertEqual(tracking["fulfillment_status"], "UNKNOWN")
+            self.assertEqual(tracking["readback_status"], "UNVERIFIED")
+            code, error = _http_json(f"{live_url}/track", method="POST", body={"advance": True})
+            self.assertEqual(code, 409)
+            self.assertEqual(error["error"]["code"], "SANDBOX_TRACKING_DISABLED")
+            code, error = _http_json(f"{live_url}/cancel", method="POST", body={})
+            self.assertEqual(code, 409)
+            self.assertEqual(error["error"]["code"], "WAIT_PLATFORM_AUTH")
+            code, after_sales = _http_json(f"{live_url}/after-sales")
+            self.assertEqual(code, 200)
+            self.assertEqual(after_sales["status"], "UNVERIFIED")
+            self.assertIsNone(after_sales["cancellation"])
+            self.assertEqual(after_sales["refund_status"]["status"], "NOT_APPLICABLE")
+            self.assertTrue(after_sales["official_support_url"].startswith("https://help.shop.app/"))
 
             # Create sandbox order from cart
             ord_code, ord_body = _http_json(
@@ -629,6 +765,9 @@ class MimiLifeHttpLoopbackTests(unittest.TestCase):
                 body={"reason": "hijack"},
             )
             self.assertEqual(bob_cxl_code, 403)
+            for route in ("after-sales", "refund"):
+                code, _ = _http_json(f"{base}/api/features/mimi_life/orders/{order_id}/{route}")
+                self.assertEqual(code, 403)
 
             # Switch back to alice and cancel with refund
             current_auth.update({"authenticated": True, "principal": "alice", "profile": "default"})
@@ -641,6 +780,17 @@ class MimiLifeHttpLoopbackTests(unittest.TestCase):
             self.assertEqual(cxl_body["fulfillment_status"], "CANCELLED")
             self.assertEqual(cxl_body["refund_status"]["status"], "REFUNDED")
             self.assertEqual(cxl_body["refund_status"]["refund_amount_minor"], 12400)
+            for route in ("after-sales", "refund"):
+                code, status = _http_json(f"{base}/api/features/mimi_life/orders/{order_id}/{route}")
+                self.assertEqual(code, 200)
+                self.assertEqual(status["status"], "SANDBOX")
+                self.assertEqual(status["refund_status"], cxl_body["refund_status"])
+            code, replay = _http_json(
+                f"{base}/api/features/mimi_life/orders/{order_id}/cancel", method="POST", body={},
+            )
+            self.assertEqual(code, 200)
+            self.assertTrue(replay["idempotent_replay"])
+            self.assertEqual(replay["refund_status"], cxl_body["refund_status"])
 
 
 if __name__ == "__main__":

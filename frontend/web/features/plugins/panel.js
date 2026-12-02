@@ -19,7 +19,32 @@ const CONNECTOR_AVAIL_COPY = Object.freeze({
   REVOKED: ['已撤权', 'Revoked'],
   UNVERIFIED: ['未核验', 'Unverified'],
   DISABLED: ['已停用', 'Disabled'],
+  NOT_CONNECTED: ['未连接', 'Not connected'],
+  WAIT_AUTH: ['待授权', 'Awaiting authorization'],
+  CONNECTED: ['已连接', 'Connected'],
+  UNAVAILABLE: ['不可用', 'Unavailable'],
+  DEFERRED_INVESTIGATION: ['暂缓调查', 'Deferred investigation'],
+  HARD_EXCLUDED: ['不支持接入', 'Excluded'],
 });
+
+export const CAPABILITY_REGIONS = Object.freeze(['CN', 'HK', 'US', 'KR', 'SG', 'GLOBAL']);
+
+export function capabilityStateLabel(state, en) {
+  return (CONNECTOR_AVAIL_COPY[state] || CONNECTOR_AVAIL_COPY.UNVERIFIED)[en ? 1 : 0];
+}
+
+export function renderCapabilityRegionControls(region, includeUnavailable, say) {
+  return `<div class="cap-presets">
+    <label>${esc(say('地区', 'Region'))}
+      <select data-capability-region>
+        ${CAPABILITY_REGIONS.map(code => `<option value="${code}" ${code === region ? 'selected' : ''}>${code}</option>`).join('')}
+      </select>
+    </label>
+    <label><input type="checkbox" data-capability-show-unavailable ${includeUnavailable ? 'checked' : ''}>
+      ${esc(say('显示在我的地区不可用的服务', 'Show unavailable in my region'))}
+    </label>
+  </div>`;
+}
 
 function connectorDisplayKey(availability, connState) {
   if (availability === 'AUTH_REQUIRED' && (connState === 'EXPIRED' || connState === 'REVOKED')) {
@@ -137,15 +162,15 @@ function renderInstalledPluginCard(plugin, state, say, en, theme) {
 }
 
 function renderConnectorSummaryCard(item, say, en, theme) {
-  const displayName = en ? item.name : item.name_zh;
+  const displayName = en ? item.name : item.name_zh || item.name;
   const connState = item.connection?.state || 'UNCONFIGURED';
-  const displayKey = connectorDisplayKey(item.availability, connState);
-  const availLabel = (CONNECTOR_AVAIL_COPY[displayKey] || CONNECTOR_AVAIL_COPY.UNVERIFIED)[en ? 1 : 0];
+  const displayKey = item.state || connectorDisplayKey(item.availability, connState);
+  const availLabel = capabilityStateLabel(displayKey, en);
   const iconHtml = renderIconHTML(item, { size: 18, theme });
 
   return `<article class="plg-connector-card"
     data-connector-card="${esc(item.id)}"
-    data-availability="${esc(item.availability)}"
+    data-availability="${esc(displayKey)}"
     data-connection-state="${esc(connState)}">
     <div class="plg-ident">
       <span class="cap-icon-box" aria-hidden="true">${iconHtml}</span>
@@ -154,7 +179,7 @@ function renderConnectorSummaryCard(item, say, en, theme) {
         <span class="plg-sub">${esc(item.category)} · ${esc(item.auth_mode)}${item.tencent_prioritized ? ` · ${esc(say('腾讯优先', 'Tencent preferred'))}` : ''}</span>
       </div>
     </div>
-    <span class="cap-state" data-availability="${esc(item.availability)}" data-connection-state="${esc(connState)}">${esc(availLabel)}</span>
+    <span class="cap-state" data-availability="${esc(displayKey)}" data-connection-state="${esc(connState)}">${esc(availLabel)}</span>
   </article>`;
 }
 
@@ -274,16 +299,8 @@ export function renderPluginManagementHTML(state, { say, en, theme = 'light', sh
     const connectorsSectionHtml = showConnectors
       ? `<section class="plg-connectors-sec" data-plugin-connectors-section aria-label="${esc(say('既有能力连接器目录', 'Existing Capability Connectors'))}">
           <div class="plg-sec-head">
-            <div>
-              <h4>${esc(say('内置生态连接器', 'Built-in Ecosystem Connectors'))} (${connectors.length})</h4>
-              <small>${esc(state.preset === 'cn'
-                ? say('国内生态优先排列腾讯成熟服务，保留可选替代且绝不篡改既有预设', 'Domestic CN preset preserves Tencent priority and selectable alternatives')
-                : say('国际生态保留官方共享认证边界与独立回执', 'Global preset preserves official shared-auth boundaries and receipts'))}</small>
-            </div>
-            <div class="plg-presets" role="tablist" aria-label="${esc(say('连接器预设', 'Connector preset'))}">
-              <button type="button" role="tab" data-plugin-preset="cn" aria-selected="${String(state.preset === 'cn')}">${esc(say('国内 (CN)', 'CN'))}</button>
-              <button type="button" role="tab" data-plugin-preset="global" aria-selected="${String(state.preset === 'global')}">${esc(say('国际 (Global)', 'Global'))}</button>
-            </div>
+            <h4>${esc(say('服务目录', 'Service Catalog'))} (${connectors.length})</h4>
+            ${renderCapabilityRegionControls(state.region, state.includeUnavailable, say)}
           </div>
           <div class="plg-connector-grid" data-plugin-connectors-list>
             ${connectors.map(item => renderConnectorSummaryCard(item, say, en, theme)).join('')}

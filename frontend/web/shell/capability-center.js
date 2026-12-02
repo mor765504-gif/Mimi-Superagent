@@ -10,6 +10,8 @@ import {
 import { renderIconHTML } from '../shared/icons/resolve.js';
 import { SOURCE_ROWS } from '../features/connections/feature.js';
 import { mapUserError, language } from '../shared/i18n.js';
+import { CAPABILITY_REGIONS, capabilityStateLabel, renderCapabilityRegionControls } from '../features/plugins/panel.js';
+import { renderMcpConnectionForm } from '../features/plugins/modals.js';
 
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -57,6 +59,14 @@ export function mountCapabilityCenter(ctx) {
 
   let disposed = false;
   let preset = 'cn';
+  let region = 'CN';
+  let includeUnavailable = false;
+  let search = '';
+  let unifiedCatalog = null;
+  let connectionForm = null;
+  let authorization = null;
+  let connectionPending = false;
+  let refreshAfterMcp = false;
   let loading = false;
   let queuePrefsAvailable = false;
   let pendingProvider = null;
@@ -87,6 +97,19 @@ export function mountCapabilityCenter(ctx) {
   }
 
   function currentCatalog() {
+    if (unifiedCatalog) {
+      if (unifiedCatalog.key !== catalogKey()) return [];
+      return unifiedCatalog.entries.map(item => {
+        if (!item.is_preset) return item;
+        const connection = authStatuses[item.id] || item.connection;
+        const state = item.core_managed && item.region_available !== false
+          ? ({ AUTHORIZED: 'CONNECTED', DISABLED: 'DISABLED', AUTH_REQUIRED: 'WAIT_AUTH',
+            EXPIRED: 'WAIT_AUTH' })[connection?.state] || item.state
+          : item.state;
+        return { ...item, name_zh: DEFAULT_CAPABILITY_CATALOG.find(entry => entry.id === item.id)?.name_zh,
+          connection, state };
+      });
+    }
     return buildCapabilityCatalog(preset, {
       runtimeVerifications,
       authStatuses,
@@ -105,7 +128,14 @@ export function mountCapabilityCenter(ctx) {
         map.set(item.id, item);
       }
     }
+    for (const item of currentCatalog()) {
+      if (item.is_preset && item.region_available !== false) map.set(item.id, item);
+    }
     return map;
+  }
+
+  function catalogKey() {
+    return new URLSearchParams({ preset, region, q: search, include_unavailable: includeUnavailable ? '1' : '0' }).toString();
   }
 
   async function refreshFromHost() {
@@ -117,11 +147,21 @@ export function mountCapabilityCenter(ctx) {
     loadError = null;
     render();
     const targetPreset = preset;
+    const targetKey = catalogKey();
     try {
       try {
-        const res = await ctx.http(`/api/features/capabilities/catalog?preset=${encodeURIComponent(targetPreset)}`);
+        const res = await ctx.http(`/api/features/capabilities/catalog?${targetKey}`);
         if (res && Array.isArray(res.entries)) {
-          customEntriesByPreset[targetPreset] = res.entries;
+          if (CAPABILITY_REGIONS.includes(res.region)) {
+            unifiedCatalog = {
+              key: targetKey, entries: res.entries, customMcpAvailable: res.custom_mcp_available === true,
+            };
+            if (authorization && res.entries.some(item => item.id === authorization.id && item.state === 'CONNECTED')) {
+              authorization = null;
+            }
+          } else {
+            customEntriesByPreset[targetPreset] = res.entries;
+          }
           if (Array.isArray(res.disabled_provider_ids) &&
               res.disabled_provider_ids.every(id => typeof id === 'string' && id.length > 0)) {
             disabledIds.clear();
@@ -148,6 +188,10 @@ export function mountCapabilityCenter(ctx) {
         if (capErr?.status && ![404, 501, 503].includes(capErr.status)) throw capErr;
       }
 
+      if (unifiedCatalog) {
+        unifiedCatalog = { key: targetKey, entries: [], customMcpAvailable: false };
+        throw new Error('Catalog unavailable');
+      }
       // Fallback to existing Core connections readback (/api/features/connections/sources)
       const connRes = await ctx.http('/api/features/connections/sources');
       if (connRes && Array.isArray(connRes.sources)) {
@@ -172,17 +216,35 @@ export function mountCapabilityCenter(ctx) {
         }
       }
     } catch (err) {
+      if (unifiedCatalog) unifiedCatalog = { key: targetKey, entries: [], customMcpAvailable: false };
       loadError = mapUserError(err, { lang: language(doc), fallbackZh: '目录暂不可用', fallbackEn: 'Catalog unavailable' });
     } finally {
       if (!queuePrefsAvailable) {
         disabledIds.clear();
       }
       loading = false;
+      const refresh = refreshAfterMcp || targetKey !== catalogKey();
+      refreshAfterMcp = false;
       if (!disposed) {
         render();
-        if (dialog.open && targetPreset !== preset) void refreshFromHost();
+        if (dialog.open && refresh) void refreshFromHost();
       }
     }
+  }
+
+  function mcpActions(item) {
+    const mcp = item.mcp;
+    const id = esc(item.id);
+    const busy = connectionPending ? 'disabled' : '';
+    const connect = mcp.connectable && ['WAIT_AUTH', 'NOT_CONNECTED', 'UNAVAILABLE'].includes(mcp.state)
+      && (!mcp.bound || mcp.state === 'WAIT_AUTH');
+    const enable = mcp.connectable && mcp.bound && ['DISABLED', 'NOT_CONNECTED', 'UNAVAILABLE'].includes(mcp.state);
+    return `<div class="cap-card-actions">
+      ${connect ? `<button type="button" class="primary" data-cap-mcp-open="${id}" ${busy}>${esc(say('连接', 'Connect'))}</button>` : ''}
+      ${enable ? `<button type="button" data-cap-mcp-operation="enable" data-cap-mcp-id="${id}" ${busy}>${esc(say('启用', 'Enable'))}</button>` : ''}
+      ${mcp.bound && mcp.state !== 'DISABLED' ? `<button type="button" data-cap-mcp-operation="disable" data-cap-mcp-id="${id}" ${busy}>${esc(say('停用', 'Disable'))}</button>` : ''}
+      ${mcp.bound ? `<button type="button" data-cap-mcp-operation="disconnect" data-cap-mcp-id="${id}" ${busy}>${esc(say('断开并撤权', 'Disconnect and revoke'))}</button>` : ''}
+    </div>`;
   }
 
   function render() {
@@ -198,18 +260,20 @@ export function mountCapabilityCenter(ctx) {
     const theme = doc.documentElement?.getAttribute?.('data-theme') === 'dark' ? 'dark' : 'light';
 
     const cardsHtml = items.map(item => {
-      const displayName = en() ? item.name : item.name_zh;
-      const catLabel = (CATEGORY_COPY[item.category] || CATEGORY_COPY.general)[en() ? 1 : 0];
+      const displayName = en() ? item.name : item.name_zh || item.name;
+      const catLabel = CATEGORY_COPY[item.category]?.[en() ? 1 : 0] || item.category;
       const connState = item.connection?.state || 'UNCONFIGURED';
-      const displayKey = availabilityDisplayKey(item.availability, connState);
-      const availLabel = (AVAILABILITY_COPY[displayKey] || AVAILABILITY_COPY.UNVERIFIED)[en() ? 1 : 0];
+      const displayKey = item.state || availabilityDisplayKey(item.availability, connState);
+      const availLabel = item.region_available === false ? say('在此地区不可用', 'Unavailable in this region')
+        : capabilityStateLabel(displayKey, en());
       const selected = selectedIds.has(item.id);
       const queueAllowed = !disabledIds.has(item.id);
       const toggleLabel = queueAllowed
         ? say('暂停授权排队', 'Pause setup queue')
         : say('恢复授权排队', 'Resume setup queue');
       const iconHtml = renderIconHTML(item, { size: 20, theme });
-      const alts = item.alternatives
+      const alts = (item.alternatives || [])
+        .filter(altId => !unifiedCatalog || items.some(candidate => candidate.id === altId && candidate.region_available !== false))
         .map(altId => {
           const alt = entriesById.get(altId) || DEFAULT_CAPABILITY_CATALOG.find(d => d.id === altId);
           const altName = alt ? (en() ? alt.name : alt.name_zh) : altId;
@@ -217,28 +281,28 @@ export function mountCapabilityCenter(ctx) {
         })
         .join('');
 
-      return `<article class="cap-card" data-cap-card="${esc(item.id)}" data-availability="${esc(item.availability)}" data-connection-state="${esc(connState)}" data-selected="${String(selected)}">
+      return `<article class="cap-card" data-cap-card="${esc(item.id)}" data-availability="${esc(displayKey)}" data-connection-state="${esc(connState)}" data-selected="${String(selected)}">
         <div>
           <div class="cap-card-top">
             <div class="cap-card-ident">
               <span class="cap-icon-box" aria-hidden="true">${iconHtml}</span>
               <div>
                 <b class="cap-card-name">${esc(displayName)}</b>
-                <span class="cap-card-cat">${esc(catLabel)} · ${esc(item.auth_mode)}</span>
+                <span class="cap-card-cat">${esc([catLabel, item.auth_mode].filter(Boolean).join(' · '))}</span>
               </div>
             </div>
-            <span class="cap-state" data-availability="${esc(item.availability)}" data-connection-state="${esc(connState)}">${esc(availLabel)}</span>
+            <span class="cap-state" data-availability="${esc(displayKey)}" data-connection-state="${esc(connState)}">${esc(availLabel)}</span>
           </div>
         </div>
         ${alts ? `<div class="cap-card-alts"><span>${esc(say('可选替代：', 'Alternatives:'))}</span>${alts}</div>` : ''}
-        <div class="cap-card-actions">
+        ${item.mcp ? mcpActions(item) : (item.is_preset || !unifiedCatalog) && item.region_available !== false ? `<div class="cap-card-actions">
           <button type="button" class="${selected ? 'primary' : ''}" data-cap-select="${esc(item.id)}" aria-pressed="${String(selected)}" ${!item.enabled || !queueAllowed ? 'disabled' : ''}>
             ${esc(selected ? say('已选入队列', 'Selected') : say('快速点选', 'Select'))}
           </button>
           <button type="button" data-cap-toggle-enable="${esc(item.id)}" data-queue-enabled="${String(queueAllowed)}" aria-busy="${String(pendingProvider === item.id)}" ${!item.enabled || !queuePrefsAvailable || loading || pendingProvider ? 'disabled' : ''}>
             ${esc(pendingProvider === item.id ? say('正在保存…', 'Saving…') : toggleLabel)}
           </button>
-        </div>
+        </div>` : ''}
       </article>`;
     }).join('');
 
@@ -299,10 +363,7 @@ export function mountCapabilityCenter(ctx) {
         <span>${esc(loading ? say('正在同步状态…', 'Syncing status…') : loadError ? `${say('离线目录：', 'Offline catalog: ')}${loadError}` : say('管理工具连接、授权与核验状态', 'Manage tool connections, authorization, and verification'))}</span>
       </div>
       <div class="cap-head-controls">
-        <div class="cap-presets" role="tablist" aria-label="${esc(say('生态预设', 'Ecosystem preset'))}">
-          <button type="button" role="tab" data-cap-preset="cn" aria-selected="${String(preset === 'cn')}">${esc(say('国内生态 (CN)', 'Domestic (CN)'))}</button>
-          <button type="button" role="tab" data-cap-preset="global" aria-selected="${String(preset === 'global')}">${esc(say('国际生态 (Global)', 'International (Global)'))}</button>
-        </div>
+        ${renderCapabilityRegionControls(region, includeUnavailable, say)}
         <button type="button" class="ghost" data-cap-refresh title="${esc(say('刷新状态', 'Refresh'))}">${esc(say('刷新', 'Refresh'))}</button>
         <button type="button" class="ghost" data-cap-close aria-label="${esc(say('关闭能力中心', 'Close Capability Center'))}">${esc(say('关闭', 'Close'))}</button>
       </div>
@@ -310,12 +371,24 @@ export function mountCapabilityCenter(ctx) {
     <div class="cap-body">
       ${returnBannerHtml}
       <div class="cap-pane" data-cap-capabilities-pane>
-        <p class="cap-honesty-note" role="note">${esc(preset === 'cn'
-          ? say('国内目录提供常见协作、文档与云存储连接预设，可选择连接或查看替代工具；所有服务都在实际核验与授权后才会标为「已就绪」。', 'Domestic preset covers common collaboration, docs, and cloud integrations on demand; services show as Ready only after verification and authorization.')
-          : say('国际目录同一服务商（如 Google 的 Gmail 与 Calendar）仅在官方支持时合并授权，同时保留各自独立回执与手动配置入口。', 'International preset shares sign-in only where officially supported (e.g., Google for Gmail & Calendar), keeping separate receipts and manual fallback paths.'))}</p>
+        <div class="cap-card-actions">
+          <form data-cap-search-form role="search">
+            <input type="search" name="q" maxlength="256" value="${esc(search)}" aria-label="${esc(say('搜索服务', 'Search services'))}">
+            <button type="submit">${esc(say('搜索', 'Search'))}</button>
+          </form>
+          ${unifiedCatalog?.customMcpAvailable ? `<button type="button" data-cap-mcp-add ${connectionPending ? 'disabled' : ''}>${esc(say('添加 MCP 服务器', 'Add MCP server'))}</button>` : ''}
+        </div>
+        ${connectionForm ? renderMcpConnectionForm(connectionForm.item, say,
+          `${doc.defaultView?.location?.origin || ''}/api/features/auth/callback`) : ''}
+        ${authorization ? `<p class="cap-honesty-note" role="status">
+          <a href="${esc(authorization.url)}" target="_blank" rel="noopener noreferrer">${esc(say('打开授权页面', 'Open authorization page'))}</a>
+          <button type="button" data-cap-refresh>${esc(say('检查连接', 'Check connection'))}</button>
+        </p>` : ''}
         <p class="cap-honesty-note" role="note">${esc(say('暂停只影响能力中心的授权队列，不会撤销授权或改变运行权限。', 'Pausing only affects the Capability Center setup queue. It does not revoke authorization or change runtime access.'))}</p>
         ${!loading && !queuePrefsAvailable ? `<p class="cap-honesty-note" role="status">${esc(say('无法读取授权队列偏好，请刷新状态。', 'Setup queue preferences are unavailable. Refresh to try again.'))}</p>` : ''}
         ${batchBarHtml}
+        ${connectionPending ? `<p role="status">${esc(say('正在更新连接…', 'Updating connection…'))}</p>` : ''}
+        ${!loading && !items.length && !loadError ? `<p role="status">${esc(say('没有匹配的服务。', 'No matching services.'))}</p>` : ''}
         <div class="cap-grid cap-app-list" data-cap-grid data-capability-variant="A">${cardsHtml}</div>
         <section class="cap-queue" data-cap-auth-queue aria-label="${esc(say('认证与恢复队列', 'Authorization & recovery queue'))}">
           <div class="cap-queue-head">
@@ -350,7 +423,7 @@ export function mountCapabilityCenter(ctx) {
         pluginMountHandle = mountPluginManagementView(ctx, pluginSlot, {
           embedded: true,
           showConnectors: false,
-          preset,
+          preset, region,
         });
       })
       .catch(() => {
@@ -363,7 +436,8 @@ export function mountCapabilityCenter(ctx) {
     const opts = typeof initialPresetOrOptions === 'string'
       ? { preset: initialPresetOrOptions }
       : (initialPresetOrOptions && typeof initialPresetOrOptions === 'object' ? initialPresetOrOptions : {});
-    if (opts.preset && CATALOG_PRESETS.includes(opts.preset)) preset = opts.preset;
+    if (CAPABILITY_REGIONS.includes(opts.region)) setRegion(opts.region, false);
+    else if (CATALOG_PRESETS.includes(opts.preset)) setRegion(opts.preset === 'cn' ? 'CN' : 'GLOBAL', false);
     returnBanner = null;
     previousFocus = doc.activeElement;
     if (ctx.root) ctx.root.inert = true;
@@ -375,6 +449,8 @@ export function mountCapabilityCenter(ctx) {
   }
 
   function close({ returnToTask = false } = {}) {
+    connectionForm = null;
+    authorization = null;
     pluginMountToken += 1;
     try { pluginMountHandle?.dispose?.(); } catch {}
     pluginMountHandle = null;
@@ -602,6 +678,110 @@ export function mountCapabilityCenter(ctx) {
     if (dialog.open) render();
   }
 
+  function setRegion(next, refresh = true) {
+    if (!CAPABILITY_REGIONS.includes(next)) throw new Error('Invalid capability region');
+    region = next;
+    preset = next === 'CN' ? 'cn' : 'global';
+    pluginMountHandle?.setRegion?.(next);
+    if (refresh) void refreshFromHost();
+  }
+
+  function openConnectionForm(item) {
+    connectionForm = { item };
+    authorization = null;
+    render();
+    dialog.querySelector?.('[data-cap-mcp-form] input:not([disabled])')?.focus?.();
+  }
+
+  async function changeMcp(operation, body) {
+    if (connectionPending || disposed) return;
+    connectionPending = true;
+    connectionForm = null;
+    authorization = null;
+    render();
+    try {
+      const result = await ctx.http(`/api/features/capabilities/mcp/${operation}`, {
+        method: 'POST', body: { ...body, region, approved: true },
+      });
+      if (disposed) return;
+      if (result?.authorization_url && dialog.open) {
+        const url = new URL(result.authorization_url);
+        if (url.protocol === 'https:') authorization = { url: url.href, id: result.id };
+      }
+      if (result?.state) {
+        ctx.ui?.toast?.(capabilityStateLabel(result.state, en()));
+        if (result.state === 'CONNECTED') ctx.emit?.('capability:tool-ready', { service_id: result.id });
+      }
+    } catch {
+      if (!disposed) ctx.ui?.toast?.(say('无法更新 MCP 连接。请检查配置后重试。', 'MCP connection could not be updated. Check the configuration and try again.'));
+    } finally {
+      connectionPending = false;
+      if (!disposed && dialog.open) {
+        render();
+        if (loading) refreshAfterMcp = true;
+        else void refreshFromHost();
+      }
+    }
+  }
+
+  const onChange = event => {
+    const target = event.target;
+    if (!dialog.contains?.(target)) return;
+    if (target.matches?.('[data-capability-region]')) {
+      if (CAPABILITY_REGIONS.includes(target.value)) setRegion(target.value);
+      return;
+    }
+    if (target.matches?.('[data-capability-show-unavailable]')) {
+      includeUnavailable = target.checked;
+      void refreshFromHost();
+      return;
+    }
+    if (!target.matches?.('[data-cap-mcp-transport], [data-cap-mcp-auth-mode]')) return;
+    const form = target.closest('[data-cap-mcp-form]');
+    const stdio = form.elements.transport.value === 'stdio';
+    const mode = stdio ? 'public_unauthenticated' : form.elements.auth_mode.value;
+    for (const [part, field, active] of [
+      ['url', 'url', !stdio], ['command', 'command', stdio], ['auth', 'auth_mode', !stdio],
+      ['key', null, mode === 'api_key'], ['oauth', null, mode === 'oauth'],
+    ]) {
+      const group = form.querySelector(`[data-cap-mcp-${part}]`);
+      group.hidden = !active;
+      if (field) form.elements[field].disabled = !active;
+      else group.disabled = !active;
+    }
+    if (mode !== 'api_key') form.elements.api_key.value = '';
+  };
+
+  const onSubmit = event => {
+    const form = event.target;
+    if (!dialog.contains?.(form)) return;
+    if (form.matches?.('[data-cap-search-form]')) {
+      event.preventDefault();
+      search = form.elements.q.value.trim();
+      void refreshFromHost();
+      return;
+    }
+    if (!form.matches?.('[data-cap-mcp-form]') || !connectionForm) return;
+    event.preventDefault();
+    if (connectionPending || !form.elements.approved.checked) return;
+    const body = Object.fromEntries(new FormData(form));
+    delete body.approved;
+    if (connectionForm.item) body.service_id = connectionForm.item.id;
+    if (body.transport === 'stdio') {
+      try {
+        body.command = JSON.parse(body.command);
+        if (!Array.isArray(body.command) || !body.command.length || body.command.some(arg => typeof arg !== 'string')) {
+          throw new Error();
+        }
+      } catch {
+        ctx.ui?.toast?.(say('请输入 JSON 命令参数数组。', 'Enter the command as a JSON argument array.'));
+        return;
+      }
+    }
+    form.elements.api_key.value = '';
+    void changeMcp('connect', body);
+  };
+
   const onDocClick = event => {
     const opener = event.target?.closest?.('[data-open-capabilities]');
     if (opener) {
@@ -620,15 +800,25 @@ export function mountCapabilityCenter(ctx) {
     const refreshBtn = event.target.closest('[data-cap-refresh]');
     if (refreshBtn) { void refreshFromHost(); return; }
 
-    const presetBtn = event.target.closest('[data-cap-preset]');
-    if (presetBtn) {
-      const next = presetBtn.dataset.capPreset;
-      if (CATALOG_PRESETS.includes(next) && next !== preset) {
-        preset = next;
-        try { pluginMountHandle?.setPreset?.(next); } catch {}
-        render();
-        void refreshFromHost();
-      }
+    if (event.target.closest('[data-cap-mcp-cancel]')) {
+      connectionForm = null;
+      render();
+      return;
+    }
+    if (event.target.closest('[data-cap-mcp-add]')) {
+      if (!connectionPending && unifiedCatalog?.customMcpAvailable) openConnectionForm(null);
+      return;
+    }
+    const openMcp = event.target.closest('[data-cap-mcp-open]');
+    if (openMcp) {
+      const item = currentCatalog().find(row => row.id === openMcp.dataset.capMcpOpen);
+      if (!connectionPending && item?.mcp?.connectable) openConnectionForm(item);
+      return;
+    }
+    const mcpOperation = event.target.closest('[data-cap-mcp-operation]');
+    if (mcpOperation) {
+      const { capMcpOperation: operation, capMcpId: id } = mcpOperation.dataset;
+      void changeMcp(operation, { service_id: id });
       return;
     }
 
@@ -662,7 +852,7 @@ export function mountCapabilityCenter(ctx) {
       if (altId && !disabledIds.has(altId) && allEntriesMap().get(altId)?.enabled) {
         selectedIds.add(altId);
         const altEntry = DEFAULT_CAPABILITY_CATALOG.find(d => d.id === altId);
-        if (altEntry && altEntry.preset !== 'both' && altEntry.preset !== preset) {
+        if (!unifiedCatalog && altEntry && altEntry.preset !== 'both' && altEntry.preset !== preset) {
           preset = altEntry.preset;
         }
       }
@@ -690,6 +880,9 @@ export function mountCapabilityCenter(ctx) {
   };
 
   const onCancel = e => { e.preventDefault(); close(); };
+  const onWindowFocus = () => {
+    if (dialog.open && authorization) void refreshFromHost();
+  };
   const onLanguage = () => { updateTriggerCopy(); if (dialog.open) render(); };
   const onExternalOpen = e => {
     const detail = e?.detail && typeof e.detail === 'object' ? e.detail : {};
@@ -697,7 +890,10 @@ export function mountCapabilityCenter(ctx) {
   };
 
   doc.addEventListener?.('click', onDocClick);
+  doc.addEventListener?.('change', onChange);
+  doc.addEventListener?.('submit', onSubmit);
   dialog.addEventListener?.('cancel', onCancel);
+  doc.defaultView?.addEventListener?.('focus', onWindowFocus);
   doc.addEventListener?.('mimi:language', onLanguage);
   doc.addEventListener?.('mimi:open-capabilities', onExternalOpen);
 
@@ -731,7 +927,9 @@ export function mountCapabilityCenter(ctx) {
 
   function selectAllEnabled() {
     for (const item of currentCatalog()) {
-      if (item.enabled && !disabledIds.has(item.id)) selectedIds.add(item.id);
+      if (item.enabled && !item.mcp && item.region_available !== false && !disabledIds.has(item.id)) {
+        selectedIds.add(item.id);
+      }
     }
     render();
   }
@@ -747,9 +945,9 @@ export function mountCapabilityCenter(ctx) {
     returnToTask,
     setPreset(next) {
       if (!CATALOG_PRESETS.includes(next)) throw new Error('Invalid preset');
-      preset = next;
-      render();
+      setRegion(next === 'cn' ? 'CN' : 'GLOBAL', dialog.open);
     },
+    setRegion(next) { setRegion(next, dialog.open); },
     selectProvider(id) {
       if (disabledIds.has(id) || !allEntriesMap().get(id)?.enabled) return false;
       selectedIds.add(id);
@@ -773,6 +971,8 @@ export function mountCapabilityCenter(ctx) {
         .map(item => ({ ...item, queue_paused: disabledIds.has(item.id) }));
       return {
         preset,
+        region,
+        includeUnavailable,
         section: 'capabilities',
         migrationMounted: false,
         returnBanner: returnBanner ? { ...returnBanner } : null,
@@ -792,7 +992,10 @@ export function mountCapabilityCenter(ctx) {
       if (ctx.root) ctx.root.inert = false;
       offs.forEach(off => off());
       doc.removeEventListener?.('click', onDocClick);
+      doc.removeEventListener?.('change', onChange);
+      doc.removeEventListener?.('submit', onSubmit);
       dialog.removeEventListener?.('cancel', onCancel);
+      doc.defaultView?.removeEventListener?.('focus', onWindowFocus);
       doc.removeEventListener?.('mimi:language', onLanguage);
       doc.removeEventListener?.('mimi:open-capabilities', onExternalOpen);
       dialog.remove?.();

@@ -14,14 +14,19 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from html.parser import HTMLParser
+from io import BytesIO
 import json
 import mimetypes
+from pathlib import PurePosixPath
 import re
+import stat
 from typing import Any
+from zipfile import BadZipFile, ZipFile
 
 from .hermes_importers import classify_memory_layer, extract_markdown_entries
 from .models import (
     MigrationItem,
+    Path_name_only,
     PersonalMigrationError,
     build_dsh_resource_ref,
     canonical_json_sha256,
@@ -30,12 +35,12 @@ from .models import (
 )
 
 
-def _iso_from_epoch_or_str(raw: Any) -> str:
+def _iso_from_epoch_or_str(raw: Any) -> str | None:
     if isinstance(raw, (int, float)) and raw > 0:
         return datetime.fromtimestamp(float(raw), tz=timezone.utc).isoformat().replace("+00:00", "Z")
     if isinstance(raw, str) and raw.strip():
-        return raw.strip()
-    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        return scrub_inline_secrets(raw).strip()
+    return None
 
 
 def _link_chatgpt_citations(text: str, citations: Any) -> str:
@@ -183,7 +188,7 @@ def parse_chatgpt_export(raw_data: Any) -> list[dict[str, Any]]:
                 continue
             author = msg.get("author") if isinstance(msg.get("author"), Mapping) else {}
             role = str(author.get("role") or "assistant")
-            if role == "system":
+            if role not in ("user", "assistant"):
                 continue
             content = msg.get("content") if isinstance(msg.get("content"), Mapping) else {}
             ctype = str(content.get("content_type") or "text")
@@ -445,6 +450,8 @@ def parse_gemini_takeout(raw_data: Any) -> list[dict[str, Any]]:
                     if not isinstance(turn, Mapping):
                         continue
                     role_raw = str(turn.get("role") or turn.get("author") or "user").lower()
+                    if role_raw not in ("user", "human", "assistant", "model", "gemini", "bot"):
+                        continue
                     role = "user" if role_raw in ("user", "human") else "assistant"
                     text = scrub_inline_secrets(str(turn.get("text") or turn.get("content") or "")).strip()
                     if text:
@@ -484,7 +491,7 @@ def parse_quick_memory_text(
     account: str = "default",
 ) -> MigrationItem:
     """Extract & classify unstructured text into Mimi 4-layer memory entries (zero raw secrets)."""
-    text = str(raw_text or "").strip()
+    text = scrub_inline_secrets(str(raw_text or "")).strip()
     if not text:
         raise PersonalMigrationError("E_BAD_MANIFEST", "Quick memory text cannot be empty")
     entries = extract_markdown_entries(text)
@@ -527,6 +534,8 @@ def parse_quick_memory_text(
 def detect_and_parse_conversation_export(raw_data: Any, *, source_hint: str | None = None) -> list[dict[str, Any]]:
     """Auto-detect ChatGPT, Claude, or Google Takeout Gemini format and parse conversations."""
     hint = str(source_hint or "").strip().lower()
+    if isinstance(raw_data, bytes):
+        return _parse_conversation_archive(raw_data, hint)
     if hint == "gemini":
         return parse_gemini_takeout(raw_data)
     if hint == "claude":
@@ -562,6 +571,44 @@ def detect_and_parse_conversation_export(raw_data: Any, *, source_hint: str | No
     raise PersonalMigrationError("E_BAD_MANIFEST", "Unsupported conversation export format")
 
 
+def _parse_conversation_archive(data: bytes, hint: str) -> list[dict[str, Any]]:
+    """Read known export documents in place without extracting any archive members."""
+    try:
+        with ZipFile(BytesIO(data)) as bundle:
+            entries = bundle.infolist()
+            if len(entries) > 10_000:
+                raise PersonalMigrationError("E_FILE_TOO_LARGE", "Too many archive members")
+            selected = {}
+            for entry in entries:
+                path = PurePosixPath(entry.filename)
+                if path.is_absolute() or ".." in path.parts or ":" in entry.filename or "\\" in entry.filename:
+                    raise PersonalMigrationError("E_BAD_MANIFEST", "Unsafe conversation archive path")
+                if entry.is_dir():
+                    continue
+                name = path.name.lower()
+                if name == "conversations.json" or (
+                    name in ("myactivity.json", "myactivity.html")
+                    and any("gemini" in part.lower() for part in path.parts[:-1])
+                    and hint in ("", "gemini")
+                ):
+                    if name in selected or stat.S_ISLNK(entry.external_attr >> 16):
+                        raise PersonalMigrationError("E_BAD_MANIFEST", "Ambiguous or unsafe conversation archive member")
+                    selected[name] = entry
+            member = selected.get("conversations.json") or selected.get("myactivity.json") or selected.get("myactivity.html")
+            if member is None:
+                raise PersonalMigrationError("E_BAD_MANIFEST", "No supported conversation export document in archive")
+            limit = 32 * 1024 * 1024
+            if member.file_size > limit:
+                raise PersonalMigrationError("E_FILE_TOO_LARGE", "Conversation document exceeds the import limit")
+            with bundle.open(member) as stream:
+                document = stream.read(limit + 1)
+            if len(document) > limit:
+                raise PersonalMigrationError("E_FILE_TOO_LARGE", "Conversation document exceeds the import limit")
+            return detect_and_parse_conversation_export(document.decode("utf-8-sig"), source_hint=hint)
+    except (BadZipFile, RuntimeError, UnicodeError):
+        raise PersonalMigrationError("E_BAD_MANIFEST", "Unreadable conversation archive") from None
+
+
 def conversations_to_migration_items(
     conversations: Sequence[Mapping[str, Any]],
     *,
@@ -573,9 +620,12 @@ def conversations_to_migration_items(
     items: list[MigrationItem] = []
     for conv in conversations:
         client = str(conv.get("source_client") or "chatgpt")
-        ext_id = str(conv.get("external_id") or "conv")
-        title = str(conv.get("title") or "Imported Conversation")
-        msgs = list(conv.get("messages") or ())
+        ext_id = scrub_inline_secrets(str(conv.get("external_id") or "conv"))
+        title = scrub_inline_secrets(str(conv.get("title") or "Imported Conversation"))
+        msgs = [
+            {key: scrub_inline_secrets(value) if isinstance(value, str) else value for key, value in msg.items()}
+            for msg in conv.get("messages") or ()
+        ]
         conv_seed = canonical_json_sha256({"client": client, "ext_id": ext_id, "title": title})
         items.append(
             MigrationItem(
@@ -605,7 +655,10 @@ def conversations_to_migration_items(
             )
         )
         for idx, att in enumerate(conv.get("attachments") or ()):
-            fname = str(att.get("name") or f"attachment-{idx}")
+            fname = scrub_inline_secrets(Path_name_only(str(att.get("name") or f"attachment-{idx}")))
+            source_ref = scrub_inline_secrets(str(att.get("source_ref") or ""))
+            if not source_ref or source_ref == fname or "://" in source_ref:
+                source_ref = f"conversation:{ext_id}:{idx}"
             att_seed = canonical_json_sha256({"client": client, "ext_id": ext_id, "fname": fname, "idx": idx})
             dsh_ref = build_dsh_resource_ref("file", att_seed[7:19], fname)
             items.append(
@@ -626,13 +679,13 @@ def conversations_to_migration_items(
                     sanitized_config={
                         "destination_route": "library",
                         "filename": fname,
-                        "mime_type": str(att.get("mime_type") or "application/octet-stream"),
+                        "mime_type": scrub_inline_secrets(str(att.get("mime_type") or "application/octet-stream")),
                         "size_bytes": int(att.get("size_bytes") or 0),
-                        "source_ref": str(att.get("source_ref") or fname),
+                        "source_ref": source_ref,
                         "conversation_external_id": ext_id,
                         "dsh_preview_ref": dsh_ref,
                         "preview_component": "ui-sidebar-documentpreview",
-                        "extracted_preview": str(att.get("extracted_preview") or ""),
+                        "extracted_preview": scrub_inline_secrets(str(att.get("extracted_preview") or "")),
                     },
                     source_locator=locator,
                 )

@@ -28,6 +28,7 @@ import sys
 import tempfile
 import time
 import unittest
+import zipfile
 
 import pytest
 
@@ -790,6 +791,54 @@ def test_kb_disposition_on_synthetic_temp_db_and_write_db_constraint(tmp_path: P
     bkb.build(locator_db)
     with pytest.raises(ValueError, match='FULL_ARCHIVE_REQUIRED'):
         kb_disposition.run_kb_disposition(kb_path=locator_db, output_path=tmp_path / 'fail.json', expected_count=771)
+
+
+def test_kb_disposition_verifies_archive_and_catalog_consistency(tmp_path, monkeypatch):
+    db = tmp_path / 'kb.sqlite3'
+    keys = _build_synthetic_full_archive_db(db)
+    archive_path = tmp_path / 'archive.zip'
+    output = tmp_path / 'disposition.json'
+    with sqlite3.connect(db) as conn:
+        corpus = [row[0] for row in conn.execute('SELECT raw_json FROM evidence_record')]
+    with zipfile.ZipFile(archive_path, 'w') as archive:
+        archive.writestr('HISTORICAL_CORPUS.jsonl', '\n'.join(corpus))
+    archive_sha = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+    args = dict(kb_path=db, output_path=output, expected_count=len(keys), archive_path=archive_path)
+    with pytest.raises(ValueError, match='KB_ARCHIVE_SHA256_MISMATCH'):
+        kb_disposition.run_kb_disposition(**args)
+    assert not output.exists()
+
+    monkeypatch.setattr(kb_disposition, 'ARCHIVE_SHA256', archive_sha)
+    payload = kb_disposition.run_kb_disposition(**args)
+    assert payload['verified_archive_sha256'] == archive_sha
+    assert payload['record_source_links_total'] >= payload['source_urls_total'] > 0
+    assert sum(payload['disposition_counts'].values()) == len(keys)
+    receipt_bytes = output.read_bytes()
+    receipt = json.loads(receipt_bytes)
+    digest = receipt.pop('receipt_sha256')
+    assert digest == hashlib.sha256(json.dumps(receipt, ensure_ascii=False, indent=2).encode()).hexdigest()
+
+    with sqlite3.connect(db) as conn:
+        conn.execute("UPDATE evidence_record SET raw_json=json_set(raw_json, '$.source_record.fix', 'altered') "
+                     "WHERE record_key='A:coding-021'")
+    with pytest.raises(ValueError, match='KB_ARCHIVE_RECORD_MISMATCH'):
+        kb_disposition.run_kb_disposition(**args)
+    assert output.read_bytes() == receipt_bytes
+
+
+@pytest.mark.parametrize(('mutation', 'error'), [
+    ("UPDATE evidence_record SET raw_json='{}' WHERE record_key='A:coding-021'", 'KB_RAW_RECORD_MISMATCH'),
+    ("DELETE FROM source_url", 'KB_FOREIGN_KEY_CHECK_FAILED'),
+])
+def test_kb_disposition_rejects_corrupt_catalog(tmp_path, mutation, error):
+    db = tmp_path / 'kb.sqlite3'
+    keys = _build_synthetic_full_archive_db(db)
+    with sqlite3.connect(db) as conn:
+        conn.execute(mutation)
+    output = tmp_path / 'disposition.json'
+    with pytest.raises(ValueError, match=error):
+        kb_disposition.run_kb_disposition(kb_path=db, output_path=output, expected_count=len(keys))
+    assert not output.exists()
 
 
 def test_cold_resume_immediate_exit_preserves_session_history(tmp_path: Path):

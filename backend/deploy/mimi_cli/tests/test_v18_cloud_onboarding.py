@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -14,6 +15,8 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from deploy.mimi_cli.cloud_onboarding import (
     CPSDisclosureConfig,
     CloudOnboardingManager,
+    CloudOnboardingError,
+    _runtime_script,
     CloudSKUOption,
     DuplicatePurchaseBlockedError,
     HostImportSpec,
@@ -95,6 +98,22 @@ class CO01SSHPinningAndImportTests(unittest.TestCase):
 
 
 class CO02IdempotentInstallRollbackAndPairingTests(unittest.TestCase):
+    def test_runtime_commands_parse_and_readback_requires_pid(self):
+        job_id = "inst-" + "1" * 16
+        root = "~/.mimi-cloud/" + job_id
+        for action in ("install", "health", "start", "stop", "rollback"):
+            with self.subTest(action=action):
+                script = _runtime_script(root, job_id, action)
+                checked = subprocess.run(["sh", "-n"], input=script, text=True, capture_output=True)
+                self.assertEqual(checked.returncode, 0, checked.stderr)
+        with tempfile.TemporaryDirectory() as td:
+            mgr = CloudOnboardingManager(state_path=Path(td) / "cloud.json",
+                                         runner=lambda *a, **kw: _cp(stdout="health_ok\n"))
+            spec = HostImportSpec(host="example.com", username="mimi", known_hosts_path=Path(td) / "kh")
+            with self.assertRaises(CloudOnboardingError) as caught:
+                mgr._run_runtime(spec, job_id, root, "health", timeout=1)
+            self.assertEqual(caught.exception.code, "E_REMOTE_HEALTH_FAILED")
+
     def test_idempotent_byo_mac_install_pairing_and_interrupted_rollback(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -125,10 +144,13 @@ class CO02IdempotentInstallRollbackAndPairingTests(unittest.TestCase):
                 if argv[0] == "ssh":
                     remote_cmd = argv[-1]
                     ssh_calls.append(remote_cmd)
-                    if "uname -s" in remote_cmd:
+                    if remote_cmd.startswith("uname -s"):
                         return _cp(0, "Darwin\narm64\nFileVault is On.\nSystem Integrity Protection status: enabled.\nSnapshot Sealed: Yes\n")
-                    if "MIMI_READY" in remote_cmd:
-                        return _cp(0, "MIMI_READY\n")
+                    if remote_cmd.endswith("health\n"):
+                        job_id = re.search(r"inst-[0-9a-f]{16}", remote_cmd)[0]
+                        return _cp(0, f"health_ok pid=321 provider=byo_ssh root=/Users/jeon/.mimi-cloud/{job_id}\n")
+                    if remote_cmd.endswith('printf "stopped\\n"\n'):
+                        return _cp(0, "stopped\n")
                     return _cp(0, "")
                 return _cp(1, "")
 
@@ -145,6 +167,21 @@ class CO02IdempotentInstallRollbackAndPairingTests(unittest.TestCase):
             self.assertTrue(r2["idempotent_noop"])
             self.assertTrue(r2["already_installed"])
             self.assertEqual(len(ssh_calls), prev_count)
+            self.assertEqual(r1["service_pid"], 321)
+            self.assertTrue(r1["health_verified"])
+            self.assertTrue(any("mimi_harness setup" in cmd for cmd in ssh_calls))
+            self.assertTrue(any("/api/health" in cmd and "kill -0" in cmd for cmd in ssh_calls))
+            stopped = mgr.control_runtime(spec, r1["job_id"], "stop")
+            self.assertEqual(stopped["status"], "stopped")
+            started = mgr.control_runtime(spec, r1["job_id"], "start")
+            self.assertEqual(started, {"status": "running", "pid": 321})
+            with self.assertRaises(CloudOnboardingError) as rejected:
+                mgr.rollback_install_job(spec, r1["job_id"], requested_paths=["/tmp/unowned"])
+            self.assertEqual(rejected.exception.code, "E_ROLLBACK_UNOWNED_PATH_FORBIDDEN")
+            rolled_back = mgr.rollback_install_job(spec, r1["job_id"])
+            self.assertEqual(rolled_back["rolled_back_paths"], r1["owned_paths"])
+            self.assertFalse(mgr.get_state_snapshot()["hosts"][r1["host_key"]]["install_complete"])
+
 
             # Simulate interrupted install mid-way on a second host -> cleanup/rollback runs
             fp2 = _write_fake_known_hosts(root / "kh2", "vps.example.com")
@@ -158,11 +195,9 @@ class CO02IdempotentInstallRollbackAndPairingTests(unittest.TestCase):
                     return _cp(0, (root / "kh2").read_text(encoding="utf-8"))
                 if argv[0] == "ssh":
                     remote_cmd = argv[-1]
-                    if "uname -s" in remote_cmd:
+                    if remote_cmd.startswith("uname -s"):
                         return _cp(0, "Linux\nx86_64\n")
-                    if "mkdir -p" in remote_cmd:
-                        return _cp(0, "")
-                    if "mimi-installed/1" in remote_cmd:
+                    if "mimi_harness setup" in remote_cmd:
                         raise RuntimeError("ssh_connection_dropped_mid_install")
                     if "rm -f" in remote_cmd:
                         rollback_cmds.append(remote_cmd)

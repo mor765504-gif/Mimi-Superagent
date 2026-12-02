@@ -172,11 +172,16 @@ class BZ04MimiPurePluginTests(unittest.TestCase):
         # Tampered manifest requesting network or extra permissions fails audit
         with tempfile.TemporaryDirectory() as td:
             bad_manifest = Path(td) / "manifest.json"
-            tampered = dict(manifest)
-            tampered["network_access"] = True
-            bad_manifest.write_text(json.dumps(tampered), encoding="utf-8")
-            with self.assertRaises(MimiPureManifestError):
-                load_manifest(bad_manifest)
+            for change in (
+                {"network_access": True},
+                {"permissions": [REQUIRED_PERMISSION, "content:read"]},
+                {"schema_version": 2},
+                {"entrypoints": {"python": "../different.py", "esm": "index.mjs"}},
+            ):
+                with self.subTest(change=change):
+                    bad_manifest.write_text(json.dumps({**manifest, **change}), encoding="utf-8")
+                    with self.assertRaises(MimiPureManifestError):
+                        load_manifest(bad_manifest)
 
         # Static audit: zero DOM injection, source patching, or network interception
         for fname in ("mimi_pure.py", "index.mjs"):
@@ -246,11 +251,22 @@ class BZ04MimiPurePluginTests(unittest.TestCase):
             self.assertFalse(ota_state["effective_flags"]["commercial_recommendations"])
             self.assertFalse(ota_state["effective_flags"]["cloud_referral"])
 
+            # Only an explicit boolean restore is accepted.
+            with self.assertRaises(TypeError):
+                plugin.uninstall(restarted, restore_recommendations="false")
+            self.assertTrue(plugin.status(restarted)["enabled"])
+
             # Uninstalling Pure without explicit re-enable keeps recommendations disabled
             uninst = plugin.uninstall(restarted, restore_recommendations=False)
             self.assertTrue(uninst["uninstalled"])
+            self.assertFalse(uninst["state"]["pure_mode"]["installed"])
             self.assertFalse(uninst["commercial_recommendations"])
             self.assertEqual(billing_ledger.read_text(encoding="utf-8"), before_billing)
+            restarted = OfficialServicesConfigStore(root)
+            after_update = restarted.apply_ota_or_migration(server_version=13)
+            self.assertFalse(after_update["pure_mode"]["installed"])
+            self.assertFalse(after_update["effective_flags"]["commercial_recommendations"])
+            self.assertFalse(after_update["effective_flags"]["cloud_referral"])
 
             # Explicit user re-enable restores recommendations
             restored = activate(restarted)
@@ -332,13 +348,16 @@ assert.equal(manifest.id, "mimi-pure");
 assert.equal(manifest.network_access, false);
 
 let state = {{
-  pure_mode: {{ enabled: false }},
+  pure_mode: {{ installed: false, enabled: false }},
   effective_flags: {{ official_t0: true, cloud_referral: true, commercial_recommendations: true }},
 }};
 
 const extensionApi = {{
   setPureMode(enabled, opts) {{
     state.pure_mode.enabled = enabled;
+    if (enabled || typeof opts?.installed === "boolean") {{
+      state.pure_mode.installed = opts?.installed ?? true;
+    }}
     if (enabled) {{
       state.effective_flags.commercial_recommendations = false;
       state.effective_flags.cloud_referral = false;
@@ -356,11 +375,16 @@ const extensionApi = {{
 const plugin = createMimiPurePlugin(extensionApi);
 const enabledRes = plugin.enable();
 assert.equal(enabledRes.pureEnabled, true);
+assert.equal(plugin.status().installed, true);
 assert.equal(enabledRes.state.effective_flags.commercial_recommendations, false);
 assert.equal(enabledRes.state.effective_flags.cloud_referral, false);
 
+assert.throws(() => plugin.uninstall({{ restoreRecommendations: "false" }}), TypeError);
+assert.equal(plugin.status().pureEnabled, true);
 const uninstRes = plugin.uninstall({{ restoreRecommendations: false }});
 assert.equal(uninstRes.uninstalled, true);
+assert.equal(uninstRes.state.pure_mode.installed, false);
+assert.equal(createMimiPurePlugin(extensionApi).status().installed, false);
 assert.equal(uninstRes.state.effective_flags.commercial_recommendations, false);
 
 const restoreRes = plugin.disable({{ restoreRecommendations: true }});

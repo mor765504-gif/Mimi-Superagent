@@ -4,6 +4,7 @@
 
 import { safeHref } from '../markdown.js';
 import { redactSecrets } from '../plain-projector.js';
+import { mapRegionLabel } from './apple-maps-client.js';
 
 export const MAP_ROUTE_TEMPLATE_ID = 'map_route';
 
@@ -61,9 +62,10 @@ function sanitizePreviewDataUrl(raw) {
 
 function providerLabel(provider, lang = 'zh') {
   if (provider === 'apple_maps') return lang === 'en' ? 'Apple Maps' : 'Apple 地图';
-  if (provider === 'tencent_maps') return '腾讯地图';
+  if (provider === 'amap' || provider === 'amap_maps' || provider === 'gaode_maps') return lang === 'en' ? 'Amap' : '高德地图';
+  if (provider === 'tencent_maps') return lang === 'en' ? 'Tencent Maps' : '腾讯地图';
   if (provider === 'google_maps') return 'Google Maps';
-  return cleanText(provider) || '未知地图';
+  return lang === 'en' ? 'Map service' : '地图服务';
 }
 
 function formatDistance(meters) {
@@ -92,12 +94,65 @@ function resolveLang(opts) {
   return 'zh';
 }
 
+function normalizeStep(step, index) {
+  const transit = step.transit_details || step.transitDetails || step.transit || {};
+  const line = transit.transit_line || transit.transitLine || {};
+  const stops = transit.stop_details || transit.stopDetails || {};
+  const stopName = stop => cleanText(isPlainObject(stop) ? stop.name || stop.title : stop);
+  const duration = step.duration_s ?? step.duration_seconds;
+  const count = step.stop_count ?? step.num_stops ?? transit.stop_count ?? transit.stopCount;
+  const mode = cleanText(step.mode || step.travel_mode || step.travelMode || step.vehicle_type || step.type || step.kind).toLowerCase();
+  const lineName = stopName(step.line_name || step.transit_line || step.line || transit.line_name || line.nameShort || line.name || step.route_name);
+  return {
+    index: index + 1,
+    instruction: cleanText(step.instruction),
+    line: lineName,
+    from: stopName(step.boarding_stop || step.departure_stop || step.from_stop || transit.departure_stop || stops.departureStop),
+    to: stopName(step.alighting_stop || step.arrival_stop || step.to_stop || transit.arrival_stop || stops.arrivalStop),
+    count: Number.isInteger(count) && count >= 0 ? count : null,
+    distance_m: step.distance_m,
+    duration_s: duration,
+    transit: ['transit', 'bus', 'subway', 'metro', 'rail', 'train', 'transfer'].includes(mode) || Boolean(lineName || step.transit_details || step.transitDetails || step.transit),
+    transfer: step.transfer === true || step.is_transfer === true || mode === 'transfer',
+  };
+}
+
+function stepCopy(step, lang) {
+  const stops = [step.from, step.to].filter(Boolean).join(' → ');
+  const count = step.count === null ? '' : (lang === 'en' ? `${step.count} ${step.count === 1 ? 'stop' : 'stops'}` : `${step.count} 站`);
+  return {
+    title: step.line || step.instruction || (lang === 'en' ? (step.transit ? 'Public transit' : 'Continue') : (step.transit ? '公交地铁' : '继续前行')),
+    meta: [stops, count, formatDistance(step.distance_m), formatDuration(step.duration_s, lang)].filter(Boolean).join(' · '),
+    transfer: step.transfer ? (lang === 'en' ? 'Transfer' : '换乘') : '',
+  };
+}
+
+function mapCardLabel(map, lang) {
+  if (map.routed_provider === 'apple_maps' || map.render_mode === 'native_mapkit') {
+    return lang === 'en' ? 'Native Apple Maps view' : 'Apple 地图原生视图';
+  }
+  if (map.is_transit) return `${map.provider_label} · ${lang === 'en' ? 'Public transit' : '公交地铁'}`;
+  return map.provider_label;
+}
+
+function routeSummary(summary, lang) {
+  const labels = {
+    drive: ['驾车', 'Driving'], driving: ['驾车', 'Driving'],
+    walk: ['步行', 'Walking'], walking: ['步行', 'Walking'],
+    transit: ['公交地铁', 'Public transit'], public_transit: ['公交地铁', 'Public transit'],
+    bicycling: ['骑行', 'Cycling'], bicycle: ['骑行', 'Cycling'],
+  };
+  const text = cleanText(summary);
+  return Object.hasOwn(labels, text.toLowerCase()) ? labels[text.toLowerCase()][lang === 'en' ? 1 : 0] : text;
+}
+
 function normalizeMapData(raw, lang = 'zh') {
   const d = isPlainObject(raw) ? raw : {};
   const routedProvider = cleanText(d.routed_provider || d.provider);
   const authState = cleanText(d.auth_state || d.status || 'WAIT_AUTH').toUpperCase();
   const status = cleanText(d.status || authState).toUpperCase();
-  const isReady = (authState === 'READY' || authState === 'READY_DIRECT_URL') && status !== 'WAIT_AUTH' && status !== 'ERROR';
+  const isReady = (authState === 'READY' || authState === 'READY_DIRECT_URL') &&
+    !status.startsWith('WAIT_') && !['ERROR', 'FAILED', 'REJECTED', 'UNAVAILABLE', 'UNVERIFIED'].includes(status);
   const renderMode = cleanText(d.render_mode) || (
     routedProvider === 'apple_maps' && authState === 'READY_DIRECT_URL'
       ? 'native_mapkit'
@@ -111,10 +166,8 @@ function normalizeMapData(raw, lang = 'zh') {
   const lat = typeof d.lat === 'number' && Number.isFinite(d.lat) ? d.lat : null;
   const lng = typeof d.lng === 'number' && Number.isFinite(d.lng) ? d.lng : null;
   const origin = cleanText(d.origin);
-  const routingReason = cleanText(d.routing_reason);
   const destinationRegion = cleanText(d.destination_region);
   const resultId = cleanText(d.result_id);
-  const errorCode = cleanText(d.error_code);
   const deepLink = sanitizeMapUrl(d.deep_link || d.map_url);
   const mapUrl = sanitizeMapUrl(d.map_url || d.deep_link);
   const embedUrl = sanitizeMapUrl(d.embed_url);
@@ -138,34 +191,37 @@ function normalizeMapData(raw, lang = 'zh') {
     : [];
 
   const rawRoute = isReady && isPlainObject(d.route) ? d.route : null;
+  const rawSteps = isReady && [rawRoute?.transit_steps, rawRoute?.steps, rawRoute?.legs, d.transit_steps].find(steps => Array.isArray(steps) && steps.length);
+  let previousLine = '';
+  const steps = (rawSteps || []).filter(isPlainObject).map((step, index) => {
+    const leg = normalizeStep(step, index);
+    if (leg.line) {
+      leg.transfer ||= Boolean(previousLine && previousLine !== leg.line);
+      previousLine = leg.line;
+    }
+    return leg;
+  });
   const route = rawRoute
     ? {
         origin: cleanText(rawRoute.origin) || origin,
         destination: cleanText(rawRoute.destination) || destination,
         distance_m: typeof rawRoute.distance_m === 'number' && Number.isFinite(rawRoute.distance_m) ? rawRoute.distance_m : null,
         duration_s: typeof rawRoute.duration_s === 'number' && Number.isFinite(rawRoute.duration_s) ? rawRoute.duration_s : null,
-        summary: cleanText(rawRoute.summary),
-        steps: Array.isArray(rawRoute.steps)
-          ? rawRoute.steps.filter(isPlainObject).map((st, idx) => ({
-              index: idx + 1,
-              instruction: cleanText(st.instruction),
-              distance_m: typeof st.distance_m === 'number' && Number.isFinite(st.distance_m) ? st.distance_m : null,
-              duration_s: typeof st.duration_s === 'number' && Number.isFinite(st.duration_s) ? st.duration_s : null,
-            }))
-          : [],
+        summary: routeSummary(rawRoute.summary, lang),
+        steps,
       }
-    : null;
+    : (steps.length ? { steps } : null);
 
   return {
     result_id: resultId,
     routed_provider: routedProvider,
     provider_label: providerLabel(routedProvider, lang),
-    routing_reason: routingReason,
     destination_region: destinationRegion,
     auth_state: authState,
     status,
     render_mode: renderMode,
     is_ready: isReady,
+    is_transit: /^(transit|public_transit|bus|subway|metro)$/i.test(d.travel_mode || d.mode || rawRoute?.travel_mode || rawRoute?.mode || rawRoute?.summary || d.query_type || '') || steps.some(step => step.transit),
     destination,
     query,
     name,
@@ -174,7 +230,6 @@ function normalizeMapData(raw, lang = 'zh') {
     lat,
     lng,
     origin,
-    error_code: errorCode,
     deep_link: deepLink,
     map_url: mapUrl,
     embed_url: embedUrl,
@@ -187,7 +242,9 @@ function normalizeMapData(raw, lang = 'zh') {
 export function renderMapRouteBlock(data, opts = {}) {
   const lang = resolveLang(opts);
   const m = normalizeMapData(data, lang);
-  const tone = m.auth_state === 'WAIT_AUTH' ? 'unknown' : (m.auth_state === 'ERROR' ? 'bad' : 'ok');
+  const waiting = m.auth_state === 'WAIT_AUTH' || m.status === 'WAIT_AUTH';
+  const tone = m.is_ready ? 'ok' : (waiting ? 'unknown' : 'bad');
+  const regionLabel = mapRegionLabel(m.destination_region, lang);
   const selectedId = cleanText(opts?.selectedId);
   const isNativeAppleMaps = m.routed_provider === 'apple_maps' || m.render_mode === 'native_mapkit';
   const queryText = m.query || m.destination || m.name;
@@ -208,31 +265,22 @@ export function renderMapRouteBlock(data, opts = {}) {
     `<strong class="gu-tpl-title">${summaryBits.length ? summaryBits.join(' ') : (lang === 'en' ? 'Map & Route' : '地图与路线')}</strong>` +
     `</div>` +
     `<div class="gu-tpl-row-badges">` +
-    `<span class="gu-tpl-pill" data-map-provider="${e(m.routed_provider)}" data-tone="accent">${e(m.provider_label)}</span>` +
-    (m.destination_region ? `<code class="gu-tpl-mono-chip" data-map-region="${e(m.destination_region)}">${e(m.destination_region)}</code>` : '') +
-    `<span class="gu-tpl-pill" data-map-auth-state="${e(m.auth_state)}" data-tone="${e(tone)}">${e(m.auth_state)}</span>` +
+    `<span class="gu-tpl-pill" data-map-provider="${e(m.routed_provider)}" data-tone="accent">${e(mapCardLabel(m, lang))}</span>` +
+    (regionLabel || isNativeAppleMaps ? `<span class="gu-tpl-pill" data-map-region-label="true"${regionLabel ? '' : ' hidden'}>${e(regionLabel)}</span>` : '') +
     `</div>` +
     `</header>`;
 
-  const metaHtml =
-    `<div class="gu-tpl-row-sub" data-map-meta="true">` +
-    (m.routing_reason ? `<span data-map-routing-reason="${e(m.routing_reason)}">${lang === 'en' ? 'Routing' : '路由依据'}: <code>${e(m.routing_reason)}</code></span>` : '') +
-    (m.result_id ? `${m.routing_reason ? ' · ' : ''}<code>${e(m.result_id)}</code>` : '') +
-    `</div>`;
-
   let bodyHtml = '';
   let hasViewport = false;
-  if (!m.is_ready && m.auth_state === 'WAIT_AUTH') {
+  if (!m.is_ready && waiting) {
     bodyHtml =
       `<div class="gu-tpl-alert" data-tone="warn" role="status" data-map-wait-auth="true">` +
-      `<strong>${e('未授权 / 待配置地图 API Key')}</strong>` +
-      (m.error_code ? ` · <code>${e(m.error_code)}</code>` : '') +
+      `<strong>${e(lang === 'en' ? 'Map service authorization required' : '未授权 / 待配置地图 API Key')}</strong>` +
       `</div>`;
   } else if (!m.is_ready) {
     bodyHtml =
       `<div class="gu-tpl-alert" data-tone="bad" role="status" data-map-error="true">` +
       `<strong>${e(lang === 'en' ? 'Map query unavailable' : '地图服务暂不可用')}</strong>` +
-      (m.error_code ? ` · <code>${e(m.error_code)}</code>` : '') +
       `</div>`;
   } else {
     const sections = [];
@@ -297,12 +345,13 @@ export function renderMapRouteBlock(data, opts = {}) {
       const stepRows = m.route.steps.map(st => {
         const stepId = `route-step-${st.index}`;
         const stepSelected = selectedId === stepId ? ' aria-pressed="true"' : ' aria-pressed="false"';
-        const stepMeta = [formatDistance(st.distance_m), formatDuration(st.duration_s, lang)].filter(Boolean).join(' · ');
+        const copy = stepCopy(st, lang);
         return (
           `<li class="gu-tpl-row" data-map-route-step="${st.index}">` +
           `<button type="button" class="gu-tpl-btn" data-map-select="${e(stepId)}" data-map-kind="route_step" data-map-step="${st.index}"${stepSelected}>` +
-          `<span class="gu-tpl-row-main">${st.index}. ${e(st.instruction || (lang === 'en' ? 'Continue' : '沿当前道路行驶'))}</span>` +
-          (stepMeta ? ` <code class="gu-tpl-mono-chip">${e(stepMeta)}</code>` : '') +
+          `<span class="gu-tpl-row-main">${st.index}. ${e(copy.title)}</span>` +
+          (copy.meta ? ` <span class="gu-tpl-row-sub">${e(copy.meta)}</span>` : '') +
+          (copy.transfer ? ` <span class="gu-tpl-pill" data-tone="accent" data-map-transfer="true">${e(copy.transfer)}</span>` : '') +
           `</button>` +
           `</li>`
         );
@@ -372,7 +421,6 @@ export function renderMapRouteBlock(data, opts = {}) {
   return (
     `<article class="gu-tool-card gu-map-card" data-template="${MAP_ROUTE_TEMPLATE_ID}" data-tone="${e(tone)}" data-map-provider="${e(m.routed_provider)}" data-map-auth-state="${e(m.auth_state)}"${m.render_mode ? ` data-map-render-mode="${e(m.render_mode)}"` : ''}${isNativeAppleMaps ? ` data-map-panel-id="${e(panelId)}" data-map-query="${e(queryText)}"` : ''}${m.destination_region ? ` data-map-region="${e(m.destination_region)}"` : ''}${m.country_code ? ` data-map-country-code="${e(m.country_code)}"` : ''}${opts?.session_id ? ` data-session-id="${e(opts.session_id)}"` : ''}>` +
     headHtml +
-    metaHtml +
     bodyHtml +
     footerHtml +
     `</article>`
@@ -384,30 +432,25 @@ export function projectMapRoutePlainText(data, opts = {}) {
   const m = normalizeMapData(data, lang);
   const lines = [];
 
-  lines.push(`[${m.provider_label}] ${m.auth_state}${m.destination_region ? ` (${m.destination_region})` : ''}`);
+  lines.push([mapCardLabel(m, lang), mapRegionLabel(m.destination_region, lang)].filter(Boolean).join(' · '));
   if (m.origin && m.destination) {
     lines.push(`${lang === 'en' ? 'Route' : '路线'}: ${m.origin} -> ${m.destination}`);
   } else if (m.destination) {
     lines.push(`${lang === 'en' ? 'Destination' : '目的地'}: ${m.destination}`);
   }
-  if (m.routing_reason) {
-    lines.push(`routing_reason=${m.routing_reason}`);
-  }
-
-  if (!m.is_ready && m.auth_state === 'WAIT_AUTH') {
-    lines.push(`未授权 / 待配置地图 API Key${m.error_code ? ` (${m.error_code})` : ''}`);
+  if (!m.is_ready && (m.auth_state === 'WAIT_AUTH' || m.status === 'WAIT_AUTH')) {
+    lines.push(lang === 'en' ? 'Map service authorization required' : '未授权 / 待配置地图 API Key');
   } else if (!m.is_ready) {
-    lines.push(`error=${m.error_code || 'MAP_UPSTREAM_FAILED'}`);
+    lines.push(lang === 'en' ? 'Map query unavailable' : '地图服务暂不可用');
   } else {
     if (m.route) {
       const distText = formatDistance(m.route.distance_m);
       const durText = formatDuration(m.route.duration_s, lang);
-      lines.push(
-        `route: ${[m.route.summary, distText, durText].filter(Boolean).join(' · ')}`
-      );
+      const overview = [m.route.summary, distText, durText].filter(Boolean).join(' · ');
+      if (overview) lines.push(overview);
       for (const st of m.route.steps) {
-        const meta = [formatDistance(st.distance_m), formatDuration(st.duration_s, lang)].filter(Boolean).join(' · ');
-        lines.push(`  ${st.index}. ${st.instruction}${meta ? ` (${meta})` : ''}`);
+        const copy = stepCopy(st, lang);
+        lines.push(`  ${st.index}. ${[copy.title, copy.meta, copy.transfer].filter(Boolean).join(' · ')}`);
       }
     }
     for (const item of m.items) {
@@ -417,7 +460,7 @@ export function projectMapRoutePlainText(data, opts = {}) {
   }
 
   if (m.deep_link) {
-    lines.push(`deep_link: ${m.deep_link}`);
+    lines.push(m.deep_link);
   }
   return lines.join('\n');
 }

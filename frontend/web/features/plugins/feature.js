@@ -17,7 +17,7 @@ import {
   sanitizeDisplayText,
   stripToolModelBindings,
 } from '../../shared/capabilities/plugin-catalog.js';
-import { renderPluginManagementHTML } from './panel.js';
+import { CAPABILITY_REGIONS, renderPluginManagementHTML } from './panel.js';
 import { mountPluginAppContainer } from '../plugin_apps/app-container.js';
 
 const DEFAULT_MARKET_INDEX_URL = 'https://plugins.dsh.example/format-1/index.json';
@@ -146,10 +146,16 @@ export function mountPluginManagementView(ctx, container, options = {}) {
     : !options.embedded;
 
   let disposed = false;
+  let catalogRequest = 0;
+  const initialRegion = CAPABILITY_REGIONS.includes(options.region)
+    ? options.region : options.preset === 'global' ? 'GLOBAL' : 'CN';
 
   const state = {
     activeTab: options.initialTab === 'discover' ? 'discover' : 'installed',
-    preset: CATALOG_PRESETS.includes(options.preset) ? options.preset : 'cn',
+    preset: initialRegion === 'CN' ? 'cn' : 'global',
+    region: initialRegion,
+    includeUnavailable: false,
+    unifiedConnectors: null,
     loading: false,
     discoverLoading: false,
     discoverIndexUrl: options.defaultIndexUrl || DEFAULT_MARKET_INDEX_URL,
@@ -189,7 +195,7 @@ export function mountPluginManagementView(ctx, container, options = {}) {
       },
       marketDiscovery: state.marketRaw,
     });
-    state.connectors = [...unified.connectors];
+    state.connectors = state.unifiedConnectors || [...unified.connectors];
     state.plugins = [...unified.plugins];
     state.availableCredentialRefs = [...unified.available_credential_refs];
     state.hostCompatibility = unified.host_compatibility;
@@ -203,6 +209,34 @@ export function mountPluginManagementView(ctx, container, options = {}) {
   }
 
   recomputeCatalogProjection({ entries: [] });
+
+  async function refreshConnectors() {
+    if (disposed || !showConnectors) return;
+    const token = ++catalogRequest;
+    const query = new URLSearchParams({
+      region: state.region, include_unavailable: state.includeUnavailable ? '1' : '0',
+    });
+    try {
+      const catalog = await ctx.http(`/api/features/capabilities/catalog?${query}`);
+      if (disposed || token !== catalogRequest || !Array.isArray(catalog?.entries)) return;
+      state.unifiedConnectors = catalog.entries;
+      recomputeCatalogProjection();
+      render();
+    } catch {
+      // Preserve the built-in connector fallback for hosts with no catalog API.
+    }
+  }
+
+  function setRegion(next) {
+    if (!CAPABILITY_REGIONS.includes(next)) throw new Error(`Invalid region: ${next}`);
+    state.region = next;
+    state.preset = next === 'CN' ? 'cn' : 'global';
+    if (state.unifiedConnectors) state.unifiedConnectors = [];
+    recomputeCatalogProjection();
+    render();
+    void refreshConnectors();
+    options.onRegionChange?.(next);
+  }
 
   function mountActiveExtAppStage() {
     if (!state.activeExtLaunch) return;
@@ -952,6 +986,18 @@ export function mountPluginManagementView(ctx, container, options = {}) {
   const onChange = event => {
     const target = event.target;
     if (!target) return;
+    if (target.hasAttribute?.('data-capability-region')) {
+      if (CAPABILITY_REGIONS.includes(target.value)) setRegion(target.value);
+      return;
+    }
+    if (target.hasAttribute?.('data-capability-show-unavailable')) {
+      state.includeUnavailable = target.checked;
+      if (state.unifiedConnectors) state.unifiedConnectors = [];
+      recomputeCatalogProjection();
+      render();
+      void refreshConnectors();
+      return;
+    }
     const approvalKey = target.dataset?.approvalCheck || target.getAttribute?.('data-approval-check');
     if (approvalKey && state.modal?.kind === 'approval') {
       const checked = Boolean(target.checked);
@@ -975,18 +1021,6 @@ export function mountPluginManagementView(ctx, container, options = {}) {
       const nextTab = tabBtn.dataset?.pluginTab || tabBtn.getAttribute('data-plugin-tab');
       if (nextTab === 'installed' || nextTab === 'discover') {
         state.activeTab = nextTab;
-        render();
-      }
-      return;
-    }
-
-    const presetBtn = target.closest('[data-plugin-preset]');
-    if (presetBtn) {
-      const nextPreset = presetBtn.dataset?.pluginPreset || presetBtn.getAttribute('data-plugin-preset');
-      if (CATALOG_PRESETS.includes(nextPreset) && nextPreset !== state.preset) {
-        state.preset = nextPreset;
-        recomputeCatalogProjection();
-        options.onPresetChange?.(nextPreset);
         render();
       }
       return;
@@ -1044,6 +1078,7 @@ export function mountPluginManagementView(ctx, container, options = {}) {
     }
     if (act === 'refresh-all') {
       void refreshInventory().catch(() => {});
+  void refreshConnectors();
       return;
     }
     if (act === 'discover-submit' || act === 'discover-refresh') {
@@ -1223,10 +1258,9 @@ export function mountPluginManagementView(ctx, container, options = {}) {
     },
     setPreset(nextPreset) {
       if (!CATALOG_PRESETS.includes(nextPreset)) throw new Error(`Invalid preset: ${nextPreset}`);
-      state.preset = nextPreset;
-      recomputeCatalogProjection();
-      render();
+      setRegion(nextPreset === 'cn' ? 'CN' : 'GLOBAL');
     },
+    setRegion,
     setConnectorHostState({ verifications = {}, statuses = {}, disabledIds = null } = {}) {
       Object.assign(state.runtimeVerifications, verifications);
       Object.assign(state.authStatuses, statuses);
@@ -1238,6 +1272,8 @@ export function mountPluginManagementView(ctx, container, options = {}) {
       return {
         activeTab: state.activeTab,
         preset: state.preset,
+        region: state.region,
+        includeUnavailable: state.includeUnavailable,
         loading: state.loading,
         discoverLoading: state.discoverLoading,
         plugins: [...state.plugins],

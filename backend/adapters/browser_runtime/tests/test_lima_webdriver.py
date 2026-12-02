@@ -1,6 +1,8 @@
 """Focused contract/security regressions; mocks do not establish guest acceptance."""
 import asyncio
 import base64
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 import io
 import json
 import os
@@ -9,6 +11,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
@@ -16,6 +19,11 @@ from unittest.mock import AsyncMock, Mock, patch
 from adapters.browser_runtime.engine import EnvironmentTransportError
 from adapters.browser_runtime.lima_webdriver import LimaWebDriverBackend
 from adapters.browser_runtime import wpe_guest_agent as guest
+from adapters.browser_runtime.selkies_stream import (
+    PointerTelemetryTracker,
+    SelkiesStreamManager,
+    SelkiesTransportError,
+)
 from adapters.browser_runtime.wpe_driver import WPENativeDriver
 
 PNG = base64.b64encode(b'\x89PNG\r\n\x1a\nfixture-only').decode()
@@ -163,6 +171,93 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
                 await backend.navigate('https://example.test/?token=secret')
             proc.stdin.close.assert_called_once()
             self.assertIsNone(backend._process)
+
+    async def test_c4_c8_stdio_failure_is_applied_to_the_affected_task_only(self):
+        source = Path(guest.__file__).read_text().split("if __name__ == '__main__':")[0]
+        source += '''
+def prepare(self, viewport):
+    self.viewport = viewport
+    self.prepared = True
+    return {'window_id': viewport['width']}
+
+def session_request(self, method, route, data=None):
+    if route == '/screenshot':
+        return base64.b64encode(b'\\x89PNG\\r\\n\\x1a\\n' + str(self.viewport['width']).encode()).decode()
+    if route == '/actions':
+        if self.viewport['height'] == 601:
+            raise SystemExit(1)  # Response lost after dispatch.
+        return None
+    raise Unsupported()
+
+GuestAgent.prepare = prepare
+GuestAgent.session_request = session_request
+main()
+'''
+        launch_process = asyncio.create_subprocess_exec
+
+        async def launch_guest(*argv, **kwargs):
+            self.assertEqual(argv[:7], ('limactl', 'shell', 'mimi-v18-guest', '--', 'python3', '-u', '-c'))
+            return await launch_process(sys.executable, '-u', '-c', source, **kwargs)
+
+        async def start(session_id, width, *, fail=False):
+            driver = WPENativeDriver(
+                backend=LimaWebDriverBackend(), require_real_backend=True,
+                session_id=session_id, wpe_platform='headless',
+                viewport={'width': width, 'height': 601 if fail else 600},
+            )
+            self.addAsyncCleanup(driver.close)
+            self.assertEqual((await driver.start())['window_id'], width)
+            return driver
+
+        async def probe(driver):
+            await driver.key('Enter')
+            return await driver.screenshot()
+
+        with patch('asyncio.create_subprocess_exec', side_effect=launch_guest):
+            for concurrency in (4, 8):
+                with self.subTest(concurrency=concurrency):
+                    drivers = await asyncio.gather(*(
+                        start(f'c{concurrency}-task-{i}', 800 + i, fail=i == concurrency - 1)
+                        for i in range(concurrency)
+                    ))
+                    results = await asyncio.gather(*(probe(driver) for driver in drivers),
+                                                   return_exceptions=True)
+                    self.assertEqual(len(results), concurrency)
+                    self.assertEqual(results[:-1], [b'\x89PNG\r\n\x1a\n' + str(800 + i).encode()
+                                                   for i in range(concurrency - 1)])
+                    self.assertIsInstance(results[-1], EnvironmentTransportError)
+                    self.assertEqual(results[-1].code, 'COMMIT_UNKNOWN')
+                    failed = drivers[-1]
+                    generation = failed.scene_generation
+                    with self.assertRaises(EnvironmentTransportError):
+                        await failed.reconcile_unknown()
+                    self.assertEqual(failed.commit_status, 'UNKNOWN')
+                    self.assertEqual(failed.scene_generation, generation)
+                    with self.assertRaises(EnvironmentTransportError) as caught:
+                        await failed.key('Enter')
+                    self.assertEqual(caught.exception.code, 'COMMIT_UNKNOWN')
+                    recovered = await start(failed.session_id, 900)
+                    self.assertTrue((await recovered.screenshot()).endswith(b'900'))
+                    self.assertTrue((await drivers[0].screenshot()).endswith(b'800'))
+                    await asyncio.gather(*(driver.close() for driver in (*drivers, recovered)))
+
+    async def test_reconciliation_publishes_generation_after_frame_and_tree_readback(self):
+        backend = LimaWebDriverBackend()
+        backend.observe_tree = AsyncMock(return_value={'url': 'about:blank', 'elements': []})
+        backend.screenshot = AsyncMock(side_effect=[b'', base64.b64decode(PNG)])
+        driver = WPENativeDriver(backend=backend, production=False)
+        with self.assertRaises(EnvironmentTransportError):
+            await driver.key('Enter')
+        generation = driver.scene_generation
+        with self.assertRaises(EnvironmentTransportError):
+            await driver.reconcile_unknown()
+        self.assertEqual(driver.commit_status, 'UNKNOWN')
+        self.assertEqual(driver.scene_generation, generation)
+        self.assertIsNone(driver._last_snapshot)
+        snap = await driver.reconcile_unknown()
+        self.assertEqual(driver.commit_status, 'CONFIRMED')
+        self.assertEqual(snap.scene_generation, generation + 1)
+        self.assertEqual(driver.pointer_state()['scene_generation'], snap.scene_generation)
 
     async def test_screenshot_requires_actual_png_payload(self):
         backend = LimaWebDriverBackend()
@@ -404,13 +499,9 @@ class GuestTests(unittest.TestCase):
         agent.session_request = Mock(side_effect=[None, 'new-window', PNG])
         child = Mock(pid=12345)
         child.poll.return_value = None
-        sock = Mock()
-        sock.getsockname.return_value = ('127.0.0.1', 54321)
-        socket_context = Mock()
-        socket_context.__enter__ = Mock(return_value=sock)
-        socket_context.__exit__ = Mock(return_value=False)
         with patch.object(guest.os, 'geteuid', return_value=501), \
-             patch.object(guest.socket, 'socket', return_value=socket_context), \
+             patch.object(guest, 'driver_loopback_ports', return_value=[54321]), \
+             patch.object(guest, 'browser_launch_lock', return_value=nullcontext()), \
              patch.object(guest.os, 'access', return_value=True), \
              patch.object(guest.subprocess, 'run', side_effect=[packages, files]), \
              patch.object(guest.subprocess, 'Popen', return_value=child) as launch, \
@@ -426,6 +517,7 @@ class GuestTests(unittest.TestCase):
             self.assertEqual(env['LC_ALL'], 'C.UTF-8')
             self.assertTrue(env['HOME'].startswith(root))
             self.assertEqual(launch.call_args.args[0][1], '--host=127.0.0.1')
+            self.assertEqual(launch.call_args.args[0][2], '--port=0')
             caps = agent.request.call_args.args[2]['capabilities']['alwaysMatch']
             self.assertEqual(caps['proxy'], {'proxyType': 'direct'})
             self.assertNotIn('targetAddress', caps['wpe:browserOptions'])
@@ -434,6 +526,110 @@ class GuestTests(unittest.TestCase):
             self.assertNotIn('sessionId', result)
             agent.close()
             self.assertFalse(os.path.exists(root))
+            self.assertIsNone(agent.endpoint)
+            agent.request.assert_called_with('DELETE', '/session/new-session', timeout=1)
+
+    def test_only_owned_loopback_listeners_are_discovered(self):
+        with tempfile.TemporaryDirectory() as directory:
+            proc = Path(directory)
+            (proc / 'fd').mkdir()
+            (proc / 'net').mkdir()
+            (proc / 'fd' / '1').symlink_to('socket:[41]')
+            (proc / 'fd' / '2').symlink_to('socket:[42]')
+            (proc / 'fd' / '3').symlink_to('socket:[43]')
+            (proc / 'net' / 'tcp').write_text(
+                'header\n'
+                '  0: 0100007F:1234 00000000:0000 0A 0 0 0 501 0 41\n'
+                '  1: 0100007F:5678 00000000:0000 0A 0 0 0 501 0 99\n'
+                '  2: 0100007F:1234 0100007F:5678 01 0 0 0 501 0 42\n'
+                '  3: 00000000:ABCD 00000000:0000 0A 0 0 0 501 0 43\n'
+            )
+            self.assertEqual(guest.driver_loopback_ports(proc), [0x1234])
+
+    def test_startup_checks_status_and_fails_if_child_exits(self):
+        child = Mock(pid=12345)
+        child.poll.side_effect = [None, 1, 1]
+        agent = guest.GuestAgent()
+        agent.request = Mock(side_effect=[{'ready': False}, {'ready': True}])
+        with patch.object(guest, 'driver_loopback_ports', return_value=[54321, 54322]), \
+             patch.object(guest.subprocess, 'Popen', return_value=child), \
+             patch.object(guest.time, 'sleep'):
+            with self.assertRaisesRegex(RuntimeError, 'startup unconfirmed'):
+                agent.start_driver('/usr/bin/WPEWebDriver', {}, Path('/tmp'))
+        self.assertIsNone(agent.endpoint)
+        self.assertEqual(agent.request.call_count, 2)
+
+    def test_stop_during_spawn_keeps_child_owned_for_cleanup(self):
+        agent = guest.GuestAgent()
+        child = Mock(pid=12345)
+
+        def launch(*args, **kwargs):
+            self.assertTrue(agent.launching_driver)
+            agent.stop_requested = True
+            return child
+
+        with patch.object(guest.subprocess, 'Popen', side_effect=launch), \
+             patch.object(guest.os, 'killpg') as kill_group, \
+             patch.object(guest, 'driver_loopback_ports') as discover:
+            with self.assertRaises(SystemExit):
+                agent.start_driver('/usr/bin/WPEWebDriver', {}, Path('/tmp'))
+            self.assertIs(agent.driver, child)
+            discover.assert_not_called()
+            agent.close()
+            self.assertEqual([call.args for call in kill_group.call_args_list],
+                             [(child.pid, signal.SIGTERM), (child.pid, signal.SIGKILL)])
+            child.wait.assert_called()
+        self.assertIsNone(agent.driver)
+
+    def test_browser_launch_lock_serializes_c4_c8_and_releases_on_failure(self):
+        for concurrency in (4, 8):
+            with self.subTest(concurrency=concurrency), tempfile.TemporaryDirectory() as directory:
+                ready = threading.Barrier(concurrency)
+                held = threading.Lock()
+
+                def launch(index):
+                    ready.wait(timeout=5)
+                    with guest.browser_launch_lock(directory):
+                        self.assertTrue(held.acquire(blocking=False))
+                        try:
+                            if index == 0:
+                                raise RuntimeError('simulated WPE launch failure')
+                            return index
+                        finally:
+                            held.release()
+
+                with ThreadPoolExecutor(max_workers=concurrency) as pool:
+                    futures = [pool.submit(launch, i) for i in range(concurrency)]
+                    with self.assertRaisesRegex(RuntimeError, 'simulated WPE launch failure'):
+                        futures[0].result(timeout=5)
+                    self.assertEqual([future.result(timeout=5) for future in futures[1:]],
+                                     list(range(1, concurrency)))
+                with guest.browser_launch_lock(directory):
+                    with patch.object(guest.time, 'monotonic', side_effect=[0, 16]):
+                        with self.assertRaisesRegex(RuntimeError, 'launch lock timeout'):
+                            with guest.browser_launch_lock(directory):
+                                self.fail('contended launch lock acquired')
+
+    def test_stream_reconnect_and_duplicate_binding_are_isolated(self):
+        manager = SelkiesStreamManager()
+        stream = manager.open_stream(session_id='first', environment_id='env-one', profile_dir='/one')
+        manager.open_stream(session_id='second', environment_id='env-two', profile_dir='/two')
+        tracker = PointerTelemetryTracker()
+        manager.bind_pointer('first', tracker)
+        with self.assertRaises(SelkiesTransportError) as collision:
+            manager.open_stream(session_id='first', environment_id='env-two', profile_dir='/two')
+        self.assertEqual(collision.exception.code, 'STREAM_SESSION_CONFLICT')
+        with self.assertRaises(SelkiesTransportError):
+            manager.bind_pointer('first', PointerTelemetryTracker())
+        token = manager.get_reconnect_token('first')
+        second_before = manager.get_stream('second')
+        manager.disconnect('first')
+        with self.assertRaises(SelkiesTransportError):
+            manager.reconnect('first', reconnect_token=manager.get_reconnect_token('second'))
+        recovered = manager.reconnect('first', reconnect_token=token)
+        self.assertEqual(recovered['stream_id'], stream['stream_id'])
+        self.assertTrue(recovered['keyframe_required'])
+        self.assertEqual(manager.get_stream('second'), second_before)
 
     def test_navigate_settle_wait_and_current_url_same_site_redirect(self):
         agent = self.agent()

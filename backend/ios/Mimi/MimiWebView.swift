@@ -9,6 +9,10 @@ struct MimiWebView: UIViewRepresentable {
     @ObservedObject var notifications: NotificationManager
     @Binding var sharePayload: [Any]?
     let pendingDeepLinkURL: URL?
+    let conversationID: String?
+    @ObservedObject var paymentHandoffBridge: PaymentHandoffBridge
+    let registerForPush: () -> Void
+    let onPaymentReturn: (URL) -> Void
 
     private static func traitName(_ sizeClass: UserInterfaceSizeClass?) -> String {
         switch sizeClass {
@@ -30,9 +34,11 @@ struct MimiWebView: UIViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(session: session, notifications: notifications) { items in
-            sharePayload = items
-        }
+        Coordinator(
+            session: session, notifications: notifications,
+            paymentHandoffBridge: paymentHandoffBridge, registerForPush: registerForPush,
+            onPaymentReturn: onPaymentReturn, onShare: { items in sharePayload = items }
+        )
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -204,7 +210,9 @@ struct MimiWebView: UIViewRepresentable {
             coordinator?.isAuthorizedFrame(frameInfo) ?? false
         }
         context.coordinator.latestTraits = initialTraits
-        loadEntry(in: webView)
+        context.coordinator.conversationID = conversationID
+        context.coordinator.pendingDeepLink = pendingDeepLinkURL
+        context.coordinator.loadEntryIfNeeded(in: webView)
         return webView
     }
 
@@ -212,62 +220,56 @@ struct MimiWebView: UIViewRepresentable {
         let traits = currentTraitsPayload
         context.coordinator.latestTraits = traits
         context.coordinator.pushTraits(traits, to: webView)
-        if let deepLink = pendingDeepLinkURL {
-            context.coordinator.handleMimiScheme(deepLink)
-        }
-        if let baseURL = session.remoteBaseURL,
-           let token = session.sessionToken,
-           webView.url?.host?.lowercased() != baseURL.host?.lowercased() {
-            injectCookieAndLoad(baseURL: baseURL, token: token, in: webView)
-        }
-    }
-
-    private func loadEntry(in webView: WKWebView) {
-        if let baseURL = session.remoteBaseURL, let token = session.sessionToken {
-            injectCookieAndLoad(baseURL: baseURL, token: token, in: webView)
-            return
-        }
-        if let bundledIndex = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "WebAssets") {
-            webView.loadFileURL(bundledIndex, allowingReadAccessTo: bundledIndex.deletingLastPathComponent())
-        }
-    }
-
-    private func injectCookieAndLoad(baseURL: URL, token: String, in webView: WKWebView) {
-        guard let host = baseURL.host else { return }
-        let props: [HTTPCookiePropertyKey: Any] = [
-            .domain: host,
-            .path: "/",
-            .name: "ui26_remote_session",
-            .value: token,
-            .secure: true,
-        ]
-        if let cookie = HTTPCookie(properties: props) {
-            webView.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) {
-                var request = URLRequest(url: baseURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
-                request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-                webView.load(request)
-            }
-        }
+        let coordinator = context.coordinator
+        coordinator.conversationID = conversationID
+        coordinator.pendingDeepLink = pendingDeepLinkURL
+        coordinator.loadEntryIfNeeded(in: webView)
+        coordinator.applyWorkspaceIntent()
+        coordinator.deliverLatestPaymentReturn()
     }
 
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         private let session: SessionManager
         private let notifications: NotificationManager
+        private let registerForPush: () -> Void
+        private let onPaymentReturn: (URL) -> Void
         private let onShare: ([Any]) -> Void
+        private var loadedConnection: Connection?
+        private var finishedLoading = false
+        private var openedConversation: String?
+        private var handledDeepLink: URL?
+        private var deliveredPaymentReturn: PaymentHandoffReturnEvent?
+        var conversationID: String?
+        var pendingDeepLink: URL?
+
+        private struct Connection: Equatable {
+            let baseURL: URL?
+            let token: String?
+        }
+
         weak var webView: WKWebView?
         lazy var appleEcosystemBridge = AppleEcosystemBridge()
-        lazy var paymentHandoffBridge = PaymentHandoffBridge()
-        private var pendingPaymentHandoff: PaymentHandoffDispatchRequest?
+        private let paymentHandoffBridge: PaymentHandoffBridge
         lazy var quickLookBridge = MimiIOSQuickLookBridge(
             baseURLProvider: { [weak self] in self?.session.remoteBaseURL },
             onPreviewReady: { [weak self] url in self?.presentQuickLook(url: url) }
         )
         var latestTraits: (horizontal: String, vertical: String, reduceMotion: Bool, reduceTransparency: Bool, increaseContrast: Bool) = ("unspecified", "unspecified", false, false, false)
 
-        init(session: SessionManager, notifications: NotificationManager, onShare: @escaping ([Any]) -> Void) {
+        init(
+            session: SessionManager,
+            notifications: NotificationManager,
+            paymentHandoffBridge: PaymentHandoffBridge,
+            registerForPush: @escaping () -> Void,
+            onPaymentReturn: @escaping (URL) -> Void,
+            onShare: @escaping ([Any]) -> Void
+        ) {
             self.session = session
             self.notifications = notifications
+            self.paymentHandoffBridge = paymentHandoffBridge
+            self.registerForPush = registerForPush
+            self.onPaymentReturn = onPaymentReturn
             self.onShare = onShare
             super.init()
             let nc = NotificationCenter.default
@@ -295,8 +297,81 @@ struct MimiWebView: UIViewRepresentable {
             webView.evaluateJavaScript(js, completionHandler: nil)
         }
 
+        func loadEntryIfNeeded(in webView: WKWebView) {
+            let connection = Connection(baseURL: session.remoteBaseURL, token: session.sessionToken)
+            guard loadedConnection != connection else { return }
+            loadedConnection = connection
+            finishedLoading = false
+            openedConversation = nil
+            handledDeepLink = nil
+            webView.stopLoading()
+            if let baseURL = connection.baseURL, let token = connection.token, let host = baseURL.host,
+               let cookie = HTTPCookie(properties: [
+                   .domain: host, .path: "/", .name: "ui26_remote_session", .value: token, .secure: true,
+               ]) {
+                webView.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) { [weak self, weak webView] in
+                    guard self?.loadedConnection == connection else { return }
+                    var request = URLRequest(url: baseURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+                    request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+                    webView?.load(request)
+                }
+            } else if let index = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "WebAssets") {
+                webView.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
+            }
+        }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            finishedLoading = false
+        }
+
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            finishedLoading = true
             pushTraits(latestTraits, to: webView)
+            applyWorkspaceIntent()
+            deliverLatestPaymentReturn()
+        }
+
+        func applyWorkspaceIntent() {
+            guard finishedLoading, let webView else { return }
+            if let link = pendingDeepLink, link != handledDeepLink,
+               webView.url?.isFileURL == true || SessionValidation.isAuthorizedOrigin(webView.url, expectedBase: session.remoteBaseURL) {
+                handledDeepLink = link
+                handleMimiScheme(link)
+            } else if let id = conversationID, id != openedConversation, session.isAuthenticated,
+                      SessionValidation.isAuthorizedOrigin(webView.url, expectedBase: session.remoteBaseURL) {
+                openedConversation = id
+                webView.callAsyncJavaScript(
+                    """
+                    for (let attempt = 0; attempt < 100 && !window.ui26?.ready; attempt++) {
+                      await new Promise(resolve => setTimeout(resolve, 100));
+                    }
+                    if (!window.ui26?.ready) throw new Error('Workspace unavailable');
+                    await window.ui26.ctx.dispatch('chat:open', { session_id: conversationID });
+                    """,
+                    arguments: ["conversationID": id], in: nil, in: .page
+                ) { [weak self] result in
+                    if case .failure = result, self?.openedConversation == id {
+                        self?.openedConversation = nil
+                    }
+                }
+            }
+        }
+
+        func deliverLatestPaymentReturn() {
+            guard finishedLoading, session.isAuthenticated,
+                  SessionValidation.isAuthorizedOrigin(webView?.url, expectedBase: session.remoteBaseURL),
+                  let event = paymentHandoffBridge.returnEvent(for: session),
+                  event != deliveredPaymentReturn else { return }
+            deliveredPaymentReturn = event
+            dispatchHostEvent("mimi:payment-handoff-return", detail: [
+                "ok": true,
+                "handoff_id": event.handoffId,
+                "order_id": event.orderId,
+                "state": event.state.rawValue,
+                "requires_merchant_readback": event.requiresMerchantReadback,
+                "can_claim_paid": event.canClaimPaid,
+                "callback_paid_claim_ignored": event.callbackPaidClaimIgnored,
+            ])
         }
 
         func isAuthorizedFrame(_ frameInfo: WKFrameInfo) -> Bool {
@@ -339,6 +414,7 @@ struct MimiWebView: UIViewRepresentable {
                 if op == "permission", let id = body["id"] as? String, id.allSatisfy({ $0.isNumber }), id.count < 12 {
                     Task { @MainActor in
                         let allowed = await notifications.requestPermission()
+                        if allowed { registerForPush() }
                         webView?.evaluateJavaScript("window.__mimiNotifyResult(\"\(id)\", \(allowed ? "true" : "false"))", completionHandler: nil)
                     }
                 } else if op == "show", let title = body["title"] as? String, let text = body["body"] as? String {
@@ -350,7 +426,9 @@ struct MimiWebView: UIViewRepresentable {
         }
 
         private func dispatchHostEvent(_ eventName: String, detail: [String: Any]) {
-            guard JSONSerialization.isValidJSONObject(detail),
+            guard session.isAuthenticated,
+                  SessionValidation.isAuthorizedOrigin(webView?.url, expectedBase: session.remoteBaseURL),
+                  JSONSerialization.isValidJSONObject(detail),
                   let data = try? JSONSerialization.data(withJSONObject: detail, options: []),
                   let json = String(data: data, encoding: .utf8) else {
                 return
@@ -409,12 +487,10 @@ struct MimiWebView: UIViewRepresentable {
                 authType: authType,
                 userApproved: userApproved
             )
-            pendingPaymentHandoff = request
-
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
                 do {
-                    let outcome = try await self.paymentHandoffBridge.launchHandoff(request, universalLinksOnly: true)
+                    let outcome = try await self.paymentHandoffBridge.launchHandoff(request, session: self.session)
                     self.dispatchHostEvent("mimi:payment-handoff", detail: [
                         "ok": true,
                         "launched": outcome.launched,
@@ -461,7 +537,7 @@ struct MimiWebView: UIViewRepresentable {
             let host = url.host?.lowercased() ?? ""
             let path = url.path
             if host == "payment-handoff", path == "/return" {
-                handlePaymentHandoffReturn(url)
+                onPaymentReturn(url)
                 return
             }
             guard host == "settings",
@@ -478,65 +554,6 @@ struct MimiWebView: UIViewRepresentable {
             webView?.evaluateJavaScript("window.ui26CapabilityCenter?.open?.()")
         }
 
-        private func handlePaymentHandoffReturn(_ url: URL) {
-            if let pending = pendingPaymentHandoff {
-                do {
-                    let event = try paymentHandoffBridge.handleReturnURL(url, pendingRequest: pending)
-                    pendingPaymentHandoff = nil
-                    dispatchHostEvent("mimi:payment-handoff-return", detail: [
-                        "ok": true,
-                        "handoff_id": event.handoffId,
-                        "order_id": event.orderId,
-                        "state": event.state.rawValue,
-                        "requires_merchant_readback": event.requiresMerchantReadback,
-                        "can_claim_paid": false,
-                        "callback_paid_claim_ignored": event.callbackPaidClaimIgnored,
-                    ])
-                    if let baseURL = session.remoteBaseURL, let token = session.sessionToken {
-                        Task { [weak self] in
-                            guard let self = self else { return }
-                            _ = try? await self.paymentHandoffBridge.submitReturnToHost(
-                                baseURL: baseURL,
-                                sessionToken: token,
-                                event: event
-                            )
-                        }
-                    }
-                    return
-                } catch {
-                    dispatchHostEvent("mimi:payment-handoff-return", detail: [
-                        "ok": false,
-                        "state": HandoffState.returnedPendingMerchantReadback.rawValue,
-                        "requires_merchant_readback": true,
-                        "can_claim_paid": false,
-                        "error": String(describing: error),
-                    ])
-                    return
-                }
-            }
-
-            let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-            let queryItems = components?.queryItems ?? []
-            let queryMap = Dictionary(
-                queryItems.compactMap { item -> (String, String)? in
-                    guard let value = item.value else { return nil }
-                    return (item.name, value)
-                },
-                uniquingKeysWith: { _, latest in latest }
-            )
-            let hadPaidClaim = (queryMap["paid"] != nil || queryMap["status"] != nil || queryMap["claimed_status"] != nil)
-            // CRITICAL: Return callback never marks an order paid; always await authoritative merchant readback.
-            dispatchHostEvent("mimi:payment-handoff-return", detail: [
-                "ok": true,
-                "handoff_id": queryMap["handoff_id"] ?? "",
-                "order_id": queryMap["order_id"] ?? "",
-                "state": "RETURNED_PENDING_MERCHANT_READBACK",
-                "requires_merchant_readback": true,
-                "can_claim_paid": false,
-                "callback_paid_claim_ignored": hadPaidClaim,
-            ])
-        }
-
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             guard let url = action.request.url else {
                 decisionHandler(.cancel)
@@ -551,7 +568,9 @@ struct MimiWebView: UIViewRepresentable {
                 return
             }
             if url.scheme?.lowercased() == "mimi" {
-                handleMimiScheme(url)
+                if action.navigationType == .linkActivated, isAuthorizedFrame(action.sourceFrame) {
+                    handleMimiScheme(url)
+                }
                 decisionHandler(.cancel)
                 return
             }

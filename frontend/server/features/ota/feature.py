@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -20,15 +19,12 @@ from deploy.mimi_cli.ota_client import (
     OtaHealthCheckError,
     OtaMigrationError,
     OtaPlatformComplianceError,
-    _atomic_symlink,
     _atomic_write_bytes,
-    enforce_platform_ota_guard,
 )
 from deploy.mimi_cli.ota_tuf import (
     VALID_CHANNELS,
     TufError,
     canonical_json,
-    format_utc_timestamp,
 )
 
 
@@ -237,8 +233,12 @@ def register(app):
         try:
             result = client.apply_update(manual=manual)
         except (OtaClientError, TufError) as exc:
+            if exc.code == "preflight_failed":
+                _write_pending(client, None)
             raise _map_ota_error(exc) from None
         _write_pending(client, None)
+        if result["status"] == "forward_fix_required":
+            raise ApiError(422, "forward_fix_required", result["reason"])
         return result
 
     @app.route("POST", "/api/features/ota/rollback")
@@ -246,69 +246,15 @@ def register(app):
         _authenticate(request)
         client = _resolve_client()
         try:
-            enforce_platform_ota_guard(client.platform)
-            interrupted = client.recover_interrupted_update()
-            if interrupted is not None:
-                _write_pending(client, None)
-                return interrupted
-
-            with client._update_lock():
-                if not client.previous_link.is_symlink():
-                    raise ApiError(409, "NO_ROLLBACK_TARGET", "No previous local LKG installation available")
-                prev_dir = client.previous_link.resolve()
-                manifest_path = prev_dir / "manifest.json"
-                if not prev_dir.is_dir() or not manifest_path.is_file():
-                    raise ApiError(409, "INVALID_ROLLBACK_TARGET", "Previous release directory or manifest missing")
-
-                prev_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-                prev_ver = str(prev_manifest["version"])
-                cur_ver = client.current_version()
-
-                live_schema, _ = client.store.schema_info()
-                prev_schema = int(prev_manifest.get("db_schema_version", 1))
-                if prev_schema < live_schema:
-                    backups = sorted(
-                        client.backups_dir.glob(f"{prev_ver}-to-{cur_ver}-*.sqlite3"),
-                        key=lambda p: p.stat().st_mtime,
-                        reverse=True,
-                    )
-                    if not backups:
-                        raise OtaMigrationError(
-                            "irreversible_schema_downgrade_refused",
-                            f"no DB backup available to revert schema {live_schema} -> {prev_schema}",
-                        )
-                    client.store.restore_from(backups[0])
-
-                _atomic_symlink(prev_dir, client.current_link)
-                client.store.set_dispatch_mode("active")
-                now_ts = format_utc_timestamp(datetime.now(timezone.utc))
-                new_lkg = {
-                    "version": prev_ver,
-                    "release_path": str(prev_dir),
-                    "db_schema_version": prev_schema,
-                    "migration_id": str(prev_manifest.get("migration_id", "rollback")),
-                    "rolled_back_at": now_ts,
-                }
-                _atomic_write_bytes(client.lkg_path, canonical_json(new_lkg), mode=0o644)
-                client._record_history(
-                    {
-                        "event": "manual_rollback",
-                        "from_version": cur_ver,
-                        "restored_version": prev_ver,
-                        "timestamp": now_ts,
-                    }
-                )
-                _write_pending(client, None)
-                return {
-                    "status": "rolled_back",
-                    "from_version": cur_ver,
-                    "active_version": prev_ver,
-                    "release_path": str(prev_dir),
-                }
-        except ApiError:
-            raise
+            result = client.emergency_rollback()
         except (OtaClientError, TufError) as exc:
+            if exc.code in ("no_rollback_target", "invalid_rollback_target"):
+                raise ApiError(409, exc.code.upper(), str(exc)) from None
             raise _map_ota_error(exc) from None
+        _write_pending(client, None)
+        if result["status"] == "forward_fix_required":
+            raise ApiError(422, "forward_fix_required", result["reason"])
+        return result
 
     @app.route("PATCH", "/api/features/ota/config")
     def update_config(request):

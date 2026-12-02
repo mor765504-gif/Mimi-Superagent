@@ -1,7 +1,7 @@
 from test_adapter import CoreCase, ROOT, NOW, IDENTITY
 import sys
 from server.features.mimi_today_brief.adapter import CalendarProjection
-sys.path.append(str(ROOT / '.local/backend'))
+sys.path.append(str(ROOT.parent))
 from adapters.gcal_projection.projection import new_state
 from adapters.gcal_projection.google import GooglePreconditionFailed
 

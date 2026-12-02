@@ -6,31 +6,82 @@ const choicesEn={once:'Allow once',session:'Allow for this session',always:'Alwa
 const choices = {once:'同意这一次',session:'这次对话都同意',always:'以后都同意',deny:'不同意'};
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const states = new Set(['pending','authorizing','authorized','executing','succeeded','failed','denied','expired','cancelled','unknown']);
+const runText = {
+ stop_requested:['已请求停止原运行','Stop requested for the original run'],
+ stop_unknown:['停止结果待核实','Stop outcome unknown'],
+ stopping:['正在停止原运行','Stopping the original run'],
+ cancelled:['原运行已取消','Original run cancelled'],
+ completed:['原运行已结束','Original run completed'],
+ failed:['原运行失败','Original run failed'],
+ interrupted:['原运行已中断','Original run interrupted'],
+};
+
+async function approvalRequest(ctx, path, options) {
+ try {
+  return await ctx.http(path, options);
+ } catch (error) {
+  const messages = {
+   400: ['审批请求不完整或无效，请刷新后重试','This approval request is incomplete or invalid. Refresh to try again.'],
+   401: ['请登录后查看审批','Sign in to review approvals.'],
+   403: ['你没有权限进行此审批操作','You do not have permission to take this approval action.'],
+   404: ['这项审批已不可用','This approval is no longer available.'],
+   409: ['审批已变化，请刷新后重新确认','This approval changed. Refresh it and review the action again.'],
+  };
+  const fallback = options?.method === 'POST'
+   ? ['无法确认操作结果，请先刷新状态','The action could not be confirmed. Refresh its status before trying again.']
+   : ['无法读取审批状态，请刷新后重试','The approval status could not be loaded. Refresh to try again.'];
+  throw Object.assign(new Error(say(...(messages[error?.status] || fallback))), {status:error?.status});
+ }
+}
+
+async function bindBody(operation, approval, requestKey, extra) {
+ const body = {
+  session_id: approval.session_id,
+  run_id: approval.run_id,
+  request_id: approval.request_id,
+  request_key: requestKey,
+  expected_version: approval.version,
+  expected_generation: approval.generation ?? null,
+  ...extra,
+ };
+ const fields = [
+  operation, approval.approval_id, body.session_id, body.run_id, body.request_id,
+  body.request_key, body.expected_version, body.expected_generation, body.choice ?? null,
+ ];
+ try {
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(fields)));
+  body.body_hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+ } catch {
+  throw new Error(say('无法校验审批请求，请重新打开应用后重试','The approval request could not be verified. Reopen the app and try again.'));
+ }
+ return body;
+}
+
 export function statusText(a) {
- const labels = {pending:'等待点头',authorizing:'正在确认授权，请稍候',authorized:'已授权，等待动作结果',executing:'已授权，执行中',succeeded:a.receipt?.status==='succeeded'?'已完成':'等待动作结果确认',failed:'执行失败，请查看动作回执',denied:'已拒绝，未执行',expired:'已过期，未执行',cancelled:'已撤回，未执行',unknown:'动作结果待核实，请勿重复执行'};
- const labelsEn={pending:'Approval needed',authorizing:'Confirming authorization',authorized:'Authorized; awaiting result',executing:'Authorized; running',succeeded:a.receipt?.status==='succeeded'?'Completed':'Awaiting result confirmation',failed:'Execution failed; inspect receipt',denied:'Denied; not executed',expired:'Expired; not executed',cancelled:'Withdrawn; not executed',unknown:'Outcome unknown; do not repeat'};
- let text=(english()?labelsEn:labels)[a.status] || say('状态待核实','Status unknown');
- if(a.undo?.status==='compensated') text+=say('；补偿已完成，原执行记录保留','; Compensation completed; original record retained');
- if(a.undo?.status==='corrected') text+=say('；更正已记录，原执行事实保留','; Correction recorded; execution retained');
- if(a.undo?.status==='irreversible') text+=say('；动作已发生，不可撤回','; Action occurred and cannot be undone');
- if(a.undo?.status==='pending') text+=say('；正在补偿','; Compensation in progress');
- if(a.undo?.status==='failed') text+=say('；补偿失败，原动作仍有效','; Compensation failed; original action remains');
- if(a.undo?.status==='unknown') text+=say('；补偿结果待核实','; Compensation outcome unknown');
- if(a.undo?.status==='in_progress') text+=say('；动作执行中，暂不能撤回','; Action running; cannot undo yet');
- if(a.run_status==='stop_requested')text+=say('；已请求停止原运行','; Stop requested');
- if(a.run_status==='stop_unknown')text+=say('；停止结果待核实','; Stop outcome unknown');
- if(a.run_status==='stopping') text+=say('；正在停止原运行','; Stopping');
- if(['cancelled','completed','failed','interrupted'].includes(a.run_status))text+=say('；原运行：','; Run: ')+a.run_status;
+ const labels = {pending:'等待点头',authorizing:'正在确认授权，请稍候',authorized:'已授权，等待动作结果',executing:'已授权，执行中',succeeded:a.receipt?.status==='succeeded'?'已完成':'等待动作结果确认',failed:'执行失败',denied:'已拒绝，未执行',expired:'已过期，未执行',cancelled:'已撤回，未执行',unknown:'动作结果待核实，请勿重复执行'};
+ const labelsEn={pending:'Approval needed',authorizing:'Confirming authorization',authorized:'Authorized, awaiting the result',executing:'Authorized and running',succeeded:a.receipt?.status==='succeeded'?'Completed':'Awaiting result confirmation',failed:'The action failed',denied:'Denied before execution',expired:'Expired before execution',cancelled:'Withdrawn before execution',unknown:'Outcome unknown. Avoid repeating the action.'};
+ const labelsForLanguage=english()?labelsEn:labels;
+ let text=Object.hasOwn(labelsForLanguage,a.status)?labelsForLanguage[a.status]:say('状态待核实','Status unknown');
+ if(a.status==='authorized' && a.authorization?.status==='submitting') text=say('正在确认授权，请稍候','Confirming authorization');
+ if(a.status==='cancelled' && a.revocation_error) text=say('权限已失效，动作未执行','Permission is no longer valid. The action did not run.');
+ if(a.undo?.status==='compensated') text+=say('。补偿已完成，原执行记录保留','. Compensation completed and the original record was kept');
+ if(a.undo?.status==='corrected') text+=say('。更正已记录，原执行记录保留','. Correction recorded and the original record was kept');
+ if(a.undo?.status==='irreversible') text+=say('。无法确认撤回原动作','. Undo of the original action could not be confirmed');
+ if(a.undo?.status==='pending') text+=say('。正在补偿','. Compensation in progress');
+ if(a.undo?.status==='failed') text+=say('。补偿失败','. Compensation failed');
+ if(a.undo?.status==='unknown') text+=say('。补偿结果待核实','. Compensation outcome unknown');
+ if(a.undo?.status==='in_progress') text+=say('。动作执行中，需等待结果','. The action is still running. Wait for the result');
+ if(Object.hasOwn(runText,a.run_status))text+=say('。','. ')+say(...runText[a.run_status]);
  return text;
 }
 export function approvalMarkup(a, busy=false) {
  const deadline=a.deadline?new Date(a.deadline*1000).toLocaleString():say('未提供','Not provided');
  const button=(act,value,label,cls='')=>`<button class="${cls}" data-act="${act}" data-id="${esc(a.approval_id)}" data-v="${esc(value)}"${busy?' disabled':''}>${esc(label)}</button>`;
+ const undoLabel=['pending','authorized'].includes(a.status)?say('撤销审批','Revoke approval'):say('撤销','Undo');
  return `<span class="k">${esc(a.summary)}</span><p>${say('期限：','Deadline: ')}${esc(deadline)}</p><span role="status">${esc(statusText(a))}</span>`+
  (a.status==='pending'?`<div class="decide">${a.allowed_choices.map(c=>button('decide',c,(english()?choicesEn:choices)[c],c==='deny'?'no':'yes')).join('')}</div>`:'')+
- `<div class="after">${button('undo','', say('撤销','Undo'))}${button('approval-stop','',say('停止','Stop'))}${button('approval-refresh','',say('刷新状态','Refresh status'))}</div>`+
- (a.receipt?`<p>${say('动作回执：','Action receipt: ')}${esc(a.receipt.receipt_id)} · ${esc(a.receipt.detail || a.receipt.status)}</p>`:'')+
- (a.undo?.detail?`<p>${esc(a.undo.detail)}</p>`:'');
+ `<div class="after">${button('undo','',undoLabel)}${button('approval-stop','',say('停止','Stop'))}${button('approval-refresh','',say('刷新状态','Refresh status'))}</div>`+
+ (a.receipt?.receipt_id?`<p>${say('已记录动作回执','Action receipt recorded')}</p>`:'');
 }
 export function createApprovalController(ctx) {
  const records=new Map(),inflight=new Map(),keys=new Map(),renderedMarkup=new WeakMap(),expiryTimers=new Map();
@@ -44,8 +95,9 @@ export function createApprovalController(ctx) {
  const permitted=s=>ctx.auth?.authenticated && ctx.auth?.principal && ctx.auth.allowed_sessions?.includes(s);
  function ingest(a) {
   if(!a || !permitted(a.session_id))throw new Error('审批不属于宿主授权会话');
-  for(const field of ['approval_id','request_id','session_id','run_id','message_id']) if(typeof a[field]!=='string'||!a[field])throw new Error('审批缺少真实身份：'+field);
+  for(const field of ['approval_id','request_id','session_id','run_id','message_id']) if(typeof a[field]!=='string'||!a[field])throw new Error(say('审批信息不完整，请刷新后重试','This approval is missing information. Refresh to try again.'));
   if(!Number.isFinite(a.deadline)||!Number.isInteger(a.version)||!states.has(a.status)||!Array.isArray(a.allowed_choices)||a.allowed_choices.some(c=>!Object.hasOwn(choices,c)))throw new Error('审批状态格式无效');
+  if(a.generation!=null && (!Number.isSafeInteger(a.generation)||a.generation<0))throw new Error(say('无法确认审批权限，请刷新后重试','The approval permissions could not be verified. Refresh to try again.'));
   const old=records.get(a.approval_id);
   if(old && ['session_id','run_id','request_id','message_id'].some(k=>old[k]!==a[k]))throw new Error('审批身份发生冲突');
   if(old && old.version>=a.version)return old;
@@ -60,15 +112,23 @@ export function createApprovalController(ctx) {
  }
  const base=a=>`/api/features/approval/items/${encodeURIComponent(a.approval_id)}`;
  const query=a=>`?session_id=${encodeURIComponent(a.session_id)}&run_id=${encodeURIComponent(a.run_id)}`;
- async function refresh(p) {const a=target(p);return ingest(await ctx.http(base(a)+query(a)));}
+ async function refresh(p) {const a=target(p);return ingest(await approvalRequest(ctx,base(a)+query(a)));}
  async function mutate(p,operation,extra={}) {
   const a=target(p),key=a.approval_id;
+  if(Object.hasOwn(ctx.auth,'actor')&&ctx.auth.actor!=='user')throw new Error(say('只有已登录的用户可以处理审批','Only a signed-in user can take approval actions.'));
   if(inflight.has(key)){const current=inflight.get(key);if(current.operation!==operation||current.choice!==extra.choice)throw new Error('原审批操作尚在处理中');return current.promise;}
-  const retryKey=[key,a.version,operation,extra.choice||''].join(':');
+  const retryKey=JSON.stringify([key,a.version,a.generation??null,operation,extra.choice??null]);
   if(!keys.has(retryKey))keys.set(retryKey,globalThis.crypto.randomUUID());
   const work=Promise.resolve().then(async()=>{
-   try {const result=await ctx.http(base(a)+'/'+operation,{method:'POST',body:{session_id:a.session_id,run_id:a.run_id,request_id:a.request_id,expected_version:a.version,request_key:keys.get(retryKey),...extra}});return ingest(result);}
-   catch(error) {if(error.status===409)return refresh({id:a.approval_id});if(error.status===503){try{await refresh({id:a.approval_id});}catch{ /* Keep the original uncertain-outcome error visible. */ }}throw error;}
+   try {
+    const body=await bindBody(operation,a,keys.get(retryKey),extra);
+    const result=await approvalRequest(ctx,base(a)+'/'+operation,{method:'POST',body});
+    return ingest(result);
+   } catch(error) {
+    if(error.status===409)return refresh({id:a.approval_id});
+    if(error.status>=500){try{await refresh({id:a.approval_id});}catch{ /* Keep the operation error visible. */ }}
+    throw error;
+   }
    finally {inflight.delete(key);render();}
   });inflight.set(key,{operation,choice:extra.choice,promise:work});render();return work;
  }
@@ -111,13 +171,13 @@ export function createApprovalController(ctx) {
    if(!card){card=thread.ownerDocument.createElement('section');card.className='guard approval-card';card.dataset.approvalHostCard='';thread.append(card);}
    card.dataset.approvalId=a.approval_id;card.dataset.sessionId=a.session_id;card.dataset.runId=a.run_id;card.dataset.requestId=a.request_id;
    card.setAttribute('aria-label','审批 '+a.summary);
-   const html=approvalMarkup(a,inflight.has(a.approval_id))+`<p>${say('运行：','Run: ')}${esc(a.run_id)} · ${say('请求：','Request: ')}${esc(a.request_id)}</p>`;
+   const html=approvalMarkup(a,inflight.has(a.approval_id));
    if(renderedMarkup.get(card)!==html){renderedMarkup.set(card,html);card.innerHTML=html;}
   }
  }
  async function load(session_id,run_id) {
   if(!permitted(session_id))throw new Error('会话未授权');
-  const result=await ctx.http('/api/features/approval/items?session_id='+encodeURIComponent(session_id)+(run_id?'&run_id='+encodeURIComponent(run_id):''));
+  const result=await approvalRequest(ctx,'/api/features/approval/items?session_id='+encodeURIComponent(session_id)+(run_id?'&run_id='+encodeURIComponent(run_id):''));
   if(!disposed)result.items.forEach(ingest);return result.items;
  }
  function bindSession({view,session_id}){if(typeof view!=='string'||!permitted(session_id))throw new Error('会话未授权');sessions.set(view,session_id);render();}

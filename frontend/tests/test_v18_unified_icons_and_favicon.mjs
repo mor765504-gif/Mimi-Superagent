@@ -159,6 +159,47 @@ test('Iconify-compatible local namespace resolution & honest brandHit/genericFal
   assert.ok(stats.genericFallbacks >= 2);
 });
 
+test('Payment identities resolve offline to the pinned PNGs or an honest functional fallback', (t) => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(ICONS_DIR, 'manifest.json'), 'utf8'));
+  const fetch = t.mock.method(globalThis, 'fetch', () => { throw new Error('expected offline resolution'); });
+  for (const [id, network, filename] of [
+    ['visa', 'visa', 'creditcard_visa.png'],
+    ['visa_intelligent_commerce', 'visa', 'creditcard_visa.png'],
+    ['mastercard', 'mastercard', 'creditcard_mastercard.png'],
+    ['mastercard_agent_pay', 'mastercard', 'creditcard_mastercard.png'],
+    ['unionpay', 'unionpay', 'unionpay.png'],
+  ]) {
+    const resolved = resolveIcon({ id });
+    assert.equal(resolved.src, `/web/assets/icons/payment/${filename}`);
+    assert.equal(resolved.source, 'brand_local');
+    assert.equal(resolved.brand_scope, id === network ? 'identity' : 'vendor');
+    assert.equal(resolved.brandHit, true);
+    assert.equal(resolved.genericFallback, false);
+    assert.equal(resolved.upstream, `${manifest.payment.repo}@${manifest.payment.commit}`);
+    const entry = manifest.payment.icons[network];
+    assert.equal(resolved.src, entry.path);
+    const png = fs.readFileSync(path.join(ICONS_DIR, 'payment', filename));
+    assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    assert.equal(createHash('sha256').update(png).digest('hex'), entry.sha256);
+    assert.ok(renderIconHTML({ id }).includes(`src="${resolved.src}"`));
+  }
+  for (const id of ['paypal', 'stripe', 'shopify']) {
+    const resolved = resolveIcon({ id, kind: 'payment' });
+    assert.equal(resolved.src, `/web/assets/icons/brand/${id}.svg`);
+    assert.equal(resolved.brandHit, true);
+  }
+  for (const id of ['alipay', 'wechat_pay', 'apple_pay']) {
+    const resolved = resolveIcon({ id });
+    assert.equal(resolved.id, 'creditcard');
+    assert.equal(resolved.source, 'system_fallback');
+    assert.equal(resolved.brandHit, false);
+    assert.equal(resolved.genericFallback, true);
+    assert.match(renderIconHTML({ id }), /data-icon-id="creditcard".*<svg.*<rect/);
+    assert.equal(UNSAFE_SVG_PATTERN.test(resolved.inlineSvg), false);
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
 test('VSCode Icons filetype.js & DSH + prototype.js Library wiring', async () => {
   assert.equal(EXTENSION_TO_FILETYPE.py, 'python');
   assert.equal(EXTENSION_TO_FILETYPE['tar.gz'], 'archive');
@@ -351,4 +392,75 @@ test('Lazy client-side favicon enrichment in activity & GenUI deduplicates, vali
   assert.equal(queued, true);
   await new Promise((r) => setTimeout(r, 15));
   assert.equal(getCachedSiteFavicon('offline-site.org'), null);
+});
+
+test('Lazy favicon cache retries failures, expires hits and invalidates failed images', async (t) => {
+  resetSiteFaviconClientCache();
+  t.after(resetSiteFaviconClientCache);
+  let now = 1_000;
+  t.mock.method(Date, 'now', () => now);
+  const { doc } = createTestDom({ lang: 'en' });
+  let element = doc.createElement('img');
+  const host = 'public-docs.org';
+  const url = `https://${host}/guide`;
+  const cachedPath = `/cache/site-icons/${'c'.repeat(64)}.png`;
+  let calls = 0;
+  const fetchFn = async () => {
+    calls += 1;
+    const src = calls === 1 ? 'data:image/svg+xml,<svg></svg>' : cachedPath;
+    return {
+      ok: true,
+      async json() { return { items: [{ favicon_host: host, cached_favicon_url: src }] }; },
+    };
+  };
+  const enqueue = () => enqueueSiteFaviconResolution([{ source_url: url, element }], { fetchFn });
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(enqueue(), true);
+  await flush();
+  assert.equal(getCachedSiteFavicon(host), null);
+  assert.equal(enqueue(), false);
+
+  now += 60_000;
+  assert.equal(enqueue(), true);
+  await flush();
+  assert.equal(getCachedSiteFavicon(host).cached_favicon_url, cachedPath);
+  assert.equal(element.getAttribute('src'), cachedPath);
+  // A subsequent render can insert the cached path before enrichment runs.
+  element = doc.createElement('img');
+  element.setAttribute('src', cachedPath);
+  assert.equal(enqueue(), false);
+  element.dispatchEvent({ type: 'error', target: element });
+  assert.equal(element.getAttribute('src'), '/web/assets/icons/system/globe.svg');
+  assert.equal(getCachedSiteFavicon(host), null);
+  assert.equal(enqueue(), true);
+  await flush();
+  assert.equal(element.getAttribute('src'), cachedPath);
+
+  now += 3_600_000;
+  assert.equal(getCachedSiteFavicon(host), null);
+  assert.equal(enqueue(), true);
+  await flush();
+  assert.equal(calls, 4);
+});
+
+test('Resetting the favicon cache discards outdated in-flight responses', async (t) => {
+  resetSiteFaviconClientCache();
+  t.after(resetSiteFaviconClientCache);
+  const host = 'public-docs.org';
+  const items = [{ source_url: `https://${host}/` }];
+  let finish;
+  const pendingResponse = new Promise(resolve => { finish = resolve; });
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  assert.equal(enqueueSiteFaviconResolution(items, { fetchFn: () => pendingResponse }), true);
+  await flush();
+  resetSiteFaviconClientCache();
+  finish({
+    ok: true,
+    async json() {
+      return { items: [{ favicon_host: host, cached_favicon_url: `/cache/site-icons/${'d'.repeat(64)}.png` }] };
+    },
+  });
+  await flush();
+  assert.equal(getCachedSiteFavicon(host), null);
 });

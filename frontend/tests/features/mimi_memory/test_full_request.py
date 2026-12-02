@@ -10,12 +10,11 @@ import sys
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from test_socket import SocketTests, AUTH, GRANT, feature, MimiMemoryProvider, MemoryManager, CoreServer
+from test_socket import SocketTests, AUTH, GRANT, feature, MimiMemoryProvider, MemoryManager, CoreServer, HERMES
 import os
 
 ROOT = Path(__file__).resolve().parents[3]
-HERMES = Path('/Users/run176504/.hermes/hermes-agent')
-PATCH = ROOT/'.local/backend/deploy/hermes/patch_hermes_memory_prompt.py'
+PATCH = ROOT.parent / 'deploy/hermes/patch_hermes_memory_prompt.py'
 
 
 def digest(path):
@@ -128,11 +127,6 @@ class FullRequestTests(SocketTests):
         self.assertEqual(client.chat.completions.create.call_count,4)
         self.assertEqual(self.host.services['mimi_memory'].snapshot(AUTH,GRANT['scope'])['facts'],[])
         self.assertEqual(installed,{name:digest(HERMES/'agent'/name) for name in names})
-        evidence=dict(layer='isolated real Core socket / actual Hermes assembly / controlled SDK capture; no network',
-            installed_source=str(HERMES),installed_sha256=installed,
-            isolated_sha256={name:digest(runtime/'agent'/name) for name in names},patch_sha256=digest(PATCH),
-            patch_outputs=outputs,requests=captured,withdrawal=forgotten)
-        (Path(__file__).parent/'attempt2-full-request-capture.json').write_text(json.dumps(evidence,indent=2)+'\n')
 
 
 def load_tests(loader,tests,pattern):

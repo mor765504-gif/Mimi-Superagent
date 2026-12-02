@@ -22,6 +22,7 @@ export const DENIED_COMMERCIAL_SURFACES = Object.freeze([
 
 export const OFFICIAL_T0_DISCLOSURE = '官方T0付费服务';
 export const CLOUD_REFERRAL_DISCLOSURE = '腾讯云推广链接，可能获得佣金';
+const VERIFIED_REFERRAL_STATUSES = new Set(['VERIFIED_REFERRAL', 'AUTHORIZED', 'ACTIVE', 'VERIFIED']);
 
 export const NEUTRAL_CLOUD_ALTERNATIVES = Object.freeze([
   Object.freeze({
@@ -417,7 +418,8 @@ export function renderCommercialSettingsHTML(stateInput, options = {}) {
 
   const refUrl = safeHref(s.referral?.referral_url);
   const referralStatus = String(s.referral?.status || 'WAIT_REFERRAL');
-  const showReferralPromo = commercialOn && s.flags?.cloud_referral !== false && referralStatus === 'VERIFIED' && Boolean(refUrl);
+  const showReferralPromo = commercialOn && s.flags?.cloud_referral !== false
+    && VERIFIED_REFERRAL_STATUSES.has(referralStatus) && Boolean(refUrl);
 
   const cloudAdvisorHtml = `<div class="v18-notice-box" data-commercial-cloud-advisor style="margin:0">
     <b>${t('云服务器选购参考（不转售、不绑定）', 'Cloud Buying Advisor (No Resale / Lock-in)')}</b>

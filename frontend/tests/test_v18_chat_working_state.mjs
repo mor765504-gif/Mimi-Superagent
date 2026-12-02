@@ -322,7 +322,7 @@ test('>=180ms shows single breathing row, distinguishes thinking/reading, 4 para
   handle.destroy();
 });
 
-test('Collapse within 100ms when plain work finishes without sources', () => {
+test('Thinking switches to a tool call and collapses within 100ms after completion', () => {
   const { doc, view, root, advance } = createMockDom();
   const handle = renderChatWorkingRow(
     [{ activity_id: 'r1', type: 'reasoning', status: 'running' }],
@@ -336,14 +336,27 @@ test('Collapse within 100ms when plain work finishes without sources', () => {
     },
   );
   advance(200);
+  const dots = handle.element.querySelector('.cwr-dots');
+  assert.equal(handle.getState().label, '正在思考');
+  assert.equal(dots.hidden, false);
+
+  const tool = { activity_id: 't1', type: 'tool', tool_name: 'Calendar', status: 'running' };
+  handle.update([
+    { activity_id: 'r1', type: 'reasoning', status: 'completed' },
+    tool,
+  ], { sessionStatus: 'running', hasVisibleBody: true });
+  advance(80);
   assert.equal(handle.element.hidden, false);
+  assert.equal(handle.getState().label, '正在调用 Calendar');
+  assert.equal(dots.hidden, false);
 
   handle.update(
-    [{ activity_id: 'r1', type: 'reasoning', status: 'completed' }],
+    [{ ...tool, status: 'completed' }],
     { sessionStatus: 'completed', hasVisibleBody: true },
   );
   advance(85); // coalesce
   assert.equal(handle.element.getAttribute('data-state'), 'collapsing');
+  assert.equal(dots.hidden, true);
   advance(100); // collapse <= 100ms
   assert.equal(handle.element.hidden, true);
   assert.equal(handle.getState().visible, false);

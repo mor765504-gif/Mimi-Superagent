@@ -19,13 +19,16 @@ The server supplies `approval_id,request_id,session_id,run_id`, summary,
 allowed_choices, absolute Unix deadline, monotonic version, status, authorization,
 receipt, undo, and run_status. The legacy `message_id` slot can be a UI-only card
 key (`message_id_source='ui_only'`); no native row identity is inferred from it.
-Every card carries its exact run/request/session attributes and visible run label.
+Every card carries its exact run, request and session attributes.
 Terminal native events also re-read cards whose original run is stopping, using
 the host authority's original-run reader.
 
-Local in-flight dedupe, stable request keys, server version checks and conflict
-readback are independent. Authorization, execution, run termination and supported
-compensation remain separate facts. Expiry is re-read from the native authority.
+Each mutation sends the original card version and generation, a stable request
+key, and a SHA-256 hash that includes the exact action and target. Conflict
+readback refreshes the card before another decision. The card describes
+authorization, execution, run termination and compensation from their own
+recorded statuses. The approval buttons and messages use localized product
+copy. Expiry is re-read from the native authority.
 Disposal removes subscriptions, observers, timers and mounted host cards, and
 prevents a late list response from repopulating the disposed controller.
 

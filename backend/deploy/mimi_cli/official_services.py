@@ -7,6 +7,8 @@ Design invariants:
   user disable (`False`).
 - Strict commercial surface allowlist: ONLY `first_run_service_picker`,
   `model_settings_balance`, and `cloud_buying_advisor` may display commercial entries.
+  `cloud_buying_advisor` is the dedicated view opened by an active cloud-shopping choice.
+  Hosting or shopping intent inside a conversation does not change its surface.
   `chat`, `research`, `genui`, `task_result`, and any other surface are hard-denied.
 - Explicit disclosures (`官方T0付费服务`, `腾讯云推广链接，可能获得佣金`) and mandatory
   same-screen non-referral / BYO / custom provider alternatives are always returned.
@@ -36,13 +38,8 @@ DISTRIBUTION_FLAGS: tuple[str, ...] = (
     "commercial_recommendations",
 )
 
-ALLOWED_COMMERCIAL_SURFACES: frozenset[str] = frozenset(
-    {
-        "first_run_service_picker",
-        "model_settings_balance",
-        "cloud_buying_advisor",
-    }
-)
+_OFFICIAL_T0_SURFACES = frozenset({"first_run_service_picker", "model_settings_balance"})
+ALLOWED_COMMERCIAL_SURFACES = _OFFICIAL_T0_SURFACES | {"cloud_buying_advisor"}
 
 DENIED_COMMERCIAL_SURFACES: frozenset[str] = frozenset(
     {
@@ -296,6 +293,7 @@ class OfficialServicesConfigStore:
         """Compute effective flags by merging server distribution_flags with user_overrides.
 
         Explicit user disable (`False`) ALWAYS wins over server distribution flags.
+        Active Mimi Pure suppresses recommendations and referrals while preserving Official T0 access.
         """
         with self._lock:
             merged: dict[str, bool] = {}
@@ -309,6 +307,9 @@ class OfficialServicesConfigStore:
                     merged[key] = dist if key == "official_t0" and not dist else True
                 else:
                     merged[key] = dist
+            if self._state["pure_mode"]["enabled"]:
+                merged["commercial_recommendations"] = False
+                merged["cloud_referral"] = False
             return merged
 
     def get_state_snapshot(self) -> dict[str, Any]:
@@ -412,10 +413,12 @@ class OfficialServicesConfigStore:
         """Persist plugin installation state (`installed: bool`) in official_services.json."""
         if type(installed) is not bool:
             raise OfficialServicesError("E_INVALID_FLAG_VALUE", "installed must be bool")
+        if not installed:
+            return self.set_pure_mode(False, installed=False, plugin_id=plugin_id, source=source)
         with self._lock:
             prev_enabled = bool(self._state["pure_mode"].get("enabled", False))
             self._state["pure_mode"] = {
-                "enabled": prev_enabled if installed else False,
+                "enabled": prev_enabled,
                 "installed": installed,
                 "plugin_id": plugin_id,
                 "source": source,
@@ -457,6 +460,7 @@ class OfficialServicesConfigStore:
                     "updated_at": _utc_now_iso(),
                 }
             else:
+                was_enabled = self._state["pure_mode"]["enabled"]
                 prev_installed = bool(self._state["pure_mode"].get("installed", False))
                 next_installed = prev_installed if installed is None else installed
                 self._state["pure_mode"] = {
@@ -469,6 +473,9 @@ class OfficialServicesConfigStore:
                 if restore_recommendations:
                     self._state["user_overrides"]["commercial_recommendations"] = True
                     self._state["user_overrides"]["cloud_referral"] = True
+                elif was_enabled:
+                    self._state["user_overrides"]["commercial_recommendations"] = False
+                    self._state["user_overrides"]["cloud_referral"] = False
             self._state["last_toggle_source"] = source
             self._persist_locked()
             return self.get_state_snapshot()
@@ -516,22 +523,22 @@ class OfficialServicesConfigStore:
                 "pure_mode_enabled": bool(self._state["pure_mode"].get("enabled")),
             }
 
-        eff = self.effective_flags()
+        surface = surface.strip()
+        with self._lock:
+            eff = self.effective_flags()
+            pure_enabled = self._state["pure_mode"]["enabled"]
+        is_cloud_advisor = surface == "cloud_buying_advisor"
         commercial_on = eff["commercial_recommendations"]
-        show_official_t0_promo = commercial_on and eff["official_t0"]
-        show_cloud_referral = commercial_on and eff["cloud_referral"] and surface == "cloud_buying_advisor"
-        show_purchase_prompt = commercial_on and (
-            (surface in ("first_run_service_picker", "model_settings_balance") and eff["official_t0"])
-            or (surface == "cloud_buying_advisor" and eff["cloud_referral"])
-        )
+        show_official_t0_promo = commercial_on and eff["official_t0"] and surface in _OFFICIAL_T0_SURFACES
+        show_cloud_referral = commercial_on and eff["cloud_referral"] and is_cloud_advisor
         # Existing T0 users retain direct access to their balance/invoices/billing even in Pure mode.
-        show_account_billing_access = bool(
+        show_account_billing_access = show_official_t0_promo or bool(
             existing_t0_user and surface == "model_settings_balance"
-        ) or (show_official_t0_promo and surface in ("first_run_service_picker", "model_settings_balance"))
+        )
 
         disclosures: dict[str, str] = {}
         entries: list[dict[str, Any]] = []
-        if show_official_t0_promo and surface in ("first_run_service_picker", "model_settings_balance"):
+        if show_official_t0_promo:
             disclosures["official_t0"] = OFFICIAL_T0_DISCLOSURE
             entries.append(
                 {
@@ -564,7 +571,7 @@ class OfficialServicesConfigStore:
 
         alternatives = (
             list(NEUTRAL_CLOUD_ALTERNATIVES)
-            if surface == "cloud_buying_advisor"
+            if is_cloud_advisor
             else list(NEUTRAL_SERVICE_ALTERNATIVES)
         )
 
@@ -573,12 +580,12 @@ class OfficialServicesConfigStore:
             "allowed": True,
             "show_official_t0_promo": show_official_t0_promo,
             "show_cloud_referral": show_cloud_referral,
-            "show_purchase_prompt": show_purchase_prompt,
+            "show_purchase_prompt": show_official_t0_promo or show_cloud_referral,
             "show_account_billing_access": show_account_billing_access,
             "disclosures": disclosures,
             "entries": entries,
             "alternatives": alternatives,
-            "pure_mode_enabled": bool(self._state["pure_mode"].get("enabled")),
+            "pure_mode_enabled": pure_enabled,
             "effective_flags": eff,
         }
 

@@ -17,6 +17,7 @@ Proves against REAL local Streamable HTTP and REAL Stdio JSON-RPC 2.0 MCP server
 """
 from __future__ import annotations
 
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -35,11 +36,18 @@ from adapters.plugin_gateway.mcp import (
     ReadbackVerification,
     audit_277_official_mcp_candidates,
 )
+from deploy.mimi_cli.capabilities import (
+    build_native_service_catalog,
+    filter_services_by_region,
+    get_native_service_registry,
+)
 from deploy.mimi_cli.native_service_registry import (
+    CANDIDATE_SERVICE_RECORDS,
     ChannelHistoryAccessDenied,
     GrantRequiredError,
     NativeServiceRegistry,
     ServiceExcludedError,
+    UnsupportedServiceActionError,
 )
 
 
@@ -590,6 +598,113 @@ class V18Mcp277ParallelAuditTests(unittest.TestCase):
         self.assertTrue(ok_rb["verified"])
         self.assertEqual(ok_rb["readback_state"], "READBACK_OK")
         self.assertTrue(reg.get_record("calendly")["states"]["official_mcp_verified"])
+
+
+class V18RegistryConvergenceTests(unittest.TestCase):
+    def test_unified_catalog_preserves_every_base_record_and_appends_only_new_ids(self) -> None:
+        baseline = CANDIDATE_SERVICE_RECORDS
+        self.assertEqual(len(baseline), 277)
+        # Content and order of the original rows at 6e7ff9f1.
+        baseline_json = json.dumps(baseline, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        self.assertEqual(hashlib.sha256(baseline_json).hexdigest(),
+                         "6153d3539302ea01ed7bf01cbedb26745d962458678b696582dbfb0857376738")
+
+        catalog = build_native_service_catalog()
+        base_ids = [row["service_id"] for row in baseline]
+        self.assertEqual([row["service_id"] for row in catalog[:277]], base_ids)
+        self.assertEqual({row["service_id"] for row in catalog[277:]}, {
+            "apple_maps", "weatherkit", "visa_vic", "visa_agent_mcp", "visa_developer_mcp",
+            "mastercard_agent_pay", "mastercard_agent_connect", "mastercard_ap4m",
+            "mastercard_developers_mcp", "tencent_cloud_compute", "foodpanda", "grabfood",
+            "taobao_shangou", "jd_waimai",
+        })
+        self.assertEqual(len(catalog), len({row["service_id"] for row in catalog}))
+        self.assertTrue(all(row["record_origin"] == "v18_incremental_20261203" for row in catalog[277:]))
+        fields = {
+            "official_owner", "attribution_tier", "license_spdx", "commercial_approval_required",
+            "supported_regions", "blocked_regions", "account_eligibility", "execution_boundary",
+        }
+        self.assertTrue(all(fields <= row.keys() for row in catalog))
+
+        unverified_ids = {
+            row["service_id"] for row in baseline
+            if row["tier"] == "E" and row["provenance"] in ("official_mcp", "official_sdk")
+        }
+        registry = get_native_service_registry()
+        for projected in (catalog[:277], registry.export_277_service_disposition()["records"]):
+            unverified = [row for row in projected if row["service_id"] in unverified_ids]
+            self.assertEqual(len(unverified), 160)
+            self.assertTrue(all(row["provenance"] == row["attribution_tier"] == "unverified_candidate"
+                                and not row["is_official"] for row in unverified))
+        official_counts = registry.export_277_service_disposition()["provenance_counts"]
+        self.assertEqual(official_counts["unverified_candidate"], 160)
+        self.assertEqual(official_counts["official_mcp"], 67)
+        self.assertEqual(official_counts["official_sdk"], 23)
+
+    def test_meituan_local_life_and_food_delivery_resolve_to_different_rows(self) -> None:
+        registry = get_native_service_registry()
+        local = registry.get_record("meituan")
+        delivery = registry.get_record("meituan_waimai")
+        self.assertEqual(local["service_id"], "meituan")
+        self.assertEqual(local["category"], "本地生活")
+        self.assertEqual(local["execution_boundary"], "standard_mcp")
+        self.assertEqual(delivery["service_id"], "svc_58c2261e")
+        self.assertEqual(delivery, registry.get_record("美团外卖"))
+        self.assertEqual(delivery, registry.get_record("svc_58c2261e"))
+
+    def test_six_food_delivery_candidates_are_deferred_and_payment_mcp_is_isolated(self) -> None:
+        registry = get_native_service_registry()
+        food = {"svc_58c2261e", "uber_eats", "foodpanda", "grabfood", "taobao_shangou", "jd_waimai"}
+        payment = {
+            "visa_vic", "visa_agent_mcp", "visa_developer_mcp", "mastercard_agent_pay",
+            "mastercard_agent_connect", "mastercard_ap4m", "mastercard_developers_mcp",
+        }
+        for boundary, ids in (("deferred_investigation", food), ("isolated_payment_gateway", payment)):
+            with self.subTest(boundary=boundary):
+                self.assertEqual({r["service_id"] for r in registry.list_records()
+                                  if r["execution_boundary"] == boundary}, ids)
+                for service_id in ids:
+                    discovery = registry.discover_tools(service_id)
+                    self.assertEqual(discovery["disposition"], "INVESTIGATION_PENDING")
+                    self.assertEqual(discovery["tools"], [])
+                    readiness = registry.set_orthogonal_state(
+                        service_id, auth_state="AUTHORIZED", probe_state="PROBED_OK",
+                        readback_state="READBACK_OK", official_mcp_verified=True,
+                    )
+                    self.assertEqual(readiness["availability"], "UNVERIFIED")
+                    with self.assertRaisesRegex(UnsupportedServiceActionError, boundary):
+                        registry.bind_mcp_server(service_id, None)
+                    with self.assertRaisesRegex(UnsupportedServiceActionError, boundary):
+                        registry.execute_bound_mcp_tool(service_id, "order", principal="alice")
+
+    def test_iso_filter_handles_global_coverage_country_blocks_and_unknown_markets(self) -> None:
+        def ids(country_code: str) -> set[str]:
+            return {r["service_id"] for r in filter_services_by_region(country_code)}
+
+        cn = ids(" cn ")
+        self.assertTrue({"apple_maps", "weatherkit", "didi", "meituan", "svc_58c2261e", "jd_waimai", "taobao_shangou"} <= cn)
+        self.assertFalse({"google_maps", "foodpanda", "grabfood", "uber_eats"} & cn)
+        self.assertTrue({"apple_maps", "google_maps", "foodpanda", "tencent_cloud_compute"} <= ids("HK"))
+        self.assertTrue({"foodpanda", "grabfood"} <= ids("SG"))
+        self.assertTrue({"foodpanda", "grabfood"} <= ids("MY"))
+        self.assertTrue({"apple_maps", "google_maps", "visa_vic"} <= ids("KR"))
+        self.assertTrue({"apple_maps", "weatherkit", "uber_eats"} <= ids("US"))
+        self.assertTrue({"apple_maps", "uber_eats"} <= ids("DE"))
+        self.assertFalse({"jd_waimai", "svc_58c2261e", "mastercard_agent_connect"} & ids("US"))
+        for invalid in ("", "EU", "USA", "GLOBAL", "ZZ"):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "invalid_iso_country_code"):
+                filter_services_by_region(invalid)
+
+    def test_ride_contracts_disclose_tier_and_commercial_requirements(self) -> None:
+        registry = get_native_service_registry()
+        didi = {tool["action"]: tool for tool in registry.discover_tools("didi")["tools"]}
+        self.assertEqual({action for action, tool in didi.items() if tool["access_tier"] == "beta"},
+                         {"estimate", "official_deep_link"})
+        self.assertEqual(didi["official_deep_link"]["execution_mode"], "user_handoff")
+        self.assertEqual({action for action, tool in didi.items() if tool["access_tier"] == "pro"},
+                         {"ride_dispatch", "ride_cancel", "driver_contact"})
+        amap = {tool["action"]: tool for tool in registry.discover_tools("amap")["tools"]}
+        self.assertTrue(amap["ride_hailing_partner"]["commercial_terms_required"])
 
 
 if __name__ == "__main__":

@@ -21,7 +21,12 @@ _ALLOWED_QUERY_FIELDS = frozenset({
     "origin",
     "lat",
     "lng",
+    "client_platform",
+    "preferred_provider",
+    "travel_mode",
 })
+
+_router_init_lock = threading.RLock()
 
 
 def _import_server_primitives():
@@ -53,10 +58,19 @@ def _is_finite_coord(val: Any) -> bool:
     return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val)
 
 
+def resolve_maps_router(app) -> MapsRoutingService:
+    with _router_init_lock:
+        existing = app.services.get("maps_router")
+        if existing is not None:
+            return existing
+        router = MapsRoutingService(state_db_path=_infer_state_root(app) / "maps_state.sqlite3")
+        app.services["maps_router"] = router
+        return router
+
+
 def register(app):
     """Register `/api/features/maps/*` routes on a UI26 `App` instance."""
     ApiError = _import_server_primitives()
-    init_lock = threading.RLock()
 
     def _authenticate(request) -> tuple[str, str]:
         if request.fixture:
@@ -76,20 +90,10 @@ def register(app):
             raise ApiError(401, "AUTH_REQUIRED", "Trusted host identity is required")
         return auth["principal"].strip(), auth["profile"].strip()
 
-    def _resolve_router() -> MapsRoutingService:
-        with init_lock:
-            existing = app.services.get("maps_router")
-            if existing is not None:
-                return existing
-            state_root = _infer_state_root(app)
-            router = MapsRoutingService(state_db_path=state_root / "maps_state.sqlite3")
-            app.services["maps_router"] = router
-            return router
-
     @app.route("GET", "/api/features/maps/status")
     def maps_status(request):
         _authenticate(request)
-        return _resolve_router().status()
+        return resolve_maps_router(app).status()
 
     @app.route("POST", "/api/features/maps/query")
     def maps_query(request):
@@ -135,7 +139,7 @@ def register(app):
         if not destination and lat is None:
             raise ApiError(400, "INVALID_MAP_QUERY", "destination or coordinates required")
 
-        router = _resolve_router()
+        router = resolve_maps_router(app)
         try:
             return router.query(
                 principal=principal,
@@ -148,6 +152,10 @@ def register(app):
                 origin=origin.strip() if isinstance(origin, str) and origin.strip() else None,
                 lat=float(lat) if lat is not None else None,
                 lng=float(lng) if lng is not None else None,
+                client_platform=body.get("client_platform", "web"),
+                preferred_provider=body.get("preferred_provider", "auto"),
+                travel_mode=body.get("travel_mode", "driving"),
+                apple_service=app.services.get("apple_services"),
             )
         except ValueError as exc:
             msg = str(exc)
@@ -161,7 +169,7 @@ def register(app):
         result_id = str((request.params or {}).get("result_id") or "").strip()
         if not result_id:
             raise ApiError(400, "INVALID_MAP_RESULT_ID", "result_id is required")
-        result = _resolve_router().get_result(principal, profile, result_id)
+        result = resolve_maps_router(app).get_result(principal, profile, result_id)
         if result is None:
             raise ApiError(404, "MAP_RESULT_NOT_FOUND", "Map result not found")
         return result

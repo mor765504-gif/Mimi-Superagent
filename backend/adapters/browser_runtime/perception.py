@@ -1,117 +1,170 @@
 """Structured AT-SPI2 / WPE Accessibility perception & secret-redaction helpers."""
 from __future__ import annotations
 
-from copy import deepcopy
 from dataclasses import dataclass, field
 import hashlib
+import re
 import time
 from typing import Any, Mapping, Sequence
 
-from .takeover import REDACTED_VALUE, redact_sensitive_value
+from .takeover import REDACTED_VALUE as LEGACY_REDACTED_VALUE, redact_sensitive_value
+
+REDACTED_VALUE = '***REDACTED***'
 
 SENSITIVE_AX_ROLES = frozenset({
-    'password text',
-    'password',
-    'password-text',
-    'secret',
+    'password text', 'password', 'secret', 'ats pi role password text',
+    'atspi role password text', 'ax secure text field', 'secure text field',
+    'axsecuretextfield', 'axsecure text field',
 })
 
-_SENSITIVE_ATTR_TOKENS = frozenset({
-    'password',
-    'passwd',
-    'pwd',
-    'pin',
-    'otp',
-    'totp',
-    'passcode',
-    'cvv',
-    'cvc',
-    'card_number',
-    'cardnumber',
-    'secret',
-    'token',
-    'api_key',
-    'apikey',
-    'credential',
+_SENSITIVE_METADATA = re.compile(
+    r'password|passwd|passcode|credential|api ?key|card ?number|'
+    r'\b(?:pwd|pin|otp|totp|mfa|verification code|one time code|'
+    r'cvv|cvc|csc|cc (?:number|csc|exp)|secret|token)\b'
+)
+_FIELD_METADATA = (
+    'type', 'input type', 'input purpose', 'autocomplete', 'name', 'label',
+    'id', 'placeholder', 'aria label',
+)
+_VALUE_FIELDS = frozenset({
+    'value', 'text', 'text content', 'inner text', 'inner html', 'default value',
+    'current value', 'selected text', 'aria value now', 'aria value text',
+    'aria valuenow', 'aria valuetext', 'valuetext', 'valuenow',
 })
+_LABEL_FIELDS = frozenset({'name', 'label', 'description', 'title', 'placeholder'})
+_PROTECTED_STATES = frozenset({'protected', 'password', 'atspi state protected'})
+_STRUCTURE_FIELDS = frozenset({
+    'ref', 'index', 'role', 'bounds', 'extents', 'frame', 'enabled', 'visible',
+    'focused', 'states', 'element_token', 'is_password', 'sensitive', 'redacted',
+})
+
+
+def _normalize_metadata(value: Any) -> str:
+    words = re.sub(r'([a-z0-9])([A-Z])', r'\1 \2', str(value or ''))
+    return re.sub(r'[^a-z0-9]+', ' ', words.lower()).strip()
+
+
+def _sequence(value: Any) -> Sequence[Any]:
+    return value if isinstance(value, Sequence) and not isinstance(value, (str, bytes)) else ()
+
+
+def _states(node: Mapping[str, Any]) -> Sequence[Any]:
+    states = node.get('states')
+    return (states,) if isinstance(states, str) else _sequence(states)
 
 
 def is_sensitive_ax_node(node: Mapping[str, Any]) -> bool:
-    """Return True when an AT-SPI/WPE node represents a password or secret input."""
-    role = str(node.get('role') or '').strip().lower()
-    if role in SENSITIVE_AX_ROLES:
+    """Identify protected fields in both AT-SPI and DOM observations."""
+    if _normalize_metadata(node.get('role')) in SENSITIVE_AX_ROLES:
         return True
-    input_type = str(node.get('input_type') or node.get('type') or '').strip().lower()
-    if input_type == 'password':
+    metadata = {_normalize_metadata(key): value for key, value in node.items()}
+    if any(metadata.get(flag) is True for flag in ('sensitive', 'is password', 'protected')):
         return True
-    if node.get('sensitive') is True or node.get('is_password') is True:
+    if any(_normalize_metadata(state) in _PROTECTED_STATES for state in _states(node)):
         return True
-    states = {str(s).strip().lower() for s in (node.get('states') or ())}
-    if 'protected' in states or 'password' in states:
-        return True
-    attrs = node.get('attributes')
-    if isinstance(attrs, Mapping):
-        if str(attrs.get('type') or '').strip().lower() == 'password':
-            return True
-        if str(attrs.get('input-purpose') or '').strip().lower() == 'password':
-            return True
-    haystack = ' '.join([
-        str(node.get('name') or ''),
-        str(node.get('label') or ''),
-        str(node.get('id') or ''),
-        str(node.get('placeholder') or ''),
-    ]).lower()
-    return any(tok in haystack for tok in _SENSITIVE_ATTR_TOKENS)
+    attributes = node.get('attributes')
+    attribute_hints = (
+        {_normalize_metadata(key): value for key, value in attributes.items()}
+        if isinstance(attributes, Mapping) else {}
+    )
+    return any(
+        _SENSITIVE_METADATA.search(_normalize_metadata(hints.get(key)))
+        for hints in (metadata, attribute_hints) for key in _FIELD_METADATA
+    )
+
+
+def _typed_values(node: Mapping[str, Any]) -> set[str]:
+    attributes = node.get('attributes')
+    sources = (node, attributes) if isinstance(attributes, Mapping) else (node,)
+    return {
+        str(value) for source in sources for key, value in source.items()
+        if _normalize_metadata(key) in _VALUE_FIELDS
+        and isinstance(value, (str, int, float))
+        and value not in ('', REDACTED_VALUE, LEGACY_REDACTED_VALUE)
+    }
+
+
+def _redact_tree(
+    nodes: Sequence[Mapping[str, Any]],
+    *,
+    url: str = '',
+    title: str = '',
+) -> tuple[list[dict[str, Any]], str, str]:
+    private_values: set[str] = set()
+
+    def collect(branch: Sequence[Any], inherited: bool = False) -> None:
+        for node in branch:
+            if isinstance(node, Mapping):
+                sensitive = inherited or is_sensitive_ax_node(node)
+                if sensitive:
+                    private_values.update(_typed_values(node))
+                collect(_sequence(node.get('children')), sensitive)
+
+    collect(nodes)
+    # Match longer values first when one private value is a prefix of another.
+    pattern = None
+    if private_values:
+        pattern = re.compile('|'.join(re.escape(value) for value in sorted(private_values, key=len, reverse=True)))
+
+    def scrub(value: Any) -> Any:
+        if isinstance(value, str):
+            if value in (REDACTED_VALUE, LEGACY_REDACTED_VALUE):
+                return value
+            if pattern is not None:
+                value = pattern.sub(REDACTED_VALUE, value)
+            return redact_sensitive_value(value)
+        if isinstance(value, Mapping):
+            return {key: scrub(item) for key, item in value.items()}
+        if isinstance(value, (int, float)) and str(value) in private_values:
+            return REDACTED_VALUE
+        if isinstance(value, tuple):
+            return tuple(scrub(item) for item in value)
+        if _sequence(value):
+            return [scrub(item) for item in value]
+        return value
+
+    def visit(branch: Sequence[Any], inherited: bool = False) -> list[dict[str, Any]]:
+        result = []
+        for node in branch:
+            if not isinstance(node, Mapping):
+                continue
+            sensitive = inherited or is_sensitive_ax_node(node)
+            has_typed_value = sensitive and bool(_typed_values(node))
+            item = {}
+            for key, value in node.items():
+                if key == 'children':
+                    item[key] = visit(_sequence(value), sensitive)
+                elif key in _STRUCTURE_FIELDS:
+                    item[key] = scrub(value) if key == 'ref' else value
+                elif sensitive and key == 'attributes' and isinstance(value, Mapping):
+                    item[key] = {scrub(attr): REDACTED_VALUE for attr in value}
+                elif sensitive and value not in (None, '') and (
+                    inherited or key not in _LABEL_FIELDS or not has_typed_value
+                ):
+                    item[key] = REDACTED_VALUE
+                else:
+                    item[key] = scrub(value)
+            if sensitive:
+                item['sensitive'] = True
+                if not item.get('value') and has_typed_value:
+                    item['value'] = REDACTED_VALUE
+            item['redacted'] = bool(node.get('redacted')) or sensitive or any(
+                item.get(key) != node.get(key) for key in ('value', 'text', *_LABEL_FIELDS)
+            )
+            result.append(item)
+        return result
+
+    return visit(nodes), scrub(url), scrub(title)
 
 
 def redact_sensitive_element(node: Mapping[str, Any]) -> dict[str, Any]:
-    """Redact secret values from a single AT-SPI/WPE element node without hiding structure."""
-    copy_node = deepcopy(dict(node))
-    sensitive = is_sensitive_ax_node(copy_node)
-    raw_value = copy_node.get('value')
-    raw_text = copy_node.get('text')
-    redacted = False
-
-    if sensitive:
-        if raw_value not in (None, ''):
-            copy_node['value'] = REDACTED_VALUE
-            redacted = True
-        if raw_text not in (None, ''):
-            copy_node['text'] = REDACTED_VALUE
-            redacted = True
-        copy_node['sensitive'] = True
-    else:
-        if isinstance(raw_value, str):
-            cleaned_val = redact_sensitive_value(raw_value)
-            if cleaned_val != raw_value:
-                redacted = True
-            copy_node['value'] = cleaned_val
-        if isinstance(raw_text, str):
-            cleaned_txt = redact_sensitive_value(raw_text)
-            if cleaned_txt != raw_text:
-                redacted = True
-            copy_node['text'] = cleaned_txt
-
-    for attr_key in ('name', 'label', 'description', 'title'):
-        val = copy_node.get(attr_key)
-        if isinstance(val, str):
-            copy_node[attr_key] = redact_sensitive_value(val)
-
-    copy_node['redacted'] = redacted or sensitive
-    return copy_node
+    """Redact a single AT-SPI or DOM element and its descendants."""
+    return redact_ax_tree([node])[0]
 
 
 def redact_ax_tree(nodes: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """Redact all nodes in an AT-SPI/WPE tree while preserving element order and bounds."""
-    out: list[dict[str, Any]] = []
-    for node in nodes:
-        if isinstance(node, Mapping):
-            item = redact_sensitive_element(node)
-            children = item.get('children')
-            if isinstance(children, list):
-                item['children'] = redact_ax_tree(children)
-            out.append(item)
-    return out
+    """Redact field payloads and known value echoes while preserving tree order and bounds."""
+    return _redact_tree(nodes)[0]
 
 
 @dataclass(frozen=True)
@@ -221,24 +274,21 @@ def normalize_atspi_tree(
     """Flatten & redact raw AT-SPI2 / WPE accessibility nodes into a PerceptionSnapshot."""
     flat: list[PerceptionElement] = []
 
-    def _visit(nodes: Sequence[Mapping[str, Any]]) -> None:
-        for raw in nodes:
-            if not isinstance(raw, Mapping):
-                continue
-            clean = redact_sensitive_element(raw)
+    def _visit(nodes: Sequence[dict[str, Any]]) -> None:
+        for clean in nodes:
             idx = len(flat) + 1
             ref = str(clean.get('ref') or f'e{idx}')
+            if REDACTED_VALUE in ref:
+                ref = f'e{idx}'
             role = str(clean.get('role') or 'unknown').strip()
             label = str(clean.get('label') or clean.get('name') or '').strip()
             bounds = _normalize_bounds(clean.get('bounds') or clean.get('extents') or clean.get('frame'))
             raw_val = clean.get('value') if clean.get('value') is not None else clean.get('text')
             val = str(raw_val) if raw_val is not None else None
-            states = tuple(str(s) for s in (clean.get('states') or ()) if str(s))
+            states = tuple(str(s) for s in _states(clean) if str(s))
             state_set = {s.lower() for s in states}
-            sensitive = bool(clean.get('sensitive')) or is_sensitive_ax_node(clean)
-            redacted = bool(clean.get('redacted')) or sensitive
-            if sensitive and val is not None and val != '':
-                val = REDACTED_VALUE
+            sensitive = bool(clean.get('sensitive'))
+            redacted = bool(clean.get('redacted'))
             token_src = f'{session_id}:{scene_generation}:{idx}:{role}:{label}:{bounds}'
             token = hashlib.sha256(token_src.encode('utf-8')).hexdigest()[:16]
             flat.append(PerceptionElement(
@@ -256,11 +306,10 @@ def normalize_atspi_tree(
                 states=states,
                 element_token=token,
             ))
-            children = clean.get('children')
-            if isinstance(children, Sequence) and not isinstance(children, (str, bytes)):
-                _visit(children)
+            _visit(clean.get('children', ()))
 
-    _visit(raw_nodes)
+    nodes, url, title = _redact_tree(raw_nodes, url=url, title=title)
+    _visit(nodes)
     frame_sha = hashlib.sha256(frame_bytes).hexdigest() if frame_bytes else None
     return PerceptionSnapshot(
         session_id=session_id,

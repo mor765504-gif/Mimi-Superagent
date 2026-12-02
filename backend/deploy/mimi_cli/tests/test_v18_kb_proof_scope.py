@@ -69,12 +69,14 @@ def test_cluster_receipts_and_source_names_do_not_prove_record_behavior(tmp_path
                 category TEXT, title TEXT, availability TEXT, raw_json TEXT);
             CREATE TABLE seed_evidence(record_key TEXT, seed_id TEXT);
             CREATE TABLE record_source(record_key TEXT, url TEXT);
+            CREATE TABLE source_url(url TEXT);
             CREATE TABLE regression_seed(seed_id TEXT);
             CREATE TABLE risk_observation(risk_id TEXT);
         ''')
         conn.execute('INSERT INTO evidence_record VALUES (?,?,?,?,?,?,?)', (
             'A:probe', 'A', 'Mimi', 'mcp', 'tools/list', 'RAW_VERIFIED',
-            json.dumps({'source_record': {'fix': 'fixed' if has_upstream_fix else '', 'status': 'closed'}}),
+            json.dumps({'record_key': 'A:probe', 'round': 'A',
+                        'source_record': {'fix': 'fixed' if has_upstream_fix else '', 'status': 'closed'}}),
         ))
         if seed_id:
             conn.execute('INSERT INTO seed_evidence VALUES (?,?)', ('A:probe', seed_id))

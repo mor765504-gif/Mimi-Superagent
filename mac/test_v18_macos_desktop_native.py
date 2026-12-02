@@ -3,6 +3,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import plistlib
 import subprocess
 import tempfile
 import threading
@@ -15,6 +16,28 @@ MIMI_SWIFT = MAC_ROOT / "Mimi.swift"
 
 
 class _AcceptanceHandler(BaseHTTPRequestHandler):
+    def do_POST(self):  # noqa: N802
+        payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        status, result = 200, {}
+        if self.path == "/api/features/payment_handoff/dispatch":
+            self.server.handoff_requests.append((payload, self.headers.get("Cookie")))
+            if payload["handoff_id"] == "unavailable":
+                status = 503
+            elif payload["handoff_id"] == "denied":
+                status, result = 403, {"error": {"code": "DEVICE_BINDING_MISMATCH"}}
+            else:
+                result = dict(payload, status="DISPATCHED_TO_DEVICE")
+        elif self.path == "/native-bridge-receipt":
+            self.server.bridge_receipts.append(payload)
+        else:
+            status = 404
+        body = json.dumps(result).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):  # noqa: N802
         body = (
             "<!doctype html><html><head><meta charset='utf-8'>"
@@ -34,8 +57,12 @@ class _AcceptanceHandler(BaseHTTPRequestHandler):
             "<script>"
             "window.ui26 = { ready: true };"
             "window.__mimiDispatches = [];"
+            "const record = (a, p) => fetch('/native-bridge-receipt', {"
+            "  method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({a,p})"
+            "});"
             "window.__mimiNativeDispatch = (a, p) => {"
             "  window.__mimiDispatches.push({a, p});"
+            "  if (a.startsWith('payment_handoff_')) record(a, p);"
             "  const app = document.getElementById('app');"
             "  if (!app) return true;"
             "  if (a === 'toggle_sidebar') app.classList.toggle('no-roster');"
@@ -45,6 +72,22 @@ class _AcceptanceHandler(BaseHTTPRequestHandler):
             "  }"
             "  return true;"
             "};"
+            "if (!location.search) addEventListener('load', async () => {"
+            "  window.__mimiHost.openManualFallback('mimi://payment-handoff/return?"
+            "handoff_id=fixture&order_id=order%26one&nonce=n%2B123&auth_context_hash=hash%3D1"
+            "&paired_device_id=fixture-phone&status=PAID');"
+            "  window.__mimiHost.openManualFallback('mimi://payment-handoff/return?"
+            "handoff_id=ambiguous&handoff_id=duplicate');"
+            "  for (const id of ['fixture', 'unavailable', 'denied']) {"
+            "    webkit.messageHandlers.mimiHost.postMessage({op:'payment_handoff_to_phone',"
+            "      handoff_id:id, paired_device_id:'fixture-phone'});"
+            "  }"
+            "  await record('map_capabilities', await window.__mimiHost.appleEcosystemCapabilities());"
+            "  const invalid = await window.__mimiHost.appleMapsRoute({"
+            "    originLat: 0, originLng: 1, destLat: 91, destLng: 1, transportType: 'walking'"
+            "  });"
+            "  await record('invalid_route', invalid);"
+            "});"
             "</script></body></html>"
         ).encode("utf-8")
         self.send_response(200)
@@ -96,9 +139,12 @@ class MacOSDesktopNativeTests(unittest.TestCase):
             "appleMapsAvailable: true",
             "appleMapsSnapshot",
             "appleMapsSearch",
+            "appleMapsRoute",
             "appleEcosystemCapabilities",
             "externalMapsAppLaunchedCount",
             "apple_maps_e2e",
+            "SecItemCopyMatching",
+            "SecItemAdd",
         ]:
             self.assertIn(required, swift, f"Missing expected symbol/contract: {required}")
 
@@ -118,6 +164,7 @@ class MacOSDesktopNativeTests(unittest.TestCase):
             "mimiDesktopNative",
             "mimi-surface",
             "surface=console",
+            "sole_map_provider",
         ]:
             self.assertNotIn(forbidden, swift, f"Forbidden legacy A-shell remnant found: {forbidden}")
 
@@ -137,13 +184,26 @@ class MacOSDesktopNativeTests(unittest.TestCase):
 
             build_proc = subprocess.run(
                 [str(BUILD_SH), str(dest), "", str(test_home)],
+                env=os.environ | {
+                    "MIMI_MACOS_BUNDLE_ID": "org.mimi.superagent.test.native",
+                    "MIMI_CODESIGN_IDENTITY": "-",
+                },
                 capture_output=True,
                 text=True,
                 timeout=120,
             )
             self.assertEqual(build_proc.returncode, 0, f"build.sh failed:\n{build_proc.stderr}\n{build_proc.stdout}")
-            app_bin = dest / "Mimi.app" / "Contents" / "MacOS" / "Mimi"
+            app = dest / "Mimi.app"
+            app_bin = app / "Contents" / "MacOS" / "Mimi"
             self.assertTrue(app_bin.is_file())
+            subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
+            info = plistlib.loads((app / "Contents" / "Info.plist").read_bytes())
+            self.assertEqual(info["CFBundleIdentifier"], "org.mimi.superagent.test.native")
+            self.assertEqual(info["CFBundleShortVersionString"], "1.8.0")
+            self.assertEqual(info["CFBundleVersion"], "1800")
+            self.assertEqual(info["CFBundleURLTypes"][0]["CFBundleURLSchemes"], ["mimi"])
+            for key in ["NSLocationUsageDescription", "NSCalendarsUsageDescription", "NSContactsUsageDescription"]:
+                self.assertTrue(info[key])
 
             # 1. Confidential probe CLI
             probe = subprocess.run(
@@ -159,6 +219,8 @@ class MacOSDesktopNativeTests(unittest.TestCase):
 
             # 2. Live acceptance capture mode against ephemeral loopback HTTP server
             server = ThreadingHTTPServer(("127.0.0.1", 0), _AcceptanceHandler)
+            server.handoff_requests = []
+            server.bridge_receipts = []
             port = server.server_address[1]
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
@@ -187,6 +249,38 @@ class MacOSDesktopNativeTests(unittest.TestCase):
             finally:
                 server.shutdown()
                 server.server_close()
+
+            self.assertCountEqual(server.handoff_requests, [
+                ({"handoff_id": handoff_id, "paired_device_id": "fixture-phone"}, "ui26_session=test_session_cookie")
+                for handoff_id in ("fixture", "unavailable", "denied")
+            ])
+            returns = [r["p"] for r in server.bridge_receipts if r["a"] == "payment_handoff_return"]
+            self.assertEqual(returns, [{
+                "handoff_id": "fixture",
+                "order_id": "order&one",
+                "nonce": "n+123",
+                "auth_context_hash": "hash=1",
+                "paired_device_id": "fixture-phone",
+                "status": "PAID",
+                "state": "RETURNED_PENDING_MERCHANT_READBACK",
+                "can_claim_paid": False,
+            }])
+            states = {r["p"]["handoff_id"]: r["p"] for r in server.bridge_receipts if r["a"] == "payment_handoff_state"}
+            self.assertTrue(states["fixture"]["ok"])
+            self.assertEqual(states["fixture"]["state"], "DISPATCHED_TO_DEVICE")
+            self.assertFalse(states["fixture"]["can_claim_paid"])
+            self.assertFalse(states["unavailable"]["ok"])
+            self.assertEqual(states["unavailable"]["state"], "FALLBACK_MANUAL_TAKEOVER")
+            self.assertEqual(states["unavailable"]["code"], "handoff_transport_required")
+            self.assertFalse(states["denied"]["ok"])
+            self.assertEqual(states["denied"]["code"], "DEVICE_BINDING_MISMATCH")
+            capabilities = next(r["p"] for r in server.bridge_receipts if r["a"] == "map_capabilities")
+            self.assertEqual(capabilities["native_map_provider"], "apple_maps")
+            self.assertNotIn("sole_map_provider", capabilities)
+            invalid_route = next(r["p"] for r in server.bridge_receipts if r["a"] == "invalid_route")
+            self.assertEqual(invalid_route, {
+                "ok": False, "provider": "apple_maps", "error": "invalid_or_unresolved_destination",
+            })
 
             telemetry_file = capture_dir / "native_acceptance_telemetry.json"
             self.assertTrue(telemetry_file.is_file(), "Missing native_acceptance_telemetry.json")

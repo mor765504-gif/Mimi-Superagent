@@ -7,9 +7,12 @@ import re
 import stat
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 from PIL import Image
+from PIL.PngImagePlugin import PngInfo
 
+from adapters.link_intake.fetch import FetchError, SecureFetcher
 from adapters.search_evidence.ref_binding import RefScope, ScopedRefRegistry
 from adapters.search_evidence.site_icons import (
     NEGATIVE_TTL_SECONDS,
@@ -114,8 +117,7 @@ class SiteIconTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(png_file.stat().st_mode), 0o600)
             with Image.open(png_file) as im:
                 self.assertEqual(im.format, 'PNG')
-                self.assertLessEqual(im.width, 64)
-                self.assertLessEqual(im.height, 64)
+                self.assertEqual(im.size, (64, 64))
 
             index_data = json.loads((cache_dir / 'index.json').read_text(encoding='utf-8'))
             entry = index_data['entries'][digest]
@@ -165,6 +167,97 @@ class SiteIconTests(unittest.TestCase):
             res3 = resolver.resolve_url('https://third-site.org/', scope=scope)
             self.assertIsNotNone(res3)
             self.assertFalse(png_file.exists(), 'evicted host PNG must be removed')
+            self.assertIsNone(resolver.read_cached_png(digest))
+            self.assertEqual(resolver.resolve_url('https://custom-site.org/', scope=scope), res1)
+            self.assertTrue(png_file.exists(), 'the original scope must refill an evicted PNG')
+
+    def test_persistent_hits_keep_original_expiry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            now = [100.0]
+            resolver = PublicSiteIconResolver(
+                registry=None,
+                staging_root=Path(tmp) / 'staging',
+                current_public_authority=lambda scope, origin: True,
+                clock=lambda: now[0],
+                wall_clock=lambda: now[0],
+                cache_dir=Path(tmp) / 'cache',
+                cache_url_prefix='/cache/site-icons',
+            )
+            url = 'https://public-docs.org/'
+            scope = RefScope('owner', 'profile', 'first')
+            second_scope = RefScope('owner', 'profile', 'second')
+            digest = hashlib.sha256(b'public-docs.org').hexdigest()
+            resolver._fetch = Mock(side_effect=[(None, None), (_make_png_bytes(), url + 'favicon.ico')])
+            result = resolver.resolve_url(url, scope=scope)
+            self.assertIsNotNone(result)
+            now[0] += POSITIVE_TTL_SECONDS - 1
+            self.assertEqual(resolver.resolve_url(url, scope=second_scope), result)
+            self.assertEqual(resolver._fetch.call_count, 2)
+
+            now[0] += 1
+            self.assertIsNone(resolver.read_cached_png(digest))
+            resolver._fetch = Mock(return_value=(None, None))
+            self.assertIsNone(resolver.resolve_url(url, scope=second_scope))
+            self.assertEqual(resolver._fetch.call_count, 2)
+            now[0] += NEGATIVE_TTL_SECONDS - 1
+            self.assertIsNone(resolver.resolve_url(url, scope=scope))
+            self.assertEqual(resolver._fetch.call_count, 2)
+            now[0] += 1
+            self.assertIsNone(resolver.resolve_url(url, scope=scope))
+            self.assertEqual(resolver._fetch.call_count, 4)
+
+    def test_network_fetcher_rejects_nonpublic_dns_before_transport(self):
+        url = 'https://public-docs.org/'
+        for addresses in (
+            ('127.0.0.1',), ('10.1.2.3',), ('169.254.169.254',),
+            ('fd00::1',), ('93.184.216.34', '127.0.0.1'),
+        ):
+            with self.subTest(addresses=addresses), tempfile.TemporaryDirectory() as tmp:
+                dns = Mock(spec=lambda host, port: None, return_value=addresses)
+                transport = Mock(spec=['open'])
+                resolver = PublicSiteIconResolver(
+                    registry=None, staging_root=tmp, current_public_authority=lambda scope, origin: True,
+                )
+                with patch('adapters.search_evidence.site_icons.SecureFetcher',
+                           side_effect=lambda root, **kwargs: SecureFetcher(
+                               root, resolver=dns, transport=transport, **kwargs)):
+                    self.assertIsNone(resolver.resolve_url(url, scope=RefScope('owner', 'profile', 'session')))
+                self.assertEqual(dns.call_count, 2)
+                transport.open.assert_not_called()
+
+    def test_network_fetcher_checks_redirect_host_and_dns_before_transport(self):
+        origin = 'https://public-docs.org'
+        for location, dns_answers, dns_count in (
+            ('https://other-docs.org/icon.png', [('93.184.216.34',)], 1),
+            ('/icon.png', [('93.184.216.34',), ('127.0.0.1',)], 2),
+        ):
+            with self.subTest(location=location), tempfile.TemporaryDirectory() as tmp:
+                dns = Mock(spec=lambda host, port: None, side_effect=dns_answers)
+                transport = Mock(spec=['open'])
+                transport.open.return_value.status = 302
+                transport.open.return_value.headers = {'location': location}
+                resolver = PublicSiteIconResolver(
+                    registry=None, staging_root=tmp, current_public_authority=lambda scope, origin: True,
+                )
+                with patch('adapters.search_evidence.site_icons.SecureFetcher',
+                           side_effect=lambda root, **kwargs: SecureFetcher(
+                               root, resolver=dns, transport=transport, **kwargs)):
+                    with self.assertRaises(FetchError):
+                        resolver._fetch(origin + '/', origin, deadline=None, maximum=1024, cancel_event=None)
+                self.assertEqual(dns.call_count, dns_count)
+                transport.open.assert_called_once_with(origin + '/', ('93.184.216.34',))
+
+    def test_normalization_preserves_aspect_ratio_and_strips_metadata(self):
+        image = Image.new('RGBA', (128, 64), (37, 84, 255, 255))
+        metadata = PngInfo()
+        metadata.add_text('Comment', 'remote metadata')
+        original = BytesIO()
+        image.save(original, format='PNG', pnginfo=metadata)
+        with Image.open(BytesIO(normalized_png(original.getvalue()))) as png:
+            self.assertEqual(png.size, (64, 64))
+            self.assertEqual(png.format, 'PNG')
+            self.assertEqual(png.getbbox(), (0, 16, 64, 48))
+            self.assertEqual(png.info, {})
 
     def test_remote_svg_rejected_by_normalized_png(self):
         svg_bytes = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'

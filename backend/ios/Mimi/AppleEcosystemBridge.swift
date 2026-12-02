@@ -1,11 +1,13 @@
 import Contacts
 import CoreLocation
+import DeviceKit
 import EventKit
 import Foundation
 import LocalAuthentication
 import MapKit
 import QuickLook
 import Security
+import SFSafeSymbols
 import UIKit
 import Vision
 import WebKit
@@ -130,7 +132,12 @@ public final class AppleConsentGuard: AppleConsentChecking, @unchecked Sendable 
     }
 }
 
-// MARK: - 1. MapKit (Sole First-Version Map Provider: apple_maps)
+enum AppleDevicePresentation {
+    // DeviceKit's family classification also works for iPad simulators.
+    static var symbol: SFSymbol { Device.current.isPad ? .ipad : .iphone }
+}
+
+// MARK: - 1. Native MapKit
 
 public struct AppleMapPlaceResult: Codable, Equatable, Sendable {
     public let name: String
@@ -150,12 +157,7 @@ public struct AppleMapRouteResult: Codable, Equatable, Sendable {
 }
 
 public final class AppleMapKitNativeHook: @unchecked Sendable {
-    public static let soleMapProvider = "apple_maps"
-    public static let cancelledDuplicateProviders = [
-        "google_maps": AppleEcosystemStatus.cancelledDuplicateMapProcurement.rawValue,
-        "tencent_maps": AppleEcosystemStatus.cancelledDuplicateMapProcurement.rawValue,
-        "custom_map_database": AppleEcosystemStatus.cancelledDuplicateMapProcurement.rawValue,
-    ]
+    public static let provider = "apple_maps"
 
     public init() {}
 
@@ -197,7 +199,7 @@ public final class AppleMapKitNativeHook: @unchecked Sendable {
                 address: formatted,
                 latitude: coord.latitude,
                 longitude: coord.longitude,
-                provider: Self.soleMapProvider,
+                provider: Self.provider,
                 useCase: useCase
             )
         }
@@ -224,7 +226,7 @@ public final class AppleMapKitNativeHook: @unchecked Sendable {
                 name: route.name,
                 distanceMeters: route.distance,
                 expectedTravelTimeSeconds: route.expectedTravelTime,
-                provider: Self.soleMapProvider,
+                provider: Self.provider,
                 useCase: useCase
             )
         }
@@ -424,7 +426,7 @@ public final class AppleMapKitNativeHook: @unchecked Sendable {
 
         return [
             "ok": true,
-            "provider": Self.soleMapProvider,
+            "provider": Self.provider,
             "provider_label": "Apple 地图",
             "name": resolved.name,
             "address": resolved.address,
@@ -482,7 +484,7 @@ public final class AppleMapKitNativeHook: @unchecked Sendable {
         let primary = routes.first
         return [
             "ok": true,
-            "provider": Self.soleMapProvider,
+            "provider": Self.provider,
             "provider_label": "Apple 地图",
             "origin": [
                 "name": origin.name,
@@ -770,49 +772,64 @@ public final class AppleKeychainVaultBridge: @unchecked Sendable {
         self.service = service
     }
 
-    public func storeSecret(_ secret: String, account: String) throws {
-        guard !account.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              let data = secret.data(using: .utf8) else {
-            throw AppleEcosystemError.invalidInput("Valid account and UTF-8 secret required")
+    public func storeSecret(_ secret: String, account: String, requireBiometrics: Bool = false) throws {
+        guard !account.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw AppleEcosystemError.invalidInput("Valid account required")
         }
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-        SecItemDelete(query as CFDictionary)
-        var attrs = query
-        attrs[kSecValueData as String] = data
-        attrs[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        let status = SecItemAdd(attrs as CFDictionary, nil)
+        let query = itemQuery(account: account)
+        var attributes: [String: Any] = [kSecValueData as String: Data(secret.utf8)]
+        if requireBiometrics {
+            var error: Unmanaged<CFError>?
+            guard let access = SecAccessControlCreateWithFlags(
+                nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .biometryCurrentSet, &error
+            ) else {
+                let detail = error?.takeRetainedValue().localizedDescription ?? "Access control unavailable"
+                throw AppleEcosystemError.executionFailed(detail)
+            }
+            attributes[kSecAttrAccessControl as String] = access
+        }
+
+        var item = query.merging(attributes) { _, new in new }
+        if !requireBiometrics {
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        }
+        let addStatus = SecItemAdd(item as CFDictionary, nil)
+        let status = addStatus == errSecDuplicateItem
+            ? SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+            : addStatus
         guard status == errSecSuccess else {
             throw AppleEcosystemError.executionFailed("Keychain store failed with OSStatus \(status)")
         }
     }
 
     public func loadSecret(account: String) -> String? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var result: AnyObject?
+        try? readSecret(account: account)
+    }
+
+    func readSecret(account: String) throws -> String? {
+        var query = itemQuery(account: account)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess, let data = result as? Data else {
-            return nil
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = result as? Data,
+              let value = String(data: data, encoding: .utf8) else {
+            throw AppleEcosystemError.executionFailed("Keychain read failed with OSStatus \(status)")
         }
-        return String(data: data, encoding: .utf8)
+        return value
     }
 
     public func deleteSecret(account: String) {
-        let query: [String: Any] = [
+        SecItemDelete(itemQuery(account: account) as CFDictionary)
+    }
+
+    private func itemQuery(account: String) -> [String: Any] {
+        [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
-        SecItemDelete(query as CFDictionary)
     }
 }
 
@@ -1129,8 +1146,7 @@ public final class AppleEcosystemBridge: NSObject, WKScriptMessageHandler, @unch
         case "capabilities":
             let payload: [String: Any] = [
                 "ok": true,
-                "sole_map_provider": AppleMapKitNativeHook.soleMapProvider,
-                "cancelled_duplicate_providers": AppleMapKitNativeHook.cancelledDuplicateProviders,
+                "native_map_provider": AppleMapKitNativeHook.provider,
                 "capabilities": capabilityMatrixSnapshot(),
             ]
             Task { @MainActor [weak self] in
@@ -1154,7 +1170,7 @@ public final class AppleEcosystemBridge: NSObject, WKScriptMessageHandler, @unch
                 "ok": true,
                 "capability": cap.rawValue,
                 "granted": granted,
-                "sole_map_provider": AppleMapKitNativeHook.soleMapProvider,
+                "native_map_provider": AppleMapKitNativeHook.provider,
                 "capabilities": capabilityMatrixSnapshot(),
             ]
             Task { @MainActor [weak self] in
@@ -1200,7 +1216,7 @@ public final class AppleEcosystemBridge: NSObject, WKScriptMessageHandler, @unch
                             requestId: requestId,
                             payload: [
                                 "ok": true,
-                                "provider": AppleMapKitNativeHook.soleMapProvider,
+                                "provider": AppleMapKitNativeHook.provider,
                                 "provider_label": "Apple 地图",
                                 "query": query,
                                 "results": mapped,
@@ -1214,7 +1230,7 @@ public final class AppleEcosystemBridge: NSObject, WKScriptMessageHandler, @unch
                             requestId: requestId,
                             payload: [
                                 "ok": false,
-                                "provider": AppleMapKitNativeHook.soleMapProvider,
+                                "provider": AppleMapKitNativeHook.provider,
                                 "error": error.localizedDescription,
                             ],
                             alsoResolveAppleMaps: true
@@ -1258,7 +1274,7 @@ public final class AppleEcosystemBridge: NSObject, WKScriptMessageHandler, @unch
                             requestId: requestId,
                             payload: [
                                 "ok": false,
-                                "provider": AppleMapKitNativeHook.soleMapProvider,
+                                "provider": AppleMapKitNativeHook.provider,
                                 "error": error.localizedDescription,
                             ],
                             alsoResolveAppleMaps: true
@@ -1302,7 +1318,7 @@ public final class AppleEcosystemBridge: NSObject, WKScriptMessageHandler, @unch
                             requestId: requestId,
                             payload: [
                                 "ok": false,
-                                "provider": AppleMapKitNativeHook.soleMapProvider,
+                                "provider": AppleMapKitNativeHook.provider,
                                 "error": error.localizedDescription,
                             ],
                             alsoResolveAppleMaps: true

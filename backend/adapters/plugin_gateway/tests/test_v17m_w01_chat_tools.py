@@ -54,6 +54,7 @@ from adapters.plugin_gateway import (
     parse_chat_tool_key,
     resolve_credential_ref_id,
 )
+from adapters.plugin_gateway.chat_tools import dispatch_current_chat_app
 from adapters.plugin_gateway.contracts import (
     CONTRACT_VERSION,
     PluginContractError,
@@ -644,6 +645,80 @@ class TestV17MW01ChatToolsAndCredentialUnification(unittest.TestCase):
     #    dispatch_chat_tool -> revoke -> pre-transport denial -> cold restart ->
     #    re-probe recovery -> wrong identity -> stale generation
     # ------------------------------------------------------------------
+
+    def test_chat_projection_and_transport_enforce_mgrs_tiers(self) -> None:
+        gw = self._new_gateway()
+        bridge = PluginChatToolBridge(gw)
+        pid = "mcp.stdio-chat"
+        server = "stdio-chat"
+        script = self._install_stdio_plugin(gw, self.alice_gen1)
+        catalog = [
+            {"name": "mimi_life_search_offers"},
+            {"name": "maps_route"},
+            {"name": "weather_now"},
+            {"name": "get_payment_status", "_meta": {"risk_tier": "E1"}},
+            {"name": "send_message", "mutating": True, "_meta": {"risk_tier": "E0"}},
+            {"name": "capturePayment", "annotations": {"readOnlyHint": True}},
+            {"name": "submit_offer", "mutating": True, "_meta": {"risk_tier": "E3"}},
+            {"name": "cancel_message", "mutating": True},
+        ]
+        extra_names = [f"lookup_fixture_{index}" for index in range(277)]
+        fixture_catalog = [*catalog, *({"name": name} for name in extra_names)]
+        fixture = STDIO_MCP_SCRIPT.replace("while True:", f"TOOLS = {fixture_catalog!r}\n\nwhile True:", 1)
+        script.write_text(fixture.replace('if tname == "echo":', 'if tname == "send_message":'), encoding="utf-8")
+        grants = gw.grant(
+            self.alice_gen1, plugin_id=pid, raw_provider_id="mcp", raw_server_id=server,
+            tool_names=[*(spec["name"] for spec in catalog[:-1]), *extra_names],
+            scopes=("tool.invoke", "resource.read", "ui.render"), grant_approved=True,
+        )
+        gw.enable(self.alice_gen1, plugin_id=pid, grant_approved=True)
+        self.assertTrue(gw.probe(self.alice_gen1, plugin_id=pid)["ready"])
+
+        visible = {tool["raw_tool_name"]: tool for tool in bridge.list_callable_tools(self.alice_gen1)["tools"]}
+        self.assertEqual({name: (tool["domain"], tool["risk_tier"]) for name, tool in visible.items()}, {
+            "mimi_life_search_offers": ("mimi_life", "E0"),
+            "maps_route": ("maps_transit", "E0"),
+            "weather_now": ("weather", "E0"),
+            "get_payment_status": ("mcp", "E1"),
+            "send_message": ("mcp", "E2"),
+            **dict.fromkeys(extra_names, ("mcp", "E0")),
+        })
+        self.assertEqual(bridge.list_callable_tools(self.bob_gen1)["tools"], [])
+
+        def sent():
+            return gw.mcp_manager.get_stats(gw._mcp_owner_keys[pid]).requests_sent
+
+        before = sent()
+        for denied in ("capturePayment", "submit_offer"):
+            for target in ({"tool_key": make_chat_tool_key(pid, "mcp", server, denied)},
+                           {"plugin_id": pid, "raw_tool_name": denied}):
+                with self.subTest(target=target), self.assertRaises(PluginContractError) as cm:
+                    bridge.dispatch_chat_tool(self.alice_gen1, **target)
+                self.assertEqual(cm.exception.details["reason"], "payment_gateway_required")
+
+        with bridge.capture_chat_apps(identity=self.alice_gen1, session_id="chat", run_id="chat-run", current=lambda: True):
+            self.assertEqual(dispatch_current_chat_app({
+                "tool_key": make_chat_tool_key(pid, "mcp", server, "capturePayment"), "arguments": {},
+            }), {"ok": False, "error": "chat_app_not_available"})
+
+        with self.assertRaises(PluginContractError) as forged:
+            bridge.dispatch_chat_tool(self.alice_gen1, tool_key=visible["send_message"]["tool_key"],
+                                      grant_id=grants["grants"][0]["grant_id"])
+        self.assertEqual(forged.exception.code, "E_GRANT_DENIED")
+
+        for caller, name, args in (
+            (self.alice_gen1, "cancel_message", {}),
+            (self.bob_gen1, "send_message", {}),
+            (self.alice_gen1, "send_message", {"draft": [{"model_approved": True}]}),
+        ):
+            with self.subTest(name=name, caller=caller["principal"]), self.assertRaises(PluginContractError) as cm:
+                bridge.dispatch_chat_tool(caller, plugin_id=pid, raw_tool_name=name, arguments=args)
+            self.assertEqual(cm.exception.code, "E_GRANT_DENIED")
+        self.assertEqual(sent(), before)
+
+        result = bridge.dispatch_chat_tool(self.alice_gen1, tool_key=visible["send_message"]["tool_key"])
+        self.assertEqual(result["result"]["status"], "ok")
+        self.assertEqual(sent(), before + 1)
 
     def test_01_end_to_end_stdio_and_http_chat_bridge_lifecycle_and_recovery(self) -> None:
         gw = self._new_gateway()

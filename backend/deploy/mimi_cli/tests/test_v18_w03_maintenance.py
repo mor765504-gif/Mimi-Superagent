@@ -1,14 +1,18 @@
 """V18 W03 tests: KB read-only lookup, 7x24 triggers, idle zero-token guard, dedup, and 2-round circuit breaker."""
 from __future__ import annotations
 
+from dataclasses import replace
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 for _p in (str(ROOT), str(ROOT / 'core'), str(ROOT / 'deploy' / 'hermes')):
@@ -28,6 +32,122 @@ from deploy.mimi_cli.mimi_routine_features import RoutineFeatures
 from engineering.parallel_control.authority import Authority, Grant, PrincipalBinding, RepoBinding
 from engineering.parallel_control.contracts import ResourceClaim
 from engineering.parallel_control.store import Store
+
+
+@pytest.mark.parametrize('cut', ['triage', 'register', 'ready', 'before_block', 'after_block', 'new_evidence'])
+def test_store_recovery_after_process_exit(tmp_path, cut):
+    repo_id = 'maintenance-recovery'
+    principal = 'controller'
+    state_root = tmp_path / 'store'
+    paid_calls = tmp_path / 'model-calls'
+    signal = MaintenanceSignal(
+        trigger_kind='health_probe', source_id='probe', component='gateway',
+        ok=False, defect_code='FAILED', evidence_hash='first', observed_at=1000,
+    )
+    updated_signal = replace(signal, evidence_hash='second')
+    fp = compute_defect_fingerprint(signal)
+
+    def open_daemon(crash_at=None):
+        grant = Grant(grant_ref='controller-grant', principal_ref=principal, repo_id=repo_id,
+                      actions=('register_task', 'transition'))
+        auth = Authority(
+            repos=(RepoBinding(repo_id=repo_id, root=tmp_path, resources=()),),
+            principals=(PrincipalBinding(principal_ref=principal, role='C0', repo_id=repo_id,
+                                         grant_ref=grant.grant_ref, controller_epoch=1),),
+            grants=(grant,),
+        )
+        auth.bootstrap(principal, 1)
+        store = Store(state_root, auth)
+        dispatch = store.dispatch
+
+        def crashable_dispatch(request, ctx):
+            target = getattr(request.payload, 'state', None)
+            if crash_at == 'before_block' and target == 'BLOCKED':
+                os._exit(86)
+            result = dispatch(request, ctx)
+            assert result.status == 'ok', result
+            if (
+                (crash_at == 'register' and request.action == 'register_task')
+                or (crash_at == 'ready' and target == 'READY')
+                or (crash_at == 'after_block' and target == 'BLOCKED')
+            ):
+                os._exit(86)
+            return result
+
+        def triage(_signal, _kb):
+            with paid_calls.open('a') as calls:
+                calls.write('called\n')
+            if crash_at == 'triage':
+                os._exit(86)
+            return {'tokens_used': 39, 'acceptance_refs': ['triage-proof']}
+
+        store.dispatch = crashable_dispatch
+        dispatch_fn, block_fn = make_store_maintenance_callbacks(
+            store, auth, controller_principal=principal, repo_id=repo_id, base_sha='a' * 40,
+        )
+        return store, MaintenanceDaemon(dispatch_fn=dispatch_fn, on_block_fn=block_fn, llm_triage_fn=triage)
+
+    pid = os.fork()
+    if pid == 0:
+        try:
+            _, daemon = open_daemon(cut)
+            daemon.run_cycle([signal], cycle_id='original')
+            if cut == 'new_evidence':
+                result = daemon.run_cycle([updated_signal], cycle_id='round-two')['results'][0]
+                assert result['action'] == 'DEDUPLICATED'
+                os._exit(86)
+            daemon.run_cycle([signal], cycle_id='round-two')
+        finally:
+            os._exit(87)
+    _, status = os.waitpid(pid, 0)
+    assert os.waitstatus_to_exitcode(status) == 86
+
+    store, daemon = open_daemon()
+    try:
+        assert daemon.next_due_timestamp('health_probe') == 1600
+        assert daemon.run_cycle()['tokens_used'] == 0
+        healthy = MaintenanceSignal(
+            trigger_kind='health_probe', source_id='probe', component='gateway', ok=True, observed_at=1000,
+        )
+        assert daemon.run_cycle([healthy])['tokens_used'] == 0
+        if cut == 'triage':
+            result = daemon.run_cycle([signal], cycle_id='original')['results'][0]
+            assert result['action'] == 'TRIAGE_RECONCILIATION_REQUIRED'
+            assert not store.snapshot(repo_id).tasks
+        else:
+            if cut in ('register', 'ready'):
+                replay = daemon.run_cycle([signal], cycle_id='original')['results'][0]
+                assert replay['action'] == 'DEDUPLICATED'
+                assert replay['rounds'] == 1
+                task, = store.snapshot(repo_id).tasks
+                assert task.state == 'READY'
+                assert 'triage-proof' in task.spec.acceptance_refs
+
+            if cut == 'new_evidence':
+                replay = daemon.run_cycle([updated_signal], cycle_id='round-two')['results'][0]
+                assert replay['action'] == 'DEDUPLICATED'
+                assert replay['rounds'] == 2
+                result = daemon.run_cycle([updated_signal], cycle_id='round-three')['results'][0]
+                expected_rounds = 3
+            else:
+                result = daemon.run_cycle([signal], cycle_id='round-two')['results'][0]
+                expected_rounds = 2
+            assert result['rounds'] == expected_rounds
+            assert result['status'] == 'BLOCKED'
+            assert daemon.run_cycle([signal])['results'][0]['action'] == 'SKIPPED_BLOCKED'
+            task, = store.snapshot(repo_id).tasks
+            assert task.spec.task_id == f'MAINT-{fp[:12]}'
+            assert task.state == 'BLOCKED'
+            events = store.events(0, 100, repo_id=repo_id)
+            requests = [event.payload_ref for event in events]
+            assert requests == [
+                f'maint-reg-{fp[:16]}', f'maint-ready-{fp[:16]}', f'maint-block-{fp[:16]}-r{expected_rounds}',
+            ]
+        assert paid_calls.read_text() == 'called\n'
+        assert daemon.llm_invocation_count == daemon.total_tokens_used == 0
+        assert result['tokens_used'] == 0
+    finally:
+        store.close()
 
 
 def _load_bootstrap_kb():
@@ -87,6 +207,8 @@ class V18W03MaintenanceDaemonTests(unittest.TestCase):
         self.assertFalse(ok_cycle['invoked_llm'])
         self.assertEqual(ok_cycle['tokens_used'], 0)
         self.assertEqual(daemon.llm_invocation_count, 0)
+        self.assertEqual(daemon.total_tokens_used, 0)
+        self.assertEqual(llm_calls, [])
         self.assertEqual(dispatches, [])
         self.assertEqual(daemon.due_triggers(now=now + 600.0), ['health_probe'])
         self.assertEqual(daemon.due_triggers(now=now + 3600.0), ['health_probe', 'upstream_delta'])

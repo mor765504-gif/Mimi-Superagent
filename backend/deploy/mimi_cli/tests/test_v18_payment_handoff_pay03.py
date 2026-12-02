@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import hmac
 import json
 from pathlib import Path
 import shutil
@@ -32,6 +33,7 @@ from deploy.mimi_cli.payment_handoff import (
 from deploy.mimi_cli.payment_sandbox import (
     MGRSE3G12Violation,
     SensitiveDataLeakageError,
+    canonical_payload_json,
     verify_commerce_block,
 )
 from frontend.server.app import App, Request
@@ -91,7 +93,8 @@ class PaymentHandoffPAY03Tests(unittest.TestCase):
         self.assertEqual(CAPABILITY_ID, "PAY03")
         self.assertEqual(
             PAYMENT_CHANNELS,
-            ("wechat_pay", "alipay", "apple_pay", "google_pay", "saved_merchant_card", "raw_merchant_qr"),
+            ("wechat_pay", "alipay", "apple_pay", "google_pay", "saved_merchant_card", "raw_merchant_qr",
+             "paypal", "shop_pay"),
         )
         self.assertEqual(HANDOFF_KINDS, ("payment", "auth"))
         self.assertEqual(AUTH_TYPES, ("oauth_login", "sms_otp", "bank_auth", "passkey"))
@@ -112,6 +115,7 @@ class PaymentHandoffPAY03Tests(unittest.TestCase):
                 "RECONCILIATION_UNKNOWN",
                 "FALLBACK_MANUAL_TAKEOVER",
                 "CANCELLED",
+                "EXPIRED",
             ),
         )
         for key in ("ios", "android", "macos", "wpe", "remote_relay"):
@@ -461,6 +465,10 @@ class PaymentHandoffPAY03Tests(unittest.TestCase):
                 )
                 self.assertEqual(failed["status"], "MERCHANT_FAILED")
                 self.assertFalse(failed["auth_verified"])
+                self.assertFalse(failed["task_resumed"])
+                self.assertTrue(failed["passive_observation_paused"])
+                cancelled = self.svc.cancel_handoff(sess.handoff_id, principal="user-alice")
+                self.assertFalse(cancelled["passive_observation_paused"])
             else:
                 ok = self.svc.verify_merchant_order_readback(
                     sess.handoff_id,
@@ -517,9 +525,35 @@ class PaymentHandoffPAY03Tests(unittest.TestCase):
             user_authenticated=True,
         )
         self.assertEqual(resumed["status"], "RETURNED_PENDING_MERCHANT_READBACK")
-        self.assertTrue(resumed["task_resumed"])
-        self.assertFalse(resumed["wpe_paused"])
+        self.assertFalse(resumed["task_resumed"])
+        self.assertTrue(resumed["wpe_paused"])
+        self.assertTrue(resumed["passive_observation_paused"])
         self.assertFalse(resumed["paid"])
+        pending = self.svc.verify_merchant_order_readback(
+            sess.handoff_id,
+            principal="user-alice",
+            merchant_order_readback=lambda s: {"order_id": s.order_id, "merchant_status": "PENDING"},
+        )
+        self.assertEqual(pending["status"], "RECONCILIATION_UNKNOWN")
+        self.assertFalse(pending["task_resumed"])
+        self.assertTrue(pending["wpe_paused"])
+        self.assertTrue(pending["passive_observation_paused"])
+        confirmed = self.svc.verify_merchant_order_readback(
+            sess.handoff_id,
+            principal="user-alice",
+            merchant_order_readback=lambda s: {
+                "order_id": s.order_id,
+                "merchant_origin": s.merchant_origin,
+                "amount_minor": s.amount_minor,
+                "currency": s.currency,
+                "merchant_status": "PAID",
+                "verified": True,
+            },
+        )
+        self.assertEqual(confirmed["status"], "CONFIRMED_PAID")
+        self.assertTrue(confirmed["task_resumed"])
+        self.assertFalse(confirmed["wpe_paused"])
+        self.assertFalse(confirmed["passive_observation_paused"])
 
         # Local cashier / QR path also works cleanly
         sess2 = self.svc.create_session(
@@ -562,6 +596,84 @@ class PaymentHandoffPAY03Tests(unittest.TestCase):
         )
         self.assertFalse(c_bad["trusted"])
         self.assertEqual(c_bad["action"], "BLOCK_UNTRUSTED_ORIGIN")
+
+    def test_official_payment_redirects_bind_exact_origin_path_and_channel(self):
+        merchant = "https://checkout.merchant.example"
+        for url, channel in (
+            ("https://paypal.com/checkoutnow?token=example", "paypal"),
+            ("https://sandbox.paypal.com/checkoutnow", "paypal"),
+            ("https://shop.app/pay/session", "shop_pay"),
+            ("https://pay.shopify.com/checkout", "shop_pay"),
+            ("https://wx.tenpay.com/cashier", "wechat_pay"),
+            ("https://pay.weixin.qq.com/pay", "wechat_pay"),
+            ("https://openapi.alipay.com/gateway.do", "alipay"),
+            ("https://mclient.alipay.com/cashier", "alipay"),
+            ("https://qr.alipay.com/qr", "alipay"),
+        ):
+            with self.subTest(url=url):
+                result = classify_wpe_redirect(url, registered_merchant_origin=merchant, page_hints={"oauth": True})
+                self.assertTrue(result["trusted"])
+                self.assertTrue(result["pause_wpe_observation"])
+                self.assertEqual(result["channel"], channel)
+                sess = self.svc.create_session(
+                    "user-alice", order_id="official-order", channel=channel, merchant_id="merch-shop",
+                    target_url=url, app_launch_url=url, paired_device_id="dev-alice-ios",
+                )
+                self.assertEqual(sess.merchant_origin, merchant)
+                self.assertEqual(sess.target_url, url)
+
+        for url in (
+            "https://paypal.evil.com/checkoutnow",
+            "https://paypal.com.evil.com/checkoutnow",
+            "https://evil.example/?next=https://paypal.com/checkoutnow",
+            "https://paypal.com@evil.example/checkoutnow",
+            "https://paypal.com:8443/checkoutnow",
+            "https://paypal.com/checkoutnow-spoof",
+            "https://paypal.com/checkoutnow/%2e%2e/account",
+            "https://shop.app/profile",
+        ):
+            with self.subTest(spoof=url):
+                result = classify_wpe_redirect(url, registered_merchant_origin=merchant)
+                self.assertFalse(result["trusted"])
+                self.assertEqual(result["action"], "BLOCK_UNTRUSTED_ORIGIN")
+                with self.assertRaises(UntrustedOriginError):
+                    self.svc.create_session(
+                        "user-alice", order_id="spoof", channel="paypal", merchant_id="merch-shop",
+                        target_url=url, paired_device_id="dev-alice-ios",
+                    )
+        with self.assertRaises(UntrustedOriginError):
+            self.svc.create_session(
+                "user-alice", order_id="mismatch", channel="shop_pay", merchant_id="merch-shop",
+                target_url="https://paypal.com/checkoutnow", paired_device_id="dev-alice-ios",
+            )
+
+    def test_expired_handoffs_cannot_dispatch_or_reconnect(self):
+        for reconnect in (False, True):
+            with self.subTest(reconnect=reconnect):
+                sess = self.svc.create_session(
+                    "user-alice", order_id="expiry-test", channel="paypal", merchant_id="merch-shop",
+                    target_url="https://paypal.com/checkoutnow", paired_device_id="dev-alice-ios",
+                )
+                self.svc.approve_handoff(sess.handoff_id, principal="user-alice", user_authenticated=True)
+                if reconnect:
+                    self.svc.trigger_fallback(sess.handoff_id, principal="user-alice")
+                self.clock.now = sess.expires_at
+                with self.assertRaises(PaymentHandoffError) as denied:
+                    if reconnect:
+                        self.svc.resume_after_reconnect(
+                            sess.handoff_id, principal="user-alice", paired_device_id="dev-alice-ios",
+                        )
+                    else:
+                        self.svc.dispatch_handoff(sess.handoff_id, principal="user-alice")
+                self.assertEqual(denied.exception.code, "HANDOFF_EXPIRED")
+                rb = self.svc.get_session_readback(sess.handoff_id, principal="user-alice")
+                self.assertEqual(rb["status"], "EXPIRED")
+                self.assertFalse(rb["paid"])
+                self.assertFalse(rb["task_resumed"])
+                self.assertIsNone(rb["dispatched_mode"])
+                with self.assertRaises(PaymentHandoffError) as retry:
+                    self.svc.dispatch_handoff(sess.handoff_id, principal="user-alice")
+                self.assertEqual(retry.exception.code, "HANDOFF_EXPIRED")
 
     def test_sqlite_wal_persistence_and_cold_restart_replay_protection(self):
         with tempfile.TemporaryDirectory() as td:
@@ -613,6 +725,16 @@ class PaymentHandoffPAY03Tests(unittest.TestCase):
             finally:
                 svc1.close()
 
+            # Simulate a persisted pre-fix reconnect that prematurely cleared the pause.
+            with sqlite3.connect(db_path) as conn:
+                raw, = conn.execute("SELECT payload_json FROM handoff_sessions WHERE handoff_id = ?", (sess.handoff_id,)).fetchone()
+                payload = json.loads(raw)
+                payload.update(task_resumed=True, wpe_paused=False, passive_observation_paused=False)
+                conn.execute(
+                    "UPDATE handoff_sessions SET payload_json = ? WHERE handoff_id = ?",
+                    (json.dumps(payload), sess.handoff_id),
+                )
+            self.clock.now = sess.expires_at
             svc2 = PaymentHandoffService(
                 state_db_path=db_path,
                 signing_key_path=key_path,
@@ -622,6 +744,9 @@ class PaymentHandoffPAY03Tests(unittest.TestCase):
                 rb = svc2.get_session_readback(sess.handoff_id, principal="user-1")
                 self.assertEqual(rb["status"], "RETURNED_PENDING_MERCHANT_READBACK")
                 self.assertTrue(rb["nonce_spent"])
+                self.assertFalse(rb["task_resumed"])
+                self.assertTrue(rb["wpe_paused"])
+                self.assertTrue(rb["passive_observation_paused"])
 
                 # Replay after cold restart MUST still be rejected
                 with self.assertRaises(NonceReplayError):
@@ -653,7 +778,7 @@ class PaymentHandoffPAY03Tests(unittest.TestCase):
 
     def test_http_feature_routes_payment_and_auth_handoff(self):
         with tempfile.TemporaryDirectory() as td:
-            app = App(root=REPO_ROOT / "frontend", fixture=False, services={"v18_state_root": td})
+            app = App(root=td, fixture=True)
             app.services["payment_handoff"] = self.svc
             app.services["payment_handoff_readback_verifier"] = lambda s: {
                 "order_id": s.order_id,
@@ -722,13 +847,46 @@ class PaymentHandoffPAY03Tests(unittest.TestCase):
                 ))
             self.assertEqual(cross_err.exception.status, 403)
 
+            def sign(scope):
+                return hmac.digest(b"test-native-attestation-key", canonical_payload_json(scope).encode(), "sha256").hex()
+
+            scope = {
+                key: created[key] for key in (
+                    "principal", "handoff_id", "auth_context_hash", "order_id", "merchant_origin",
+                    "amount_minor", "currency", "nonce", "expires_at",
+                )
+            }
+            scope["action"] = "payment_handoff.approve"
+            proof = sign(scope)
+            alice_headers = {"Authorization": "Bearer tok-alice"}
+            approve_path = "/api/features/payment_handoff/approve"
+            with self.assertRaises(ApiError) as unconfigured:
+                app.handle(Request("POST", approve_path, {}, alice_headers, json={"handoff_id": hid, "approval_proof": proof}))
+            self.assertEqual(unconfigured.exception.status, 403)
+            app.services["payment_handoff_approval_verifier"] = (
+                lambda assertion, expected: hmac.compare_digest(assertion, sign(expected))
+            )
+
+            for invalid_proof in (
+                None, True, "invalid", {"host_verified": True}, sign({**scope, "amount_minor": 1}),
+                sign({**scope, "merchant_origin": "https://wrong.example"}),
+                sign({**scope, "nonce": "wrong-nonce"}), sign({**scope, "order_id": "another-order"}),
+                sign({**scope, "currency": "USD"}), sign({**scope, "expires_at": "2026-12-31T00:00:00+00:00"}),
+            ):
+                with self.subTest(proof=invalid_proof), self.assertRaises(ApiError) as denied:
+                    app.handle(Request("POST", approve_path, {}, alice_headers, json={
+                        "handoff_id": hid, "approval_proof": invalid_proof, "user_authenticated": True,
+                    }))
+                self.assertEqual(denied.exception.status, 403)
+            self.assertIsNone(self.svc.get_session_readback(hid, principal="user-alice")["user_approved_at"])
+
             # Approve -> Dispatch -> Callback (must stay RETURNED_PENDING_MERCHANT_READBACK) -> Readback
             st, _ = app.handle(Request(
                 "POST",
                 "/api/features/payment_handoff/approve",
                 {},
                 {"Authorization": "Bearer tok-alice"},
-                json={"handoff_id": hid, "actor": "user"},
+                json={"handoff_id": hid, "actor": "user", "approval_proof": proof},
             ))
             self.assertEqual(st, 200)
 
@@ -798,6 +956,48 @@ class PaymentHandoffPAY03Tests(unittest.TestCase):
             ))
             self.assertEqual(st, 200)
             self.assertEqual(fb["status"], "FALLBACK_MANUAL_TAKEOVER")
+
+            with self.assertRaises(ApiError) as reconnect_denied:
+                app.handle(Request(
+                    "POST", "/api/features/auth_handoff/reconnect", {}, alice_headers,
+                    json={"handoff_id": fb["handoff_id"], "paired_device_id": "dev-alice-ios",
+                          "user_authenticated": True, "approval_proof": proof},
+                ))
+            self.assertEqual(reconnect_denied.exception.status, 403)
+            self.assertEqual(
+                self.svc.get_session_readback(fb["handoff_id"], principal="user-alice")["status"],
+                "FALLBACK_MANUAL_TAKEOVER",
+            )
+            reconnect_scope = {key: fb[key] for key in scope if key != "action"}
+            st, awaiting_readback = app.handle(Request(
+                "POST", "/api/features/auth_handoff/reconnect", {}, alice_headers,
+                json={"handoff_id": fb["handoff_id"], "paired_device_id": "dev-alice-ios",
+                      "approval_proof": sign({**reconnect_scope, "action": "payment_handoff.reconnect"})},
+            ))
+            self.assertEqual(st, 200)
+            self.assertEqual(awaiting_readback["status"], "RETURNED_PENDING_MERCHANT_READBACK")
+            self.assertFalse(awaiting_readback["task_resumed"])
+            self.assertTrue(awaiting_readback["wpe_paused"])
+
+            cancel_body = {"handoff_id": fb["handoff_id"]}
+            cancel_path = "/api/features/payment_handoff/cancel"
+            with self.assertRaises(ApiError) as cancel_denied:
+                app.handle(Request("POST", cancel_path, {}, {"Authorization": "Bearer tok-bob"}, json=cancel_body))
+            self.assertEqual(cancel_denied.exception.status, 403)
+            for _ in range(2):
+                st, cancelled = app.handle(Request("POST", cancel_path, {}, alice_headers, json=cancel_body))
+                self.assertEqual(st, 200)
+                self.assertEqual(cancelled["status"], "CANCELLED")
+                self.assertFalse(cancelled["passive_observation_paused"])
+
+            devices_path = "/api/features/payment_handoff/devices"
+            with self.assertRaises(ApiError) as devices_denied:
+                app.handle(Request("GET", devices_path, {}, {}))
+            self.assertEqual(devices_denied.exception.status, 401)
+            for method in ("GET", "POST"):
+                st, listed = app.handle(Request(method, devices_path, {}, alice_headers))
+                self.assertEqual(st, 200)
+                self.assertEqual([device["device_id"] for device in listed["devices"]], ["dev-alice-ios"])
 
             st, det = app.handle(Request(
                 "POST",

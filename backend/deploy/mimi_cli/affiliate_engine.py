@@ -22,7 +22,7 @@ Design invariants:
 from __future__ import annotations
 
 from contextlib import closing
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import hashlib
@@ -33,7 +33,7 @@ import re
 import secrets
 import sqlite3
 import threading
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Literal, Mapping, Protocol, Sequence
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from deploy.mimi_cli.cloud_onboarding import (
@@ -42,11 +42,11 @@ from deploy.mimi_cli.cloud_onboarding import (
     CloudSKUOption,
     NEUTRAL_CLOUD_BUYING_ALTERNATIVES,
     TENCENT_NON_COMMISSION_OFFICIAL_URLS,
+    TENCENT_PRODUCTS,
     TENCENT_REFERRAL_DISCLOSURE,
     TencentCPSReferral,
     build_tencent_cloud_advisor_plan,
     classify_tencent_region_channel,
-    validate_tencent_cps_url,
 )
 from deploy.mimi_cli.mac_confidential import (
     TIER_GENERIC_VPS,
@@ -81,6 +81,22 @@ AUTH_STATUS_WAIT_REFERRAL = CPS_STATUS_WAIT_REFERRAL  # "WAIT_REFERRAL"
 AUTH_STATUS_DISABLED_PURE = "DISABLED_BY_PURE_MODE"
 AUTH_STATUS_UNSUPPORTED_REGION = "UNSUPPORTED_REGION"
 AUTH_STATUS_SURFACE_DENIED = "COMMERCIAL_SURFACE_DENIED"
+
+ONBOARDING_STATUSES = frozenset({
+    "NOT_APPLIED", "APPLIED", "IN_REVIEW", "WAIT_COMMERCIAL_AUTH",
+    "APPROVED", "REJECTED", "SUSPENDED",
+})
+EntityEligibility = Literal["individual_only", "enterprise_only", "both", "enterprise_for_high_api"]
+
+TENCENT_PRODUCT_NAMES = {
+    "cvm": "Cloud Virtual Machine (CVM)",
+    "lighthouse": "Lighthouse",
+    "cvd": "Cloud Virtual Desktop (CVD)",
+}
+TENCENT_CVD_PRODUCT_URLS = {
+    "cn": "https://cloud.tencent.com/product/cvd",
+    "intl": "https://intl.cloud.tencent.com/products/cvd",
+}
 
 IOS_CLOUD_PROMO_WAIT_STATUS = "WAIT_APPLE_REVIEW_CONFIRMATION"
 
@@ -160,6 +176,7 @@ GENERIC_AFFILIATE_PARAMS: frozenset[str] = frozenset(
         "ransiteid",
         "ref",
         "ref_",
+        "refcode",
         "refer_page_name",
         "rid",
         "sid",
@@ -196,7 +213,12 @@ _REGION_DEFAULT_TENCENT_MAP: dict[str, str] = {
     "DE": "eu-frankfurt",
     "EU": "eu-frankfurt",
     "GLOBAL": "ap-singapore",
+    "INTL": "ap-singapore",
 }
+
+_TENCENT_REFERRAL_PROGRAMS = frozenset({
+    "tencent_cloud_cps", "tencent_cloud_intl_referral", "tencent_cloud_cvd",
+})
 
 
 class AffiliateError(RuntimeError):
@@ -277,6 +299,10 @@ class AffiliateProgramSpec:
     reserved: bool = False
     default_wait_status: str = AUTH_STATUS_WAIT_COMMERCIAL
     disclosure_text: str = "可能包含商业推广链接，不影响自然排序与无佣金直达。"
+    entity_eligibility: EntityEligibility = "both"
+    eligibility_note: str | None = None
+    official_url: str | None = None
+    redirect_hosts: tuple[str, ...] = ()
 
     def supports_region(self, region: str) -> bool:
         norm = str(region or "").strip().upper()
@@ -284,12 +310,12 @@ class AffiliateProgramSpec:
             return False
         if "GLOBAL" in self.regions:
             return True
-        if self.program_id == "tencent_cloud_cps":
-            if norm in ("CN", "INTL", "GLOBAL"):
-                return True
+        if self.program_id in _TENCENT_REFERRAL_PROGRAMS:
             try:
-                classify_tencent_region_channel(region)
-                return True
+                channel = classify_tencent_region_channel(
+                    _REGION_DEFAULT_TENCENT_MAP.get(norm, norm.lower())
+                )
+                return channel.upper() in self.regions
             except CloudOnboardingError:
                 return False
         return norm in self.regions
@@ -300,6 +326,9 @@ class AffiliateProgramSpec:
         if not candidates:
             return self.multi_merchant
         return any(h == allowed or h.endswith(f".{allowed}") for allowed in candidates)
+
+    def is_redirect_host(self, host: str) -> bool:
+        return any(host == allowed or host.endswith(f".{allowed}") for allowed in self.redirect_hosts)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -315,6 +344,10 @@ class AffiliateProgramSpec:
             "reserved": self.reserved,
             "default_wait_status": self.default_wait_status,
             "disclosure_text": self.disclosure_text,
+            "entity_eligibility": self.entity_eligibility,
+            "eligibility_note": self.eligibility_note,
+            "official_url": self.official_url,
+            "redirect_hosts": list(self.redirect_hosts),
         }
 
 
@@ -329,6 +362,7 @@ _PROGRAM_SPECS: tuple[AffiliateProgramSpec, ...] = (
         allowed_hosts=("taobao.com", "tmall.com", "s.click.taobao.com", "uland.taobao.com"),
         tracking_params=("ali_trackid", "union_lens", "clk1", "pid", "spm", "utm_source", "mimi_attr"),
         attribution_param="mimi_attr",
+        redirect_hosts=("s.click.taobao.com", "uland.taobao.com"),
     ),
     AffiliateProgramSpec(
         program_id="jd_union",
@@ -339,6 +373,8 @@ _PROGRAM_SPECS: tuple[AffiliateProgramSpec, ...] = (
         allowed_hosts=("jd.com", "item.jd.com", "union-click.jd.com", "u.jd.com"),
         tracking_params=("utm_source", "utm_medium", "utm_campaign", "cu", "utm_term", "jda_id", "rid", "mimi_attr"),
         attribution_param="mimi_attr",
+        redirect_hosts=("u.jd.com", "union-click.jd.com"),
+        entity_eligibility="enterprise_for_high_api",
     ),
     AffiliateProgramSpec(
         program_id="pdd_jinbao",
@@ -349,6 +385,7 @@ _PROGRAM_SPECS: tuple[AffiliateProgramSpec, ...] = (
         allowed_hosts=("yangkeduo.com", "pinduoduo.com", "mobile.yangkeduo.com", "p.pinduoduo.com"),
         tracking_params=("pid", "cpsSign", "duoduo_type", "customParameters", "utm_source", "mimi_attr"),
         attribution_param="customParameters",
+        redirect_hosts=("p.pinduoduo.com",),
     ),
     # International shopping
     AffiliateProgramSpec(
@@ -435,6 +472,7 @@ _PROGRAM_SPECS: tuple[AffiliateProgramSpec, ...] = (
         tracking_params=("awc", "awinmid", "awinaffid", "clickref", "p", "utm_source", "mimi_attr"),
         attribution_param="clickref",
         multi_merchant=True,
+        redirect_hosts=("awin1.com", "tidd.ly"),
     ),
     AffiliateProgramSpec(
         program_id="cj",
@@ -446,6 +484,7 @@ _PROGRAM_SPECS: tuple[AffiliateProgramSpec, ...] = (
         tracking_params=("cjevent", "sid", "PID", "AID", "utm_source", "mimi_attr"),
         attribution_param="sid",
         multi_merchant=True,
+        redirect_hosts=("anrdoezrs.net", "dpbolvw.net", "jdoqocy.com", "kqzyfj.com", "tkqlhce.com"),
     ),
     AffiliateProgramSpec(
         program_id="impact",
@@ -457,6 +496,7 @@ _PROGRAM_SPECS: tuple[AffiliateProgramSpec, ...] = (
         tracking_params=("irclickid", "irgwc", "subId1", "subId2", "mpid", "utm_source", "mimi_attr"),
         attribution_param="subId1",
         multi_merchant=True,
+        redirect_hosts=("sjv.io", "evyy.net", "7eer.net"),
     ),
     AffiliateProgramSpec(
         program_id="rakuten",
@@ -491,23 +531,25 @@ _PROGRAM_SPECS: tuple[AffiliateProgramSpec, ...] = (
     AffiliateProgramSpec(
         program_id="ubereats_affiliate",
         category="delivery",
-        display_name="Uber Eats Affiliate",
+        display_name="Uber Eats Affiliate (Impact CPA)",
         regions=("US", "CA", "UK", "GB", "JP", "AU", "FR", "DE", "TW", "GLOBAL"),
         default_currency="USD",
         allowed_hosts=("ubereats.com", "eats.uber.com"),
         tracking_params=("promo", "aff_id", "subid", "utm_source", "utm_medium", "utm_campaign", "mimi_attr"),
         attribution_param="subid",
+        redirect_hosts=("sjv.io", "evyy.net", "7eer.net"),
     ),
     # Ride
     AffiliateProgramSpec(
         program_id="uber_affiliate",
         category="ride",
-        display_name="Uber Affiliate",
+        display_name="Uber Affiliate (Impact CPA)",
         regions=("US", "CA", "UK", "GB", "SG", "JP", "AU", "FR", "DE", "KR", "GLOBAL"),
         default_currency="USD",
         allowed_hosts=("uber.com", "m.uber.com", "r.uber.com"),
         tracking_params=("promo", "aff_id", "subid", "utm_source", "utm_medium", "utm_campaign", "mimi_attr"),
         attribution_param="subid",
+        redirect_hosts=("sjv.io", "evyy.net", "7eer.net"),
     ),
     # Cloud PC
     AffiliateProgramSpec(
@@ -521,6 +563,99 @@ _PROGRAM_SPECS: tuple[AffiliateProgramSpec, ...] = (
         attribution_param="mimi_attr",
         default_wait_status=AUTH_STATUS_WAIT_REFERRAL,
         disclosure_text=TENCENT_REFERRAL_DISCLOSURE,
+        entity_eligibility="individual_only",
+        eligibility_note="Mainland personal CPS requires a real-name verified individual. Enterprise partners require separate authorization.",
+    ),
+    AffiliateProgramSpec(
+        "shopify_affiliate", "saas", "Shopify Affiliate Program", ("GLOBAL",), "USD",
+        ("shopify.com",), (), "subId1",
+        official_url="https://www.shopify.com/affiliates",
+        eligibility_note="Application and Impact program approval required.",
+        redirect_hosts=("sjv.io", "evyy.net", "7eer.net"),
+    ),
+    AffiliateProgramSpec(
+        "shopify_collabs", "international_shopping", "Shopify Collabs", ("GLOBAL",), "USD",
+        ("shopify.com", "myshopify.com"), (), "subid",
+        entity_eligibility="individual_only",
+        official_url="https://help.shopify.com/en/manual/promoting-marketing/collabs",
+        eligibility_note="Creator access depends on the merchant's invitation or application process.",
+    ),
+    AffiliateProgramSpec(
+        "partnerstack", "global_network", "PartnerStack", ("GLOBAL",), "USD",
+        ("partnerstack.com",), (), "subid", multi_merchant=True,
+        official_url="https://partnerstack.com/our-partner-program/partners-affiliate",
+        eligibility_note="Marketplace campaigns may require separate advertiser approval.",
+    ),
+    AffiliateProgramSpec(
+        "aliexpress_portals", "international_shopping", "AliExpress Portals", ("GLOBAL",), "USD",
+        ("aliexpress.com",), ("aff_trace_key", "aff_platform"), "aff_sub",
+        official_url="https://portals.aliexpress.com/",
+        redirect_hosts=("s.click.aliexpress.com",),
+    ),
+    AffiliateProgramSpec(
+        "1688_fenxiaoke", "domestic_shopping", "1688 分销客", ("CN",), "CNY",
+        ("1688.com",), (), "subid",
+        entity_eligibility="enterprise_only",
+        eligibility_note="Verify enterprise eligibility and current API access with 1688.",
+    ),
+    AffiliateProgramSpec(
+        "didi_cps", "ride", "滴滴出行 CPS", ("CN",), "CNY",
+        ("didiglobal.com", "xiaojukeji.com"), (), "subid",
+        entity_eligibility="enterprise_for_high_api",
+        eligibility_note="Confirm campaign, applicant and API eligibility with the provider.",
+    ),
+    AffiliateProgramSpec(
+        "amap_ride_cps", "ride", "高德打车 CPS", ("CN",), "CNY",
+        ("amap.com",), (), "subid",
+        eligibility_note="Confirm campaign and applicant eligibility with the provider.",
+    ),
+    AffiliateProgramSpec(
+        "meituan_union", "delivery", "美团联盟", ("CN",), "CNY",
+        ("meituan.com",), (), "subid",
+        entity_eligibility="enterprise_only",
+        official_url="https://union.meituan.com/",
+        redirect_hosts=("dpurl.cn", "i.meituan.com"),
+    ),
+    AffiliateProgramSpec(
+        "eleme_cps", "delivery", "饿了么 CPS", ("CN",), "CNY",
+        ("ele.me", "eleme.cn"), (), "subid",
+        eligibility_note="Confirm the authorized campaign and applicant eligibility.",
+    ),
+    AffiliateProgramSpec(
+        "fliggy_cps", "travel", "飞猪 CPS", ("CN",), "CNY",
+        ("fliggy.com", "feizhu.com"), (), "subid",
+        eligibility_note="Confirm campaign and distribution eligibility with Fliggy.",
+    ),
+    AffiliateProgramSpec(
+        "grab_affiliate", "ride", "Grab Affiliate", ("SG", "MY", "TH", "ID", "PH", "VN", "KH", "MM"), "USD",
+        ("grab.com",), (), "subid",
+        eligibility_note="Confirm country-specific campaign and applicant eligibility with Grab.",
+    ),
+    AffiliateProgramSpec(
+        "alibaba_cloud_cps", "cloud_pc", "阿里云云大使 (Alibaba Cloud CPS)", ("CN",), "CNY",
+        ("aliyun.com",), (), "subid",
+        official_url="https://help.aliyun.com/zh/document_detail/126645.html",
+        eligibility_note="Both individual and enterprise accounts require real-name verification.",
+    ),
+    AffiliateProgramSpec(
+        "tencent_cloud_intl_referral", "cloud_pc", "Tencent Cloud International Referral", ("INTL",), "USD",
+        ("intl.cloud.tencent.com", "tencentcloud.com"), (), "subid",
+        default_wait_status=AUTH_STATUS_WAIT_REFERRAL,
+        official_url="https://www.tencentcloud.com/act/pro/referral-2",
+        eligibility_note="International referral credits and enterprise partner authorization are separate tracks.",
+    ),
+    AffiliateProgramSpec(
+        "tencent_cloud_cvd", "cloud_pc", "腾讯云云桌面 (Cloud Virtual Desktop, CVD)", ("CN", "INTL"), "CNY",
+        ("cloud.tencent.com", "intl.cloud.tencent.com", "tencentcloud.com"), (), "subid",
+        default_wait_status=AUTH_STATUS_WAIT_REFERRAL,
+        official_url=TENCENT_CVD_PRODUCT_URLS["cn"],
+        eligibility_note="Confirm CVD referral availability separately from CVM and Lighthouse.",
+    ),
+    AffiliateProgramSpec(
+        "digitalocean_referral", "cloud_pc", "DigitalOcean Referral Program", ("GLOBAL",), "USD",
+        ("digitalocean.com",), ("refcode",), "subid",
+        official_url="https://www.digitalocean.com/referral-program",
+        eligibility_note="Account credit for eligible teams. Teams within an organization are excluded.",
     ),
     # Future reserved extensibility
     AffiliateProgramSpec(
@@ -573,9 +708,12 @@ def validate_merchant_https_url(
     """Validate an HTTPS merchant/affiliate URL (no userinfo, traversal, non-443 port, or untrusted host)."""
     if not isinstance(raw_url, str) or not raw_url.strip():
         raise AffiliateError("E_INVALID_URL", "URL must be a non-empty string")
-    if any(c in raw_url for c in (" ", "\t", "\r", "\n", "\x00")):
-        raise AffiliateError("E_INVALID_URL", "URL contains invalid whitespace or control characters")
-    parsed = urlsplit(raw_url)
+    if any(ord(c) <= 32 or ord(c) == 127 for c in raw_url) or "\\" in raw_url:
+        raise AffiliateError("E_INVALID_URL", "URL contains whitespace, control characters, or backslashes")
+    try:
+        parsed = urlsplit(raw_url)
+    except ValueError as exc:
+        raise AffiliateError("E_INVALID_URL", "Invalid URL") from exc
     if parsed.scheme.lower() != "https":
         raise AffiliateError("E_NON_HTTPS_URL", f"Only HTTPS URLs are permitted, got {parsed.scheme!r}")
     if parsed.username is not None or parsed.password is not None:
@@ -628,6 +766,70 @@ def _append_query_params(raw_url: str, params: Mapping[str, str]) -> str:
     return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(pairs, doseq=True), parsed.fragment))
 
 
+class LinkTransformAdapter(Protocol):
+    """Trusted server-side link transformer. Return None when a verified link is unavailable."""
+
+    def transform(
+        self, spec: AffiliateProgramSpec, clean_url: str, attribution_token: str,
+        auth_config: Mapping[str, Any],
+    ) -> str | None: ...
+
+
+@dataclass(frozen=True)
+class QueryParamLinkTransformAdapter:
+    tracking_param: str
+
+    def transform(
+        self, spec: AffiliateProgramSpec, clean_url: str, attribution_token: str,
+        auth_config: Mapping[str, Any],
+    ) -> str:
+        tracking_id = auth_config.get("tracking_id") or auth_config["partner_id"]
+        return _append_query_params(clean_url, {
+            self.tracking_param: tracking_id,
+            spec.attribution_param: attribution_token,
+        })
+
+
+@dataclass(frozen=True)
+class SignedApiLinkTransformAdapter:
+    """Inject a provider client that signs the request with its server-side credentials."""
+
+    generate_link: Callable[[str, str], str | None]
+
+    def transform(
+        self, spec: AffiliateProgramSpec, clean_url: str, attribution_token: str,
+        auth_config: Mapping[str, Any],
+    ) -> str | None:
+        return self.generate_link(clean_url, attribution_token)
+
+
+def build_tencent_product_advisor_plan(
+    *,
+    skus: Sequence[CloudSKUOption],
+    product: str,
+    region: str,
+    referral: TencentCPSReferral | None = None,
+    commercial_recommendations_enabled: bool = True,
+    official_services_store: OfficialServicesConfigStore | None = None,
+) -> dict[str, Any]:
+    if product not in TENCENT_PRODUCT_NAMES:
+        raise CloudOnboardingError("E_CPS_UNSUPPORTED_PRODUCT", f"Unsupported product: {product!r}")
+    is_desktop = product == "cvd"
+    plan = build_tencent_cloud_advisor_plan(
+        skus=() if is_desktop else skus,
+        product="cvm" if is_desktop else product,
+        region=region,
+        referral=None if is_desktop else referral,
+        commercial_recommendations_enabled=commercial_recommendations_enabled,
+        official_services_store=official_services_store,
+    )
+    if is_desktop:
+        direct_url = TENCENT_CVD_PRODUCT_URLS[classify_tencent_region_channel(region)]
+        plan["official_non_referral_url"] = direct_url
+        plan["referral"]["official_direct_url"] = direct_url
+    return {**plan, "product": product, "product_name": TENCENT_PRODUCT_NAMES[product]}
+
+
 # --- Unified Affiliate & Cloud Environment Coordinator ---
 
 
@@ -640,6 +842,7 @@ class AffiliateEngine:
         state_db_path: str | Path,
         official_services_store: OfficialServicesConfigStore | None = None,
         base_url: str | None = None,
+        link_transforms: Mapping[str, LinkTransformAdapter] | None = None,
     ) -> None:
         self.state_db_path = Path(state_db_path).expanduser().resolve()
         self.state_db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -648,6 +851,11 @@ class AffiliateEngine:
         except OSError:
             pass
         self._official_services = official_services_store
+        self._link_transforms: dict[str, LinkTransformAdapter] = {
+            "amazon_associates": QueryParamLinkTransformAdapter("tag"),
+            "ebay_epn": QueryParamLinkTransformAdapter("campid"),
+            **(link_transforms or {}),
+        }
         self._configured_base_url = base_url if base_url is not None else get_configurable_base_url()
         self._lock = threading.RLock()
         self._init_db()
@@ -759,6 +967,11 @@ class AffiliateEngine:
                         );
                         """
                     )
+                    # Serialize schema inspection and ALTER across engine instances.
+                    conn.execute("BEGIN IMMEDIATE")
+                    columns = {row["name"] for row in conn.execute("PRAGMA table_info(program_auth_configs)")}
+                    if "onboarding_status" not in columns:
+                        conn.execute("ALTER TABLE program_auth_configs ADD COLUMN onboarding_status TEXT")
 
     def _is_effective_pure_mode(self, *, pure_mode: bool = False, program_id: str | None = None) -> bool:
         if pure_mode:
@@ -771,7 +984,7 @@ class AffiliateEngine:
         eff = snap.get("effective_flags") or {}
         if not bool(eff.get("commercial_recommendations", True)):
             return True
-        if program_id == "tencent_cloud_cps" and not bool(eff.get("cloud_referral", True)):
+        if program_id in _TENCENT_REFERRAL_PROGRAMS and not bool(eff.get("cloud_referral", True)):
             return True
         return False
 
@@ -791,28 +1004,83 @@ class AffiliateEngine:
             return None
         data = dict(row)
         data["approved"] = bool(data["approved"])
+        if data["onboarding_status"] is None:
+            data["onboarding_status"] = "APPROVED" if data["approved"] else "WAIT_COMMERCIAL_AUTH"
         data["allowed_hosts"] = json.loads(data.pop("allowed_hosts_json") or "[]")
         raw_t = data.pop("tencent_referral_json")
         data["tencent_referral"] = json.loads(raw_t) if raw_t else None
         return data
 
     def _program_auth_status(self, spec: AffiliateProgramSpec, auth_row: dict[str, Any] | None) -> str:
-        if auth_row is None or not auth_row.get("approved"):
+        if auth_row is None or not auth_row["approved"] or auth_row["onboarding_status"] != "APPROVED":
             return spec.default_wait_status
         if spec.program_id == "tencent_cloud_cps":
             t_ref = auth_row.get("tencent_referral") or {}
-            if not t_ref.get("referral_url") or not t_ref.get("authorized_by_user"):
+            if not (t_ref.get("enabled") and t_ref.get("referral_url") and t_ref.get("authorized_by_user")):
                 return AUTH_STATUS_WAIT_REFERRAL
             return AUTH_STATUS_AUTHORIZED
-        if not (auth_row.get("partner_id") or auth_row.get("tracking_id")):
-            return AUTH_STATUS_WAIT_COMMERCIAL
+        if spec.program_id == "tencent_cloud_cvd" or not (auth_row.get("partner_id") or auth_row.get("tracking_id")):
+            return spec.default_wait_status
         return AUTH_STATUS_AUTHORIZED
+
+    def _link_auth_status(self, spec: AffiliateProgramSpec, row: dict[str, Any] | None) -> str:
+        if spec.program_id != "tencent_cloud_cps" and spec.program_id not in self._link_transforms:
+            return spec.default_wait_status
+        return self._program_auth_status(spec, row)
+
+    def _auth_summary(self, spec: AffiliateProgramSpec, row: dict[str, Any] | None) -> dict[str, Any]:
+        status = self._link_auth_status(spec, row)
+        row = row or {}
+        return {
+            "program_id": spec.program_id,
+            "onboarding_status": row.get("onboarding_status", "NOT_APPLIED"),
+            "status": status,
+            "approved": row.get("approved", False),
+            "commission_bps": row.get("commission_bps") if status == AUTH_STATUS_AUTHORIZED else None,
+            "currency": row.get("currency", spec.default_currency),
+            "updated_at": row.get("updated_at"),
+        }
+
+    def get_program_auth(self, program_id: str) -> dict[str, Any]:
+        spec = self._require_program(program_id)
+        with self._lock, closing(self._connect()) as conn:
+            return self._auth_summary(spec, self._get_auth_row(conn, spec.program_id))
+
+    def _matching_tencent_referral(
+        self, row: dict[str, Any] | None, *, product: str, region: str,
+    ) -> TencentCPSReferral | None:
+        spec = AFFILIATE_PROGRAMS["tencent_cloud_cps"]
+        if self._program_auth_status(spec, row) != AUTH_STATUS_AUTHORIZED:
+            return None
+        data = row["tencent_referral"]
+        if product not in TENCENT_PRODUCTS or (data["product"], data["region"]) != (product, region):
+            return None
+        return TencentCPSReferral(**{key: value for key, value in data.items() if key != "status"})
+
+    def get_tencent_advisor_view(
+        self,
+        *,
+        skus: Sequence[CloudSKUOption],
+        product: str = "cvm",
+        region: str = "ap-shanghai",
+        commercial_recommendations_enabled: bool = True,
+        official_services_store: OfficialServicesConfigStore | None = None,
+    ) -> dict[str, Any]:
+        with self._lock, closing(self._connect()) as conn:
+            row = self._get_auth_row(conn, "tencent_cloud_cps")
+        return build_tencent_product_advisor_plan(
+            skus=skus, product=product, region=region,
+            referral=self._matching_tencent_referral(row, product=product, region=region),
+            commercial_recommendations_enabled=commercial_recommendations_enabled,
+            official_services_store=official_services_store or self._official_services,
+        )
 
     def configure_program_auth(
         self,
         program_id: str,
         *,
-        approved: bool,
+        approved: bool | None = None,
+        onboarding_status: str | None = None,
         partner_id: str | None = None,
         tracking_id: str | None = None,
         tracking_param_name: str | None = None,
@@ -826,6 +1094,28 @@ class AffiliateEngine:
     ) -> dict[str, Any]:
         """Persist non-secret commercial authorization metadata (fail closed if unapproved or missing IDs)."""
         spec = self._require_program(program_id)
+        if approved is not None and type(approved) is not bool:
+            raise AffiliateError("E_INVALID_APPROVAL", "approved must be a boolean")
+        if onboarding_status is None:
+            onboarding_status = (
+                "APPROVED" if approved else "WAIT_COMMERCIAL_AUTH" if approved is False else "NOT_APPLIED"
+            )
+        if not isinstance(onboarding_status, str) or onboarding_status not in ONBOARDING_STATUSES:
+            raise AffiliateError("E_INVALID_ONBOARDING_STATUS", "Unknown affiliate onboarding status")
+        if approved is not None and approved != (onboarding_status == "APPROVED"):
+            raise AffiliateError("E_INVALID_APPROVAL", "approved and onboarding_status disagree")
+        approved = onboarding_status == "APPROVED"
+        for field_name, value in (
+            ("partner_id", partner_id), ("tracking_id", tracking_id),
+            ("tracking_param_name", tracking_param_name), ("currency", currency), ("channel_type", channel_type),
+            ("resolved_redirect_url", resolved_redirect_url),
+        ):
+            if value is not None and not isinstance(value, str):
+                raise AffiliateError("E_INVALID_AUTH_FIELD", f"{field_name} must be a string")
+        if not isinstance(allowed_hosts, (list, tuple)) or any(not isinstance(h, str) for h in allowed_hosts):
+            raise AffiliateError("E_INVALID_AUTH_FIELD", "allowed_hosts must be an array of hostnames")
+        if extra_metadata is not None and not isinstance(extra_metadata, Mapping):
+            raise AffiliateError("E_INVALID_AUTH_FIELD", "extra_metadata must be an object")
         if extra_metadata:
             bad = sorted(k for k in extra_metadata if str(k).strip().lower() in _FORBIDDEN_AUTH_FIELDS)
             if bad:
@@ -843,11 +1133,19 @@ class AffiliateEngine:
 
         if spec.program_id == "tencent_cloud_cps":
             if tencent_referral is not None:
-                ref_obj = (
-                    tencent_referral
-                    if isinstance(tencent_referral, TencentCPSReferral)
-                    else TencentCPSReferral(**dict(tencent_referral))
-                )
+                if isinstance(tencent_referral, TencentCPSReferral):
+                    ref_obj = tencent_referral
+                else:
+                    if not isinstance(tencent_referral, Mapping):
+                        raise AffiliateError("E_INVALID_AUTH_FIELD", "tencent_referral must be an object")
+                    for key, value in tencent_referral.items():
+                        expected = str if key in {"referral_url", "product", "region", "channel_type"} else bool
+                        if not (key == "referral_url" and value is None) and type(value) is not expected:
+                            raise AffiliateError("E_INVALID_AUTH_FIELD", f"Invalid type for tencent_referral.{key}")
+                    try:
+                        ref_obj = TencentCPSReferral(**tencent_referral)
+                    except TypeError:
+                        raise AffiliateError("E_INVALID_AUTH_FIELD", "Unknown tencent_referral field") from None
                 evaluated = ref_obj.evaluate(
                     commercial_recommendations_enabled=True,
                     resolved_redirect_url=resolved_redirect_url,
@@ -883,8 +1181,9 @@ class AffiliateEngine:
                     """
                     INSERT INTO program_auth_configs (
                         program_id, approved, partner_id, tracking_id, tracking_param_name,
-                        commission_bps, currency, channel_type, allowed_hosts_json, tencent_referral_json, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        commission_bps, currency, channel_type, allowed_hosts_json, tencent_referral_json, updated_at,
+                        onboarding_status
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(program_id) DO UPDATE SET
                         approved = excluded.approved,
                         partner_id = excluded.partner_id,
@@ -895,7 +1194,8 @@ class AffiliateEngine:
                         channel_type = excluded.channel_type,
                         allowed_hosts_json = excluded.allowed_hosts_json,
                         tencent_referral_json = excluded.tencent_referral_json,
-                        updated_at = excluded.updated_at
+                        updated_at = excluded.updated_at,
+                        onboarding_status = excluded.onboarding_status
                     """,
                     (
                         spec.program_id,
@@ -909,18 +1209,11 @@ class AffiliateEngine:
                         json.dumps(cleaned_hosts),
                         json.dumps(t_ref_dict) if t_ref_dict is not None else None,
                         now,
+                        onboarding_status,
                     ),
                 )
                 row = self._get_auth_row(conn, spec.program_id)
-        status = self._program_auth_status(spec, row)
-        return {
-            "program_id": spec.program_id,
-            "status": status,
-            "approved": bool(row and row["approved"]),
-            "commission_bps": row.get("commission_bps") if row and status == AUTH_STATUS_AUTHORIZED else None,
-            "currency": cur,
-            "updated_at": now,
-        }
+        return self._auth_summary(spec, row)
 
     def list_programs(
         self,
@@ -948,21 +1241,19 @@ class AffiliateEngine:
             if reg_filter and not spec.supports_region(reg_filter):
                 continue
             auth_row = auth_rows.get(spec.program_id)
-            auth_status = self._program_auth_status(spec, auth_row)
+            summary = self._auth_summary(spec, auth_row)
+            auth_status = summary["status"]
             eff_pure = self._is_effective_pure_mode(pure_mode=pure_mode, program_id=spec.program_id)
             effective_status = AUTH_STATUS_DISABLED_PURE if eff_pure else auth_status
             item = spec.to_dict()
             item.update(
                 {
                     "auth_status": auth_status,
+                    "onboarding_status": summary["onboarding_status"],
                     "effective_status": effective_status,
                     "authorized": auth_status == AUTH_STATUS_AUTHORIZED,
                     "pure_mode": eff_pure,
-                    "commission_bps": (
-                        auth_row.get("commission_bps")
-                        if auth_row and auth_status == AUTH_STATUS_AUTHORIZED and not eff_pure
-                        else None
-                    ),
+                    "commission_bps": None if eff_pure else summary["commission_bps"],
                 }
             )
             results.append(item)
@@ -1026,17 +1317,13 @@ class AffiliateEngine:
             raise AffiliateError("E_INVALID_PRINCIPAL", "principal must be non-empty")
 
         with self._lock, closing(self._connect()) as conn:
-            if idempotency_key:
-                existing = conn.execute(
-                    "SELECT * FROM attributions WHERE principal = ? AND profile = ? AND idempotency_key = ?",
-                    (principal_clean, profile_clean, idempotency_key),
-                ).fetchone()
-                if existing is not None:
-                    return self._attribution_row_to_dict(existing, idempotent_replay=True)
             auth_row = self._get_auth_row(conn, spec.program_id)
+            existing = self._find_attribution_replay(conn, principal_clean, profile_clean, idempotency_key)
 
         extra_hosts = auth_row.get("allowed_hosts", []) if auth_row else []
-        validate_merchant_https_url(target_url, spec=spec, extra_allowed_hosts=extra_hosts)
+        _, host = validate_merchant_https_url(target_url, spec=spec, extra_allowed_hosts=extra_hosts)
+        if spec.is_redirect_host(host):
+            raise AffiliateError("E_DIRECT_MERCHANT_URL_REQUIRED", "Supply the direct merchant URL")
         clean_url = strip_affiliate_params(target_url, program_id=spec.program_id)
 
         eff_pure = self._is_effective_pure_mode(pure_mode=pure_mode, program_id=spec.program_id)
@@ -1105,83 +1392,64 @@ class AffiliateEngine:
                 },
             )
 
-        auth_status = self._program_auth_status(spec, auth_row)
-        if auth_status != AUTH_STATUS_AUTHORIZED:
-            official_direct = clean_url
-            extra_payload: dict[str, Any] = {
-                "tracking_stripped": clean_url != target_url,
-                "commission_bps": None,
-                "affects_ranking": False,
-                "disclosure": f"Commercial authorization pending ({auth_status}); no tracking link or commission rate fabricated.",
-            }
-            if spec.program_id == "tencent_cloud_cps":
-                t_reg = _REGION_DEFAULT_TENCENT_MAP.get(region.strip().upper(), region.strip().lower())
-                channel = classify_tencent_region_channel(t_reg)
-                prod = product.strip().lower()
-                official_direct = TENCENT_NON_COMMISSION_OFFICIAL_URLS.get((channel, prod), clean_url)
-                extra_payload["official_direct_url"] = official_direct
-                extra_payload["neutral_alternatives"] = list(NEUTRAL_CLOUD_BUYING_ALTERNATIVES)
-                extra_payload["auto_open_browser"] = False
-                extra_payload["attribution_cookies"] = False
-                extra_payload["background_redirect"] = False
-
-            return self._persist_resolution(
-                principal=principal_clean,
-                profile=profile_clean,
-                program_id=spec.program_id,
-                region=region,
-                target_url=target_url,
-                clean_url=clean_url,
-                resolved_url=official_direct,
-                status=auth_status,
-                affiliate_applied=False,
-                pure_mode=False,
-                idempotency_key=idempotency_key,
-                extra=extra_payload,
-            )
-
-        # Authorized branch
+        auth_status = self._link_auth_status(spec, auth_row)
+        resolution = None
+        extra_out: dict[str, Any] = {}
         token = f"attr_{secrets.token_hex(12)}"
-        extra_out: dict[str, Any] = {
-            "tracking_stripped": False,
-            "commission_bps": auth_row.get("commission_bps") if auth_row else None,
-            "currency": auth_row.get("currency") if auth_row else spec.default_currency,
-            "disclosure": spec.disclosure_text,
-            "affects_ranking": False,
-        }
+        if spec.program_id in {"tencent_cloud_cps", "tencent_cloud_cvd"}:
+            t_reg = _REGION_DEFAULT_TENCENT_MAP.get(region.strip().upper(), region.strip().lower())
+            channel = classify_tencent_region_channel(t_reg)
+            prod = "cvd" if spec.program_id == "tencent_cloud_cvd" else product.strip().lower()
+            official_direct = (
+                TENCENT_CVD_PRODUCT_URLS[channel] if prod == "cvd"
+                else TENCENT_NON_COMMISSION_OFFICIAL_URLS.get((channel, prod), clean_url)
+            )
+            extra_out.update({
+                "official_direct_url": official_direct,
+                "neutral_alternatives": list(NEUTRAL_CLOUD_BUYING_ALTERNATIVES),
+                "auto_open_browser": False,
+                "attribution_cookies": False,
+                "background_redirect": False,
+            })
+            referral = (
+                self._matching_tencent_referral(auth_row, product=prod, region=t_reg)
+                if spec.program_id == "tencent_cloud_cps" else None
+            )
+            if referral is not None:
+                verified = referral.evaluate(resolved_redirect_url=resolved_redirect_url)
+                if existing is not None:
+                    return self._replay_attribution(existing, spec.program_id, region, target_url, auth_row["updated_at"])
+                resolution = _append_query_params(verified["referral_url"], {spec.attribution_param: token})
+        elif auth_status == AUTH_STATUS_AUTHORIZED:
+            if existing is not None:
+                return self._replay_attribution(existing, spec.program_id, region, target_url, auth_row["updated_at"])
+            try:
+                result = self._link_transforms[spec.program_id].transform(spec, clean_url, token, auth_row)
+                if result and result != clean_url:
+                    _, redirect_host = validate_merchant_https_url(result)
+                    if (
+                        spec.is_redirect_host(redirect_host) if spec.redirect_hosts
+                        else spec.host_matches(redirect_host)
+                    ):
+                        resolution = result
+            except (AffiliateError, OSError):
+                # Provider errors and unsafe URLs leave the clean destination usable.
+                pass
 
-        if spec.program_id == "tencent_cloud_cps":
-            t_ref = (auth_row or {}).get("tencent_referral") or {}
-            t_reg = t_ref.get("region") or _REGION_DEFAULT_TENCENT_MAP.get(region.strip().upper(), region.strip().lower())
-            t_prod = t_ref.get("product") or product.strip().lower()
-            validated = validate_tencent_cps_url(
-                t_ref["referral_url"],
-                product=t_prod,
-                region=t_reg,
-                authorized_by_user=bool(t_ref.get("authorized_by_user")),
-                resolved_redirect_url=resolved_redirect_url,
-            )
-            resolved_url = _append_query_params(validated["url"], {spec.attribution_param: token})
-            extra_out.update(
-                {
-                    "official_direct_url": TENCENT_NON_COMMISSION_OFFICIAL_URLS[(validated["channel"], validated["product"])],
-                    "neutral_alternatives": list(NEUTRAL_CLOUD_BUYING_ALTERNATIVES),
-                    "auto_open_browser": False,
-                    "attribution_cookies": False,
-                    "background_redirect": False,
-                }
-            )
+        affiliate_applied = resolution is not None
+        if affiliate_applied:
+            extra_out.update({
+                "commission_bps": auth_row["commission_bps"],
+                "currency": auth_row["currency"],
+                "disclosure": spec.disclosure_text,
+            })
         else:
-            tracking_param = (auth_row or {}).get("tracking_param_name") or (
-                "tag" if spec.program_id == "amazon_associates"
-                else "campid" if spec.program_id == "ebay_epn"
-                else "pid" if spec.program_id in ("taobao_union", "pdd_jinbao")
-                else "aff_id"
-            )
-            tracking_val = (auth_row or {}).get("tracking_id") or (auth_row or {}).get("partner_id") or ""
-            params_to_add = {tracking_param: tracking_val, spec.attribution_param: token}
-            resolved_url = _append_query_params(clean_url, params_to_add)
-
+            auth_status = spec.default_wait_status
+            extra_out.update({
+                "commission_bps": None,
+                "disclosure": f"Commercial authorization pending ({auth_status}).",
+            })
+        extra_out.update(tracking_stripped=clean_url != target_url, affects_ranking=False)
         return self._persist_resolution(
             principal=principal_clean,
             profile=profile_clean,
@@ -1189,14 +1457,34 @@ class AffiliateEngine:
             region=region,
             target_url=target_url,
             clean_url=clean_url,
-            resolved_url=resolved_url,
-            status=AUTH_STATUS_AUTHORIZED,
-            affiliate_applied=True,
+            resolved_url=resolution or extra_out.get("official_direct_url", clean_url),
+            status=auth_status,
+            affiliate_applied=affiliate_applied,
             pure_mode=False,
-            attribution_token=token,
+            attribution_token=token if affiliate_applied else None,
             idempotency_key=idempotency_key,
             extra=extra_out,
+            auth_updated_at=auth_row["updated_at"] if affiliate_applied else None,
         )
+
+    @staticmethod
+    def _find_attribution_replay(conn, principal, profile, idempotency_key):
+        if idempotency_key is None:
+            return None
+        return conn.execute(
+            "SELECT * FROM attributions WHERE principal = ? AND profile = ? AND idempotency_key = ?",
+            (principal, profile, idempotency_key),
+        ).fetchone()
+
+    def _replay_attribution(self, row, program_id, region, target_url, auth_updated_at):
+        spec = AFFILIATE_PROGRAMS[program_id]
+        if (
+            (row["program_id"], row["region"], row["target_url"]) != (program_id, region.strip().upper(), target_url)
+            or row["created_at"] < auth_updated_at
+            or (spec.redirect_hosts and not spec.is_redirect_host(urlsplit(row["resolved_url"]).hostname or ""))
+        ):
+            raise AffiliateError("E_ATTRIBUTION_KEY_CONFLICT", "Attribution key belongs to a different request or authorization")
+        return self._attribution_row_to_dict(row, idempotent_replay=True)
 
     def _persist_resolution(
         self,
@@ -1214,18 +1502,21 @@ class AffiliateEngine:
         attribution_token: str | None = None,
         idempotency_key: str | None = None,
         extra: Mapping[str, Any] | None = None,
+        auth_updated_at: str | None = None,
     ) -> dict[str, Any]:
         now = _utc_now_iso()
         if attribution_token is not None:
             with self._lock, closing(self._connect()) as conn:
                 with conn:
-                    conn.execute(
+                    inserted = conn.execute(
                         """
                         INSERT INTO attributions (
                             attribution_token, idempotency_key, principal, profile, program_id,
                             region, target_url, clean_url, resolved_url, status,
                             affiliate_applied, pure_mode, created_at
                         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(principal, profile, idempotency_key)
+                        WHERE idempotency_key IS NOT NULL DO NOTHING
                         """,
                         (
                             attribution_token,
@@ -1243,6 +1534,9 @@ class AffiliateEngine:
                             now,
                         ),
                     )
+                    if not inserted.rowcount:
+                        existing = self._find_attribution_replay(conn, principal, profile, idempotency_key)
+                        return self._replay_attribution(existing, program_id, region, target_url, auth_updated_at)
         payload = {
             "attribution_token": attribution_token,
             "program_id": program_id,
@@ -1957,7 +2251,7 @@ class AffiliateEngine:
         effective_skus = list(skus) if skus is not None else [
             CloudSKUOption(
                 provider="tencent_cloud",
-                sku_id="cvm.s5.small2",
+                sku_id="cvm.s5.small2" if prod == "cvm" else prod,
                 vcpu=1,
                 memory_gb=2,
                 region=reg,
@@ -1975,31 +2269,18 @@ class AffiliateEngine:
 
         # On iOS while gated, or in Pure mode, force commercial_recommendations_enabled=False for advisor plan.
         advisor_commercial_on = (not eff_pure) and (not is_ios or bool(ios_cloud_promo_enabled))
-        effective_referral = tencent_referral
-        if effective_referral is None:
-            with self._lock, closing(self._connect()) as conn:
-                auth_row = self._get_auth_row(conn, "tencent_cloud_cps")
-            t_ref = (auth_row or {}).get("tencent_referral")
-            if isinstance(t_ref, Mapping) and (auth_row or {}).get("approved"):
-                effective_referral = TencentCPSReferral(
-                    enabled=bool(t_ref.get("enabled", False)),
-                    referral_url=t_ref.get("referral_url"),
-                    product=str(t_ref.get("product") or prod),
-                    region=str(t_ref.get("region") or reg),
-                    channel_type=str(t_ref.get("channel_type") or "personal_cps"),
-                    authorized_by_user=bool(t_ref.get("authorized_by_user", False)),
-                    real_name_verified_individual=bool(t_ref.get("real_name_verified_individual", False)),
-                    partner_authorization_verified=bool(t_ref.get("partner_authorization_verified", False)),
-                )
-
-        advisor_plan = build_tencent_cloud_advisor_plan(
-            skus=effective_skus,
-            referral=effective_referral,
-            product=prod,
-            region=reg,
-            commercial_recommendations_enabled=advisor_commercial_on,
-            official_services_store=self._official_services,
-        )
+        advisor_options = {
+            "skus": effective_skus,
+            "product": prod,
+            "region": reg,
+            "commercial_recommendations_enabled": advisor_commercial_on,
+        }
+        if tencent_referral and (tencent_referral.product, tencent_referral.region) == (prod, reg):
+            advisor_plan = build_tencent_product_advisor_plan(
+                **advisor_options, referral=tencent_referral, official_services_store=self._official_services,
+            )
+        else:
+            advisor_plan = self.get_tencent_advisor_view(**advisor_options)
 
         ssh_install_plan = {
             "idempotent": True,
@@ -2151,6 +2432,10 @@ __all__ = [
     "AffiliateEngine",
     "AffiliateError",
     "AffiliateProgramSpec",
+    "LinkTransformAdapter",
+    "ONBOARDING_STATUSES",
+    "QueryParamLinkTransformAdapter",
+    "SignedApiLinkTransformAdapter",
     "GENERIC_AFFILIATE_PARAMS",
     "IOS_CLOUD_PROMO_WAIT_STATUS",
     "LEDGER_STATUS_CLAWED_BACK",

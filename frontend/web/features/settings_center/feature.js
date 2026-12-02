@@ -1,5 +1,7 @@
 // VNext18 Settings Center Controller (Spec 01-08).
 import { language, mapUserError } from '../../shared/i18n.js';
+import { createBrowserPort, drainPointerEvents } from '../../shared/browser_runtime/port.js';
+import { mountBrowser } from '../../shared/browser_runtime/preview.js';
 import { renderSettingsCenterHTML } from './render.js';
 import {
   PERSONALIZATION_SLOT_ID,
@@ -7,6 +9,20 @@ import {
 } from './state.js';
 
 let personalizationMountHook = null;
+
+const cloudPath = envId => `/api/features/desktop_target/cloud/${encodeURIComponent(envId)}`;
+
+async function loadRuntimeMetrics(ctx, state, envId) {
+  const env = state.environments?.environments?.find(item => item.env_id === envId);
+  if (!env?.install_job_id) return;
+  state.environments.runtimeMetrics ??= {};
+  try {
+    const res = await ctx.http(cloudPath(envId) + '/status');
+    state.environments.runtimeMetrics[envId] = res.metrics;
+  } catch {
+    delete state.environments.runtimeMetrics[envId];
+  }
+}
 
 export function registerPersonalizationMountHook(hookFn) {
   personalizationMountHook = typeof hookFn === 'function' ? hookFn : null;
@@ -77,6 +93,7 @@ export async function refreshSettingsCenterState(ctx, state, rerender) {
   try {
     const data = await ctx.http('/api/features/settings_ia');
     applySnapshot(state, data);
+    await loadRuntimeMetrics(ctx, state, state.environments.active_environment_id);
     state.error = null;
   } catch (err) {
     if (!isRouteUnavailable(err)) {
@@ -101,6 +118,38 @@ function readFormFields(form) {
 
 export function bindSettingsCenterActions(rootEl, ctx, state, rerender) {
   const scope = () => rootEl || ctx.root?.ownerDocument || globalThis.document;
+  let viewport = null;
+  let disposeViewport = null;
+  let viewportRequest = 0;
+  const syncViewport = () => {
+    const host = scope()?.querySelector?.('[data-sc-wpe-viewport]');
+    if (viewport === host) return;
+    disposeViewport?.();
+    viewport = host;
+    disposeViewport = null;
+    const desktop = state.environments.activeDesktop;
+    if (!host || !desktop?.supported) return;
+    const { env_id, session_id, lease_id } = desktop;
+    const port = createBrowserPort((path, options) => {
+      const operation = path.replace('/api/features/browser_runtime/', '').replace('/', '-');
+      return ctx.http(cloudPath(env_id) + '/browser/' + operation, {
+        ...options,
+        body: { session_id, lease_id, body: options.body },
+      });
+    }, session_id);
+    // This port exposes the existing generation-fenced WPE capture and control
+    // endpoints. Its signalling and input stay within the paired SSH boundary.
+    port.subscribePointer = (handle, generation, options) => {
+      void drainPointerEvents((seq, signal) => port.pointerEvents(handle, generation, seq, signal),
+        { ...options, pollMs: 800 });
+    };
+    delete port.pointer;
+    disposeViewport = mountBrowser(host, { port });
+    void disposeViewport.open();
+  };
+  const Observer = rootEl?.ownerDocument?.defaultView?.MutationObserver;
+  const observer = Observer && new Observer(syncViewport);
+  observer?.observe(rootEl, { childList: true, subtree: true });
   const notifyError = err => {
     const doc = ctx.root?.ownerDocument || globalThis.document;
     const msg = mapUserError(err, { lang: language(doc) });
@@ -229,15 +278,34 @@ export function bindSettingsCenterActions(rootEl, ctx, state, rerender) {
       if (act === 'probe-cloud' || act === 'install-cloud' || act === 'start-cloud' || act === 'stop-cloud' || act === 'pair-cloud') {
         const eid = btn.dataset?.envId || btn.getAttribute?.('data-env-id');
         const op = act.replace('-cloud', '');
-        await ctx.http(`/api/features/environments/cloud/${encodeURIComponent(eid)}/${op}`, { method: 'POST', body: {} });
+        const path = op === 'probe'
+          ? `/api/features/environments/cloud/${encodeURIComponent(eid)}/probe`
+          : cloudPath(eid) + '/' + op;
+        await ctx.http(path, { method: 'POST', body: {} });
         await refreshSettingsCenterState(ctx, state, rerender);
+        if (eid !== state.environments.active_environment_id) {
+          await loadRuntimeMetrics(ctx, state, eid);
+          rerender?.();
+        }
+        return true;
+      }
+      if (act === 'close-desktop') {
+        viewportRequest += 1;
+        state.environments.activeDesktop = null;
+        rerender?.();
+        syncViewport();
         return true;
       }
       if (act === 'open-desktop') {
         const eid = btn.dataset?.envId || btn.getAttribute?.('data-env-id');
-        const desktop = await ctx.http(`/api/features/environments/${encodeURIComponent(eid)}/desktop`);
+        const request = ++viewportRequest;
+        const desktop = await ctx.http(cloudPath(eid) + '/viewport');
+        if (request !== viewportRequest) return true;
         state.environments.activeDesktop = desktop;
+        state.environments.runtimeMetrics ??= {};
+        state.environments.runtimeMetrics[eid] = desktop.metrics;
         rerender?.();
+        syncViewport();
         return true;
       }
       if (act === 'confirm-rollback-cloud' || act === 'confirm-remove-cloud') {
@@ -284,34 +352,6 @@ export function bindSettingsCenterActions(rootEl, ctx, state, rerender) {
       }
       if (act === 'confirm-execute') {
         await executeConfirmedAction(state.confirmDialog);
-        return true;
-      }
-      if (act === 'start-run') {
-        const eid = state.environments?.active_environment_id || 'local';
-        const run = await ctx.http(`/api/features/environments/${encodeURIComponent(eid)}/runs`, {
-          method: 'POST',
-          body: { title: 'Background Continuity Task', client_session_id: 'web-client-1' },
-        });
-        state.environments.activeRun = run;
-        rerender?.();
-        return true;
-      }
-      if (act === 'disconnect-run' && state.environments.activeRun) {
-        const run = state.environments.activeRun;
-        state.environments.activeRun = await ctx.http(
-          `/api/features/environments/${encodeURIComponent(run.env_id)}/runs/${encodeURIComponent(run.run_id)}/disconnect`,
-          { method: 'POST', body: {} },
-        );
-        rerender?.();
-        return true;
-      }
-      if (act === 'reconnect-run' && state.environments.activeRun) {
-        const run = state.environments.activeRun;
-        state.environments.activeRun = await ctx.http(
-          `/api/features/environments/${encodeURIComponent(run.env_id)}/runs/${encodeURIComponent(run.run_id)}/reconnect`,
-          { method: 'POST', body: { client_session_id: 'web-client-reconnected', since_seq: 0 } },
-        );
-        rerender?.();
         return true;
       }
       if (act === 'sync-config') {
@@ -381,16 +421,6 @@ export function bindSettingsCenterActions(rootEl, ctx, state, rerender) {
         await refreshSettingsCenterState(ctx, state, rerender);
         return true;
       }
-      if (formKind === 'desktop-input') {
-        const eid = form?.dataset?.envId || form?.getAttribute?.('data-env-id');
-        const res = await ctx.http(`/api/features/environments/${encodeURIComponent(eid)}/desktop/input`, {
-          method: 'POST',
-          body: { type: 'click', x: Number(fields.x || 0), y: Number(fields.y || 0), client_seq: Date.now() },
-        });
-        if (res?.desktop) state.environments.activeDesktop = res.desktop;
-        rerender?.();
-        return true;
-      }
     } catch (err) {
       notifyError(err);
       return true;
@@ -401,7 +431,11 @@ export function bindSettingsCenterActions(rootEl, ctx, state, rerender) {
   return {
     handleClick,
     handleSubmit,
-    dispose() {},
+    dispose() {
+      viewportRequest += 1;
+      observer?.disconnect();
+      disposeViewport?.();
+    },
   };
 }
 

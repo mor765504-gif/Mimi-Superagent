@@ -35,6 +35,7 @@ from .models import (
     slugify_plugin_segment,
 )
 from .scanner import (
+    CREDENTIAL_FILENAMES,
     canonicalize_allowed_roots,
     safe_read_text_readonly,
     validate_path_within_roots,
@@ -65,14 +66,6 @@ _GROK_SECRET_VALUE_RE = re.compile(
     r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})|"
     r"(?i:bearer\s+[A-Za-z0-9._~+/-]{20,})"
 )
-
-# Credential stores never read and never included in incremental sync digests.
-CREDENTIAL_FILENAMES = frozenset({
-    ".credentials.json",
-    "auth.json",
-    "credentials.json",
-    ".env",
-})
 
 
 def normalize_hermes_source(source_type: str) -> str:
@@ -118,7 +111,7 @@ def extract_markdown_entries(text: str) -> list[str]:
             add_entry(block)
 
     in_code_block = False
-    for raw_line in (text or "").splitlines():
+    for raw_line in scrub_inline_secrets(text or "").splitlines():
         line = raw_line.rstrip()
         stripped = line.strip()
         if stripped.startswith("```"):
@@ -336,7 +329,7 @@ def _iter_sync_files(agent: str, source_root: Path, allowed_roots: Sequence[Path
 
     seen: set[Path] = set()
     for p in candidates:
-        if p.name in CREDENTIAL_FILENAMES:
+        if p.name.lower() in CREDENTIAL_FILENAMES:
             continue
         try:
             real_p, _ = validate_path_within_roots(p, allowed_roots)
@@ -380,7 +373,7 @@ def _safe_mcp_item(
     raw_srv: Mapping[str, Any],
     locator: str,
 ) -> MigrationItem:
-    clean_srv, redacted_paths, cred_ref = scrub_config_object(dict(raw_srv), path=f"$.mcp.{name}")
+    clean_srv, redacted_paths, _ = scrub_config_object(dict(raw_srv), path=f"$.mcp.{name}")
     if not isinstance(clean_srv, dict):
         clean_srv = {}
     transport = "streamable_http" if clean_srv.get("url") else "stdio"
@@ -389,7 +382,7 @@ def _safe_mcp_item(
     clean_srv["destination_route"] = "capability_center"
 
     has_secret_auth = len(redacted_paths) > 0
-    auth_req = "credential_ref" if cred_ref else ("reauth_required" if has_secret_auth else "none")
+    auth_req = "reauth_required" if has_secret_auth else "none"
     pid = build_migrated_plugin_id(source_client, scope, "mcp", name)
     item_seed = canonical_json_sha256({"client": source_client, "kind": "mcp_server", "name": name, "locator": locator})
     return MigrationItem(
@@ -403,7 +396,6 @@ def _safe_mcp_item(
         provider=slugify_plugin_segment(name, fallback=source_client),
         capabilities=(f"mcp:{name}",),
         auth_requirement=auth_req,
-        credential_ref=cred_ref,
         migration_method="w01_plugin_gateway_mcp",
         status="importable",
         target_plugin_id=pid,
@@ -424,13 +416,14 @@ def _memory_item(
     locator: str,
     redacted_keys: Sequence[str] = (),
 ) -> MigrationItem:
+    cleaned_entries = (scrub_inline_secrets(entry) for entry in entries)
     classified = [
         {
             "summary": entry[:500],
             "layer": classify_memory_layer(entry, source_kind=source_kind),
             "source_kind": source_kind,
         }
-        for entry in entries
+        for entry in cleaned_entries
         if entry and entry.strip()
     ]
     item_seed = canonical_json_sha256({"client": source_client, "kind": "memory_entry", "name": name, "locator": locator})

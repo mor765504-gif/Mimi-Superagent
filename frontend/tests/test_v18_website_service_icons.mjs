@@ -27,3 +27,29 @@ test('MCP explicit identity mapping and 277 inventory records',()=>{
  assert.equal(inventory.rows.length,277); assert.equal(new Set(inventory.rows.map(r=>r.service_id)).size,277);
  assert.equal(Object.values(inventory.counts).reduce((a,b)=>a+b,0),277);
 });
+
+test('Focus and payment inventory entries agree with the offline resolver', () => {
+  const inventory = JSON.parse(readFileSync(new URL('../web/assets/icons/mcp-service-icon-inventory.json', import.meta.url), 'utf8'));
+  const manifest = JSON.parse(readFileSync(new URL('../web/assets/icons/manifest.json', import.meta.url), 'utf8'));
+  assert.deepEqual(inventory.focus_entries.map(row => row.service_id), [
+    'apple_maps', 'weatherkit', 'visa', 'mastercard', 'tencent_cloud',
+    'foodpanda', 'grabfood', 'taobao_shangou', 'jd_waimai',
+  ]);
+  const rows = [...inventory.rows, ...inventory.focus_entries, ...inventory.payment_icon_entries];
+  assert.equal(new Set(rows.map(row => row.service_id)).size, rows.length);
+  for (const row of [...inventory.focus_entries, ...inventory.payment_icon_entries]) {
+    const resolved = resolveIcon({ service_id: row.service_id, name: row.name, kind: 'service' });
+    assert.equal(resolved.id, row.icon_id, row.service_id);
+    if (row.status === 'service_fallback') {
+      assert.equal(row.reason, 'no_verified_local_brand_asset');
+      assert.equal(resolved.brandHit, false);
+      assert.equal(resolved.genericFallback, true);
+    } else {
+      assert.equal(resolved.brandHit, true);
+      assert.equal(resolved.brand_scope, row.status === 'vendor_brand' ? 'vendor' : 'identity');
+      const asset = manifest.payment.icons[row.icon_id] || manifest.brand[row.icon_id];
+      assert.equal(resolved.src, asset.path);
+    }
+  }
+  assert.equal(resolveIcon({ service_id: 'tencent_cloud_compute', name: 'Tencent Cloud Compute' }).brand_scope, 'vendor');
+});

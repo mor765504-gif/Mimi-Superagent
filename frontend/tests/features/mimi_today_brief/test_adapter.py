@@ -3,7 +3,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.extend([str(ROOT), str(ROOT.parent / 'I0'), str(ROOT / '.local/backend/core')])
+sys.path.extend([str(ROOT), str(ROOT.parent), str(ROOT.parent / 'core')])
+from core.tests.authority_fixture import trusted_tools
 from server.features.mimi_today_brief.adapter import BriefAdapter, BoundCoreTools
 from assisthub_core import store
 from assisthub_core.tools.registry import ToolContext
@@ -19,7 +20,8 @@ class CoreCase(unittest.TestCase):
         self.store = store.Store(Path(self.temp.name)/'core.db', Path(self.temp.name)/'blobs')
         self.core = BoundCoreTools({('test-owner', 'test-profile'): ToolContext(
             lambda: store.open_reader(self.store.db_path), {}, now=lambda:NOW,
-            command=self.store.command, owner_ref='test-owner', scope='test-profile')})
+            command=self.store.command, owner_ref='test-owner', scope='test-profile',
+            **trusted_tools(principal='test-owner', scope='test-profile'))})
         self.adapter = BriefAdapter(self.core, clock=lambda:NOW)
 
     def tearDown(self):
@@ -55,13 +57,19 @@ class PermissionsAndScheduleTest(CoreCase):
         self.assertTrue(first['applied'])
         self.assertEqual(replay['reason'], 'already_recorded')
         event_id = first['event']['event_id']
-        overlap = self.adapter.command('record_event', {**args,'request_key':'two'}, IDENTITY)['data']
+        overlap = self.adapter.command('record_event', {**args, 'title': 'overlap', 'request_key': 'two'}, IDENTITY)['data']
         self.assertEqual(overlap['conflicts'][0]['event_id'], event_id)
-        conflict = self.adapter.command('confirm_event', {'event_id':event_id,'expected_version':0}, IDENTITY)['data']
+        from server.shared.transport import ApiError
+        with self.assertRaises(ApiError) as invalid:
+            self.adapter.command('confirm_event', {'event_id':event_id,'expected_version':0}, IDENTITY)
+        self.assertEqual((invalid.exception.status, invalid.exception.code), (400, 'INVALID_BODY'))
+        cancelled = self.adapter.command('cancel_event', {'event_id': event_id, 'expected_version': 1}, IDENTITY)['data']
+        self.assertTrue(cancelled['applied'])
+        conflict = self.adapter.command('confirm_event', {'event_id': event_id, 'expected_version': 1}, IDENTITY)['data']
         self.assertEqual(conflict['reason'],'version_conflict')
-        self.adapter.command('cancel_event', {'event_id':event_id}, IDENTITY)
         rows = self.adapter.schedule(IDENTITY)['data']['commitments']
         self.assertNotIn(event_id,[row['event_id'] for row in rows])
+        self.assertEqual([row['title'] for row in rows], ['overlap'])
 
     def test_real_day_plan_minutes_move_and_last_run(self):
         task = self.store.command('record_task', {'title':'ninety minutes','due':'2026-10-27',

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import hmac
 import json
 from pathlib import Path
 import sqlite3
@@ -23,11 +24,15 @@ from deploy.mimi_cli.payment_sandbox import (
     SANDBOX_CARD_BRANDS,
     SensitiveDataLeakageError,
     ServerAuthoritativeAmountMismatch,
+    canonical_payload_json,
     contains_sensitive_payment_fields,
     redact_sensitive_payment_data,
     sign_commerce_block,
     verify_commerce_block,
 )
+from frontend.server.app import App, Request
+from frontend.server.features.payment_sandbox import register as register_payment_sandbox
+from server.shared.transport import ApiError
 
 
 class FakeClock:
@@ -87,6 +92,99 @@ class PaymentSandboxMGRSTests(unittest.TestCase):
         self.assertNotIn("checkout_url", gate)
         self.assertEqual(order.status, "TAKEOVER_PENDING")
         self.assertIsNone(order.active_approval)
+
+    def test_http_submit_requires_bound_host_attestation_and_reconcile_requires_provider(self):
+        def lose_ack(_request):
+            raise AckLostError("sandbox ACK lost")
+
+        def sign(scope):
+            return hmac.digest(b"test-sandbox-host-attestation-key", canonical_payload_json(scope).encode(), "sha256").hex()
+
+        app = App(fixture=True, services={
+            "payment_sandbox": self.svc,
+            "payment_sandbox_adapter": lose_ack,
+        })
+        app.set_auth_provider(lambda _: {"authenticated": True, "principal": "user-1"})
+        register_payment_sandbox(app)
+        orders_path = "/api/features/payment_sandbox/orders"
+
+        def post(path, body=None):
+            return app.handle(Request("POST", path, {}, {}, json=body))
+
+        _, created = post(orders_path, {"items": self.items})
+        order_id = created["order_id"]
+        nonce = created["takeover_nonce"]
+        scope = {
+            "action": "payment_sandbox.submit",
+            "principal": "user-1",
+            "order_id": order_id,
+            "merchant_id": created["merchant_id"],
+            "provider": created["provider"],
+            "amount_minor": created["amount_minor"],
+            "currency": created["currency"],
+            "nonce": nonce,
+            "expires_at": created["quote_expires_at"],
+        }
+        body = {
+            "user_authenticated": True,
+            "takeover_nonce": nonce,
+            "card_brand": "visa",
+            "card_number": "4111111111110006",
+            "expiry": "11/29",
+            "cvv": "739",
+            "cardholder": "Sandbox Tester",
+            "idempotency_key": "http-attestation-test",
+        }
+        submit_path = f"{orders_path}/{order_id}/submit"
+        with self.assertRaises(ApiError) as unconfigured:
+            post(submit_path, {**body, "approval_proof": sign(scope)})
+        self.assertEqual(unconfigured.exception.status, 403)
+
+        app.services["payment_sandbox_approval_verifier"] = (
+            lambda assertion, expected: hmac.compare_digest(assertion, sign(expected))
+        )
+        for bad_proof in (
+            None, True, "invalid", sign({**scope, "principal": "user-2"}),
+            sign({**scope, "merchant_id": "another-merchant"}),
+            sign({**scope, "amount_minor": 1}), sign({**scope, "nonce": "earlier-challenge"}),
+        ):
+            with self.subTest(proof=bad_proof):
+                with self.assertRaises(ApiError) as denied:
+                    post(submit_path, {**body, "approval_proof": bad_proof})
+                self.assertEqual(denied.exception.status, 403)
+                self.assertNotIn(body["card_number"], str(denied.exception))
+                rb = self.svc.get_order_readback(order_id, principal="user-1")
+                self.assertEqual(rb["status"], "TAKEOVER_PENDING")
+                self.assertEqual(rb["charge_count"], 0)
+
+        st, submitted = post(submit_path, {**body, "approval_proof": sign(scope)})
+        self.assertEqual((st, submitted["status"], submitted["charge_count"]), (200, "UNKNOWN", 1))
+        reconcile_path = f"{orders_path}/{order_id}/reconcile"
+        for _ in range(2):
+            st, waiting = post(reconcile_path)
+            self.assertEqual((st, waiting["status"], waiting["reason"]), (200, "UNKNOWN", "WAIT_PROVIDER_RECONCILE"))
+            self.assertEqual(waiting["effect_id"], submitted["effect_id"])
+            self.assertEqual(waiting["charge_count"], 1)
+            self.assertTrue(waiting["reconcile_required"])
+            self.assertFalse(waiting["reconciled"])
+            self.assertIsNone(waiting["receipt_id"])
+            self.assertEqual(waiting["genui_block"]["type"], "PaymentUnknownReconcile")
+
+        def provider_readback(oid, effect_id):
+            self.assertEqual((oid, effect_id), (order_id, submitted["effect_id"]))
+            return {"status": "SUCCEEDED", "provider_tx_id": "sandbox-confirmed-tx"}
+
+        app.services["payment_sandbox_reconcile_adapter"] = provider_readback
+        st, reconciled = post(reconcile_path)
+        self.assertEqual((st, reconciled["status"], reconciled["charge_count"]), (200, "SUCCEEDED", 1))
+        self.assertTrue(reconciled["reconciled"])
+        self.assertEqual(reconciled["genui_block"]["type"], "PaymentReceipt")
+        with self.assertRaises(ApiError) as replay_denied:
+            post(submit_path, body)
+        self.assertEqual(replay_denied.exception.status, 403)
+        st, replay = post(submit_path, {**body, "approval_proof": sign(scope)})
+        self.assertEqual((st, replay["receipt_id"], replay["charge_count"]), (200, reconciled["receipt_id"], 1))
+        self.assertTrue(replay["deduplicated"])
 
     def test_mgrs_e3_g12_mandatory_user_takeover_and_cross_user_isolation(self):
         order = self.svc.create_order(

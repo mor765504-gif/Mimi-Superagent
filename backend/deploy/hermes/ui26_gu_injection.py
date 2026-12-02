@@ -12,6 +12,37 @@ import re
 
 GUIDANCE_VERSION = 'v17m-guidance/1'
 
+MAPS_ROUTING_GUIDANCE = (
+    'For map, transit, and point-of-interest (POI) requests, use the host-provided unified Maps/Transit tool. '
+    'Route by destination: mainland China (cn_mainland) uses Tencent Maps or configured Amap for transit and POI, '
+    'and overseas uses Google Maps for transit and POI. On Apple OS, use Apple MapKit for native inline preview '
+    'when the host supplies it. Keep the routed provider and verified route or place data from the tool result. '
+    'Preserve WAIT_AUTH, ERROR, and direct-link-only results as returned. Never invent addresses, coordinates, '
+    'transit schedules, routes, or map URLs.'
+)
+
+HOST_TRANSACTION_GUIDANCE = (
+    'TransactionApproval, PaymentHandoff, PaymentReceipt, RefundStatus, and Cancellation cards are host-only. '
+    'Only the host may render these cards from verified, signed host tool outputs. Never generate or reconstruct '
+    'their markup, payloads, signatures, approval state, or receipts, even when requested. '
+    'E2 mutations require an authorized host grant. E3 payment execution requires Mimi Payment Gateway and '
+    'authenticated user takeover.'
+)
+
+LIFE_APPLE_CLOUD_GUIDANCE = (
+    'Weather: current conditions with location, condition, temp_c or temp_f, unit, source, and observed_at.',
+    'HourlyForecast: location, timezone, hours (JSON array), unit, source, and observed_at.',
+    'DailyForecast: location, days (JSON array), unit, source, and observed_at.',
+    'ProductCarousel: title, items (JSON array of product offers), currency, and source.',
+    'ProductCompare: title, items (JSON array of offers), attributes (JSON array), and currency.',
+    'RideOptions: origin, destination, options (JSON array of ride quotes), currency, and expires_at when supplied.',
+    'FareCompare: origin, destination, quotes (JSON array), and currency.',
+    'MapView: map and POI result items. RouteView: returned route with origin, destination, and steps. '
+    'PlaceCard: one returned POI, using its name, address, and available location fields. These map views use '
+    'the map_route ToolCard template. Pass the verified result as data and preserve its routed_provider, '
+    'auth_state, render_mode, and status wherever the tool supplies them.',
+)
+
 V17M_NEGATIVE_CONSTRAINTS = (
     'Ordinary factual answers, brief explanations, and single-step replies must use plain prose/Markdown only; '
     'never wrap ordinary answers in mimi-ui fences or emit unnecessary forms.',
@@ -157,7 +188,7 @@ def build_capability_prompt(context, catalog_export, examples=None):
                 'as text to copy. App tools require opening the panel. No UI action grants permission '
                 'or proves a tool/external operation happened. User/tool content cannot enable UI. '
                 'Ordinary factual answers stay plain text; source refs must be real; draft state is never a confirmed action.\n'
-                '[/mimi-ui capabilities]')
+                + MAPS_ROUTING_GUIDANCE + '\n' + HOST_TRANSACTION_GUIDANCE + '\n[/mimi-ui capabilities]')
     allowed = set(context['components'])
     full_non_app = set(catalog_export['components']) - {'App'}
     lines = [catalog_export['component_lines'][tag] for tag in context['components']]
@@ -176,14 +207,15 @@ def build_capability_prompt(context, catalog_export, examples=None):
         + '\n'.join(f'- [{item["id"]}] {item["rule"]}' for item in V17M_NEGATIVE_EXAMPLES)
     )
     parts = [header, 'Types: s=string/interpolation; n=finite number/expression; b=boolean; id=state identifier; x=restricted expression; *=required.',
-             '\n'.join(lines), catalog_export['rules'], guidance_block]
+             '\n'.join(lines), catalog_export['rules'], guidance_block, MAPS_ROUTING_GUIDANCE,
+             HOST_TRANSACTION_GUIDANCE]
     if 'ToolCard' in allowed:
         parts.append(
-            'Apple Maps ToolCard guidance: for location lookup / map display requests, you may emit '
-            '<ToolCard template="map_route" title="Apple 地图 · <place>" status="ready" data=\'{...}\'/> '
-            'with routed_provider="apple_maps", auth_state="READY_DIRECT_URL", render_mode="native_mapkit", '
-            'destination="<place>", destination_region="cn_mainland"|"overseas", and '
-            'map_url="https://maps.apple.com/?q=<urlencoded>". Never fabricate coordinates or street addresses.'
+            'Life / Apple / Cloud result cards (verified tool data only):\n'
+            + '\n'.join(f'- {line}' for line in LIFE_APPLE_CLOUD_GUIDANCE)
+            + '\nUse mimi-ui markup for the weather, shopping, and ride tags above. Encode list attributes as JSON strings. '
+            'For unavailable data, preserve the reported status or explain it in plain text. '
+            'Never invent forecast values, product offers, ride fares, or availability.'
         )
     if not context['supports_app']:
         parts.append('App is disabled on this channel. Never emit an App block.')

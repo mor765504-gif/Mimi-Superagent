@@ -12,7 +12,6 @@ from urllib.parse import urlsplit
 
 from adapters.search_evidence.ref_binding import RefScope
 from adapters.search_evidence.site_icons import (
-    MAX_PNG,
     PublicSiteIconResolver,
     https_origin,
 )
@@ -125,21 +124,8 @@ def register(app):
         filename = str((request.params or {}).get('filename') or '')
         if not _CACHE_FILENAME_RE.fullmatch(filename):
             raise ApiError(400, 'INVALID_ICON_NAME', 'Invalid cached site icon filename')
-        resolver = _get_resolver()
-        cache_dir = resolver.cache_dir
-        if cache_dir is None:
-            raise ApiError(404, 'NOT_FOUND', 'Cached site icon not found')
-        cache_root = cache_dir.resolve()
-        target = (cache_root / filename).resolve()
-        if target.parent != cache_root or target.is_symlink() or not target.is_file():
-            raise ApiError(404, 'NOT_FOUND', 'Cached site icon not found')
-        try:
-            fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW)
-            with os.fdopen(fd, 'rb') as fh:
-                data = fh.read(MAX_PNG + 1)
-        except OSError:
-            raise ApiError(404, 'NOT_FOUND', 'Cached site icon not found')
-        if not 0 < len(data) <= MAX_PNG:
+        data = _get_resolver().read_cached_png(filename.removesuffix('.png'))
+        if data is None:
             raise ApiError(404, 'NOT_FOUND', 'Cached site icon not found')
         return Response(
             data,
@@ -147,7 +133,7 @@ def register(app):
             200,
             {
                 'X-Content-Type-Options': 'nosniff',
-                'Cache-Control': 'private, max-age=3600',
+                'Cache-Control': 'private, no-cache',
             },
         )
 

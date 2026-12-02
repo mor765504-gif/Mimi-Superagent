@@ -1,11 +1,13 @@
 """771-record FULL_ARCHIVE KB applicability disposition & root-cause cluster mapper (KB01/KB03).
 
 CLI entrypoint:
-    python -m deploy.mimi_cli.kb_disposition [--kb PATH] [--output PATH] [--write-db]
+    python -m deploy.mimi_cli.kb_disposition [--kb PATH] [--archive PATH] [--output PATH] [--write-db]
 
 Honesty contract:
 - Requires `metadata.import_mode == 'FULL_ARCHIVE'` and `expected_count` (default 771)
   `RAW_VERIFIED` records with valid `raw_json`.
+- Verifies the frozen archive digest and compares the imported corpus when
+  `--archive` is supplied. The catalog's expected digest alone is unverified.
 - Assigns every record a unique reviewed disposition from:
     COVERED_WITH_EVIDENCE | REPRODUCED | APPLICABLE_REPRO_PENDING |
     NOT_APPLICABLE_WITH_REASON | EXTERNAL_BLOCKED | DUPLICATE_OF
@@ -23,6 +25,7 @@ import ast
 import collections
 from dataclasses import dataclass
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -30,7 +33,9 @@ import re
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
+import zipfile
 from typing import Any, Mapping, Sequence
 
 
@@ -84,6 +89,7 @@ FP_CLASSES: dict[str, str] = {
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REPAIR_SEEDS_PATH = REPO_ROOT / 'docs' / 'plans' / '2026-11-28-v18-ios-testflight-motion' / 'REPAIR_SEEDS.json'
+ARCHIVE_SHA256 = '7bae43b58f89fa2ba8ed991b5aebe2bbb4d30ddd7b8ad18d1d419e12f7eb8902'
 
 
 def _default_runtime_dir() -> Path:
@@ -914,6 +920,7 @@ def classify_kb_records(
     runtime_dir: Path | None = None,
     expected_count: int = 771,
     candidate_sha: str | None = None,
+    archive_path: Path | None = None,
 ) -> dict[str, Any]:
     """Classify every record in a verified FULL_ARCHIVE KB into concrete reviewed dispositions."""
     eff_runtime = runtime_dir or _default_runtime_dir()
@@ -921,6 +928,11 @@ def classify_kb_records(
     import_mode = meta.get('import_mode', 'UNKNOWN')
     if import_mode != 'FULL_ARCHIVE':
         raise ValueError(f'FULL_ARCHIVE_REQUIRED: KB import_mode is {import_mode!r}')
+
+    if [row[0] for row in conn.execute('PRAGMA integrity_check')] != ['ok']:
+        raise ValueError('KB_INTEGRITY_CHECK_FAILED')
+    if conn.execute('PRAGMA foreign_key_check').fetchone() is not None:
+        raise ValueError('KB_FOREIGN_KEY_CHECK_FAILED')
 
     total_rows = conn.execute('SELECT COUNT(*) FROM evidence_record').fetchone()[0]
     raw_verified_rows = conn.execute(
@@ -941,6 +953,41 @@ def classify_kb_records(
         GROUP BY er.record_key
         ORDER BY er.round_id, er.record_key
     ''').fetchall()
+    source_count = conn.execute('SELECT COUNT(*) FROM source_url').fetchone()[0]
+    link_count = conn.execute('SELECT COUNT(*) FROM record_source').fetchone()[0]
+    if expected_count == 771 and (
+        (source_count, link_count) != (1106, 1402)
+        or meta.get('expected_archive_sha256') != ARCHIVE_SHA256
+    ):
+        raise ValueError('KB_771_SOURCE_INVENTORY_MISMATCH')
+
+    raw_records = {}
+    for row in rows:
+        raw = json.loads(row['raw_json'])
+        if (
+            not isinstance(raw, dict)
+            or raw.get('record_key') != row['record_key']
+            or raw.get('round') != row['round_id']
+            or not isinstance(raw.get('source_record'), dict)
+            or not raw['source_record']
+        ):
+            raise ValueError(f"KB_RAW_RECORD_MISMATCH: {row['record_key']}")
+        raw_records[row['record_key']] = raw
+
+    verified_archive_sha = None
+    if archive_path is not None:
+        archive_bytes = Path(archive_path).expanduser().read_bytes()
+        if hashlib.sha256(archive_bytes).hexdigest() != ARCHIVE_SHA256:
+            raise ValueError('KB_ARCHIVE_SHA256_MISMATCH')
+        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+            originals = [json.loads(line) for line in archive.read('HISTORICAL_CORPUS.jsonl').splitlines()
+                         if line.strip()]
+        if len(originals) != len(raw_records) or {row['record_key']: row for row in originals} != raw_records:
+            raise ValueError('KB_ARCHIVE_RECORD_MISMATCH')
+        expected_links = {(row['record_key'], url) for row in originals for url in row['source_urls']}
+        if expected_links != {tuple(row) for row in conn.execute('SELECT record_key, url FROM record_source')}:
+            raise ValueError('KB_ARCHIVE_SOURCE_LINK_MISMATCH')
+        verified_archive_sha = ARCHIVE_SHA256
 
     risk_rows = [dict(r) for r in conn.execute('SELECT * FROM risk_observation ORDER BY risk_id').fetchall()]
     seed_rows = [dict(r) for r in conn.execute('SELECT * FROM regression_seed ORDER BY seed_id').fetchall()]
@@ -1218,6 +1265,9 @@ def classify_kb_records(
         'candidate_sha': candidate_sha or _resolve_candidate_sha(repo_root),
         'import_mode': import_mode,
         'expected_archive_sha256': meta.get('expected_archive_sha256', ''),
+        'verified_archive_sha256': verified_archive_sha,
+        'source_urls_total': source_count,
+        'record_source_links_total': link_count,
         'total_records': len(records_out),
         'raw_verified_records': raw_verified_rows,
         'unreviewed_count': 0,
@@ -1304,20 +1354,25 @@ def run_kb_disposition(
     repo_root: Path = REPO_ROOT,
     runtime_dir: Path | None = None,
     expected_count: int = 771,
+    archive_path: Path | None = None,
 ) -> dict[str, Any]:
     """Verify FULL_ARCHIVE KB, compute honest 771-record dispositions, write receipt, and optionally update DB."""
     eff_kb = Path(kb_path or default_kb_path()).expanduser().resolve(strict=True)
     eff_out = Path(output_path or default_output_path()).expanduser().resolve()
+    if eff_out == eff_kb or (archive_path is not None and eff_out == Path(archive_path).expanduser().resolve()):
+        raise ValueError('KB_RECEIPT_OUTPUT_OVERLAPS_INPUT')
 
     conn = sqlite3.connect(eff_kb.as_uri() + '?mode=ro', uri=True, timeout=5.0)
     conn.row_factory = sqlite3.Row
     try:
+        conn.execute('BEGIN')
         payload = classify_kb_records(
             conn,
             repo_root=repo_root,
             runtime_dir=runtime_dir,
             expected_count=expected_count,
             candidate_sha=target_sha,
+            archive_path=archive_path,
         )
     finally:
         conn.close()
@@ -1331,7 +1386,17 @@ def run_kb_disposition(
     eff_out.parent.mkdir(parents=True, exist_ok=True)
     serialized = json.dumps(payload, ensure_ascii=False, indent=2)
     payload['receipt_sha256'] = hashlib.sha256(serialized.encode('utf-8')).hexdigest()
-    eff_out.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=eff_out.parent, delete=False) as receipt:
+            temporary_path = Path(receipt.name)
+            receipt.write(json.dumps(payload, ensure_ascii=False, indent=2) + '\n')
+            receipt.flush()
+            os.fsync(receipt.fileno())
+        os.replace(temporary_path, eff_out)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
     return payload
 
 
@@ -1339,6 +1404,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description='Classify all 771 FULL_ARCHIVE KB records with concrete evidence links.')
     parser.add_argument('--kb', type=Path, default=None, help='Path to maintenance.sqlite3')
     parser.add_argument('--output', type=Path, default=None, help='Output JSON receipt path')
+    parser.add_argument('--archive', type=Path, default=None, help='Verify the original archive bytes and imported records')
     parser.add_argument('--write-db', action='store_true', help='Update applicability table in SQLite KB')
     parser.add_argument('--target-sha', default=None, help='Fixed execution candidate SHA and applicability target (required for verified promotion)')
     parser.add_argument('--expected-count', type=int, default=771, help='Expected RAW_VERIFIED record count')
@@ -1350,12 +1416,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         write_db=args.write_db,
         target_sha=args.target_sha,
         expected_count=args.expected_count,
+        archive_path=args.archive,
     )
     summary = {
         'schema': result['schema'],
         'import_mode': result['import_mode'],
         'total_records': result['total_records'],
         'raw_verified_records': result['raw_verified_records'],
+        'verified_archive_sha256': result['verified_archive_sha256'],
+        'source_urls_total': result['source_urls_total'],
+        'record_source_links_total': result['record_source_links_total'],
         'unreviewed_count': result['unreviewed_count'],
         'disposition_counts': result['disposition_counts'],
         'db_applicability_rows_updated': result['db_applicability_rows_updated'],

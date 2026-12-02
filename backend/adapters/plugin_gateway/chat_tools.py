@@ -6,21 +6,24 @@ runtime / orchestration consumers and `UnifiedPluginGateway`:
   Projects schema-bound callable tool definitions ONLY for installations where
   `enabled=True AND active_grant=True AND healthy_probe=True` and the caller's exact
   host identity holds a live, non-revoked, non-expired grant for that capability.
+  Annotates visible tools with their domain and MGRS risk tier.
   Also emits a sanitized `uncallable_summary` explaining stopped/disabled/revoked/
   unprobed/unauthorized plugins without leaking raw secrets or other principals' data.
 - `dispatch_chat_tool(identity, ...) -> dict`:
   Resolves the target strictly against active generation, caller identity, `HostAuthority`,
   and `RevocationFence`, and delegates ONLY through `UnifiedPluginGateway.invoke(...)`.
+  E3 operations belong to Mimi Payment Gateway and are excluded from ordinary chat dispatch.
   Denied, revoked, stale, wrong-identity, disabled, or stopped calls fail closed BEFORE
   transport (`requests_sent` delta == 0) with typed `PluginContractError`.
 - NEVER mutates Core `NAMED_TOOLS` or Core `CAPABILITIES`.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from collections.abc import Mapping
 from datetime import datetime, timezone
+import re
 from typing import Any
 
 from adapters.plugin_gateway.contracts import (
@@ -39,6 +42,76 @@ from adapters.plugin_gateway.inventory import CatalogCapabilityEntry, CatalogPlu
 
 CHAT_TOOL_KEY_PREFIX = "plugin"
 CHAT_TOOL_KEY_SEP = "::"
+
+_DOMAIN_TOOLS = {
+    "weather": frozenset({
+        "weather", "get_weather", "weather_now", "weather_info", "hourly_forecast", "daily_forecast",
+    }),
+    "maps_transit": frozenset({
+        "maps_route", "route_plan", "search_poi", "search_places", "compute_routes", "geocode", "plan_transit",
+    }),
+    "mimi_life": frozenset({
+        "search_offers", "compare_offers", "search_products", "search_catalog", "product_details",
+        "cart_view", "cart_manage", "order_read", "ride_quote",
+    }),
+}
+_PAYMENT_WORDS = frozenset({
+    "pay", "payment", "payments", "checkout", "charge", "charges", "refund", "refunds",
+    "purchase", "purchases", "payout", "payouts", "funds", "money", "settlement", "disbursement",
+})
+_PAYMENT_READ_PREFIXES = frozenset({"get", "list", "read", "retrieve", "search", "lookup", "estimate", "quote"})
+_PAYMENT_WRITE_WORDS = frozenset({
+    "authorize", "cancel", "capture", "confirm", "create", "execute", "initiate", "place",
+    "process", "send", "settle", "submit", "transfer", "update", "void",
+})
+_PAYMENT_READ_TOOLS = frozenset({"payment_status", "refund_status", "payment_receipt"})
+
+
+def _tool_words(name: str) -> tuple[str, ...]:
+    return tuple(re.findall(r"[a-z0-9]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower()))
+
+
+def _tool_risk_tier(cap: CatalogCapabilityEntry) -> str:
+    # Discovery metadata can escalate risk, but cannot turn a mutating capability into a read.
+    declared = cap.meta.get("risk_tier") if isinstance(cap.meta, Mapping) else None
+    words = _tool_words(cap.raw_tool_name)
+    name = "_".join(words)
+    payment_read = name in _PAYMENT_READ_TOOLS or (
+        bool(words) and words[0] in _PAYMENT_READ_PREFIXES
+        and "and" not in words and "then" not in words
+        and _PAYMENT_WRITE_WORDS.isdisjoint(words[1:])
+    )
+    # Keep known payment operations out of ordinary tools even when discovery calls them read-only.
+    payment = (
+        not _PAYMENT_WORDS.isdisjoint(words)
+        or name in ("place_order", "submit_order", "create_order", "confirm_order")
+        or (not _PAYMENT_WORDS.isdisjoint(_tool_words(cap.raw_server_id))
+            and not _PAYMENT_WRITE_WORDS.isdisjoint(words))
+    )
+    if declared == "E3" or (payment and (cap.mutating or declared == "E2" or not payment_read)):
+        return "E3"
+    if cap.mutating or declared == "E2":
+        return "E2"
+    return "E1" if declared == "E1" else "E0"
+
+
+def _tool_domain(cap: CatalogCapabilityEntry) -> str:
+    name = "_".join(_tool_words(cap.raw_tool_name))
+    for domain, tools in _DOMAIN_TOOLS.items():
+        if name in tools or name == domain or name.startswith(domain + "_"):
+            return domain
+    return "mcp" if cap.runtime_kind == "mcp" else "plugin"
+
+
+def _reject_model_approval(value: Any) -> None:
+    if isinstance(value, Mapping):
+        if "model_approved" in value:
+            raise PluginContractError("E_GRANT_DENIED", "Model arguments cannot approve a tool call")
+        for item in value.values():
+            _reject_model_approval(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _reject_model_approval(item)
 
 
 def make_chat_tool_key(
@@ -191,7 +264,8 @@ class PluginChatToolBridge:
                 now_dt=now_dt,
             )
 
-            live_matched_caps: list[tuple[CatalogCapabilityEntry, CapabilityGrant]] = []
+            live_matched_caps: list[tuple[CatalogCapabilityEntry, CapabilityGrant, str]] = []
+            payment_gateway_required = False
             for cap in entry.capabilities:
                 live_cap = self.gateway.inventory.get_capability(*cap.raw_key(), plugin_id=entry.plugin_id)
                 if live_cap is None or live_cap.plugin_id != entry.plugin_id:
@@ -200,7 +274,11 @@ class PluginChatToolBridge:
                     continue
                 grant = grants_by_key.get(live_cap.raw_key())
                 if grant is not None:
-                    live_matched_caps.append((live_cap, grant))
+                    risk_tier = _tool_risk_tier(live_cap)
+                    if risk_tier == "E3":
+                        payment_gateway_required = True
+                    else:
+                        live_matched_caps.append((live_cap, grant, risk_tier))
 
             effective_enabled = bool(entry.enabled and auth_enabled and auth_gen_matches)
             effective_active_grant = bool(entry.active_grant and len(grants_by_key) > 0)
@@ -210,7 +288,7 @@ class PluginChatToolBridge:
                 compatible=not is_incompatible,
                 active_grant=effective_active_grant,
                 healthy_probe=healthy_probe,
-                callable_capabilities=tuple(cap.raw_tool_name for cap, _ in live_matched_caps),
+                callable_capabilities=tuple(cap.raw_tool_name for cap, _, _ in live_matched_caps),
                 probe_observed_at=entry.probe_observed_at if healthy_probe else None,
                 projection_flags=entry.projection_flags,
                 metadata_only=False,
@@ -218,7 +296,7 @@ class PluginChatToolBridge:
             is_ready, _refusal = evaluate_readiness(evidence)
 
             if is_ready and not is_revoked and live_matched_caps:
-                for cap, grant in sorted(live_matched_caps, key=lambda pair: pair[0].raw_key()):
+                for cap, grant, risk_tier in sorted(live_matched_caps, key=lambda item: item[0].raw_key()):
                     tool_entry: dict[str, Any] = {
                         "tool_key": make_chat_tool_key(
                             entry.plugin_id,
@@ -238,6 +316,8 @@ class PluginChatToolBridge:
                         "version": entry.version,
                         "installation_id": entry.installation_id,
                         "mutating": bool(cap.mutating),
+                        "risk_tier": risk_tier,
+                        "domain": _tool_domain(cap),
                     }
                     if cap.display_alias is not None:
                         tool_entry["display_alias"] = cap.display_alias
@@ -263,6 +343,8 @@ class PluginChatToolBridge:
                 reasons.append("unprobed")
             if not effective_active_grant:
                 reasons.append("grant_expired" if saw_expired else "no_active_grant")
+            if not reasons and payment_gateway_required:
+                reasons.append("payment_gateway_required")
             if not reasons and not live_matched_caps:
                 reasons.append("no_callable_capabilities")
 
@@ -501,6 +583,7 @@ class PluginChatToolBridge:
             if not isinstance(arguments, Mapping):
                 raise PluginContractError("E_BAD_MANIFEST", "Tool arguments must be a JSON object", path="$.arguments")
             assert_no_model_authority_claims(dict(arguments), "$.arguments")
+            _reject_model_approval(arguments)
 
         entry, eff_provider, eff_server, eff_tool = self._resolve_target(
             tool_key=tool_key,
@@ -580,7 +663,29 @@ class PluginChatToolBridge:
         if not entry.active_grant:
             raise PluginContractError("E_GRANT_DENIED", f"Plugin {entry.plugin_id!r} has no active grant")
 
-        # 4. Delegate strictly through UnifiedPluginGateway.invoke(...)
+        cap = self.gateway.inventory.get_capability(eff_provider, eff_server, eff_tool, plugin_id=entry.plugin_id)
+        if cap is None:
+            raise PluginContractError("E_NOT_INSTALLED", f"Capability {eff_tool!r} is not currently callable")
+        if cap.generation != entry.generation:
+            raise PluginContractError("E_STALE_GENERATION", "Capability generation changed before dispatch")
+        risk_tier = _tool_risk_tier(cap)
+        if risk_tier == "E3":
+            raise PluginContractError(
+                "E_GRANT_DENIED", "E3 execution requires Mimi Payment Gateway and authenticated user takeover",
+                details={"risk_tier": "E3", "reason": "payment_gateway_required"},
+            )
+        if risk_tier == "E2" and grant_id is None and grant_ref is None:
+            # Pin the exact live host grant before entering the gateway's HostAuthority gate.
+            grants, _ = self._active_grants_for_entry(entry, hi_ref, now_dt=datetime.now(timezone.utc))
+            grant = grants.get(cap.raw_key())
+            if grant is None:
+                raise PluginContractError(
+                    "E_GRANT_DENIED",
+                    "E2 execution requires a live HostAuthority grant for this capability",
+                )
+            grant_id = grant.grant_id
+
+        # Gateway rechecks HostAuthority, the pinned generation, and revocation before transport.
         capture = _CHAT_APP_CAPTURE.get() if (message_id is None and chat_app_receipt is None) else None
         sink = capture(self, hi_ref, session_id, run_id) if capture is not None else None
         captured = False
@@ -600,7 +705,7 @@ class PluginChatToolBridge:
             arguments=arguments,
             grant_id=grant_id,
             grant_ref=grant_ref,
-            expected_generation=expected_generation,
+            expected_generation=entry.generation,
             session_id=session_id,
             run_id=run_id,
             deadline_ms=deadline_ms,

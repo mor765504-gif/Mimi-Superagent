@@ -1,7 +1,8 @@
 """Execution Environments, Cloud PC SSH/install/pair lifecycle, Remote Desktop, Continuity & Sync."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import base64
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -14,7 +15,11 @@ import subprocess
 import threading
 from typing import Any, Callable, Mapping, Sequence
 
-from adapters.plugin_gateway.security.device_attestation import DeviceAttestationRegistry
+from adapters.plugin_gateway.contracts import PluginContractError
+from adapters.plugin_gateway.security.device_attestation import (
+    DeviceAttestationRegistry, DeviceChallenge, _load_public_key, _verify_sig,
+)
+from cryptography.hazmat.primitives import serialization
 from deploy.mimi_cli.cloud_onboarding import (
     CloudOnboardingError,
     CloudOnboardingManager,
@@ -74,6 +79,7 @@ _RAW_KEY_PATTERNS = (
 )
 
 _ENV_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,95}$")
+_DEVICE_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,64}")
 _CLIENT_SURFACES = frozenset({"desktop_web", "macos_native", "ios_native"})
 
 CommandRunner = Callable[..., subprocess.CompletedProcess[str]]
@@ -168,6 +174,7 @@ class EnvironmentsStore:
             ),
         )
         self._lock = threading.RLock()
+        self._pairing_challenges = {}
         self._conn = _open_private_db(self.state_root / "environments_sync.sqlite3")
         self._init_schema()
 
@@ -216,6 +223,8 @@ class EnvironmentsStore:
                 );
                 """
             )
+            if not any(row['name'] == 'pairing_verified' for row in self._conn.execute('PRAGMA table_info(environments)')):
+                self._conn.execute('ALTER TABLE environments ADD COLUMN pairing_verified INTEGER NOT NULL DEFAULT 0')
             now = _utc_now_iso()
             local_row = self._conn.execute("SELECT env_id FROM environments WHERE env_id = 'local'").fetchone()
             if local_row is None:
@@ -274,8 +283,19 @@ class EnvironmentsStore:
         with self._lock:
             self._conn.close()
 
-    @staticmethod
-    def _row_to_env(row: sqlite3.Row) -> dict[str, Any]:
+    def _row_to_env(self, row: sqlite3.Row) -> dict[str, Any]:
+        tier = json.loads(row["security_tier_json"])
+        if row["kind"] == "cloud_pc" and tier.get("confidential_tier") == TIER_HARDWARE_CVM:
+            # Legacy rows could have received this tier without a verified report.
+            tier = _tier_payload(classify_security_tier(
+                {"os_name": row["os_name"], "arch": row["arch"]}, host_kind="hardware_cvm",
+            ))
+        device_id = row["paired_device_id"]
+        if device_id:
+            device = self.cloud._attestation.get_device(device_id)
+            if (device is None or device.revoked or device.workspace_id != f"ws-{row['env_id']}"
+                    or not (row["pairing_verified"] or device.last_verified_at)):
+                device_id = None
         return {
             "env_id": row["env_id"],
             "kind": row["kind"],
@@ -283,11 +303,11 @@ class EnvironmentsStore:
             "status": row["status"],
             "os_name": row["os_name"],
             "arch": row["arch"],
-            "security_tier": json.loads(row["security_tier_json"]),
+            "security_tier": tier,
             "capabilities": json.loads(row["capabilities_json"]),
             "ssh_config": json.loads(row["ssh_spec_json"]) if row["ssh_spec_json"] else None,
-            "paired": bool(row["paired_device_id"]),
-            "paired_device_id": row["paired_device_id"],
+            "paired": bool(device_id),
+            "paired_device_id": device_id,
             "install_job_id": row["install_job_id"],
             "remote_desktop": json.loads(row["remote_desktop_json"]),
             "last_probed_at": row["last_probed_at"],
@@ -457,6 +477,7 @@ class EnvironmentsStore:
         }
         now = _utc_now_iso()
         with self._lock:
+            self._pairing_challenges.pop(env_id, None)
             self._conn.execute(
                 """
                 INSERT INTO environments (
@@ -486,6 +507,8 @@ class EnvironmentsStore:
 
     def probe_cloud_pc(self, env_id: str, *, observed_host_key_sha256: str | None = None,
                        attestation_report_verified: bool | None = None) -> dict[str, Any]:
+        # The legacy request flag is accepted for API compatibility. The probe
+        # has no trusted evidence/policy exchange with AttestationVerifier yet.
         env = self.get_environment(env_id)
         if env["kind"] != "cloud_pc" or not env.get("ssh_config"):
             raise EnvironmentsStoreError(400, "NOT_CLOUD_PC", "Target environment is not an imported Cloud PC")
@@ -520,7 +543,6 @@ class EnvironmentsStore:
         gui_supported = "gui_supported" in out_lower and "gui_unsupported" not in out_lower
 
         cvm_platform = ssh_cfg.get("cvm_platform")
-        attested = bool(attestation_report_verified) if attestation_report_verified is not None else False
         if remote_os == "darwin":
             tier_cls = classify_security_tier(
                 {
@@ -532,17 +554,19 @@ class EnvironmentsStore:
                 },
                 host_kind="mac_local",
                 cvm_platform=cvm_platform,
-                hardware_cvm_attestation_verified=attested,
             )
             gui_supported = True
         else:
             has_luks = "crypto_luks" in out_lower or "dm-crypt" in out_lower or "luks" in out_lower
-            has_cvm_dev = "/dev/sev-guest" in out_lower or "/dev/tdx_guest" in out_lower or "cvm_attested=1" in out_lower
+            if not cvm_platform:
+                if "/dev/sev-guest" in out_lower:
+                    cvm_platform = "amd_sev_snp"
+                elif "/dev/tdx_guest" in out_lower or "/dev/tdx-guest" in out_lower:
+                    cvm_platform = "intel_tdx"
             tier_cls = classify_security_tier(
-                {"os_name": "linux", "arch": remote_arch},
-                host_kind="hardware_cvm" if (cvm_platform in ("amd_sev_snp", "intel_tdx") or has_cvm_dev) else "generic_vps",
-                cvm_platform=cvm_platform or ("amd_sev_snp" if has_cvm_dev else None),
-                hardware_cvm_attestation_verified=bool(attested or ("cvm_attested=1" in out_lower)),
+                {"os_name": remote_os, "arch": remote_arch},
+                host_kind="hardware_cvm" if cvm_platform else "generic_vps",
+                cvm_platform=cvm_platform,
                 vps_disk_encrypted=has_luks,
                 vps_ssh_pinned=bool(pin_info.get("pinned")),
             )
@@ -589,12 +613,13 @@ class EnvironmentsStore:
         if env["kind"] != "cloud_pc" or not env.get("ssh_config"):
             raise EnvironmentsStoreError(400, "NOT_CLOUD_PC", "Target environment is not a Cloud PC")
         body = dict(payload or {})
+        if body.get("device_public_key_pem") is not None:
+            raise EnvironmentsStoreError(400, "PAIRING_REQUIRED", "Use the Cloud PC pairing endpoint to prove device key ownership")
         spec = self._build_spec(env["ssh_config"])
         try:
             install_res = self.cloud.import_and_install_host(
                 spec,
                 observed_host_key_sha256=body.get("observed_host_key_sha256"),
-                device_public_key_pem=body.get("device_public_key_pem"),
                 principal=str(body.get("principal") or "local-owner"),
                 profile=str(body.get("profile") or "default"),
                 health_probe_cmd=body.get("health_probe_cmd"),
@@ -611,14 +636,12 @@ class EnvironmentsStore:
                 UPDATE environments
                 SET status = 'ready',
                     install_job_id = COALESCE(?, install_job_id),
-                    paired_device_id = COALESCE(?, paired_device_id),
                     capabilities_json = json_set(capabilities_json, '$.shell', json('true'), '$.files', json('true')),
                     updated_at = ?
                 WHERE env_id = ?
                 """,
                 (
                     install_res.get("job_id"),
-                    install_res.get("paired_device_id"),
                     now,
                     env["env_id"],
                 ),
@@ -649,42 +672,94 @@ class EnvironmentsStore:
         return self.get_environment(env["env_id"])
 
     def pair_cloud_pc(self, env_id: str, *, payload: Mapping[str, Any] | None = None) -> dict[str, Any]:
-        env = self.get_environment(env_id)
-        if env["kind"] != "cloud_pc" or env["status"] not in ("ready", "running", "stopped"):
-            raise EnvironmentsStoreError(409, "ENV_NOT_READY_FOR_PAIR", "Install/probe Cloud PC before pairing")
         body = dict(payload or {})
-        dev_id = str(body.get("device_id") or env.get("paired_device_id") or f"dev-{env['env_id']}")
         pub_pem = body.get("device_public_key_pem")
-        if pub_pem is None:
-            # Generate an ephemeral ECDSA/ed25519 placeholder public key if caller didn't pass one,
-            # or register via attestation registry cleanly when valid PEM is supplied.
-            from cryptography.hazmat.primitives import serialization
-            from cryptography.hazmat.primitives.asymmetric import ec
-            priv = ec.generate_private_key(ec.SECP256R1())
-            pub_pem = priv.public_key().public_bytes(
+        if any(isinstance(value, str) and "PRIVATE KEY-----" in value.upper() for value in body.values()):
+            raise EnvironmentsStoreError(400, "RAW_PRIVATE_KEY_FORBIDDEN", "Pairing accepts public keys only")
+        registry = self.cloud._attestation
+        with self._lock, registry._lock:
+            env = self.get_environment(env_id)
+            if env["kind"] != "cloud_pc" or env["status"] not in ("ready", "running", "stopped"):
+                raise EnvironmentsStoreError(409, "ENV_NOT_READY_FOR_PAIR", "Install/probe Cloud PC before pairing")
+            if pub_pem is None:
+                raise EnvironmentsStoreError(409, "WAIT_DEVICE_PUBLIC_KEY", "Supply the device public key to start pairing")
+            if not isinstance(pub_pem, (str, bytes)) or len(pub_pem) > 4096:
+                raise EnvironmentsStoreError(400, "INVALID_DEVICE_PUBLIC_KEY", "Expected a supported PEM public key")
+            eid = env["env_id"]
+            default_dev_id = f"dev-{eid}" if len(eid) <= 60 else f"dev-{hashlib.sha256(eid.encode()).hexdigest()[:32]}"
+            dev_id = body.get("device_id") or env.get("paired_device_id") or default_dev_id
+            if not isinstance(dev_id, str) or not _DEVICE_ID_RE.fullmatch(dev_id):
+                raise EnvironmentsStoreError(400, "INVALID_DEVICE_ID", "Expected a valid device_id of up to 64 characters")
+            principal = str(body.get("principal") or "local-owner")
+            profile = str(body.get("profile") or "default")
+            workspace_id = f"ws-{eid}"
+            algorithm = str(body.get("device_algorithm") or "ecdsa-p256")
+            try:
+                public_key = _load_public_key(pub_pem, algorithm)
+            except PluginContractError:
+                raise EnvironmentsStoreError(400, "INVALID_DEVICE_PUBLIC_KEY", "Expected a supported PEM public key") from None
+            canonical_pem = public_key.public_bytes(
                 serialization.Encoding.PEM,
                 serialization.PublicFormat.SubjectPublicKeyInfo,
-            )
-        if self.cloud._attestation.get_device(dev_id) is None:
-            self.cloud._attestation.register_device(
-                device_id=dev_id,
-                principal=str(body.get("principal") or "local-owner"),
-                profile=str(body.get("profile") or "default"),
-                workspace_id=f"ws-{env['env_id']}",
-                algorithm=str(body.get("device_algorithm") or "ecdsa-p256"),
-                public_key_pem=pub_pem,
-                key_backing="keychain_software_fallback",
-                entitlement_verified=False,
-                label=env["label"],
-            )
-        now = _utc_now_iso()
-        with self._lock:
-            self._conn.execute(
-                "UPDATE environments SET paired_device_id = ?, updated_at = ? WHERE env_id = ?",
-                (dev_id, now, env["env_id"]),
-            )
-            self._conn.commit()
-        return self.get_environment(env["env_id"])
+            ).decode("ascii")
+            device = registry.get_device(dev_id)
+            if dev_id in registry._revoked_devices or (device and device.revoked):
+                raise EnvironmentsStoreError(401, "AUTH_RETIRED", "This device has been revoked")
+            binding = (principal, profile, algorithm, canonical_pem)
+            if device and (device.workspace_id != workspace_id or binding != (
+                device.principal, device.profile, device.algorithm, device.public_key_pem,
+            )):
+                raise EnvironmentsStoreError(409, "DEVICE_BINDING_MISMATCH", "Use a new device ID for a different device binding")
+            epoch = device.epoch if device else 1
+            challenge_id = body.get("challenge_id")
+            signature = body.get("signature")
+            now = datetime.now(timezone.utc)
+            if challenge_id is None and signature is None:
+                challenge = DeviceChallenge(
+                    challenge_id=f"dchal-{secrets.token_hex(12)}",
+                    device_id=dev_id,
+                    workspace_id=workspace_id,
+                    audience="mimi-cloud-pairing",
+                    epoch=epoch,
+                    nonce=secrets.token_urlsafe(32),
+                    issued_at=now.isoformat(),
+                    expires_at=(now + timedelta(seconds=60)).isoformat(),
+                )
+                self._pairing_challenges[eid] = (challenge, binding)
+                raise EnvironmentsStoreError(409, "WAIT_DEVICE_SIGNATURE", "Sign the pairing challenge with the device private key", {
+                    "challenge": challenge.to_dict(),
+                    "signing_payload_b64": base64.b64encode(challenge.signing_payload()).decode("ascii"),
+                })
+            pending = self._pairing_challenges.get(eid)
+            if pending is None or challenge_id != pending[0].challenge_id:
+                raise EnvironmentsStoreError(409, "INVALID_PAIRING_CHALLENGE", "A new pairing challenge is required")
+            challenge, expected_binding = self._pairing_challenges.pop(eid)
+            if (now >= datetime.fromisoformat(challenge.expires_at) or expected_binding != binding
+                    or challenge.device_id != dev_id or challenge.epoch != epoch):
+                raise EnvironmentsStoreError(409, "INVALID_PAIRING_CHALLENGE", "Pairing challenge expired or its binding changed")
+            if not isinstance(signature, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,256}={0,2}", signature):
+                raise EnvironmentsStoreError(400, "INVALID_DEVICE_SIGNATURE", "Expected a base64url device signature")
+            try:
+                signature_bytes = base64.b64decode(signature + "=" * (-len(signature) % 4), altchars=b"-_", validate=True)
+            except ValueError:
+                raise EnvironmentsStoreError(400, "INVALID_DEVICE_SIGNATURE", "Expected a base64url device signature") from None
+            if not _verify_sig(public_key, algorithm, challenge.signing_payload(), signature_bytes):
+                raise EnvironmentsStoreError(403, "PAIRING_SIGNATURE_REJECTED", "Device signature verification failed")
+            if device is None:
+                try:
+                    registry.register_device(
+                        device_id=dev_id, principal=principal, profile=profile, workspace_id=workspace_id,
+                        algorithm=algorithm, public_key_pem=canonical_pem, label=env["label"],
+                    )
+                except OSError:
+                    registry._devices.pop(dev_id, None)
+                    raise
+            with self._conn:
+                self._conn.execute(
+                    "UPDATE environments SET paired_device_id = ?, pairing_verified = 1, updated_at = ? WHERE env_id = ?",
+                    (dev_id, _utc_now_iso(), eid),
+                )
+            return self.get_environment(eid)
 
     def rollback_cloud_pc(self, env_id: str) -> dict[str, Any]:
         env = self.get_environment(env_id)
@@ -713,6 +788,7 @@ class EnvironmentsStore:
             raise EnvironmentsStoreError(400, "CANNOT_REMOVE_LOCAL", "Local environment cannot be removed")
         now = _utc_now_iso()
         with self._lock:
+            self._pairing_challenges.pop(env["env_id"], None)
             self._conn.execute("DELETE FROM environments WHERE env_id = ?", (env["env_id"],))
             self._conn.execute(
                 "UPDATE sync_config SET active_environment_id = CASE WHEN active_environment_id = ? THEN 'local' ELSE active_environment_id END, version = version + 1, updated_at = ? WHERE id = 1",
@@ -728,15 +804,14 @@ class EnvironmentsStore:
         dev = self.cloud._attestation.get_device(did)
         if dev is None:
             raise EnvironmentsStoreError(404, "DEVICE_NOT_FOUND", f"Device '{did}' not found")
-        revoked = self.cloud._attestation.revoke_device(did, reason=reason)
-        now = _utc_now_iso()
         with self._lock:
-            self._conn.execute(
-                "UPDATE environments SET paired_device_id = NULL, updated_at = ? WHERE paired_device_id = ?",
-                (now, did),
-            )
-            self._conn.commit()
-        return {"ok": True, "device": revoked.to_dict()}
+            self.cloud._attestation.revoke_device(did, reason=reason)
+            with self._conn:
+                self._conn.execute(
+                    "UPDATE environments SET paired_device_id = NULL, pairing_verified = 0, updated_at = ? WHERE paired_device_id = ?",
+                    (_utc_now_iso(), did),
+                )
+            return {"ok": True, "device": self.cloud._attestation.get_device(did).to_dict()}
 
     # --- Remote Desktop Viewport + Frame & Input Readback ---
 

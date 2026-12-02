@@ -8,9 +8,16 @@ import tempfile
 import threading
 from typing import Any
 
-from deploy.mimi_cli.affiliate_engine import AffiliateEngine, AffiliateError
+from deploy.mimi_cli.affiliate_engine import LEDGER_STATUS_ESTIMATED, AffiliateEngine, AffiliateError
 from deploy.mimi_cli.cloud_onboarding import CloudOnboardingError
 from deploy.mimi_cli.official_services import OfficialServicesConfigStore
+
+
+_PROGRAM_AUTH_FIELDS = frozenset({
+    "approved", "onboarding_status", "partner_id", "tracking_id", "tracking_param_name",
+    "commission_bps", "currency", "channel_type", "allowed_hosts", "tencent_referral",
+    "resolved_redirect_url",
+})
 
 
 def _import_server_primitives():
@@ -91,6 +98,14 @@ def register(app):
         profile = raw_profile.strip() if isinstance(raw_profile, str) and raw_profile.strip() else "default"
         return auth["principal"].strip(), profile
 
+    def _require_billing_admin(request, principal: str, profile: str) -> None:
+        # The transport projects only the authenticated host identity. Roles
+        # come from the deployment's trusted Ops resolver for that identity.
+        resolve_role = app.services.get("affiliate_ops_role_for")
+        if not request.fixture and callable(resolve_role) and resolve_role(principal, profile) == "billing_admin":
+            return
+        raise ApiError(403, "BILLING_ADMIN_REQUIRED", "Billing administrator role is required")
+
     def _resolve_engine() -> AffiliateEngine:
         with init_lock:
             existing = app.services.get("affiliate_engine")
@@ -108,6 +123,8 @@ def register(app):
             app.services["affiliate_engine"] = engine
             return engine
 
+    app.services["resolve_affiliate_engine"] = _resolve_engine
+
     def _require_json_object(request) -> dict[str, Any]:
         body = request.json
         if body is None:
@@ -118,7 +135,10 @@ def register(app):
 
     def _raise_mapped_error(exc: AffiliateError | CloudOnboardingError) -> None:
         if isinstance(exc, AffiliateError):
-            status = 404 if exc.code == "E_LEDGER_ENTRY_NOT_FOUND" else 400
+            status = {
+                "E_LEDGER_ENTRY_NOT_FOUND": 404,
+                "E_ATTRIBUTION_KEY_CONFLICT": 409,
+            }.get(exc.code, 400)
             raise ApiError(status, exc.code, str(exc), exc.details) from None
         raise ApiError(400, exc.code, str(exc), exc.details) from None
 
@@ -240,12 +260,44 @@ def register(app):
         program_id = _first_query(request.query, "program_id")
         return engine.get_ledger_summary(principal=principal, program_id=program_id)
 
+    @app.route("GET", "/api/features/affiliate/admin/program_auth")
+    def affiliate_program_auth_get(request):
+        _require_billing_admin(request, *_authenticate(request))
+        engine = _resolve_engine()
+        program_id = _first_query(request.query, "program_id")
+        try:
+            if program_id is not None:
+                return engine.get_program_auth(program_id)
+            programs = engine.list_programs()
+            return {"count": len(programs), "programs": programs}
+        except AffiliateError as exc:
+            _raise_mapped_error(exc)
+
+    @app.route("POST", "/api/features/affiliate/admin/program_auth")
+    def affiliate_program_auth_post(request):
+        _require_billing_admin(request, *_authenticate(request))
+        body = _require_json_object(request)
+        program_id = body.pop("program_id", None)
+        if not isinstance(program_id, str) or not program_id.strip():
+            raise ApiError(400, "INVALID_INPUT", "program_id is required")
+        if body.keys() - _PROGRAM_AUTH_FIELDS:
+            raise ApiError(400, "INVALID_INPUT", "Unsupported program authorization field")
+        if body.get("onboarding_status") is None and body.get("approved") is None:
+            raise ApiError(400, "INVALID_INPUT", "onboarding_status or approved is required")
+        try:
+            return _resolve_engine().configure_program_auth(program_id, **body)
+        except (AffiliateError, CloudOnboardingError) as exc:
+            _raise_mapped_error(exc)
+
     @app.route("POST", "/api/features/affiliate/ledger")
     def affiliate_ledger_post(request):
         principal, profile = _authenticate(request)
-        engine = _resolve_engine()
         body = _require_json_object(request)
         action = str(body.get("action") or "record").strip().lower()
+        status = str(body.get("status") or LEDGER_STATUS_ESTIMATED).strip().upper()
+        if action in {"confirm", "reconcile_settlement"} or (action == "record" and status != LEDGER_STATUS_ESTIMATED):
+            _require_billing_admin(request, principal, profile)
+        engine = _resolve_engine()
         try:
             if action == "confirm":
                 entry_id = str(body.get("entry_id") or "").strip()
@@ -281,7 +333,7 @@ def register(app):
                     commission_amount=body.get("commission_amount"),
                     currency=body.get("currency"),
                     attribution_token=body.get("attribution_token"),
-                    status=str(body.get("status") or "ESTIMATED").strip().upper(),
+                    status=status,
                     source=str(body.get("source") or "order_event").strip(),
                     receipt_id=body.get("receipt_id"),
                 )
@@ -291,7 +343,7 @@ def register(app):
 
     @app.route("POST", "/api/features/affiliate/clawback")
     def affiliate_clawback(request):
-        _authenticate(request)
+        _require_billing_admin(request, *_authenticate(request))
         engine = _resolve_engine()
         body = _require_json_object(request)
         try:

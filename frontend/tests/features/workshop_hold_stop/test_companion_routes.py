@@ -3,8 +3,8 @@
 Local SQLite/socket/Supervisor evidence. No Git/external services. U19 candidate
 completion and U20 successful delivery need C0's final real candidate gate.
 """
+from importlib import import_module
 from pathlib import Path
-import importlib.util
 import json
 import os
 import sys
@@ -13,9 +13,6 @@ import unittest
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(Path(__file__).parent))
 from test_control import WorkshopTests, IDENTITY
-import engineering.parallel_control as control_package
-for lane in ('U18', 'U19', 'U20', 'U21', 'I0'):
-    control_package.__path__.append(str(ROOT.parent / lane / '.local/backend/engineering/parallel_control'))
 
 from engineering.parallel_control.ui26_workshop_redo import WorkshopRedo
 from engineering.parallel_control.ui26_workshop_accept import WorkshopAcceptance
@@ -27,14 +24,6 @@ from engineering.parallel_control.contracts import AppendObservation, RecordEvid
 from server.shared.workshop_control import HostBinding, WorkshopControl, WorkshopError
 from server.app import Request
 from server.shared.transport import ApiError
-
-
-def load_route(lane, feature):
-    path = ROOT.parent / lane / f'server/features/{feature}/feature.py'
-    spec = importlib.util.spec_from_file_location('u17_a2_' + feature, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 class CompanionRoutes(unittest.TestCase):
@@ -53,7 +42,7 @@ class CompanionRoutes(unittest.TestCase):
         # U21's native principal must match its issued P5 channel principal.
         self.identity = dict(IDENTITY, principal='c0')
         self.app.auth_provider = lambda request: self.identity
-        # One P5 store/authority and I0's existing threaded native composition.
+        # Share one P5 store and authority across the threaded companion routes.
         self.service.close()
         self.service = UI26ControlService(self.store, self.store.root / 'control.sock', self.authority).start()
         self.client = type(self.client)(self.service.socket_path, self.authority.bind_channel('c0'))
@@ -75,10 +64,9 @@ class CompanionRoutes(unittest.TestCase):
             'cancel-test', self.authority.confirm_exit, redo=self.redo,
             acceptance=self.acceptance, delivery=self.delivery, flags=self.flags)})
         self.app.services['workshop_control'] = self.control
-        for lane, feature in (('U18', 'workshop_redo'), ('U19', 'workshop_accept'),
-                              ('U20', 'workshop_deliver'), ('U21', 'workshop_flags')):
+        for feature in ('workshop_redo', 'workshop_accept', 'workshop_deliver', 'workshop_flags'):
             self.app.services[feature + '_repo_id'] = 'r'
-            load_route(lane, feature).register(self.app)
+            import_module('server.features.' + feature + '.feature').register(self.app)
 
     def tearDown(self):
         directory = os.environ.get('UI26_U17_ROUTE_EVIDENCE_DIR')

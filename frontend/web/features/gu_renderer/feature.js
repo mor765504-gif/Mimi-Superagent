@@ -4,6 +4,9 @@ import { renderMarkdown } from '../../shared/genui/markdown.js';
 import { projectMessagePlainText } from '../../shared/genui/plain-projector.js';
 import { applyGenuiCardTransition } from '../../shared/activity/index.js';
 import {translator, mapUserError, language} from '../../shared/i18n.js';
+import { SIGNED_LIFE_TAGS } from '../../shared/genui/blocks.js';
+import { mapRegionLabel } from '../../shared/genui/templates/apple-maps-client.js';
+import { buildLifeAppleCloudActionPayload } from '../../shared/genui/templates/life-apple-cloud.js';
 
 const copy={src:['秘秘写的','Mimi’s source'],plain:['企业微信里','Plain text'],diag:['诊断','Diagnostics']};
 
@@ -14,7 +17,8 @@ const activeStores=[];
 const same=(b,d)=>b.session_id===d.sessionId && b.message_id===d.messageId && b.block_id===d.blockId;
 export { setGenuiLeaves, getGenuiLeaves };
 export function blockHTML(b) {
- return `<div data-k="${encodeURIComponent(JSON.stringify([b.presentation_key||[b.session_id,b.message_id],b.block_id]))}" data-gu-block="${encodeURIComponent(JSON.stringify([b.presentation_key||[b.session_id,b.message_id],b.block_id]))}" data-status="${esc(b.status)}">${b.html}</div>`;
+ const key=encodeURIComponent(JSON.stringify([b.presentation_key||[b.session_id,b.message_id],b.block_id]));
+ return `<div data-k="${key}" data-gu-block="${key}" data-status="${esc(b.status)}" data-lac-actions-enabled="${b.actions_enabled===true}" data-lac-block-id="${esc(b.block_id)}">${b.html}</div>`;
 }
 export function getRenderer(ctx) { return instances.get(ctx.root); }
 
@@ -74,6 +78,8 @@ export default {
   const frameBudget=4;
   const preparedJobs=new Map(),lastCommitFrames=new Map();
   let inAnimationFrame=false,currentRafTimestamp=null;
+  let lacAuthority=true;
+  const attestedLifeBlocks=new Map();
 
   const initialLeaves=ctx.leaves||ctx.genuiLeaves||ctx.ui?.genuiLeaves||null;
   const initialResolveRef=ctx.resolveRef||ctx.ui?.resolveRef||null;
@@ -243,10 +249,10 @@ export default {
         }
         const titleEl=cardEl?.querySelector?.('.gu-tpl-title');
         if(titleEl&&snap.name)titleEl.textContent=String(snap.name);
-        const regionEl=cardEl?.querySelector?.('[data-map-region]');
+        const regionEl=cardEl?.querySelector?.('[data-map-region-label="true"]');
         if(regionEl&&snap.region){
-          regionEl.textContent=String(snap.region);
-          if(regionEl.dataset)regionEl.dataset.mapRegion=String(snap.region);
+          regionEl.textContent=mapRegionLabel(snap.region,en?'en':'zh');
+          regionEl.hidden=!regionEl.textContent;
         }
         const deepLinkEl=cardEl?.querySelector?.('[data-map-deep-link="true"]');
         if(deepLinkEl&&typeof snap.map_url==='string'&&/^https:\/\/maps\.apple\.com\//.test(snap.map_url)){
@@ -339,6 +345,34 @@ export default {
   function onDelegatedClick(event){
     const target=event?.target;
     if(!target?.closest)return;
+    const lacButton=target.closest('button[data-lac-action]');
+    if(lacButton){
+      const card=lacButton.closest('.gu-lac-card');
+      const wrap=card?.closest('[data-lac-valid="true"]');
+      const scope=wrap?.closest('[data-lac-actions-enabled]');
+      const tag=card?.dataset.lacTag;
+      if(disposed||!lacAuthority||!wrap||lacButton.disabled||!tag||tag!==lacButton.dataset.lacTag) return;
+      if(scope&&scope.dataset.lacActionsEnabled!=='true') return;
+      const row=scope?.closest('[data-session-id]')||wrap.closest('[data-session-id]');
+      if(SIGNED_LIFE_TAGS.includes(tag)){
+        const current=row?.dataset.messageId && store.snapshot(row.dataset.sessionId,row.dataset.messageId);
+        const block=current?.blocks.find(item=>item.block_id===scope?.dataset.lacBlockId);
+        if(!scope?.dataset.guBlock||!verifiedLifeBlock(block,current)?.actions_enabled)return;
+      }
+      const result=buildLifeAppleCloudActionPayload(lacButton.dataset.lacAction,{
+        type:tag, order_ref:card.dataset.orderRef||lacButton.dataset.orderRef,
+      },{
+        session_id:row?.dataset.sessionId,
+        message_id:row?.dataset.messageId,
+        block_id:scope?.dataset.lacBlockId,
+        item_id:lacButton.dataset.itemId,
+      });
+      if(result.valid){
+        event.preventDefault?.();
+        emitSeamlessEvent('mimi:lac-action',result.payload,lacButton);
+      }
+      return;
+    }
     const mapRefreshBtn=target.closest('[data-map-refresh]');
     if(mapRefreshBtn){
       const viewportEl=mapRefreshBtn.closest?.('[data-map-viewport="true"]');
@@ -361,7 +395,7 @@ export default {
         name:viewportEl?.dataset?.mapName||cardEl?.querySelector?.('.gu-tpl-title')?.textContent||'',
         address:viewportEl?.dataset?.mapAddress||'',
         country_code:viewportEl?.dataset?.mapCountryCode||cardEl?.dataset?.mapCountryCode||'',
-        region:viewportEl?.dataset?.mapRegion||cardEl?.dataset?.mapRegion||cardEl?.querySelector?.('[data-map-region]')?.textContent||'',
+        region:viewportEl?.dataset?.mapRegion||cardEl?.dataset?.mapRegion||'',
         lat,
         lng,
         map_url:viewportEl?.dataset?.mapUrl||viewportEl?.dataset?.mapPreviewUrl||cardEl?.querySelector?.('[data-map-deep-link]')?.getAttribute?.('href')||'',
@@ -685,7 +719,35 @@ export default {
     if(!canonical||canonical.session_id!==sid||String(canonical.message_id)!==prior.message_id||canonical.run_id!==prior.run_id)
       throw new Error('UI state identity mismatch');
     observe({phase:'readback',at:performance.now(),presentation_key:prior.presentation_key,content_generation:prior.content_generation});
-    return store.restore(canonical,{provenance:'core'});
+    return restoreCoreRecord(canonical);
+  }
+  function restoreCoreRecord(record){
+    const key=JSON.stringify([record.session_id,String(record.message_id)]);
+    const prior=attestedLifeBlocks.get(key);
+    const blocks=(record.blocks||[]).filter(b=>b.valid===true&&b.life_host_attested===true);
+    if(blocks.length)attestedLifeBlocks.set(key,{content:record.content,run_id:record.run_id,blocks});
+    else attestedLifeBlocks.delete(key);
+    try{
+      return store.restore(record,{provenance:'core'});
+    }catch(error){
+      if(prior)attestedLifeBlocks.set(key,prior);
+      else attestedLifeBlocks.delete(key);
+      throw error;
+    }
+  }
+  function verifiedLifeBlock(block,record){
+    if(!lacAuthority||!block?.core_confirmed||!block.closed||record.native_identity!=='verified'
+      ||record.terminal!=='completed'||!record.final_received||record.failure)return null;
+    const proof=attestedLifeBlocks.get(JSON.stringify([record.session_id,record.message_id]));
+    if(!proof||proof.run_id!==record.run_id||proof.content!==record.content)return null;
+    return proof.blocks.find(b=>
+      b.block_id===block.block_id&&b.raw_markup===block.raw_markup&&b.state_revision===block.state_revision);
+  }
+  function projectLifeBlock(block,record){
+    const verified=verifiedLifeBlock(block,record);
+    if(!verified)return block;
+    const {html,plain_text,valid,actions_enabled,diagnostics,life_apple_cloud_blocks}=verified;
+    return {...block,status:verified.status,html,plain_text,valid,actions_enabled,diagnostics,life_apple_cloud_blocks};
   }
   function remember(rows){for(const m of rows||[]){const key=m.presentation_key||m.local_key;if(key)indexed.set(key,m);else if(m.session_id&&m.message_id!=null)indexed.set(JSON.stringify([m.session_id,String(m.message_id)]),m);}}
   function project(record,redraw=true){
@@ -700,7 +762,7 @@ export default {
     if(redraw)patchMessage(record.presentation_key,{record});
   }
   function orderedHTML(record){
-    const blocks=new Map(record.blocks.map(b=>[b.block_id,b]));
+    const blocks=new Map(record.blocks.map(b=>[b.block_id,projectLifeBlock(b,record)]));
     const cache=textCache.get(record.presentation_key)||new Map();textCache.set(record.presentation_key,cache);
     const streaming=record.terminal===null&&!record.final_received;
     const rev=store.getRenderRevision();
@@ -815,7 +877,11 @@ export default {
   ctx.prototype.set('patchMessage',patchMessage);
   ctx.prototype.set('releaseMessage',key=>{retireRendering('release',key);const slot=nodesByKey.get(key)?.querySelector('[data-genui-slot]');if(slot){sizeObservers.get(slot)?.disconnect();sizeObservers.delete(slot);resizeJobs.delete(slot);}pending.delete(key);indexed.delete(key);nodesByKey.delete(key);textCache.delete(key);received.delete(key);patchJobs.delete(key);preparedJobs.delete(key);lastCommitFrames.delete(key);return true;});
   originals.guPlainText=ctx.prototype.get('guPlainText');
-  ctx.prototype.set('guPlainText',m=>m.ui?.record?projectMessagePlainText(m.ui.record,{includeActions:false,resolveRef:activeResolveRef}):originals.guPlainText?.(m));
+  ctx.prototype.set('guPlainText',m=>{
+    const record=m.ui?.record;
+    if(!record)return originals.guPlainText?.(m);
+    return projectMessagePlainText({...record,blocks:record.blocks.map(b=>projectLifeBlock(b,record))},{includeActions:false,resolveRef:activeResolveRef});
+  });
   originals.getBlockState=ctx.prototype.get('getBlockState');
   ctx.prototype.set('getBlockState',(messageId,blockId,options)=>store.getBlockState(messageId,blockId,options));
   originals.flushPendingControlState=ctx.prototype.get('flushPendingControlState');
@@ -827,7 +893,8 @@ export default {
   ctx.prototype.set('guSrcHTML',m=>{
     if(!m.ui?.blocks) return originals.guSrcHTML(m);
     const tab=m.ui.tab||'src';
-    const body=m.ui.blocks.map(b=>tab==='plain'?b.plain_text:tab==='diag'?b.diagnostics.join('\n'):b.raw_markup).join('\n');
+    const blocks=m.ui.record ? m.ui.blocks.map(b=>projectLifeBlock(b,m.ui.record)) : m.ui.blocks;
+    const body=blocks.map(b=>tab==='plain'?b.plain_text:tab==='diag'?b.diagnostics.join('\n'):b.raw_markup).join('\n');
     return `<div class="gu-src"><div class="gu-tabs" role="tablist">${['src','plain','diag'].map(v=>`<button type="button" role="tab" data-act="gu-tab" data-mid="${esc(m.id)}" data-session-id="${esc(m.session_id)}" data-message-id="${esc(m.message_id||m.id)}" data-v="${v}" aria-selected="${tab===v}">${t(v)}</button>`).join('')}</div><pre>${esc(body)}</pre></div>`;
   });
   function retireRendering(reason,onlyKey){
@@ -849,7 +916,7 @@ export default {
     const epoch=authorityEpoch;
     return ctx.http('/api/features/gu_renderer/blocks?session_id='+encodeURIComponent(sid)).then(response=>{
       if(disposed||epoch!==authorityEpoch)return;
-      acceptCapabilities(sid,response);for(const record of response.records||[])store.restore(record,{provenance:'core'});
+      acceptCapabilities(sid,response);for(const record of response.records||[])restoreCoreRecord(record);
     }).catch(error=>{if(!disposed&&epoch===authorityEpoch)ctx.ui.toast(mapUserError(error,{lang:language(doc),fallbackZh:'历史界面恢复失败，请重试。',fallbackEn:'Could not restore view history. Please retry.'}));});
   }
   const off=[ctx.on('chat:event',e=>store.consume(e)),ctx.on('chat:identity',p=>store.bindIdentity(p)),ctx.on('chat:projection',p=>{remember(p?.messages);for(const m of p?.messages||[]){const record=store.snapshot(m.session_id,m.presentation_key);if(record)project(record,false);}}),ctx.on('chat:history',history=>{
@@ -857,6 +924,8 @@ export default {
     restoreNativeHistory(store,history);
     if(history.session_id)void loadHistory(history.session_id);
   }),ctx.on('genui:restore',record=>restoreControl(record).catch(error=>{if(!disposed)ctx.ui.toast(mapUserError(error,{lang:language(doc),fallbackZh:'界面状态同步失败，请重试。',fallbackEn:'Could not sync view state. Please retry.'}))})),ctx.on('genui:leaves',payload=>{if(payload&&typeof payload==='object'){if(payload.leaves)store.setLeaves(payload.leaves);if(typeof payload.resolveRef==='function')store.setResolveRef(payload.resolveRef);textCache.clear();}}),ctx.on('genui:refs',payload=>{if(payload?.session_id&&(payload.message_id!=null||payload.presentation_key)&&payload.refs){store.bindRefs(payload.session_id,payload.message_id??payload.presentation_key,payload.refs);}}),ctx.on('genui:media-slot',payload=>{if(payload?.ref||payload?.render_key)store.updateMediaSlot(payload.ref||payload.render_key,payload.state||'loaded');}),ctx.on('mimi:hydrate-maps',payload=>{hydrateMapViewports(payload?.root||ctx.root);}),ctx.on('shell:view',()=>{for(const r of store.all())project(r)}),ctx.on('auth:stale',()=>{retireRendering('auth_stale');authorityEpoch++;for(const observer of sizeObservers.values())observer.disconnect();sizeObservers.clear();clearRenderStamps();store.invalidateAuthority();capabilityBySession.clear();pending.clear();indexed.clear();nodesByKey.clear();textCache.clear();received.clear();patchJobs.clear();preparedJobs.clear();lastCommitFrames.clear();resizeJobs.clear();}),ctx.on('auth:restored',()=>{authorityEpoch++;store.restoreAuthority();}),ctx.on('auth:retired',()=>{retireRendering('auth_retired');authorityEpoch++;for(const observer of sizeObservers.values())observer.disconnect();sizeObservers.clear();clearRenderStamps();store.invalidateAuthority();capabilityBySession.clear();pending.clear();indexed.clear();nodesByKey.clear();textCache.clear();received.clear();patchJobs.clear();preparedJobs.clear();lastCommitFrames.clear();resizeJobs.clear();})];
+  const retireLifeAuthority=()=>{lacAuthority=false;attestedLifeBlocks.clear();};
+  off.push(ctx.on('auth:stale',retireLifeAuthority),ctx.on('auth:retired',retireLifeAuthority),ctx.on('auth:restored',()=>{lacAuthority=true;}));
   let installedRefreshMaps=false;
   if(ctx.ui&&typeof ctx.ui==='object'&&!Object.isFrozen(ctx.ui)&&!ctx.ui.refreshMaps){
     try{ctx.ui.refreshMaps=scope=>hydrateMapViewports(scope||ctx.root);installedRefreshMaps=true;}catch{}

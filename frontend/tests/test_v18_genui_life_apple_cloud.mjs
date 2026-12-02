@@ -2,12 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 import {
+  CATALOG_VERSION,
   GU_CAT,
   V17M_EXTENSION_TAGS,
   V18_COMMERCE_TAGS,
 } from '../web/shared/genui/catalog.js';
+import { compileBlock } from '../web/shared/genui/blocks.js';
+import { signCommercePayload } from '../web/shared/genui/templates/commerce-payment.js';
+import { LIFE_TOOL_TEMPLATE_ID, mapToolResultToTemplate, supportedTools } from '../web/shared/genui/templates/mappers.js';
 import {
   LIFE_APPLE_CLOUD_EXTENSION_VERSION,
   LIFE_APPLE_CLOUD_TAGS,
@@ -362,6 +368,96 @@ test('enforces PaymentHandoff requirements and App return != paid notice', () =>
   assert.equal(reconcileAction.payload.reconcile_only, true);
   assert.equal(reconcileAction.payload.requires_user_takeover, true);
   assert.equal(reconcileAction.payload.model_approved, false);
+});
+
+test('requires host attestation on all four transactional cards in the compiler and validator', () => {
+  const key = 'test-only-life-signing-key';
+  const validatorPath = fileURLToPath(new URL('../web/shared/genui/validate.mjs', import.meta.url));
+  const validate = request => {
+    const run = spawnSync(process.execPath, [validatorPath], {
+      input: JSON.stringify({ operation: 'validate', ...request }),
+      encoding: 'utf8',
+    });
+    assert.equal(run.status, 0, run.stderr);
+    return JSON.parse(run.stdout);
+  };
+  for (const type of ['TransactionApproval', 'PaymentHandoff', 'Cancellation', 'RefundStatus']) {
+    const sample = SAMPLE_BLOCKS[type];
+    const signed = signCommercePayload(sample, key);
+    const options = { secretKey: key };
+    const failures = [
+      compileBlock(sample, undefined, options),
+      compileBlock(signed),
+      compileBlock({ ...signed, order_ref: 'tampered' }, undefined, options),
+      compileBlock({ ...signed, signature_alg: 'sha256' }, undefined, options),
+      validate({ block: { ...signed, secret_key: key } }).block,
+      validate({ block: { blocks: [sample] }, secret_key: key }).block,
+    ];
+    for (const rejected of failures) {
+      assert.equal(rejected.valid, false, type);
+      assert.equal(rejected.actions_enabled, false, type);
+      assert.doesNotMatch(rejected.html, /data-lac-action|gu-lac-card/);
+    }
+    const compiled = compileBlock({ blocks: [signed] }, undefined, options);
+    assert.equal(compiled.valid, true, compiled.diagnostics.join(', '));
+    assert.equal(compiled.life_host_attested, true);
+    assert.match(compiled.html, new RegExp(`data-lac-tag="${type}"`));
+    assert.equal(validate({ life_apple_cloud_block: signed, secret_key: key }).valid, true, type);
+  }
+  const refund = SAMPLE_BLOCKS.RefundStatus;
+  const attrs = Object.entries(refund).filter(([key]) => key !== 'type').map(([key, value]) => `${key}="${value}"`).join(' ');
+  const raw = { raw_markup: `<RefundStatus ${attrs} />`, closed: true, status: 'complete', catalog_version: CATALOG_VERSION };
+  const unsigned = compileBlock(raw, undefined, { secretKey: key });
+  assert.equal(unsigned.valid, false);
+  const { host_signature } = signCommercePayload(refund, key);
+  const signed = { ...raw, raw_markup: `<RefundStatus ${attrs} host_signature="${host_signature}" />` };
+  assert.equal(validate({ block: signed, secret_key: key }).valid, true);
+  const wrapped = { ...raw, raw_markup: `<ToolCard title="Refund" template="RefundStatus" data='${JSON.stringify(refund)}' />` };
+  const rejected = validate({ block: wrapped });
+  assert.equal(rejected.valid, false);
+  assert.doesNotMatch(rejected.block.html, /rcpt-777/);
+});
+
+test('maps Mimi Life and WeatherKit tool outputs to the seven chat cards', () => {
+  for (const tool of ['weather', 'get_weather', 'forecast_weather', 'amap', 'apple_maps']) {
+    assert.ok(supportedTools().includes(tool));
+  }
+  const blocks = (tool, data) => {
+    const mapped = mapToolResultToTemplate(tool, JSON.stringify({ status: 'ok', data }));
+    assert.equal(mapped.template, LIFE_TOOL_TEMPLATE_ID);
+    const compiled = compileBlock(mapped.data);
+    assert.equal(compiled.valid, true, compiled.diagnostics.join(', '));
+    return mapped.data.blocks;
+  };
+  const offer = { offer_id: 'offer-42', title: 'Headphones', merchant_name: 'Shop', vertical: 'shopping', final_price_minor: 2599, currency: 'CNY' };
+  const [product] = blocks('mimi_life_search', { offers: [offer] });
+  assert.equal(product.type, 'ProductCarousel');
+  assert.equal(product.items[0].product_id, 'offer-42');
+  assert.equal(product.items[0].price, '25.99');
+  const [compare] = blocks('mimi_life_compare', { comparisons: [offer], best_net_price_offer_id: 'offer-42' });
+  assert.equal(compare.type, 'ProductCompare');
+  assert.equal(compare.winner_product_id, 'offer-42');
+  const [ride] = blocks('ride_options', { origin: 'Home', destination: 'Station', options: [{ option_id: 'ride-1', fare: 0, eta_min: 3 }] });
+  assert.deepEqual([ride.type, ride.options[0].id, ride.options[0].fare], ['RideOptions', 'ride-1', 0]);
+  const [fare] = blocks('fare_compare', { origin: 'Home', destination: 'Station', quotes: [{ quote_id: 'quote-1', fare: 6 }] });
+  assert.equal(fare.type, 'FareCompare');
+  assert.equal(fare.quotes[0].id, 'quote-1');
+  const weather = blocks('get_weather', {
+    provider: 'weatherkit', lat: 31.2, lng: 121.5,
+    current: { temperature_c: -1, condition_code: 'Cloudy', humidity: 0.55 },
+    hourly: [{ forecast_start: '2026-12-03T15:00:00Z', temperature_c: 0, precipitation_chance: 0.25 }],
+    daily: [{ forecast_start: '2026-12-03', temperature_min_c: -2, temperature_max_c: 6 }],
+  });
+  assert.deepEqual(weather.map(b => b.type), ['Weather', 'HourlyForecast', 'DailyForecast']);
+  assert.equal(weather[0].temp_c, -1);
+  assert.equal(weather[1].hours[0].temp, 0);
+  assert.equal(weather[1].hours[0].precip_pct, 25);
+  assert.equal(weather[2].days[0].low, -2);
+  const [waiting] = blocks('weather', { status: 'WAIT_AUTH', location: 'Shanghai', temp_c: 42 });
+  assert.equal(waiting.status, 'WAIT_AUTH');
+  assert.equal(waiting.temp_c, undefined);
+  assert.equal(mapToolResultToTemplate('weather', 'The weather is nice.'), null);
+  assert.equal(mapToolResultToTemplate('mimi_life', SAMPLE_BLOCKS.PaymentHandoff), null);
 });
 
 test('enforces AffiliateDisclosure official URL, pure non-commissioned link, and WAIT_COMMERCIAL_AUTH honesty', () => {

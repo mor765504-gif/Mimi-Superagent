@@ -86,12 +86,31 @@ function makeOverlayFixture({ dpr = 1, rect = { left: 20, top: 40, width: 640, h
     trigger() { this.cb(); }
   }
 
-  const mediaListeners = new Set();
-  const media = {
-    matches: reducedMotion,
-    addEventListener(_k, fn) { mediaListeners.add(fn); },
-    removeEventListener(_k, fn) { mediaListeners.delete(fn); },
-  };
+  const reducedMotionQuery = '(prefers-reduced-motion: reduce)';
+  const mediaQueries = new Map();
+  const resolutionQuery = ratio => `(resolution: ${ratio}dppx)`;
+
+  function matchMedia(query) {
+    if (!mediaQueries.has(query)) {
+      const listeners = new Set();
+      mediaQueries.set(query, {
+        get matches() {
+          return query === reducedMotionQuery ? reducedMotion : query === resolutionQuery(win.devicePixelRatio);
+        },
+        get listenerCount() { return listeners.size; },
+        addEventListener(_type, fn) { listeners.add(fn); },
+        removeEventListener(_type, fn) { listeners.delete(fn); },
+        dispatchChange() {
+          // A DPR listener can re-register during dispatch. A live Set iterator
+          // would revisit the re-added listener in the same event.
+          for (const fn of [...listeners]) {
+            if (listeners.has(fn)) fn();
+          }
+        },
+      });
+    }
+    return mediaQueries.get(query);
+  }
 
   const winListeners = {};
   const win = {
@@ -101,7 +120,7 @@ function makeOverlayFixture({ dpr = 1, rect = { left: 20, top: 40, width: 640, h
     URL: { createObjectURL: () => 'blob:cu-ptr', revokeObjectURL() {} },
     ResizeObserver: FakeResizeObserver,
     MutationObserver: class { observe() {} disconnect() {} },
-    matchMedia: () => media,
+    matchMedia,
     getComputedStyle: el => ({ position: el.style?.position || 'static' }),
     addEventListener(k, fn) { winListeners[k] = fn; },
     removeEventListener(k) { delete winListeners[k]; },
@@ -131,9 +150,28 @@ function makeOverlayFixture({ dpr = 1, rect = { left: 20, top: 40, width: 640, h
       const batch = rafQueue.splice(0, rafQueue.length);
       for (const item of batch) item.fn(nowMs);
     },
-    setReducedMotion: val => {
-      media.matches = val;
-      for (const fn of mediaListeners) fn();
+    setDpr: value => {
+      if (value === win.devicePixelRatio) return;
+      const previous = mediaQueries.get(resolutionQuery(win.devicePixelRatio));
+      const next = mediaQueries.get(resolutionQuery(value));
+      win.devicePixelRatio = value;
+      previous?.dispatchChange();
+      next?.dispatchChange();
+    },
+    setReducedMotion: value => {
+      if (value === reducedMotion) return;
+      reducedMotion = value;
+      mediaQueries.get(reducedMotionQuery)?.dispatchChange();
+    },
+    assertQuiescent: () => {
+      assert.equal(rafQueue.length, 0, 'animation frames left after teardown');
+      assert.equal(timers.size, 0, 'intervals left after teardown');
+      for (const [query, media] of mediaQueries) {
+        assert.equal(media.listenerCount, 0, `media listeners left for ${query}`);
+      }
+      for (const observer of resizeObservers) {
+        assert.equal(observer.observed.length, 0, 'resize targets left after teardown');
+      }
     },
   };
 }
@@ -215,7 +253,7 @@ test('port.pointer strictly validates browser-pointer/1 schema and cursor suppre
   await assert.rejects(() => port.pointer('h-cu-1', 1), /无效/);
 });
 
-test('CU-PTR-01 V4.5 Sweep 05 all 8 states, Canvas overlay, DPR/resize mapping, generation fence & zero history replay', async () => {
+test('CU-PTR-01 V4.5 Sweep 05 all 8 states, Canvas overlay, DPR/resize mapping, generation fence & zero history replay', t => {
   const f = makeOverlayFixture({ dpr: 2, rect: { left: 20, top: 40, width: 640, height: 400 } });
   const img = f.doc.createElement('img');
   f.root.append(img);
@@ -225,6 +263,10 @@ test('CU-PTR-01 V4.5 Sweep 05 all 8 states, Canvas overlay, DPR/resize mapping, 
     img,
     win: f.win,
     doc: f.doc,
+  });
+  t.after(() => {
+    overlay.destroy();
+    f.assertQuiescent();
   });
 
   assert.equal(overlay.canvas.tagName, 'CANVAS');
@@ -255,9 +297,15 @@ test('CU-PTR-01 V4.5 Sweep 05 all 8 states, Canvas overlay, DPR/resize mapping, 
   assert.equal(diag.idleContinuousCallbacks, 0);
 
   // Resize + DPR change dynamically updates canvas backing store & CSS dimensions and keeps hotspot locked
+  const previousDpr = f.win.matchMedia('(resolution: 2dppx)');
+  const nextDpr = f.win.matchMedia('(resolution: 1dppx)');
+  assert.equal(previousDpr.listenerCount, 1);
   img._rect = { left: 10, top: 10, width: 320, height: 200 };
-  f.win.devicePixelRatio = 1;
   f.resizeObservers[0].trigger();
+  assert.equal(overlay.canvas.width, 640);
+  f.setDpr(1);
+  assert.equal(previousDpr.listenerCount, 0);
+  assert.equal(nextDpr.listenerCount, 1);
   assert.equal(overlay.canvas.width, 320);
   assert.equal(overlay.canvas.height, 200);
   assert.equal(overlay.canvas.style.width, '320px');
@@ -327,7 +375,7 @@ test('CU-PTR-01 V4.5 Sweep 05 all 8 states, Canvas overlay, DPR/resize mapping, 
   assert.equal(img.style.cursor, '');
   f.doc.hidden = false;
 
-  // 7. reduced_motion: static V4.2 q=0 circular rest dot, zero rAF loop
+  // 7. reduced_motion: static q=0 circular rest dot, zero rAF loop
   f.setReducedMotion(true);
   overlay.update(makePointerPayload({ generation: 3, event_seq: 10, owner: 'agent', x: 320, y: 240, state: 'move' }));
   diag = overlay.getDiagnostics();
@@ -352,7 +400,7 @@ test('CU-PTR-01 V4.5 Sweep 05 all 8 states, Canvas overlay, DPR/resize mapping, 
   assert.equal(overlay.getDiagnostics().mounted, false);
 });
 
-test('mountBrowser integrates V4.2 SVG pointer polling & takeover clearing cleanly while preserving root.children[0..9]', async () => {
+test('mountBrowser integrates V4.5 Canvas pointer polling & takeover clearing cleanly while preserving root.children[0..9]', async t => {
   const f = makeOverlayFixture();
   let current = { version: 'browser-ui/1', handle: 'h-live', generation: 1, control: 'agent', status: 'confirmed', viewport: { width: 1280, height: 800 } };
   let ptrState = makePointerPayload({ handle: 'h-live', generation: 1, event_seq: 1, x: 500, y: 300, state: 'move' });
@@ -378,6 +426,10 @@ test('mountBrowser integrates V4.2 SVG pointer polling & takeover clearing clean
   };
 
   const dispose = mountBrowser(f.root, { port });
+  t.after(() => {
+    dispose();
+    f.assertQuiescent();
+  });
   const [heading, open, , , take, release, , , , img, overlayCanvas, more] = f.root.children;
   assert.equal(heading.className, 'brw-heading');
   assert.equal(img.tagName, 'IMG');
@@ -411,7 +463,7 @@ test('mountBrowser integrates V4.2 SVG pointer polling & takeover clearing clean
   assert.equal(f.root.children.length, 0);
 });
 
-test('startBrowserProducer forwards guarded.pointer through mountBrowser to V4.2 SVG pointer overlay', async () => {
+test('startBrowserProducer forwards guarded.pointer through mountBrowser to the V4.5 Canvas pointer overlay', async t => {
   const f = makeOverlayFixture();
   const statusEl = { setAttribute() {}, remove() {}, textContent: '' };
   const enterpriseSlot = { append() {} };
@@ -449,12 +501,18 @@ test('startBrowserProducer forwards guarded.pointer through mountBrowser to V4.2
   };
 
   const stopProducer = startBrowserProducer(prodCtx);
+  let dispose;
+  t.after(() => {
+    dispose?.();
+    stopProducer();
+    f.assertQuiescent();
+  });
   for (let i = 0; i < 10 && !configured?.browser; i++) await tick();
   assert.equal(typeof configured?.browser?.pointer, 'function');
 
   // Restore f.doc.createElement for mountBrowser DOM elements
   prodCtx.root.ownerDocument.createElement = tag => f.doc.createElement(tag);
-  const dispose = configured.mountBrowser(f.root, { port: configured.browser });
+  dispose = configured.mountBrowser(f.root, { port: configured.browser });
   const [, open, , , , , , , , img] = f.root.children;
   open.click();
   await tick();
@@ -471,9 +529,6 @@ test('startBrowserProducer forwards guarded.pointer through mountBrowser to V4.2
   assert.equal(diag.hasClickRing, false);
   assert.deepEqual(diag.guestPos, { x: 320, y: 200 });
   assert.equal(img.style.cursor, 'none');
-
-  dispose();
-  stopProducer();
 });
 
 test('agent click fetches one new preview frame without polling screenshots or calling input', async () => {
@@ -518,7 +573,10 @@ test('agent click fetches one new preview frame without polling screenshots or c
     assert.equal(captures, 2, 'late agent frame must not be shown after human takeover');
     await poll();
     assert.equal(frames, 3, 'no agent captures during human takeover');
-  } finally { dispose(); }
+  } finally {
+    dispose();
+    f.assertQuiescent();
+  }
 });
 
 test('busy-collision with 10.5s renew defers refresh without dropping confirmed click or scene advance', async () => {
@@ -571,7 +629,10 @@ test('busy-collision with 10.5s renew defers refresh without dropping confirmed 
     await tick();
     assert.equal(frames, 2, 'deferred frame refresh must execute after renew clears busy');
     assert.equal(f.root.children[9].src, 'blob:busy-frame-2');
-  } finally { dispose(); }
+  } finally {
+    dispose();
+    f.assertQuiescent();
+  }
 });
 
 test('scene_generation advance triggers single frame refresh for navigate/key while skipping initial mount history and human takeover', async () => {
@@ -615,5 +676,8 @@ test('scene_generation advance triggers single frame refresh for navigate/key wh
     pointer = makePointerPayload({ handle: state.handle, generation: 2, scene_generation: 8, event_seq: 12, owner: 'human', state: 'paused', confirmed: false, x: 300, y: 220 });
     await poll();
     assert.equal(frames, 3, 'human takeover must suppress scene-driven agent frame refresh');
-  } finally { dispose(); }
+  } finally {
+    dispose();
+    f.assertQuiescent();
+  }
 });

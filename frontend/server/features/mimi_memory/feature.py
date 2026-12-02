@@ -5,7 +5,36 @@ The socket and grants never come from a request. See CONTRACT.md for fields.
 """
 from __future__ import annotations
 
+import re
 from copy import deepcopy
+
+from deploy.hermes.privacy_gateway.adapters import DEFAULT_REGEX_PATTERNS
+
+
+_SECRET_LABEL = re.compile(
+    r'''(?ix)(?:\b[\w-]*api[ _-]*keys?\b|(?:API|接口)[ ]*(?:密钥|秘钥))['"]?\s*'''
+    r'''(?:[:=：]|\bis\b)\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;，；"']+)'''
+)
+_CARD_CODE = re.compile(
+    r'''(?ix)(?:\b(?:cvv2?|cvc2?|cid|card[ _-]*security[ _-]*code|security[ _-]*code)\b'''
+    r'''|安全码|卡片验证码|信用卡验证码)['"]?\s*(?:[:=：-]|\bis\b)?\s*'''
+    r'''['"]?\d(?:[ \t-]?\d){2,3}(?!\d)['"]?'''
+)
+_CARD_NUMBER = re.compile(r'(?<!\d)\d(?:[\s\u2010-\u2015-]*\d){12,18}(?!\d)')
+_PRIVATE_KEY = re.compile(
+    r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)',
+    re.DOTALL,
+)
+_PATTERNS = (_PRIVATE_KEY, _SECRET_LABEL, _CARD_CODE, _CARD_NUMBER, *(
+    re.compile(DEFAULT_REGEX_PATTERNS[label])
+    for label in ('API_KEY', 'SECRET', 'JWT', 'BEARER_TOKEN')
+))
+
+
+def _redact_memory_text(text):
+    for pattern in _PATTERNS:
+        text = pattern.sub('[REDACTED]', text)
+    return text
 
 
 class MemoryError(Exception):
@@ -36,7 +65,8 @@ class MemoryBackend:
         return cls(CoreClient(socket_path), grants)
 
     def allowed(self, identity):
-        if not identity.get('authenticated') or not isinstance(identity.get('principal'), str):
+        if (not isinstance(identity, dict) or identity.get('authenticated') is not True
+                or not isinstance(identity.get('principal'), str)):
             raise MemoryError(401, 'AUTH_REQUIRED', '请先登录')
         grants = [g for g in self.grants if (g['principal'], g['profile']) ==
                   (identity['principal'], identity.get('profile')) and g['read']]
@@ -60,7 +90,7 @@ class MemoryBackend:
                 or not isinstance(snapshot.get('facts'), list) or not isinstance(snapshot.get('tombstones'), list)):
             raise MemoryError(502, 'INVALID_SNAPSHOT', '记忆权威返回了不一致的数据')
         for row in snapshot['facts']:
-            if (row.get('owner_ref') != grant['owner_ref'] or row.get('scope') != scope
+            if (not isinstance(row, dict) or row.get('owner_ref') != grant['owner_ref'] or row.get('scope') != scope
                     or not isinstance(row.get('context_id'), str)
                     or not isinstance(row.get('subject_key'), str)
                     or not isinstance(row.get('summary'), str)
@@ -88,8 +118,14 @@ class MemoryBackend:
                 or not 0 < len(' '.join(body['summary'].split())) <= 500):
             raise MemoryError(400, 'INVALID_ARGUMENTS', '记忆内容需为 1–500 个字符')
         args = {k: v for k, v in body.items() if k != 'scope'}
+        # Reject sensitive new identifiers. Withdrawal can still address an
+        # existing legacy subject and remove its content.
+        identifiers = ('subject_key', 'request_key') if action == 'remember' else ('request_key',)
+        if any(_redact_memory_text(args[key]) != args[key] for key in identifiers):
+            raise MemoryError(400, 'SENSITIVE_IDENTIFIER', '记忆主题和请求键不能包含敏感数据')
         if action == 'remember':
             args['lifecycle'] = 'active'
+            args['summary'] = ' '.join(_redact_memory_text(args['summary']).split())[:500]
         operation = 'upsert_context' if action == 'remember' else 'withdraw_context'
         try:
             receipt = self.client.memory(operation, args, selector=grant['selector'])
@@ -140,6 +176,9 @@ class MemoryBackend:
         deduplicated = []
         skipped = []
         layer_counts = {k: 0 for k in layer_tags}
+        req_seed = idempotency_key or migration_id
+        if any(_redact_memory_text(str(key)) != str(key) for key in (migration_id, req_seed)):
+            raise MemoryError(400, 'SENSITIVE_IDENTIFIER', '导入请求键不能包含敏感数据')
 
         for idx, entry in enumerate(entries or ()):
             if isinstance(entry, dict):
@@ -155,6 +194,11 @@ class MemoryBackend:
             if not raw_summary:
                 skipped.append({'index': idx, 'reason': 'empty'})
                 continue
+            if _redact_memory_text(source_client) != source_client:
+                skipped.append({'index': idx, 'reason': 'sensitive_identifier'})
+                continue
+            # Filter before truncation, deduplication or receipt construction.
+            raw_summary = _redact_memory_text(raw_summary)
             tag = layer_tags[layer]
             tagged_summary = raw_summary if raw_summary.startswith(f'[{tag}]') else f'[{tag}] {raw_summary}'
             tagged_summary = ' '.join(tagged_summary.split())[:500]
@@ -167,7 +211,6 @@ class MemoryBackend:
                 deduplicated.append({'subject_key': subject_key, 'layer': layer, 'summary': tagged_summary})
                 continue
 
-            req_seed = idempotency_key or migration_id
             req_key = f'mig-mem:{req_seed}:{digest}:{idx}'[:120]
             res = self.mutate(identity, 'remember', {
                 'scope': scope,
@@ -179,7 +222,13 @@ class MemoryBackend:
             })
             if res.get('snapshot') and isinstance(res['snapshot'].get('scope_revision'), str):
                 scope_rev = res['snapshot']['scope_revision']
-            ctx_obj = (res.get('receipt') or {}).get('context') or {}
+            receipt = res['receipt']
+            if receipt['applied'] is not True:
+                skipped.append({'index': idx, 'reason': receipt.get('reason') or 'write_unconfirmed'})
+                if receipt['applied'] is None:
+                    break
+                continue
+            ctx_obj = receipt.get('context') or {}
             imported.append({
                 'scope': scope,
                 'subject_key': subject_key,

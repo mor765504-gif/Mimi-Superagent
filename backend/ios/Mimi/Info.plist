@@ -19,7 +19,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>1.8.0</string>
 	<key>CFBundleVersion</key>
-	<string>1800</string>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -33,6 +33,14 @@
 	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>weixin</string>
+		<string>weixinULAPI</string>
+		<string>alipay</string>
+		<string>alipays</string>
+		<string>paypal</string>
+	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
@@ -56,8 +64,14 @@
 	<string>允许秘秘在敏感操作与支付交接确认时使用面容 ID 验证身份。 / Allow Mimi to use Face ID to verify sensitive approvals and payment handoff confirmations.</string>
 	<key>NSCalendarsUsageDescription</key>
 	<string>允许秘秘在您明确授权后访问日历日程。 / Allow Mimi to access your calendar events after your explicit consent.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>允许秘秘在您明确授权后访问和管理日历日程。 / Allow Mimi to access and manage calendar events after your explicit consent.</string>
 	<key>NSContactsUsageDescription</key>
 	<string>允许秘秘在您明确授权后查找联系人信息。 / Allow Mimi to look up contacts after your explicit consent.</string>
+	<key>MimiAssociatedDomain</key>
+	<string>$(MIMI_ASSOCIATED_DOMAIN)</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

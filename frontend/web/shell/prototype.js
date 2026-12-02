@@ -9,8 +9,7 @@ import { laneOf as sharedLaneOf, taskStateMeta as sharedTaskStateMeta } from '..
 import { FIRST_RELEASE_ASR_DEFERRED } from '../features/asr/feature.js';
 import { renderWanziAvatarHTML, normalizeWanziSpec, resolveWanziExpression } from '../shared/avatar/wanzi.js';
 import { mountMimiResourceHost, getMimiResourceController } from '../shared/dsh_resources/mimi-router.js';
-import { extractAppleMapPlaceQuery, buildAppleMapCardData, renderAppleMapRightPanelHTML } from '../shared/genui/templates/apple-maps-client.js';
-import { renderMapRouteBlock } from '../shared/genui/templates/map-route.js';
+import { renderAppleMapRightPanelHTML } from '../shared/genui/templates/apple-maps-client.js';
 export { FIRST_RELEASE_ASR_DEFERRED };
 // Fixed research-agent-v2 6f53951dc4fe13293dab06bc362a692050f548e8.
 // Track 5 UF/IC convergence: geometric Mimi emblem + 4-layer keyed sidebar, zero dango assets.
@@ -1811,7 +1810,7 @@ function renderPanel(){
   if(!mimiOpen&&!panelSub&&(hasActiveBackstageTasks()||!ctx.fixture)&&!isSmall()){
    const runs=ctx.fixture?'':runsHTML(['c0','mimi']);
    $('#p-title').textContent=document.documentElement.lang.toLowerCase().startsWith('en')?(ctx.fixture?'Workshop tasks':'Tasks'):(ctx.fixture?'工坊任务':'任务');
-   B.innerHTML=(hasActiveBackstageTasks()?`<p class="wlead">${taskSummary(TASKS)}</p>${tasksHTML(TASKS)}`:'')+(runs?`<details class="calm-fold" data-runtime-log-fold><summary>${L('运行历史','Run history')}</summary>${runs}</details>`:'');
+   B.innerHTML=(hasActiveBackstageTasks()?`<p class="wlead">${taskSummary(TASKS)}</p>${tasksHTML(TASKS)}`:`<p class="ro">${L('暂无进行中的任务','No tasks in progress')}</p>`)+(runs?`<details class="calm-fold" data-runtime-log-fold><summary>${L('运行历史','Run history')}</summary>${runs}</details>`:'');
    animateSub(); finishPanel(); return;
   }
   mimiPanel(B); animateSub(); finishPanel(); return;
@@ -1871,7 +1870,6 @@ async function reply(text){ if(!ctx.fixture) return ctx.dispatch('chat:send',{va
   if(flags||st) push(view,{who:'c0',text:`等你的只有${[flags?`督工的 ${flags} 条疑点（在 worker 列表里）`:'',st?`${st.name} 要不要换思路重派`:''].filter(Boolean).join('，和 ')}。`}) }
  else if(target==='mimi'&&/记住|记一下|记得/.test(text)){ drop(); setMood('writing'); await wait(400); MEMORY.unshift({id:'x'+Date.now(),text:text.replace(/^(请|帮我)?(记住|记一下|记得)[：:，, ]*/,'')||text,when:'今天'}); push(view,{who:'mimi',text:'记下了。'}); if(panelSub==='memory') renderPanel() }
  else if(target==='mimi'&&guPick(text)){ drop(); await guStream(view,guPick(text)) }
- else if(target==='mimi'&&extractAppleMapPlaceQuery(text)){ drop(); setMood('found'); await wait(350); const mq=extractAppleMapPlaceQuery(text); const lang=document.documentElement.lang.toLowerCase().startsWith('en')?'en':'zh'; const cardData=buildAppleMapCardData(mq.query,{regionHint:mq.regionHint}); const cardHtml=renderMapRouteBlock(cardData,{lang}); const intro=lang==='en'?`Here is **${mq.query}** on Apple Maps. Click the map or open the right panel for zoom, pan, and layer controls.`:`已为你定位「${mq.query}」的 Apple 地图位置，点击地图或在右栏查看可进行缩放、平移与图层切换：`; push(view,{who:'mimi',text:intro,mapHtml:cardHtml}); ctx.emit?.('mimi:hydrate-maps',{root:thread}); }
  else if(target==='mimi'&&/今天|早报/.test(text)){ drop(); setMood('writing'); await wait(500); push(view,{who:'mimi',text:'今天三件事：\n1. 周一交作业，还差参考文献\n2. 导师问会议时间，草稿备好了\n3. 昨晚刷到 2 条值得看',links:['f1','f2']}) }
  else if(target==='mimi'&&text==='__file'){ drop(); setMood('writing'); await wait(500); push(view,{who:'mimi',text:'收到了，我先看一遍，有要你决定的再叫你。'}) }
  else if(target==='mimi'){ drop(); setMood('writing'); await wait(300); const R=[[/账|订阅|报销|扣费|花了|钱/,'fin'],[/合同|条款|法|协议/,'law'],[/密钥|权限|安全|暴露|泄露/,'sec'],[/调研|拆解|竞品|资料|查查/,'research'],[/论文|文献|zotero|Zotero/,'a2'],[/代理|vpn|VPN|vps|VPS|额度|节点/,'a3'],[/B ?站|抖音|视频|刷/,'a1'],[/代码|修|部署|bug|施工|派工/,'c0']]; const hit=R.find(r=>r[0].test(text)); const to=hit&&seat(hit[1]);
@@ -2742,8 +2740,54 @@ function sideOfPlaceholder(){
  const g=grp(view); if(g)return {zh:g.id==='g1'?'交代任务，@ 谁':`在${g.name}里派活，@ 谁`,en:g.id==='g1'?'Assign a task, @ someone':`Assign a task in ${g.name}`};
  const b=bot(view);return b?{zh:`给${b.name}派活或问进度`,en:`Message ${b.name}`} : null;
 }
+function localizeWorkshopPanel(en){
+ // Workshop features also refresh the panel asynchronously. Update presentation
+ // in place so task IDs, status, actions, and drafts stay bound to the real data.
+ const panel=$('#p-body');
+ if(!panel) return;
+ const setCopy=(el,zh,english)=>{
+  if(!el) return;
+  const value=en?english:zh;
+  if(el.textContent!==value) el.textContent=value;
+ };
+ for(const el of panel.querySelectorAll('[data-runtime-console] .rt-summary-meta')){
+  const label=el.querySelector('[data-workshop-copy]');
+  const occupancy=label?.nextSibling;
+  if(occupancy?.nodeType!==3) continue;
+  const match=occupancy.data.match(/^\s*(?:(\d+)\s*\/\s*)?UNKNOWN(?=\s|$)(.*)$/);
+  if(!match) continue;
+  const [,count,alerts]=match;
+  const [zh,english]=count===undefined?['运行状态暂不可用','Activity unavailable']
+   :count==='0'?['暂无任务执行中','No tasks running']
+   :[`正在使用 ${count} 个执行位置`, `${count} active slots`];
+  label.dataset.zh=zh;
+  label.dataset.en=english;
+  setCopy(label,zh,english);
+  occupancy.data=alerts;
+ }
+ for(const el of panel.querySelectorAll('[data-u17] .task > .top > .model, [data-runtime-console] .rt-node-top > .rt-pill')){
+  if(['PLANNED','等待开始','Awaiting start'].includes(el.textContent.trim())) setCopy(el,'等待开始','Awaiting start');
+ }
+ for(const el of panel.querySelectorAll('[data-u17] .task > .ro')){
+  const id=el.parentElement.querySelector('[data-u17-reason]')?.dataset.taskId;
+  const text=el.firstChild;
+  if(!id || text?.nodeType!==3) continue;
+  if(el.textContent.trim()===id) el.hidden=true;
+  else if(text.data.startsWith(id+' · ')) text.data=text.data.slice(id.length+3);
+ }
+ // The review harness supplies this named task. Keep its actual identity for
+ // detail and control actions and give it a readable title in the panel.
+ const taskTitles=[...panel.querySelectorAll('[data-u17] .task > .top > b, [data-workshop-u18] .lane .lt > b, [data-runtime-console] .rt-node-top > b')];
+ if(panelSub?.startsWith('tk:')) taskTitles.push($('#p-title'));
+ for(const el of taskTitles){
+  if(el && ['VNext18 桌面运行态与扩展包巡检','桌面检查','Desktop check'].includes(el.textContent.trim())){
+   setCopy(el,'桌面检查','Desktop check');
+  }
+ }
+}
 function localizeShellCopy(){
  const en=document.documentElement.lang.toLowerCase().startsWith('en');
+ localizeWorkshopPanel(en);
  for(const el of document.querySelectorAll('[data-shell-copy]')){const value=en?el.dataset.en:el.dataset.zh;if(el.textContent!==value)el.textContent=value;}
  for(const el of document.querySelectorAll('[data-shell-title-zh]')){const value=en?el.dataset.shellTitleEn:el.dataset.shellTitleZh;if(el.title!==value)el.title=value;}
  for(const el of document.querySelectorAll('[data-shell-aria-zh]')){const value=en?el.dataset.shellAriaEn:el.dataset.shellAriaZh;if(el.getAttribute('aria-label')!==value)el.setAttribute('aria-label',value);}

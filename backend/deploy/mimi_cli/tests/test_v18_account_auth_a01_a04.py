@@ -33,10 +33,16 @@ for p in (str(REPO_ROOT), str(FRONTEND_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
+from server.app import App, Request, Response  # noqa: E402
 from server.auth.host import HostSessions  # noqa: E402
+from server.features.account_auth.feature import register as register_account_auth  # noqa: E402
+from server.shared.transport import ApiError  # noqa: E402
 
+from adapters.plugin_gateway.contracts import PluginContractError  # noqa: E402
+from adapters.plugin_gateway.security.vault import MimiVault  # noqa: E402
 from deploy.mimi_cli.account_auth import (  # noqa: E402
     AccountAuthAuthority,
+    AccountAuthError,
     AccountDeletionBlockedError,
     AccountDeletionConfirmationRequiredError,
     AccountLinkError,
@@ -48,6 +54,7 @@ from deploy.mimi_cli.account_auth import (  # noqa: E402
     OAuthProviderConfig,
     OAuthStateError,
     ProviderCapabilities,
+    ProviderConfigError,
     ProviderSurfaceError,
     RedirectUriError,
     SessionAuthError,
@@ -1155,10 +1162,220 @@ class AccountAuthA01ToA04Tests(unittest.TestCase):
         acct_ok = offline_auth.require_commercial_t0_balance(pk_login.raw_session_token, required_micros=100)
         self.assertEqual(acct_ok.hosted_balance_micros, 500)
 
+    def test_passkey_http_ceremony_and_account_scoped_revocation(self):
+        origin, rp_id = "https://mimi.local", "mimi.local"
+        authority = self.auth
+
+        def make_app(auth):
+            app = App(services={"account_auth": auth})
+            # ProductRuntime authenticates the local host independently of the Mimi account.
+            app.set_auth_provider(lambda _req: {"authenticated": True, "principal": "host-owner", "profile": "default"})
+            register_account_auth(app)
+            return app
+
+        app = make_app(authority)
+
+        def call(path, body=None, token=None, *, site=origin):
+            headers = {"Origin": site}
+            if token:
+                headers["Cookie"] = f"mimi_session={token}"
+            request = Request("GET" if path == "devices" else "POST", f"/api/features/auth/passkey/{path}",
+                              {}, headers, body)
+            status, result = app.handle(request)
+            self.assertEqual(status, 200)
+            return result
+
+        def registration_proof(options, authenticator):
+            priv, cred_id, attested = authenticator
+            return {
+                "challenge_id": options["challenge_id"],
+                "response": _make_registration_response(priv=priv, cred_id=cred_id, attested=attested,
+                                                        challenge=options["publicKey"]["challenge"],
+                                                        origin=origin, rp_id=rp_id),
+            }
+
+        def assertion(options, authenticator, *, auth_origin=origin, auth_rp=rp_id, counter=2):
+            priv, cred_id, _ = authenticator
+            return {
+                "account_id": options["account"],
+                "challenge_id": options["challenge_id"],
+                "response": _make_authentication_response(priv=priv, cred_id=cred_id,
+                                                          challenge=options["publicKey"]["challenge"],
+                                                          origin=auth_origin, rp_id=auth_rp, sign_count=counter),
+            }
+
+        def denied(status, code, path, body=None, token=None, *, site=origin):
+            with self.assertRaises(ApiError) as error:
+                call(path, body, token, site=site)
+            self.assertEqual(error.exception.status, status)
+            self.assertEqual(error.exception.code, code)
+
+        denied(400, "E_PASSKEY_PROOF_REQUIRED", "verify", {"offline_fallback": True, "request_key": "test"})
+        denied(401, "AUTH_REQUIRED", "devices")
+        denied(401, "AUTH_REQUIRED", "revoke", {"device_id": "arbitrary"})
+        denied(403, "E_PASSKEY_ORIGIN_DENIED", "register/begin", {"display_name": "User"}, site="https://third.example")
+        denied(403, "E_PASSKEY_ORIGIN_DENIED", "register/begin", {"display_name": "User", "target_rp_id": "third.example"})
+        denied(403, "E_PASSKEY_ORIGIN_DENIED", "register/begin", {"display_name": "User", "origin": "https://third.example"})
+
+        auth_one = _make_software_authenticator()
+        challenge = call("register/begin", {"display_name": "Passkey User"})
+        signup = call("register/complete", registration_proof(challenge, auth_one))
+        self.assertIsInstance(signup, Response)
+        signup_body = json.loads(signup.body)
+        self.assertTrue(signup_body["authenticated"])
+        account_id = signup_body["account"]["account_id"]
+        token = signup_body["session_token"]
+        self.assertIn(f"mimi_session={token}", signup.headers["Set-Cookie"])
+        self.assertEqual(signup.headers["Cache-Control"], "no-store")
+
+        auth_two = _make_software_authenticator()
+        options = call("register/begin", {"device_label": "Second key"}, token)
+        enroll = call("register/complete", registration_proof(options, auth_two), token)
+        device_id = enroll["device"]["device_id"]
+        self.assertEqual({d["device_id"] for d in call("devices", token=token)["devices"]},
+                         {signup_body["device"]["device_id"], device_id})
+
+        other = authority.register_local_account(username="other-person", passphrase="strong-test-phrase-123")
+        denied(403, "E_CROSS_ACCOUNT_DENIED", "verify/begin", {"account_id": other.account.account_id}, token)
+        denied(404, "E_DEVICE_NOT_FOUND", "revoke", {"device_id": device_id}, other.raw_session_token)
+
+        options = call("verify/begin", {"account_id": account_id})
+        denied(403, "E_PASSKEY_ORIGIN_DENIED", "verify", assertion(options, auth_two, auth_origin="https://third.example"))
+        denied(403, "E_GRANT_DENIED", "verify", assertion(options, auth_two, auth_rp="third.example"))
+        options = call("verify/begin", {}, token)
+        proof = assertion(options, auth_two)
+        login = json.loads(call("verify", proof).body)
+        self.assertTrue(login["authenticated"])
+        self.assertEqual(login["account"]["account_id"], account_id)
+        denied(403, "E_GRANT_DENIED", "verify", proof)
+
+        pending = call("verify/begin", {}, token)
+        revoked = call("revoke", {"device_id": device_id}, token)
+        self.assertTrue(revoked["device"]["revoked"])
+        denied(403, "E_GRANT_DENIED", "verify", assertion(pending, auth_two, counter=3))
+        with self.assertRaises(SessionAuthError):
+            authority.verify_session_token(login["session_token"])
+
+        authority.close()
+        restarted = AccountAuthAuthority(self.db_path, registry=self.registry, clock=lambda: self.now_dt)
+        self.addCleanup(restarted.close)
+        app = make_app(restarted)
+        self.assertEqual([d["device_id"] for d in call("devices", token=token)["devices"]],
+                         [signup_body["device"]["device_id"]])
+        options = call("verify/begin", {"account_id": account_id})
+        denied(403, "E_GRANT_DENIED", "verify", assertion(options, auth_two, counter=3))
+        options = call("verify/begin", {"account_id": account_id})
+        self.assertTrue(json.loads(call("verify", assertion(options, auth_one)).body)["authenticated"])
+
+    def test_passkey_routes_require_trusted_host_in_normal_mode(self):
+        app = App(services={"account_auth": self.auth})
+        register_account_auth(app)
+        request = Request("POST", "/api/features/auth/passkey/register/begin", {},
+                          {"Origin": "https://mimi.local"}, {"display_name": "Untrusted"})
+        with self.assertRaises(ApiError) as denied:
+            app.handle(request)
+        self.assertEqual(denied.exception.status, 401)
+        self.assertEqual(denied.exception.code, "AUTH_REQUIRED")
+
+    def test_account_auth_rejects_model_and_service_credentials(self):
+        for provider in ("openai", "openai-codex", "google-drive"):
+            with self.subTest(provider=provider), self.assertRaises(ProviderConfigError) as denied:
+                self.auth.begin_oauth_login(provider, redirect_uri=self.redirect_desktop)
+            self.assertEqual(denied.exception.code, "E_UNKNOWN_PROVIDER")
+        host_sessions = self.auth.make_host_sessions()
+        for token in ("sk-fixture-model-key", "fixture-codex-oauth-token", "fixture-drive-token"):
+            self.assertFalse(host_sessions(_DummyRequest({"Authorization": f"Bearer {token}"}))["authenticated"])
+
+    def test_sign_out_revokes_the_bound_passkey_and_all_bound_sessions(self):
+        purges = []
+        root = "https://mimi.local"
+        self.auth.close()
+        with AccountAuthAuthority(self.db_path, vault_purge_hook=purges.append) as auth:
+            owner = auth.register_local_account(username="signout-owner", passphrase="local-fixture-passphrase")
+            other = auth.register_local_account(username="signout-other", passphrase="local-fixture-passphrase")
+            account_id = owner.account.account_id
+            token = owner.raw_session_token
+            priv, cred_id, attested = _make_software_authenticator()
+
+            def registration(challenge):
+                return _make_registration_response(
+                    priv=priv, cred_id=cred_id, attested=attested, origin=root, rp_id="mimi.local",
+                    challenge=challenge["publicKey"]["challenge"],
+                )
+
+            def login(authority, challenge, count):
+                proof = _make_authentication_response(
+                    priv=priv, cred_id=cred_id, origin=root, rp_id="mimi.local", sign_count=count,
+                    challenge=challenge["publicKey"]["challenge"],
+                )
+                return authority.complete_local_passkey_login(
+                    account_id=account_id, challenge_id=challenge["challenge_id"], response=proof,
+                )
+
+            challenge = auth.enroll_local_passkey(token)
+            auth.complete_local_passkey_enrollment(token, challenge["challenge_id"], registration(challenge))
+            first = login(auth, auth.begin_local_passkey_login(account_id=account_id), 2)
+            second = login(auth, auth.begin_local_passkey_login(account_id=account_id), 3)
+            with AccountAuthAuthority(self.db_path) as stale:
+                pending = stale.begin_local_passkey_login(account_id=account_id)
+                self.assertTrue(auth.logout(first.raw_session_token).revoked)
+                with self.assertRaises(SessionAuthError) as denied:
+                    login(stale, pending, 4)
+                self.assertEqual(denied.exception.code, "E_PASSKEY_REVOKED")
+            with self.assertRaises(SessionAuthError):
+                auth.verify_session_token(second.raw_session_token)
+            self.assertTrue(auth.list_devices(token)[0].revoked)
+            auth.verify_session_token(other.raw_session_token)
+            self.assertEqual(purges, [account_id])
+
+        with AccountAuthAuthority(self.db_path, vault_purge_hook=purges.append) as restarted:
+            signup = restarted.begin_local_passkey_signup(display_name="Re-pair attempt")
+            with self.assertRaises(DevicePairingError) as denied:
+                restarted.complete_local_passkey_signup(signup["challenge_id"], registration(signup))
+            self.assertEqual(denied.exception.code, "E_PASSKEY_REVOKED")
+            challenge = restarted.enroll_local_passkey(token)
+            with self.assertRaises(DevicePairingError) as denied:
+                restarted.complete_local_passkey_enrollment(token, challenge["challenge_id"], registration(challenge))
+            self.assertEqual(denied.exception.code, "E_PASSKEY_REVOKED")
+        self.assertEqual(purges, [account_id])
+
+    def test_bulk_sign_out_revokes_passkeys_through_logout_route(self):
+        purges = []
+        self.auth.close()
+        with AccountAuthAuthority(self.db_path, vault_purge_hook=purges.append) as auth:
+            priv, cred_id, attested = _make_software_authenticator()
+            challenge = auth.begin_local_passkey_signup(display_name="Bulk sign-out")
+            proof = _make_registration_response(
+                priv=priv, cred_id=cred_id, attested=attested, challenge=challenge["publicKey"]["challenge"],
+                origin="https://mimi.local", rp_id="mimi.local",
+            )
+            owner = auth.complete_local_passkey_signup(challenge["challenge_id"], proof)
+            account_id = owner.account.account_id
+            app = App(services={"account_auth": auth})
+            register_account_auth(app)
+            status, response = app.handle(Request(
+                "POST", "/api/features/auth/logout", {},
+                {"Cookie": f"mimi_session={owner.raw_session_token}"}, {"revoke_all": True},
+            ))
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(response.body)["revoked_count"], 1)
+            self.assertIn("Max-Age=0", response.headers["Set-Cookie"])
+            with sqlite3.connect(self.db_path) as conn:
+                self.assertEqual(conn.execute(
+                    "SELECT revoked FROM device_pairings WHERE account_id = ?", (account_id,),
+                ).fetchone()[0], 1)
+            self.assertEqual(purges, [account_id])
+
     # ------------------------------------------------------------------
     # 9. Account Deletion Blocking, Disclosure, & Legal Billing Audit Retention
     # ------------------------------------------------------------------
     def test_account_deletion_blocking_disclosure_and_billing_audit_retention(self):
+        purges = []
+        self.auth.close()
+        self.auth = AccountAuthAuthority(
+            self.db_path, registry=self.registry, clock=lambda: self.now_dt, vault_purge_hook=purges.append,
+        )
+        self.addCleanup(self.auth.close)
         req = self.auth.begin_oauth_login("google", redirect_uri=self.redirect_desktop)
         cb = self.idp.simulate_authorize(
             req.authorization_url,
@@ -1197,12 +1414,15 @@ class AccountAuthA01ToA04Tests(unittest.TestCase):
         self.auth.set_account_obligations(acct_id, in_flight_tasks=0, pending_billing_count=0, pending_refund_count=0)
         with self.assertRaises(AccountDeletionConfirmationRequiredError):
             self.auth.delete_account(tok, acknowledge_billing_audit_retention=False)
+        self.assertEqual(purges, [])
+        self.auth.verify_session_token(tok)
 
         # Confirm deletion
         deleted = self.auth.delete_account(tok, acknowledge_billing_audit_retention=True)
         self.assertEqual(deleted["status"], "deleted")
         self.assertTrue(deleted["billing_audit_retained"])
         self.assertEqual(deleted["retained_billing_records"], 1)
+        self.assertEqual(purges, [acct_id])
 
         # Session & HostSessions immediately fail closed; billing audit remains preserved
         hs = self.auth.make_host_sessions()
@@ -1210,6 +1430,85 @@ class AccountAuthA01ToA04Tests(unittest.TestCase):
         audits = self.auth.list_billing_audit(acct_id)
         self.assertEqual(len(audits), 1)
         self.assertEqual(audits[0].amount_micros, 2_500_000)
+
+    def test_deletion_rechecks_local_obligations_after_external_preflight(self):
+        purges = []
+        self.auth.close()
+        with AccountAuthAuthority(self.db_path) as writer:
+            owner = writer.register_local_account(username="pending-owner", passphrase="local-fixture-passphrase")
+
+            def preflight(account_id):
+                writer.set_account_obligations(account_id, in_flight_tasks=1)
+                return {}
+
+            with AccountAuthAuthority(
+                self.db_path, deletion_preflight_hook=preflight, vault_purge_hook=purges.append,
+            ) as auth:
+                with self.assertRaises(AccountDeletionBlockedError) as blocked:
+                    auth.delete_account(owner.raw_session_token, acknowledge_billing_audit_retention=True)
+                self.assertEqual(blocked.exception.details["in_flight_tasks"], 1)
+                auth.verify_session_token(owner.raw_session_token)
+        self.assertEqual(purges, [])
+
+    def test_deletion_vault_purge_recovers_after_restart_and_preserves_other_scopes(self):
+        self.auth.close()
+        root = Path(self.tmp.name)
+        vault_options = {"store_dir": root / "keys", "persistence_path": root / "vault.json"}
+        vault = MimiVault(**vault_options)
+        purges = []
+
+        def failing_purge(account_id):
+            purges.append(account_id)
+            raise OSError("private callback detail")
+
+        with AccountAuthAuthority(self.db_path, vault_purge_hook=failing_purge) as auth:
+            priv, cred_id, attested = _make_software_authenticator()
+            challenge = auth.begin_local_passkey_signup(display_name="Deleting owner")
+            proof = _make_registration_response(
+                priv=priv, cred_id=cred_id, attested=attested, challenge=challenge["publicKey"]["challenge"],
+                origin="https://mimi.local", rp_id="mimi.local",
+            )
+            owner = auth.complete_local_passkey_signup(challenge["challenge_id"], proof)
+            account_id = owner.account.account_id
+            binding = dict(
+                principal=account_id, profile="local", account=account_id,
+                origin="https://fixture.example", scope="secret.use", grant_id="owner-grant", grant_generation=1,
+            )
+            other = binding | {"principal": "other-account", "account": "other-account", "grant_id": "other-grant"}
+            removed = vault.store_secret(secret_value="owner-fixture-secret", **binding)
+            kept = vault.store_secret(secret_value="other-fixture-secret", **other)
+            with self.assertRaises(AccountAuthError) as pending:
+                auth.delete_account(owner.raw_session_token, acknowledge_billing_audit_retention=True)
+            self.assertEqual(pending.exception.code, "E_VAULT_PURGE_PENDING")
+            self.assertNotIn("private callback detail", str(pending.exception))
+            self.assertEqual(auth.get_account(account_id).status, "deleted")
+            with self.assertRaises(SessionAuthError):
+                auth.verify_session_token(owner.raw_session_token)
+            self.assertEqual(purges, [account_id])
+
+        def purge(account_id):
+            purges.append(account_id)
+            vault.purge_scope(account_id, "local")
+
+        vault = MimiVault(**vault_options)
+        with AccountAuthAuthority(self.db_path, vault_purge_hook=purge) as restarted:
+            with self.assertRaises(SessionAuthError):
+                restarted.begin_local_passkey_login(account_id=account_id)
+            signup = restarted.begin_local_passkey_signup(display_name="Re-pair deleted credential")
+            proof = _make_registration_response(
+                priv=priv, cred_id=cred_id, attested=attested, challenge=signup["publicKey"]["challenge"],
+                origin="https://mimi.local", rp_id="mimi.local",
+            )
+            with self.assertRaises(DevicePairingError) as revoked:
+                restarted.complete_local_passkey_signup(signup["challenge_id"], proof)
+            self.assertEqual(revoked.exception.code, "E_PASSKEY_REVOKED")
+            restarted.retry_pending_vault_purges()
+        self.assertEqual(purges, [account_id, account_id])
+        vault = MimiVault(**vault_options)
+        with self.assertRaises(PluginContractError) as revoked:
+            vault.resolve_secret(removed.handle, **binding)
+        self.assertEqual(revoked.exception.code, "E_GRANT_REVOKED")
+        self.assertEqual(vault.resolve_secret(kept.handle, **other), "other-fixture-secret")
 
     # ------------------------------------------------------------------
     # 10. Honest Provider Readiness Reporting (WAIT_AUTH / WAIT_PROVIDER)

@@ -1,13 +1,16 @@
 """VNext18 Tests for W14 Mimi Vault, W15 Passkey RP + Cookie/Password Input, and W16 MGRS Continuous Delegation."""
 from __future__ import annotations
 
+import base64
 from datetime import datetime, timedelta, timezone
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import shlex
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -44,6 +47,7 @@ from adapters.plugin_gateway.security import (  # noqa: E402
     TempStoreKeychainBackend,
     is_vault_handle,
 )
+from adapters.plugin_gateway.security.vault import CardReferenceRecord  # noqa: E402
 
 
 def _make_software_authenticator():
@@ -388,6 +392,126 @@ class W14MimiVaultTests(unittest.TestCase):
                 ),
                 "kc-secret-value-123",
             )
+
+    def test_macos_keychain_cli_never_passes_master_key_in_argv(self):
+        raw_key = b"test-only-vault-master-key-00000"
+        self.assertEqual(len(raw_key), 32)
+        encoded = base64.urlsafe_b64encode(raw_key).decode("ascii")
+        backend = MacOSKeychainBackend(use_keyring=False)
+        service, account = 'service "with quotes"', "account\\with space's"
+        with patch("adapters.plugin_gateway.security.vault.subprocess.run", autospec=True) as run:
+            run.side_effect = [
+                subprocess.CompletedProcess([], 0, "", ""),
+                subprocess.CompletedProcess([], 0, encoded + "\n", ""),
+                subprocess.CompletedProcess([], 0, "", ""),
+            ]
+            backend.store_master_key(service, account, raw_key)
+            self.assertEqual(backend.load_master_key(service, account), raw_key)
+            backend.delete_master_key(service, account)
+            for call in run.call_args_list:
+                argv = " ".join(call.args[0])
+                self.assertNotIn(raw_key.decode("ascii"), argv)
+                self.assertNotIn(encoded, argv)
+            store = run.call_args_list[0]
+            self.assertEqual(store.args[0], ["/usr/bin/security", "-i"])
+            self.assertEqual(shlex.split(store.kwargs["input"]), [
+                "add-generic-password", "-U", "-s", service, "-a", account, "-w", encoded,
+            ])
+            with self.assertRaisesRegex(PluginContractError, "Invalid Keychain identifier"):
+                backend.store_master_key("service\nhelp", account, raw_key)
+            self.assertEqual(run.call_count, 3)
+
+    def test_card_reference_allowlist_at_model_and_vault_boundaries(self):
+        vault = MimiVault(store_dir=self.key_dir, persistence_path=self.vault_file)
+        record = {
+            "card_ref": "card_ref_example", "network": "visa", "last4": "0042",
+            "exp_month": 3, "exp_year": 2030, "billing_label": "Work", "token_ref": "network_ref_demo",
+            "provider": "Test Provider", "status": "active",
+        }
+        binding = dict(principal="owner", profile="work", account="billing", origin="https://app.example.com",
+                       grant_id="payment-grant", grant_generation=1)
+        for field in ("pan", "card_number", "cvv", "cvc", "cvv2", "cid", "security_code", "pin", "track1", "track2"):
+            with self.subTest(field=field):
+                bad_record = dict(record, **{field: "never-return-this-value"})
+                with self.assertRaisesRegex(PluginContractError, f"Forbidden card data field: {field}") as error:
+                    vault.store_card_reference(bad_record, **binding)
+                self.assertNotIn("never-return-this-value", str(error.exception))
+                with self.assertRaisesRegex(PluginContractError, f"Forbidden card data field: {field}"):
+                    vault.store_secret(secret_value=json.dumps(bad_record), scope="card.reference", **binding)
+        for changes in ({"extra": "x"}, {"last4": "１２３４"}, {"exp_month": True}, {"exp_year": "2030"},
+                        {"token_ref": {"pan": "x"}}, {"billing_label": "Work 4242-4242-4242-4242"}):
+            with self.subTest(changes=changes), self.assertRaises(PluginContractError):
+                CardReferenceRecord.from_mapping(record | changes)
+
+        self.assertFalse(self.vault_file.exists())
+        meta = vault.store_card_reference(CardReferenceRecord.from_mapping(record), **binding)
+        self.assertTrue(meta.handle.startswith("vault://cards/"))
+        self.assertNotIn(record["token_ref"], self.vault_file.read_text())
+        reloaded = MimiVault(store_dir=self.key_dir, persistence_path=self.vault_file)
+        self.assertEqual(reloaded.resolve_card_reference(meta.handle, **binding).to_dict(), record)
+        with self.assertRaises(PluginContractError):
+            reloaded.resolve_card_reference(meta.handle, **(binding | {"profile": "personal"}))
+
+    def test_delete_and_purge_wipe_scoped_legacy_metadata_and_keep_tombstones(self):
+        vault = MimiVault(store_dir=self.key_dir, persistence_path=self.vault_file)
+        binding = dict(principal="purged-principal", profile="purged-profile", account="purged-account",
+                       origin="https://delete.example.com", scope="secret.use", grant_id="purged-grant",
+                       grant_generation=2, host_generation=3)
+        second = binding | {"account": "other-purged-account"}
+        other_scope = binding | {"principal": "other-user", "profile": "retained", "account": "other-account",
+                                 "origin": "https://keep.example.com", "grant_id": "other-grant"}
+        first = vault.store_secret(secret_value="first-literal", label="purged-label", **binding)
+        another = vault.store_secret(secret_value="second-literal", **second)
+        keep = vault.store_secret(secret_value="keep-literal", **other_scope)
+        vault.revoke_handle(another.handle)
+
+        # Verify migration using the previous persisted index representation.
+        legacy = json.loads(self.vault_file.read_text())
+        legacy.update(schema="mimi-vault/1", revoked_handles=[another.handle],
+                      host_gen_high_water={"purged-principal|purged-profile|purged-account": 3},
+                      grant_gen_high_water={"purged-grant": 2, "other-grant": 2},
+                      fenced_grant_generations={"purged-grant": 2})
+        self.vault_file.write_text(json.dumps(legacy))
+        vault = MimiVault(store_dir=self.key_dir, persistence_path=self.vault_file)
+
+        with self.assertRaisesRegex(PluginContractError, "Cross-scope"):
+            vault.delete_handle(first.handle, principal=binding["principal"], profile=binding["profile"],
+                                account=second["account"])
+        with patch("adapters.plugin_gateway.security.vault.os.replace", side_effect=OSError("test write failure")):
+            with self.assertRaises(OSError):
+                vault.purge_scope(binding["principal"], binding["profile"])
+        owner = {key: binding[key] for key in ("principal", "profile", "account")}
+        self.assertEqual(vault.get_metadata(first.handle, **owner).label, "purged-label")
+        self.assertTrue(vault.delete_handle(first.handle, **owner))
+        self.assertFalse(vault.delete_handle(first.handle, **owner))
+        self.assertEqual(vault.purge_scope(binding["principal"], binding["profile"]), 1)
+        self.assertEqual(vault.purge_scope(binding["principal"], binding["profile"]), 0)
+
+        raw_dump = self.vault_file.read_text()
+        for value in (first.handle, another.handle, "purged-principal", "purged-profile", "purged-account",
+                      "delete.example.com", "purged-grant", "purged-label"):
+            self.assertNotIn(value, raw_dump)
+        persisted = json.loads(raw_dump)
+        self.assertEqual(len(persisted["deleted_handles"]), 2)
+        for tombstone in persisted["deleted_handles"]:
+            self.assertRegex(tombstone, r"^[a-f0-9]{64}$")
+        # A stale record merged into the latest document cannot restore deleted metadata.
+        persisted["records"].update({handle: legacy["records"][handle] for handle in (first.handle, another.handle)})
+        self.vault_file.write_text(json.dumps(persisted))
+        reloaded = MimiVault(store_dir=self.key_dir, persistence_path=self.vault_file)
+        self.assertEqual(reloaded.resolve_secret(keep.handle, **other_scope), "keep-literal")
+        for entry in (first, another):
+            with self.assertRaises(PluginContractError) as denied:
+                reloaded.resolve_secret(entry.handle, **binding)
+            self.assertEqual(denied.exception.code, "E_GRANT_REVOKED")
+            with self.assertRaises(PluginContractError):
+                reloaded.get_metadata(entry.handle, **owner)
+            with self.assertRaises(PluginContractError) as denied:
+                reloaded.store_secret(secret_value="new-literal", handle=entry.handle, **other_scope)
+            self.assertEqual(denied.exception.code, "E_GRANT_REVOKED")
+        with self.assertRaises(PluginContractError) as stale:
+            reloaded.store_secret(secret_value="new-literal", **binding)
+        self.assertEqual(stale.exception.code, "E_STALE_GENERATION")
 
     def test_credential_broker_vault_http_transport_and_immediate_revocation(self):
         seen_auth_headers: list[str] = []

@@ -53,6 +53,17 @@ def _sample_skus(region: str = "ap-shanghai") -> list[CloudSKUOption]:
 
 
 class BZ05BZ06TencentCPSAndReceiptsTests(unittest.TestCase):
+    def test_cvd_is_tencent_virtual_desktop_and_no_product_claims_attestation(self):
+        for product in ("cvm", "lighthouse", "cvd"):
+            plan = build_tencent_cloud_advisor_plan(skus=_sample_skus(), product=product)
+            self.assertEqual(plan["referral"]["product"], product)
+            self.assertIs(plan["referral"]["confidential_compute_verified"], False)
+            self.assertIs(plan["candidates"][0]["confidential_compute_verified"], False)
+        self.assertEqual(plan["referral"]["product_name"], "Tencent Cloud Virtual Desktop (CVD)")
+        self.assertEqual(plan["official_non_referral_url"], "https://cloud.tencent.com/product/cvd")
+        with self.assertRaises(CloudOnboardingError):
+            validate_tencent_cps_url("https://cloud.tencent.com/product/cvm", product="cvd", region="ap-shanghai")
+
     def test_validate_tencent_cps_url_region_product_and_hijack_checks(self):
         # Valid CN personal CPS URL
         ok_cn = validate_tencent_cps_url(

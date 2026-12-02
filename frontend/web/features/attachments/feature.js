@@ -3,8 +3,46 @@ const displayText=(zh,en)=>language()==='en'?en:zh;
 import {createMaterialsClient, assertMaterialRef as validateMaterial, bytesBase64, materialEnvelope, originalBlob as decodeOriginal} from '../../shared/materials/client.js';
 import {createLinks,signedPreview} from '../../shared/materials/links.js';
 import {mountMimiResourceHost, getMimiResourceController} from '../../shared/dsh_resources/mimi-router.js';
+import {buildStaticHtmlSrcdoc} from '../../shared/dsh_resources/document-preview.js';
 
 const DSH_RESOURCES_CSS_PATH = '/web/shared/dsh_resources/dsh-resources.css';
+const STATIC_HTML_TAGS = new Set((
+  'a article aside b blockquote br caption code dd details div dl dt em figcaption figure footer h1 h2 h3 h4 h5 h6 ' +
+  'header hr i kbd li main mark ol p pre s samp section small span strong style sub summary sup table tbody td th thead tr ul'
+).split(' '));
+const STATIC_HTML_ATTRS = new Set(['class', 'colspan', 'dir', 'id', 'lang', 'open', 'rowspan', 'scope', 'style', 'title']);
+
+function markupKind(name,mime) {
+  if (mime==='image/svg+xml'||/\.svgz?$/i.test(name)) return 'svg';
+  if (mime==='text/html'||mime==='application/xhtml+xml'||/\.(?:html?|xhtml|xht)$/i.test(name)) return 'html';
+  return null;
+}
+
+function attachmentMarkupFrame(doc,name,kind,bytes) {
+  let markup;
+  if (kind==='svg') {
+    // SVG image mode prevents document scripting and external SVG references.
+    markup=`<img alt="${escape(name)}" style="max-width:100%" src="data:image/svg+xml;base64,${bytesBase64(bytes)}">`;
+  } else {
+    const template=doc.createElement('template');
+    const encoding=bytes[0]===0xff&&bytes[1]===0xfe?'utf-16le':bytes[0]===0xfe&&bytes[1]===0xff?'utf-16be':'utf-8';
+    template.innerHTML=new TextDecoder(encoding).decode(bytes);
+    // Template nodes are inert. Keep static HTML only and discard all URL and
+    // event attributes before reserializing into the opaque-origin frame.
+    for (const element of template.content.querySelectorAll('*')) {
+      if (element.namespaceURI!=='http://www.w3.org/1999/xhtml'||!STATIC_HTML_TAGS.has(element.localName)) {
+        element.remove();
+        continue;
+      }
+      for (const attribute of element.getAttributeNames()) {
+        if (!STATIC_HTML_ATTRS.has(attribute)) element.removeAttribute(attribute);
+      }
+    }
+    markup=template.innerHTML;
+  }
+  const srcdoc=buildStaticHtmlSrcdoc(markup);
+  return `<iframe class="gu-art-html-frame" data-attachment-markup-frame sandbox="" referrerpolicy="no-referrer" title="${escape(name)}" srcdoc="${escape(srcdoc)}"></iframe>`;
+}
 
 function localError(error){if(knownErrors.has(error.message))error.message=errors(error.message);return error;}
 function assertMaterialRef(value){try{return validateMaterial(value);}catch(error){throw localError(error);}}
@@ -476,20 +514,35 @@ export function createAttachmentController(ctx,{client=createAbortableClient(ctx
     list(id).push(entry);render();get('input')?.focus();return entry;
   }
   async function preview(item) {
-    const result=originalBlob(await client.original({session_id:item.session_id,request_key:item.request_key}));
+    const response=await client.original({session_id:item.session_id,request_key:item.request_key,preview:'1'});
+    const result=originalBlob(response);
     if(item.material_ref&&result.ref.sha256!==item.material_ref.sha256)throw new Error(errors('原件引用不匹配'));
     const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',result.bytes)),x=>x.toString(16).padStart(2,'0')).join('');
     if(digest!==result.ref.sha256)throw new Error(errors('原件校验失败'));
-    const objectURL=url.createObjectURL(result.blob);originalURLs.add(objectURL);
-    const shownName=item.original_name||result.ref.original_name||'original';
+    const shownName=result.ref.original_name||item.original_name||'original';
+    const mime=String(result.ref.mime).split(';',1)[0].trim().toLowerCase();
+    const markup=markupKind(shownName,mime);
+    if (markup||response.preview_error!==null) {
+      const downloadURL=url.createObjectURL(new Blob([result.bytes],{type:'application/octet-stream'}));
+      originalURLs.add(downloadURL);
+      const body=response.preview_error===null
+        ? attachmentMarkupFrame(ctx.root.ownerDocument,shownName,markup,result.bytes)
+        : `<p role="status">${escape(displayText('此文件不符合预览要求。','This file could not be previewed.'))}</p>`;
+      ctx.prototype.call('openMenu',ctx.root.querySelector('.comp .add'),
+        `<h6>${escape(shownName)}</h6>${body}<a href="${escape(downloadURL)}" download="${escape(shownName)}" rel="noopener">${escape(t('original'))}</a>`);
+      return result.ref;
+    }
     const resourceCtrl=getMimiResourceController(ctx);
     const hasDetailViewport=Boolean(ctx.root?.querySelector?.('#p-body'));
+    const passive=mime==='application/pdf'||/^(?:image|audio|video|font)\/[a-z0-9.+-]+$/.test(mime);
+    const objectURL=url.createObjectURL(passive?result.blob:new Blob([result.bytes],{type:'application/octet-stream'}));
+    originalURLs.add(objectURL);
     if(resourceCtrl&&hasDetailViewport) {
       const uri=resourceCtrl.registerArtifact({
         id:`att:${item.session_id}:${item.request_key}`,
         session_id:item.session_id,
         name:shownName,
-        mime:result.ref.mime,
+        mime,
         bytes:result.bytes.length,
         bytesData:result.bytes,
         preview_url:objectURL,
@@ -501,8 +554,7 @@ export function createAttachmentController(ctx,{client=createAbortableClient(ctx
         return result.ref;
       }
     }
-    // HTML is delivered as a download to avoid running original source markup.
-    if(result.ref.mime.startsWith('image/')) {
+    if(mime.startsWith('image/')) {
       // The shell positions the menu synchronously. Reserve decoded dimensions
       // before opening it so a late image load cannot grow below the viewport.
       const image=ctx.root.ownerDocument.createElement('img');image.src=objectURL;

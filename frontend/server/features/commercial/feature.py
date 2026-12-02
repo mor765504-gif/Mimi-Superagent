@@ -12,6 +12,7 @@ import tempfile
 import threading
 from typing import Any
 
+from deploy.mimi_cli.affiliate_engine import build_tencent_product_advisor_plan
 from deploy.mimi_cli.cloud_onboarding import (
     CloudOnboardingError,
     CloudOnboardingManager,
@@ -238,6 +239,24 @@ def register(app):
                 "mimi_pure": pure,
             }
 
+    def _tencent_advisor(svc, *, skus, product="cvm", region="ap-shanghai"):
+        official = svc["official_services"]
+        options = {"skus": skus, "product": product, "region": region, "official_services_store": official}
+        engine = app.services.get("affiliate_engine")
+        if engine is None:
+            resolve_engine = app.services.get("resolve_affiliate_engine")
+            if resolve_engine is not None:
+                engine = resolve_engine()
+        if engine is not None:
+            return engine.get_tencent_advisor_view(**options)
+        neutral_advisor = build_tencent_product_advisor_plan(**options)
+        if product == "cvd":
+            return neutral_advisor
+        advisor = svc["cloud_onboarding"].get_tencent_advisor_view(**options)
+        if (advisor["referral"].get("product"), advisor["referral"].get("region")) != (product, region):
+            return neutral_advisor
+        return {**neutral_advisor, **advisor}
+
     def _account_orders(ledger: AccountBillingLedger, account_id: str) -> list[dict[str, Any]]:
         with ledger._lock:
             rows = ledger.conn.execute(
@@ -321,7 +340,6 @@ def register(app):
         official: OfficialServicesConfigStore = svc["official_services"]
         ledger: AccountBillingLedger = svc["billing_ledger"]
         payments: CommercialPaymentService = svc["commercial_payments"]
-        cloud: CloudOnboardingManager = svc["cloud_onboarding"]
         flow: FirstRunFlow = svc["first_run_flow"]
         pure = svc["mimi_pure"]
 
@@ -338,10 +356,7 @@ def register(app):
         )
         presentation = official.get_surface_presentation(surface, existing_t0_user=existing_t0_user)
         pure_status = pure.status(official)
-        advisor = cloud.get_tencent_advisor_view(
-            skus=(),
-            official_services_store=official,
-        )
+        advisor = _tencent_advisor(svc, skus=())
 
         orders = _account_orders(ledger, account_id)
         return {
@@ -680,7 +695,6 @@ def register(app):
         _authenticate(request)
         svc = _resolve_services()
         official: OfficialServicesConfigStore = svc["official_services"]
-        cloud: CloudOnboardingManager = svc["cloud_onboarding"]
 
         product = (_first_query(request.query, "product", "cvm") or "cvm").strip().lower()
         region = (_first_query(request.query, "region", "ap-shanghai") or "ap-shanghai").strip().lower()
@@ -701,12 +715,7 @@ def register(app):
             notes="Live price requires direct provider quote; monthly billing default",
         )
         try:
-            advisor = cloud.get_tencent_advisor_view(
-                skus=[default_sku],
-                product=product,
-                region=region,
-                official_services_store=official,
-            )
+            advisor = _tencent_advisor(svc, skus=[default_sku] if product == "cvm" else (), product=product, region=region)
         except CloudOnboardingError as exc:
             raise ApiError(400, exc.code, str(exc), exc.details) from None
 

@@ -159,18 +159,26 @@ def register(app):
         limit = int(raw_limit)
         if limit < 1 or limit > 1000:
             raise ApiError(400, 'INVALID_QUERY', 'limit must be between 1 and 1000')
-        raw_events = call(request, 'events', {'after_seq': after_seq, 'limit': limit})
-        scope = raw_events.get('scope') if isinstance(raw_events, dict) and isinstance(raw_events.get('scope'), dict) else _scope_from_identity(request.auth)
-        items = raw_events.get('events') if isinstance(raw_events, dict) and isinstance(raw_events.get('events'), list) else []
-        group_id = request.query.get('group_id', [None])[0]
-        session_id = request.query.get('session_id', [None])[0]
-        task_id = request.query.get('task_id', [None])[0]
+        filters = {key: request.query[key][0] for key in ('group_id', 'session_id', 'task_id')
+                   if key in request.query}
+        raw_events = call(request, 'events', {'after_seq': after_seq, 'limit': limit, **filters})
+        if not isinstance(raw_events, dict) or not isinstance(raw_events.get('events'), list):
+            raise ApiError(502, 'INVALID_EVENT_PAGE', 'Workshop control returned an invalid event page')
+        scope = raw_events.get('scope')
+        if not isinstance(scope, dict):
+            scope = _scope_from_identity(request.auth)
+        items = raw_events['events']
+        if any(not isinstance(ev, dict) or type(ev.get('seq')) is not int for ev in items):
+            raise ApiError(502, 'INVALID_EVENT_PAGE', 'Workshop events require authoritative sequence numbers')
         normalized = []
-        for idx, ev in enumerate(items, 1):
-            if not isinstance(ev, dict):
+        next_seq = after_seq
+        for ev in items[:limit]:
+            if ev['seq'] <= after_seq:
                 continue
-            seq_val = ev.get('seq') if isinstance(ev.get('seq'), int) else idx
-            if seq_val <= after_seq and all(isinstance(x.get('seq'), int) for x in items if isinstance(x, dict)):
+            # Legacy hosts page before filtering. Advance across the entire
+            # scanned page so another window's events cannot stall this one.
+            next_seq = max(next_seq, ev['seq'])
+            if any(ev.get(key) != value for key, value in filters.items()):
                 continue
             item = dict(ev)
             item.setdefault('scope', scope)
@@ -179,31 +187,21 @@ def register(app):
             item.setdefault('message_id', None)
             item.setdefault('task_id', None)
             item.setdefault('attempt_id', None)
-            item.setdefault('revision', raw_events.get('revision') if isinstance(raw_events, dict) else None)
-            item['seq'] = seq_val
+            item.setdefault('revision', raw_events.get('revision'))
             item.setdefault('stage', None)
             item.setdefault('acceptance_proof', None)
             item.setdefault('delivery_receipt', None)
-            if group_id is not None and item.get('group_id') != group_id:
-                continue
-            if session_id is not None and item.get('session_id') != session_id:
-                continue
-            if task_id is not None and item.get('task_id') != task_id:
-                continue
             normalized.append(item)
-        cursor_seq = raw_events.get('cursor_seq') if isinstance(raw_events, dict) and isinstance(raw_events.get('cursor_seq'), int) else (
-            normalized[-1]['seq'] if normalized else after_seq
-        )
-        next_seq = normalized[-1]['seq'] if normalized else after_seq
+        cursor_seq = raw_events.get('cursor_seq', next_seq)
         return {
-            'events': normalized[:limit],
+            'events': normalized,
             'after_seq': after_seq,
             'next_seq': next_seq,
             'cursor_seq': cursor_seq,
-            'has_more': bool(raw_events.get('has_more')) if isinstance(raw_events, dict) and 'has_more' in raw_events else len(normalized) > limit,
-            'revision': raw_events.get('revision') if isinstance(raw_events, dict) else None,
+            'has_more': bool(raw_events.get('has_more', len(items) >= limit)),
+            'revision': raw_events.get('revision'),
             'scope': scope,
-            'source': raw_events.get('source') if isinstance(raw_events, dict) else None,
+            'source': raw_events.get('source'),
         }
 
     @app.route('GET', PREFIX + '/request-status')

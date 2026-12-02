@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import hmac
+from http.cookies import CookieError, SimpleCookie
+import json
 import mimetypes
 import os
 from pathlib import Path
@@ -10,13 +12,22 @@ import sys
 import tempfile
 import threading
 from typing import Any
+from urllib.parse import unquote
 
 from deploy.mimi_cli.early_access import (
     AppleDeveloperConfig,
     EarlyAccessError,
     EarlyAccessService,
     GitHubOAuthConfig,
+    OAUTH_CALLBACK_PATH,
+    OAUTH_SESSION_TTL,
+    OAUTH_STATE_TTL,
 )
+
+_PREFIX = "/api/features/early_access"
+_STATE_COOKIE = "mimi_ea_oauth_flow"
+_SESSION_COOKIE = "mimi_ea_oauth_session"
+_IDENTITY_FIELDS = {"github_id", "github_login", "github_created_at", "email_verified"}
 
 _SPA_ROUTE_SLUGS: frozenset[str] = frozenset(
     {
@@ -140,8 +151,8 @@ def serve_website_asset(
         raise ApiError(404, "NOT_FOUND", "Website asset not found")
 
     root = Path(website_dir).resolve()
-    target = (root / target_name).resolve()
-    if target.parent != root or target.is_symlink() or not target.is_file():
+    target = root / target_name
+    if target.is_symlink() or not target.is_file():
         raise ApiError(404, "NOT_FOUND", "Website asset not found")
 
     try:
@@ -164,26 +175,22 @@ def register(app):
     """Register `/api/features/early_access/*` routes on a UI26 `App` instance."""
     Response, ApiError = _import_server_primitives(app)
     init_lock = threading.RLock()
+    public_routes = {}
 
-    def _authenticate(request) -> str:
-        if request.fixture:
-            return str((request.auth or {}).get("principal") or "fixture-owner")
-        auth = request.auth
-        if (
-            not isinstance(auth, Mapping)
-            or auth.get("authenticated") is not True
-            or not isinstance(auth.get("principal"), str)
-            or not auth["principal"].strip()
-        ):
-            raise ApiError(401, "AUTH_REQUIRED", "Trusted host identity is required")
-        return auth["principal"].strip()
+    def public_route(method, path):
+        def register_public(handler):
+            app.route(method, path)(handler)
+            public_routes.setdefault(path, {})[method] = handler
+            return handler
+        return register_public
 
     def _is_admin(request, principal: str) -> bool:
         configured_token = (
             app.services.get("early_access_admin_token")
             or os.environ.get("MIMI_EARLY_ACCESS_ADMIN_TOKEN")
             or ""
-        ).strip()
+        )
+        configured_token = configured_token.strip() if isinstance(configured_token, str) else ""
         headers = request.headers or {}
         provided_token = str(
             headers.get("X-Early-Access-Admin-Token")
@@ -193,21 +200,23 @@ def register(app):
 
         admins_cfg = app.services.get("early_access_admins")
         if admins_cfg is None:
-            env_admins = os.environ.get("MIMI_EARLY_ACCESS_ADMINS", "").strip()
-            admins_set = {a.strip() for a in env_admins.split(",") if a.strip()} if env_admins else None
-        else:
-            admins_set = {str(a).strip() for a in admins_cfg if str(a).strip()}
+            admins_cfg = os.environ.get("MIMI_EARLY_ACCESS_ADMINS", "")
+        if isinstance(admins_cfg, str):
+            admins_cfg = admins_cfg.split(",")
+        if not isinstance(admins_cfg, (list, tuple, set, frozenset)):
+            admins_cfg = ()
+        admins_set = {a.strip() for a in admins_cfg if isinstance(a, str) and a.strip()}
 
-        if configured_token and provided_token and hmac.compare_digest(provided_token, configured_token):
+        if configured_token and provided_token and hmac.compare_digest(provided_token.encode(), configured_token.encode()):
             return True
-        if admins_set is not None:
-            return principal in admins_set
-        if configured_token:
-            return False
-        return True
+        return principal in admins_set
 
     def _require_admin(request) -> str:
-        principal = _authenticate(request)
+        auth = request.auth or {}
+        principal = auth.get("principal")
+        if auth.get("authenticated") is not True or not isinstance(principal, str) or not principal.strip():
+            raise ApiError(403, "ADMIN_REQUIRED", "Early-access admin authorization required")
+        principal = principal.strip()
         if not _is_admin(request, principal):
             raise ApiError(403, "ADMIN_REQUIRED", "Early-access admin authorization required")
         return principal
@@ -229,6 +238,7 @@ def register(app):
                 site_base_url=app.services.get("site_base_url"),
                 apple_config=apple_cfg,
                 oauth_config=oauth_cfg,
+                oauth_fetcher=app.services.get("early_access_oauth_fetcher"),
             )
             app.services["early_access"] = svc
             return svc
@@ -236,27 +246,52 @@ def register(app):
     def _map_error(exc: EarlyAccessError) -> Exception:
         return ApiError(exc.status_code, exc.code, str(exc), exc.details or None)
 
-    @app.route("GET", "/api/features/early_access/config")
+    def _cookie_value(request, name: str) -> str:
+        try:
+            cookie = SimpleCookie((request.headers or {}).get("Cookie", ""))
+        except CookieError:
+            return ""
+        return cookie[name].value if name in cookie else ""
+
+    def _session_token(request) -> str:
+        authorization = (request.headers or {}).get("Authorization", "")
+        scheme, _, token = authorization.partition(" ")
+        if scheme.lower() == "bearer":
+            return token.strip()
+        return _cookie_value(request, _SESSION_COOKIE)
+
+    def _cookie(name: str, value: str, *, ttl: int, path: str, same_site: str, svc: EarlyAccessService) -> str:
+        secure = "; Secure" if svc.site_base_url.startswith("https://") or app.remote_config.tls_cert else ""
+        return f"{name}={value}; Max-Age={ttl}; Path={path}; HttpOnly; SameSite={same_site}{secure}"
+
+    def _json_with_cookie(body: dict[str, Any], cookie: str):
+        return Response(
+            json.dumps(body).encode(), "application/json; charset=utf-8", 200,
+            {"Set-Cookie": cookie, "Referrer-Policy": "no-referrer"},
+        )
+
+    def _list_requested(request) -> bool:
+        raw = _first_query(request.query, "include_applications", "0") or "0"
+        return raw.strip().lower() in ("1", "true", "yes")
+
+    @public_route("GET", _PREFIX + "/config")
     def get_config(request):
-        _authenticate(request)
         svc = _resolve_service()
         cfg = svc.get_public_config()
         cfg["metrics"] = svc.get_metrics()
         return cfg
 
-    @app.route("POST", "/api/features/early_access/apply")
+    @public_route("POST", _PREFIX + "/apply")
     def apply_early_access(request):
-        _authenticate(request)
         body = _require_json_object(request, ApiError)
+        if _IDENTITY_FIELDS.intersection(body):
+            raise ApiError(400, "CLIENT_IDENTITY_FORBIDDEN", "GitHub identity and email verification come from the OAuth session")
         svc = _resolve_service()
         source_ip = str(getattr(request, "remote_addr", "127.0.0.1") or "127.0.0.1")
         try:
-            res = svc.apply(
-                github_id=body.get("github_id"),
-                github_login=body.get("github_login"),
-                github_created_at=body.get("github_created_at"),
+            res = svc.apply_with_oauth(
+                token=_session_token(request),
                 testflight_email=body.get("testflight_email"),
-                email_verified=bool(body.get("email_verified") is True),
                 device_model=body.get("device_model") or body.get("device"),
                 os_version=body.get("os_version"),
                 platform=body.get("platform", "ios"),
@@ -267,24 +302,24 @@ def register(app):
         except EarlyAccessError as exc:
             raise _map_error(exc) from None
 
-    @app.route("GET", "/api/features/early_access/status")
+    @public_route("GET", _PREFIX + "/status")
     def get_status(request):
-        principal = _authenticate(request)
-        svc = _resolve_service()
+        if _list_requested(request):
+            _require_admin(request)
+            try:
+                return _resolve_service().get_status(
+                    include_applications=True, status_filter=_first_query(request.query, "status"),
+                )
+            except EarlyAccessError as exc:
+                raise _map_error(exc) from None
         github_id = _first_query(request.query, "github_id")
         application_id = _first_query(request.query, "application_id")
-        include_raw = (_first_query(request.query, "include_applications", "0") or "0").strip().lower()
-        include_apps = include_raw in ("1", "true", "yes")
-        status_filter = _first_query(request.query, "status")
-        if include_apps and not _is_admin(request, principal):
-            raise ApiError(403, "ADMIN_REQUIRED", "Admin authorization required to list all applications")
+        token = _session_token(request)
+        svc = _resolve_service()
+        if not token and github_id is None and application_id is None:
+            return svc.get_status()
         try:
-            return svc.get_status(
-                github_id=github_id,
-                application_id=application_id,
-                include_applications=include_apps,
-                status_filter=status_filter,
-            )
+            return svc.get_applicant_status(token=token, github_id=github_id, application_id=application_id)
         except EarlyAccessError as exc:
             raise _map_error(exc) from None
 
@@ -319,21 +354,47 @@ def register(app):
         except EarlyAccessError as exc:
             raise _map_error(exc) from None
 
-    @app.route("GET", "/api/features/early_access/oauth/start")
+    @public_route("GET", _PREFIX + "/oauth/start")
     def oauth_start(request):
-        _authenticate(request)
         svc = _resolve_service()
         redirect_uri = _first_query(request.query, "redirect_uri")
         try:
-            return svc.begin_github_oauth(redirect_uri=redirect_uri)
+            payload, nonce = svc.begin_github_oauth(redirect_uri=redirect_uri)
+            return _json_with_cookie(payload, _cookie(
+                _STATE_COOKIE, nonce, ttl=OAUTH_STATE_TTL, path=OAUTH_CALLBACK_PATH, same_site="Lax", svc=svc,
+            ))
         except EarlyAccessError as exc:
             raise _map_error(exc) from None
 
-    @app.route("GET", "/api/features/early_access/site")
+    @public_route("GET", OAUTH_CALLBACK_PATH)
+    @public_route("POST", OAUTH_CALLBACK_PATH)
+    def oauth_callback(request):
+        if request.method == "POST":
+            data = _require_json_object(request, ApiError)
+        else:
+            data = {key: _first_query(request.query, key) for key in ("state", "code", "error")}
+        svc = _resolve_service()
+        try:
+            token = svc.finish_github_oauth(
+                state=data.get("state"), code=data.get("code"),
+                browser_nonce=_cookie_value(request, _STATE_COOKIE), denied=bool(data.get("error")),
+            )
+        except EarlyAccessError as exc:
+            raise _map_error(exc) from None
+        cookie = _cookie(_SESSION_COOKIE, token, ttl=OAUTH_SESSION_TTL, path=_PREFIX, same_site="Strict", svc=svc)
+        if request.method == "POST":
+            return _json_with_cookie({"oauth_session_token": token, "expires_in": OAUTH_SESSION_TTL}, cookie)
+        return Response(
+            b"", "text/plain; charset=utf-8", 303,
+            {"Location": _PREFIX + "/site/early-access", "Set-Cookie": cookie, "Referrer-Policy": "no-referrer"},
+        )
+
+    @public_route("GET", _PREFIX + "/site")
     def site_index(request):
-        _authenticate(request)
         website_dir = _resolve_website_dir(app)
         asset = _first_query(request.query, "asset")
+        if (asset or "").strip() == "admin":
+            _require_admin(request)
         if asset:
             data, content_type = serve_website_asset(website_dir, asset, inject_base=False)
         else:
@@ -345,11 +406,12 @@ def register(app):
             {"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"},
         )
 
-    @app.route("GET", "/api/features/early_access/site/<asset>")
+    @public_route("GET", _PREFIX + "/site/<asset>")
     def site_asset(request):
-        _authenticate(request)
         website_dir = _resolve_website_dir(app)
         asset = str((request.params or {}).get("asset") or "index.html")
+        if asset.strip() == "admin":
+            _require_admin(request)
         data, content_type = serve_website_asset(website_dir, asset, inject_base=True)
         return Response(
             data,
@@ -357,3 +419,41 @@ def register(app):
             200,
             {"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"},
         )
+
+    host_handle = app.handle
+    admin_paths = {_PREFIX + "/review", _PREFIX + "/invite_batch"}
+    asset_prefix = _PREFIX + "/site/"
+
+    def handle_early_access(request):
+        # UI26's feature auth gate precedes route handlers. Dispatch only the public
+        # routes here while keeping the HTTP host and origin guards and all host auth intact.
+        handlers = public_routes.get(request.path)
+        asset = ""
+        if request.path.startswith(asset_prefix):
+            suffix = request.path[len(asset_prefix):]
+            if suffix and "/" not in suffix:
+                asset = unquote(suffix)
+                handlers = public_routes[asset_prefix + "<asset>"]
+        is_admin_view = (
+            request.path in admin_paths
+            or (request.path == _PREFIX + "/status" and _list_requested(request))
+            or (request.path == _PREFIX + "/site" and (_first_query(request.query, "asset") or "").strip() == "admin")
+            or asset.strip() == "admin"
+        )
+        if is_admin_view:
+            try:
+                return host_handle(request)
+            except ApiError as exc:
+                if exc.status != 401:
+                    raise
+                raise ApiError(403, "ADMIN_REQUIRED", "Early-access admin authorization required") from None
+        if handlers is None:
+            return host_handle(request)
+        handler = handlers.get(request.method)
+        if handler is None:
+            raise ApiError(405, "METHOD_NOT_ALLOWED", "Method is not registered")
+        if asset:
+            request.params = {"asset": asset}
+        return 200, handler(request)
+
+    app.handle = handle_early_access

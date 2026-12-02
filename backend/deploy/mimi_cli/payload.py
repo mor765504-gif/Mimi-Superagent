@@ -852,6 +852,16 @@ DISTRIBUTION_FILES = (INVOCATION_FILES + STUDENT_FILES + FOUNDATION_CORE_FILES +
     'adapters/github_invite/__init__.py',
     'adapters/github_invite/contracts.py',
     'adapters/github_invite/inviter.py',
+    'frontend/server/features/mimi_life/__init__.py',
+    'frontend/server/features/mimi_life/feature.py',
+    'frontend/server/features/payment_handoff/__init__.py',
+    'frontend/server/features/payment_handoff/feature.py',
+    'frontend/server/features/apple_services/__init__.py',
+    'frontend/server/features/apple_services/feature.py',
+    'frontend/server/features/affiliate/__init__.py',
+    'frontend/server/features/affiliate/feature.py',
+    'frontend/server/features/early_access/__init__.py',
+    'frontend/server/features/early_access/feature.py',
     'frontend/website/index.html',
     'frontend/website/config.js',
     'frontend/website/i18n.js',
@@ -908,13 +918,19 @@ DISTRIBUTION_FILES = (INVOCATION_FILES + STUDENT_FILES + FOUNDATION_CORE_FILES +
 def payload(root, profile):
     """Package the finite accepted entry closure and existing foundation files.
 
-    Source is this CLI's distribution root: checkout or installed app. No ambient
-    HOME, whole-repository scan, dependency provisioning or persona/session harvesting.
+    Source is this CLI's checkout or installed app. In a paired checkout,
+    frontend, Mac and tooling files come from siblings of the backend.
+    No ambient HOME, whole-repository scan, dependency provisioning or
+    persona/session harvesting.
     Conditional Hermes discovery, scenario and native host prerequisites remain
     host supplied; these bytes do not establish runtime readiness.
     """
     root = safe_path(root)
     distribution = Path(__file__).resolve().parents[2]
+    sibling_root = distribution
+    if (distribution.name == 'backend' and not safe_path(distribution/'frontend').exists()
+            and (distribution.parent/'frontend').is_dir()):
+        sibling_root = distribution.parent
     # Preserve the existing self-source refusal for unrecognized Core code.
     # Enumeration does not confer ownership: only the finite list is copied.
     core = distribution/'core/assisthub_core'
@@ -936,7 +952,8 @@ def payload(root, profile):
         result[safe_path(target)] = source.read_bytes()
 
     for name in DISTRIBUTION_FILES:
-        include(distribution/name, root/'app'/name)
+        source_root = sibling_root if name.startswith(('frontend/', 'mac/', 'tools/')) else distribution
+        include(source_root/name, root/'app'/name)
     for name in CLI_FILES:
         include(distribution/'deploy/mimi_cli'/name, root/'app/deploy/mimi_cli'/name)
     for name in PLUGIN_FILES:

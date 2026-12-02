@@ -2,6 +2,12 @@
 // Pure, deterministic, zero-I/O mappers for real wired AssistHub tool results.
 // Preserves raw units, ISO timestamps, Decimal strings, and explicit UNKNOWN / unavailable states.
 
+export const LIFE_TOOL_TEMPLATE_ID = 'life_apple_cloud';
+const WEATHER_TOOLS = new Set(['weather', 'get_weather', 'forecast_weather', 'weatherkit']);
+const LIFE_TOOLS = new Set(['mimi_life', 'mimi_life_search', 'mimi_life_compare', 'search_life_offers', 'compare_life_offers', 'ride_options', 'fare_compare']);
+const MAP_PROVIDERS = new Set(['apple_maps', 'tencent_maps', 'google_maps', 'amap', 'amap_maps', 'gaode_maps']);
+const LIFE_TOOL_TAGS = new Set(['ProductCarousel', 'ProductCompare', 'RideOptions', 'FareCompare', 'Weather', 'HourlyForecast', 'DailyForecast']);
+
 export const TEMPLATE_IDS = Object.freeze([
   'schedule_itinerary',
   'task_board',
@@ -120,6 +126,8 @@ export const TEMPLATE_METADATA = Object.freeze({
     label_en: 'Maps & Route',
     tools: Object.freeze([
       'map_route',
+      'apple_maps',
+      'amap',
       'tencent_maps',
       'google_maps',
     ]),
@@ -189,17 +197,14 @@ const TEMPLATE_ALIASES = Object.freeze({
   tencent_maps: 'map_route',
   google_maps: 'map_route',
   apple_maps: 'map_route',
+  amap: 'map_route',
 });
 
 // Explicitly unwired external providers: NEVER claim support or fabricate values.
 const UNWIRED_PROVIDER_TOOLS = new Set([
-  'weather',
-  'get_weather',
-  'forecast_weather',
   'openweather',
   'map',
   'maps',
-  'amap',
   'baidu_map',
   'map_directions',
   'maps_search',
@@ -222,7 +227,7 @@ export function supportedTemplates() {
 }
 
 export function supportedTools() {
-  return Object.freeze([...TOOL_TO_TEMPLATE.keys()]);
+  return Object.freeze([...TOOL_TO_TEMPLATE.keys(), ...WEATHER_TOOLS, ...LIFE_TOOLS]);
 }
 
 export function resolveTemplateId(rawTemplate) {
@@ -1630,27 +1635,19 @@ export function mapMapRouteResult(toolName, result) {
   const env = normalizeEnvelope(toolName, result);
   if (!env) return null;
   const d = isPlainObject(env.data) ? env.data : {};
-  const normalizedTool = String(toolName || '').trim().toLowerCase();
-  if (
-    normalizedTool === 'apple_maps'
-    && !('routed_provider' in d || 'provider' in d || 'destination' in d || 'origin' in d
+  const normalizedTool = env.tool.toLowerCase();
+  if (!('routed_provider' in d || 'provider' in d || 'destination' in d || 'origin' in d
       || 'map_url' in d || 'deep_link' in d || 'items' in d || 'route' in d
-      || 'auth_state' in d || 'status' in d || 'render_mode' in d || 'query' in d)
-  ) {
+      || 'auth_state' in d || 'status' in d || 'render_mode' in d || 'query' in d)) {
     return null;
   }
-  const routedProvider = rawOptionalString(d.routed_provider || d.provider) || (
-    normalizedTool === 'tencent_maps' ? 'tencent_maps'
-      : (normalizedTool === 'google_maps' ? 'google_maps'
-        : (normalizedTool === 'apple_maps' ? 'apple_maps' : 'tencent_maps'))
-  );
-  const rawStatus = rawOptionalString(d.status);
+  const routedProvider = rawOptionalString(d.routed_provider || d.provider) || (MAP_PROVIDERS.has(normalizedTool) ? normalizedTool : 'tencent_maps');
   const authState = rawOptionalString(d.auth_state || d.status) || 'WAIT_AUTH';
   const normalizedAuth = authState.toUpperCase();
-  const normalizedStatus = (rawStatus || authState).toUpperCase();
+  const blockingStatus = [d.status, env.raw_status].map(value => String(value || '').toUpperCase())
+    .find(value => value.startsWith('WAIT_') || ['ERROR', 'FAILED', 'REJECTED', 'UNAVAILABLE', 'UNVERIFIED'].includes(value));
   const isReady = (normalizedAuth === 'READY' || normalizedAuth === 'READY_DIRECT_URL')
-    && normalizedStatus !== 'WAIT_AUTH'
-    && normalizedStatus !== 'ERROR';
+    && !blockingStatus && d.ok !== false;
   const renderMode = rawOptionalString(d.render_mode) || (
     routedProvider === 'apple_maps' && normalizedAuth === 'READY_DIRECT_URL'
       ? 'native_mapkit'
@@ -1661,14 +1658,15 @@ export function mapMapRouteResult(toolName, result) {
   const previewFrameDataUrl = rawOptionalString(d.preview_frame_data_url);
   const providerTitle = routedProvider === 'apple_maps'
     ? 'Apple 地图'
-    : (routedProvider === 'google_maps' ? 'Google Maps' : '腾讯地图');
+    : (routedProvider === 'google_maps' ? 'Google Maps'
+      : (['amap', 'amap_maps', 'gaode_maps'].includes(routedProvider) ? '高德地图' : '腾讯地图'));
   const title = rawOptionalString(d.destination)
     ? `${providerTitle} · ${d.destination}`
     : providerTitle;
   return {
     template: 'map_route',
     title,
-    status: isReady ? 'ready' : authState.toLowerCase(),
+    status: isReady ? 'ready' : (blockingStatus || (d.ok === false ? 'ERROR' : authState)).toLowerCase(),
     tool: env.tool || routedProvider,
     as_of: env.as_of || rawOptionalString(d.fetched_at),
     error: env.error || rawOptionalString(d.error_code),
@@ -1677,6 +1675,7 @@ export function mapMapRouteResult(toolName, result) {
       __normalized: 'map_route',
       routed_provider: routedProvider,
       auth_state: authState,
+      ...(blockingStatus || d.ok === false ? { status: blockingStatus || 'ERROR' } : {}),
       ...(renderMode ? { render_mode: renderMode } : {}),
       ...(mapUrl ? { map_url: mapUrl } : {}),
       ...(embedUrl ? { embed_url: embedUrl } : {}),
@@ -1686,17 +1685,140 @@ export function mapMapRouteResult(toolName, result) {
   };
 }
 
+function lifeWeatherBlocks(d, env) {
+  const location = rawOptionalString(d.location?.name || (typeof d.location === 'string' ? d.location : d.city || d.destination))
+    || (Number.isFinite(d.lat) && Number.isFinite(d.lng) ? `${d.lat.toFixed(3)}, ${d.lng.toFixed(3)}` : null);
+  if (!location) return [];
+  const status = String(d.auth_state || d.status || env.raw_status || '').toUpperCase();
+  const blocked = status.startsWith('WAIT_') || ['ERROR', 'FAILED', 'REJECTED', 'UNAVAILABLE', 'UNVERIFIED'].includes(status) || d.ok === false;
+  const source = d.source || (d.provider === 'weatherkit' ? 'WeatherKit' : d.provider);
+  const common = { location, source, source_url: d.source_url, observed_at: d.observed_at || env.as_of };
+  if (blocked) {
+    return [{ ...common, type: 'Weather', status: !status || d.ok === false && !status.startsWith('WAIT_') ? 'ERROR' : status, error_code: d.error_code }];
+  }
+  const current = isPlainObject(d.current) ? d.current : d;
+  const tempC = current.temp_c ?? current.temperature_c;
+  const tempF = current.temp_f ?? current.temperature_f;
+  const condition = current.condition ?? current.condition_code;
+  const hours = d.hours ?? d.hourly;
+  const days = d.days ?? d.daily;
+  const blocks = [];
+  if (Number.isFinite(tempC) || Number.isFinite(tempF) || condition) {
+    blocks.push({
+      ...common, type: 'Weather', temp_c: tempC, temp_f: tempF, condition,
+      unit: d.unit || (tempC == null && tempF != null ? 'F' : 'C'),
+      feels_like_c: current.feels_like_c ?? current.apparent_temperature_c,
+      humidity_pct: current.humidity_pct ?? (Number.isFinite(current.humidity) && d.provider === 'weatherkit' ? current.humidity * 100 : current.humidity),
+      wind_kph: current.wind_kph ?? current.wind_speed_kmh, aqi: current.aqi,
+      observed_at: current.as_of || common.observed_at,
+    });
+  }
+  if (Array.isArray(hours)) {
+    blocks.push({
+      ...common, type: 'HourlyForecast', unit: d.unit, timezone: d.timezone,
+      hours: hours.filter(isPlainObject).map(row => ({
+        time: row.time || row.hour || row.forecast_start, condition: row.condition || row.condition_code,
+        temp: row.temp ?? (d.unit === 'F' ? row.temperature_f : row.temperature_c),
+        precip_pct: row.precip_pct ?? (Number.isFinite(row.precipitation_chance) ? Math.round(row.precipitation_chance * 100) : undefined),
+      })),
+    });
+  }
+  if (Array.isArray(days)) {
+    blocks.push({
+      ...common, type: 'DailyForecast', unit: d.unit,
+      days: days.filter(isPlainObject).map(row => ({
+        date: row.date || row.day || row.forecast_start, condition: row.condition || row.condition_code,
+        low: row.low ?? row[d.unit === 'F' ? 'temperature_min_f' : 'temperature_min_c'],
+        high: row.high ?? row[d.unit === 'F' ? 'temperature_max_f' : 'temperature_max_c'],
+      })),
+    });
+  }
+  return blocks;
+}
+
+function offerPrice(offer) {
+  if (offer.price != null) return offer.price;
+  if (!Number.isSafeInteger(offer.final_price_minor) || offer.final_price_minor < 0 || typeof offer.currency !== 'string') return undefined;
+  try {
+    const digits = new Intl.NumberFormat('en', { style: 'currency', currency: offer.currency }).resolvedOptions().maximumFractionDigits;
+    return (offer.final_price_minor / 10 ** digits).toFixed(digits);
+  } catch {
+    return undefined;
+  }
+}
+
+function lifeOfferBlocks(d, tool) {
+  const isCompare = /compare/.test(tool) || Array.isArray(d.comparisons) || Array.isArray(d.quotes);
+  const offers = d.comparisons ?? d.offers ?? d.options ?? d.quotes ?? d.items;
+  if (!Array.isArray(offers)) return [];
+  const items = offers.filter(isPlainObject);
+  const isRide = tool === 'ride_options' || tool === 'fare_compare' || d.vertical === 'ride' ||
+    Array.isArray(d.quotes) || Array.isArray(d.options) || (items.length > 0 && items.every(item => item.vertical === 'ride'));
+  if (isRide) {
+    const origin = d.origin || items[0]?.specs?.pickup;
+    const destination = d.destination || items[0]?.specs?.dropoff;
+    if (!origin || !destination) return [];
+    const quotes = items.map(item => ({
+      id: item.option_id || item.quote_id || item.offer_id || item.id,
+      label: item.label || item.title,
+      provider: item.provider || item.merchant_name,
+      tier: item.tier || item.specs?.tier,
+      eta_min: item.eta_min ?? item.eta_minutes,
+      seats: item.seats ?? item.specs?.seats,
+      fare: item.fare ?? offerPrice(item),
+      fare_display: item.fare_display,
+      currency: item.currency,
+    }));
+    return [isCompare
+      ? { type: 'FareCompare', origin, destination, quotes, cheapest_quote_id: d.cheapest_quote_id || d.best_net_price_offer_id, fastest_quote_id: d.fastest_quote_id || d.fastest_eta_offer_id }
+      : { type: 'RideOptions', origin, destination, options: quotes, provider: d.provider, currency: d.currency, expires_at: d.expires_at, selected_option_id: d.selected_option_id }];
+  }
+  const products = items.filter(item => !item.vertical || ['shopping', 'retail', 'product', 'ecommerce'].includes(item.vertical)).map(item => ({
+    product_id: item.product_id || item.offer_id || item.id,
+    title: item.title,
+    merchant: item.merchant || item.merchant_name,
+    price: offerPrice(item),
+    currency: item.currency,
+    specs: item.specs,
+    url: item.official_url || item.url,
+    image_url: item.image_url,
+  }));
+  if (items.length && !products.length) return [];
+  return [isCompare
+    ? { type: 'ProductCompare', title: d.title || '商品对比', items: products, currency: d.currency, attributes: d.attributes, winner_product_id: d.winner_product_id || d.best_net_price_offer_id }
+    : { type: 'ProductCarousel', title: d.title || '商品', items: products, currency: d.currency, source: d.source }];
+}
+
+export function mapLifeAppleCloudResult(toolName, result) {
+  const env = normalizeEnvelope(toolName, result);
+  const d = env?.data;
+  if (!isPlainObject(d)) return null;
+  const tool = env.tool.toLowerCase();
+  const status = String(d.auth_state || d.status || env.raw_status || '').toUpperCase();
+  const isWeather = WEATHER_TOOLS.has(tool) || d.provider === 'weatherkit';
+  const blocked = status.startsWith('WAIT_') || ['ERROR', 'FAILED', 'REJECTED', 'UNAVAILABLE', 'UNVERIFIED'].includes(status) || d.ok === false;
+  const typed = Array.isArray(d.blocks) ? d.blocks : [d];
+  const explicitBlocks = typed.filter(block => isPlainObject(block) && LIFE_TOOL_TAGS.has(block.type));
+  const blocks = isWeather && (blocked || !explicitBlocks.length) ? lifeWeatherBlocks(d, env)
+    : blocked ? []
+    : explicitBlocks.length ? explicitBlocks
+    : LIFE_TOOLS.has(tool) || (d.organic_sort_guaranteed === true && Array.isArray(d.offers)) || (d.commission_distorted === false && Array.isArray(d.comparisons))
+      ? lifeOfferBlocks(d, tool) : [];
+  if (!blocks.length) return null;
+  return { template: LIFE_TOOL_TEMPLATE_ID, tool: env.tool, as_of: env.as_of, data: { blocks }, actions: [] };
+}
+
 /* ==========================================================================
  * Unified Dispatcher: `mapToolResultToTemplate(toolName, result)`
  * ========================================================================== */
 
 function detectTemplateFromShape(result) {
-  const obj = unwrapMcpJsonContent(result);
+  const obj = normalizeEnvelope('', result)?.envelope;
   if (!isPlainObject(obj)) return null;
   if (obj.version === 'c-f/1.0' || ('outcome' in obj && 'payload' in obj)) return 'finance_metrics';
   const d = isPlainObject(obj.data) ? obj.data : obj;
   if (!isPlainObject(d)) return null;
-  if (d.routed_provider === 'apple_maps' || d.provider === 'apple_maps' || d.routed_provider === 'tencent_maps' || d.routed_provider === 'google_maps') return 'map_route';
+  if (MAP_PROVIDERS.has(d.routed_provider || d.provider)) return 'map_route';
   if ('commitments' in d || 'day_plans' in d || ('drift' in d && 'recovery' in d)) return 'schedule_itinerary';
   if (('overdue' in d && 'today' in d && 'undated' in d) || ('applied' in d && 'task' in d)) return 'task_board';
   if (('mail' in d && 'drive' in d) || Array.isArray(d.threads) || (Array.isArray(d.items) && 'unavailable_count' in d)) return 'inbox_digest';
@@ -1712,12 +1834,15 @@ export function mapToolResultToTemplate(toolName, result) {
   if (normalizedName && UNWIRED_PROVIDER_TOOLS.has(normalizedName)) {
     return null;
   }
+  if (WEATHER_TOOLS.has(normalizedName) || LIFE_TOOLS.has(normalizedName)) {
+    return mapLifeAppleCloudResult(toolName, result);
+  }
 
   let templateId = normalizedName ? resolveTemplateId(normalizedName) : null;
   if (!templateId) {
     templateId = detectTemplateFromShape(result);
   }
-  if (!templateId) return null;
+  if (!templateId) return mapLifeAppleCloudResult(toolName, result);
 
   switch (templateId) {
     case 'schedule_itinerary':

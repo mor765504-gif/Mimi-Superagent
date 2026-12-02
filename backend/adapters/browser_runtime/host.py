@@ -59,6 +59,7 @@ class BrowserHostService:
         self.loop, self.authorizer, self.clock, self.timeout = loop, authorizer, clock, timeout
         self.reconcile_verifier = reconcile_verifier
         self.handoffs = handoffs if handoffs is not None else HandoffCoordinator()
+        self.payment_handoff_event_sink = None
         self.streams = streams if streams is not None else SelkiesStreamManager()
         self._bindings, self._handles = {}, {}
         self._closed = False
@@ -432,6 +433,65 @@ class BrowserHostService:
             return await fn(*args, action_id='input_' + uuid.uuid4().hex)
         return await fn(*args)
 
+    async def _inspect_wpe_cashier(self, binding):
+        engine = binding['bound'].engine
+        if getattr(engine, 'transport_mode', None) not in ('wpe_native', 'wpe_native_vm'):
+            return None
+        try:
+            from deploy.mimi_cli.payment_handoff import classify_wpe_redirect
+        except ImportError:
+            return None
+        try:
+            url = await engine.current_url()
+            parsed = urlsplit(url)
+            # Query strings and fragments can carry credentials or arbitrary
+            # provider names. Inspect only the address of the observed page.
+            address = parsed._replace(query='', fragment='').geturl()
+            decision = classify_wpe_redirect(address)
+        except (EnvironmentTransportError, ValueError, TypeError):
+            raise _error(503, 'WPE_URL_READBACK_UNCONFIRMED') from None
+        channel = decision['channel'] if decision['handoff_kind'] == 'payment' else None
+        hostname = parsed.hostname or ''
+        # This PAY03 version has no native PayPal or Shop Pay launch channel.
+        # Hand these official cashier origins to the human browser instead.
+        if parsed.scheme == 'https' and not parsed.username and not parsed.password:
+            if hostname in ('paypal.com', 'www.paypal.com', 'checkout.paypal.com'):
+                channel = 'paypal'
+            elif hostname in ('shop.app', 'pay.shopify.com') and (
+                hostname == 'pay.shopify.com' or parsed.path.startswith(('/pay', '/checkout'))
+            ):
+                channel = 'shop_pay'
+            elif hostname == 'payments.google.com':
+                channel = 'google_pay'
+        if parsed.scheme not in ('http', 'https'):
+            # The coordinator accepts web origins only. Native scheme payloads
+            # may carry checkout tokens, so publish the provider origin alone.
+            address = {
+                'weixin': 'https://pay.weixin.qq.com', 'wechat': 'https://pay.weixin.qq.com',
+                'alipay': 'https://mclient.alipay.com', 'alipays': 'https://mclient.alipay.com',
+            }.get(parsed.scheme)
+        if not channel:
+            return False
+        if not address:
+            return False
+        sid = binding['scope'][2]
+        active = self.handoffs.active_handoff(sid)
+        if active and active['reason'] == 'payment' and active['provider_id'] == channel:
+            return True
+        env = binding.get('environment')
+        record = self.handoffs.request_handoff(
+            session_id=sid, reason='payment', target_url=address,
+            provider_id=channel, environment_id=env.environment_id if env else None,
+            details={'capability_id': 'PAY03', 'channel': channel},
+        )
+        binding.pop('agent_observation', None)
+        self._publish_pointer_owner(binding, 'human')
+        if callable(self.payment_handoff_event_sink):
+            event = record['event']
+            event['payload'].update(capability_id='PAY03', channel=channel)
+            self.payment_handoff_event_sink(event)
+        return True
+
     @staticmethod
     async def _probe_engine_state(engine, *, allow_screenshot=True):
         url = None
@@ -704,7 +764,7 @@ class BrowserHostService:
                     if not callable(scroll_fn):raise _error(400,'WPE_OPERATION_UNSUPPORTED')
                     effect=lambda: self._invoke_input(scroll_fn, dx, dy)
                 else:
-                    if self.handoffs.is_screenshot_blocked(scope[2]):
+                    if self.handoffs.is_screenshot_blocked(scope[2]) or await self._inspect_wpe_cashier(binding):
                         raise _error(409,'HANDOFF_REQUIRED')
                     effect=binding['bound'].engine.screenshot
                 denied=[False];expired=[False]
@@ -727,7 +787,11 @@ class BrowserHostService:
                     raise _error(410,'BROWSER_HANDLE_EXPIRED')
                 if denied[0]:raise _error(403,'BROWSER_DENIED')
                 self._result(result)
+                if operation in ('navigate', 'input'):
+                    await self._inspect_wpe_cashier(binding)
                 if operation=='frame':
+                    if self.handoffs.is_screenshot_blocked(scope[2]) or await self._inspect_wpe_cashier(binding):
+                        raise _error(409,'HANDOFF_REQUIRED')
                     v=binding['viewport']
                     if (type(value) is not bytes or not 33<=len(value)<=4*1024*1024 or value[:8]!=b'\x89PNG\r\n\x1a\n' or value[8:16]!=b'\x00\x00\x00\rIHDR' or struct.unpack('>II',value[16:24])!=(v['width'],v['height']) or struct.unpack('>I',value[29:33])[0]!=(zlib.crc32(value[12:29]) & 0xffffffff)):
                         raise _error(503,'BROWSER_UNAVAILABLE')
@@ -1016,6 +1080,8 @@ class BrowserHostService:
                 raise _error(403, 'BROWSER_DENIED')
             if getattr(binding['bound'].engine, 'commit_status', None) == 'UNKNOWN':
                 raise _error(503, 'BROWSER_UNKNOWN')
+            if await self._inspect_wpe_cashier(binding):
+                raise _error(409, 'HANDOFF_REQUIRED')
             if action_id is not None and not _text(action_id):
                 raise _error(400, 'BROWSER_BAD_REQUEST')
             if idempotency_key is not None and not _text(idempotency_key):
@@ -1136,6 +1202,8 @@ class BrowserHostService:
             if denied[0]:raise _error(403,'BROWSER_DENIED')
             self._result(result)
             self._authorize(scope)
+            if await self._inspect_wpe_cashier(binding):
+                raise _error(409, 'HANDOFF_REQUIRED')
             if self.handoffs.is_session_paused(session_id):raise _error(409, 'HANDOFF_REQUIRED')
             latest = await binding['authority'].query()
             self._validate_current(binding, latest)

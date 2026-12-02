@@ -94,6 +94,7 @@ final class NativeChatTests: XCTestCase {
         XCTAssertTrue(separated[2].text.contains("mimi-ui"))
     }
 
+    @MainActor
     func testServerSuppliedImageBlocksOnly() async throws {
         let bytes = Data([137, 80, 78, 71])
         let row: [String: Any] = ["id": 4, "role": "assistant", "content": [

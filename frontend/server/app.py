@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """UI26 loopback native UI host and explicit per-feature registration."""
 import argparse
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 import hashlib
 import hmac
@@ -8,9 +9,11 @@ import importlib.util
 import ipaddress
 import json
 import mimetypes
+import os
 from pathlib import Path
 import re
 import secrets
+import sqlite3
 import ssl
 import socket
 import sys
@@ -63,6 +66,7 @@ class RemoteAccessConfig:
     audit_log_path: str | None = None
     session_ttl_seconds: int = 86400 * 7
     allow_loopback: bool = True
+    session_state_path: str | Path | None = None
 
     def validate(self):
         if not self.enabled:
@@ -87,12 +91,55 @@ class RemoteAccessConfig:
 class RemoteSessionRegistry:
     """Server-validated remote HTTPS sessions with principal/profile/grant binding & device revocation."""
 
-    def __init__(self, audit_log_path=None, ttl_seconds=86400 * 7):
+    def __init__(self, audit_log_path=None, ttl_seconds=86400 * 7, *, state_path=None, device_attestation=None):
         self._lock = threading.Lock()
         self._tokens = {}  # sha256(token) -> dict
+        self._revoked_devices = {}  # principal -> device_id -> revocation timestamp
         self._audit = []
         self._audit_log_path = Path(audit_log_path) if audit_log_path else None
         self._ttl_seconds = max(60, int(ttl_seconds))
+        self._state_path = Path(state_path).expanduser() if state_path else None
+        self._device_attestation = device_attestation
+        if self._state_path is not None:
+            self._state_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            fd = os.open(self._state_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+            try:
+                os.fchmod(fd, 0o600)
+            finally:
+                os.close(fd)
+            with closing(sqlite3.connect(self._state_path)) as conn, conn:
+                conn.execute('CREATE TABLE IF NOT EXISTS remote_sessions (id INTEGER PRIMARY KEY, state TEXT NOT NULL)')
+                conn.execute('INSERT OR IGNORE INTO remote_sessions VALUES (1, ?)', ('{"tokens":{},"revoked_devices":{}}',))
+
+    @contextmanager
+    def _state(self, *, write=False):
+        with self._lock:
+            if self._state_path is None:
+                yield self._tokens, self._revoked_devices
+                return
+            with closing(sqlite3.connect(self._state_path)) as conn, conn:
+                if write:
+                    conn.execute('BEGIN IMMEDIATE')
+                row = conn.execute('SELECT state FROM remote_sessions WHERE id = 1').fetchone()
+                state = json.loads(row[0])
+                yield state['tokens'], state['revoked_devices']
+                if write:
+                    conn.execute('UPDATE remote_sessions SET state = ? WHERE id = 1', (json.dumps(state),))
+
+    def has_state(self):
+        with self._state() as (tokens, revoked_devices):
+            return bool(tokens or revoked_devices)
+
+    def _attestation_registry(self):
+        return self._device_attestation() if callable(self._device_attestation) else self._device_attestation
+
+    def _attestation_revoked(self, device_id):
+        registry = self._attestation_registry()
+        if registry is None:
+            return False
+        with registry._lock:
+            device = registry.get_device(device_id)
+            return device_id in registry._revoked_devices or bool(device and device.revoked)
 
     @staticmethod
     def _hash_token(token):
@@ -138,8 +185,11 @@ class RemoteSessionRegistry:
             'revoked_at': None,
             'revoked_reason': None,
         }
+        with self._state(write=True) as (tokens, revoked_devices):
+            if clean_device_id in revoked_devices.get(principal, {}) or self._attestation_revoked(clean_device_id):
+                raise ApiError(401, 'AUTH_RETIRED', 'Remote device session has been revoked')
+            tokens[token_hash] = record
         with self._lock:
-            self._tokens[token_hash] = record
             self._record_audit(
                 'session_issued',
                 token_id=token_id,
@@ -156,58 +206,81 @@ class RemoteSessionRegistry:
             return None, None
         token_hash = self._hash_token(token)
         now = time.time()
-        with self._lock:
-            record = self._tokens.get(token_hash)
+        with self._state() as (tokens, revoked_devices):
+            record = tokens.get(token_hash)
             if not record:
                 return None, None
-            if record['revoked']:
+            device_id = record['device_id']
+            if (record['revoked'] or device_id in revoked_devices.get(record['principal'], {})
+                    or self._attestation_revoked(device_id)):
                 return None, 'REVOKED'
             if record['expires_at'] <= now:
                 return None, 'EXPIRED'
-            return dict(record), None
+            return {**record, 'allowed_sessions': tuple(record['allowed_sessions']),
+                    'allowed_seats': tuple(record['allowed_seats'])}, None
 
     def revoke(self, *, principal, device_id=None, token_id=None, reason='user_revoked', remote_addr='127.0.0.1'):
         if not device_id and not token_id:
             raise ApiError(400, 'INVALID_TARGET', 'device_id or token_id is required')
+        if ((device_id is not None and not isinstance(device_id, str))
+                or (token_id is not None and not isinstance(token_id, str))):
+            raise ApiError(400, 'INVALID_TARGET', 'device_id and token_id must be strings')
         revoked_ids = []
         now = time.time()
-        with self._lock:
-            for record in self._tokens.values():
+        clean_reason = str(reason or 'user_revoked')[:64]
+        with self._state(write=True) as (tokens, revoked_devices):
+            matched_device = False
+            for record in tokens.values():
                 if record['principal'] != principal:
                     continue
-                if (device_id and record['device_id'] == device_id) or (token_id and record['token_id'] == token_id):
+                same_device = bool(device_id and record['device_id'] == device_id)
+                matched_device |= same_device
+                if same_device or (token_id and record['token_id'] == token_id):
                     if not record['revoked']:
                         record['revoked'] = True
                         record['revoked_at'] = now
-                        record['revoked_reason'] = str(reason or 'user_revoked')[:64]
+                        record['revoked_reason'] = clean_reason
                     revoked_ids.append(record['token_id'])
-            if revoked_ids:
+            registry = self._attestation_registry()
+            if device_id and registry is not None:
+                with registry._lock:
+                    device = registry.get_device(device_id)
+                    if device is not None and device.principal == principal:
+                        matched_device = True
+                        # Repeat persistence on retry even if an earlier write failed in memory.
+                        registry.revoke_device(device_id, reason=clean_reason)
+            if matched_device:
+                revoked_devices.setdefault(principal, {}).setdefault(device_id, now)
+        if revoked_ids or matched_device:
+            with self._lock:
                 self._record_audit(
                     'device_revoked',
                     principal=principal,
                     device_id=device_id,
                     token_ids=revoked_ids,
-                    reason=str(reason or 'user_revoked')[:64],
+                    reason=clean_reason,
                     remote_addr=remote_addr,
                 )
         return revoked_ids
 
     def list_devices(self, *, principal):
-        with self._lock:
-            return [
-                {
+        devices = []
+        with self._state() as (tokens, revoked_devices):
+            for r in tokens.values():
+                if r['principal'] != principal:
+                    continue
+                revoked_at = r['revoked_at'] or revoked_devices.get(principal, {}).get(r['device_id'])
+                devices.append({
                     'token_id': r['token_id'],
                     'device_id': r['device_id'],
                     'device_name': r['device_name'],
                     'profile': r['profile'],
                     'issued_at': r['issued_at'],
                     'expires_at': r['expires_at'],
-                    'revoked': r['revoked'],
-                    'revoked_at': r['revoked_at'],
-                }
-                for r in self._tokens.values()
-                if r['principal'] == principal
-            ]
+                    'revoked': r['revoked'] or revoked_at is not None or self._attestation_revoked(r['device_id']),
+                    'revoked_at': revoked_at,
+                })
+        return devices
 
     def audit_entries(self, *, principal):
         with self._lock:
@@ -221,14 +294,50 @@ class App:
         self.services = dict(services or {})
         self.transport = transport or Transport()
         self.remote_config = remote_config if isinstance(remote_config, RemoteAccessConfig) else RemoteAccessConfig()
-        self.remote_sessions = RemoteSessionRegistry(
-            audit_log_path=self.remote_config.audit_log_path,
-            ttl_seconds=self.remote_config.session_ttl_seconds,
-        )
+        if self.services.get('v18_state_root'):
+            self._compose_cloud_onboarding()
+        self.remote_sessions = self._new_remote_sessions(self.remote_config)
         self.routes = []
         self.features = []
         self.auth_provider = None
         self.max_body_bytes = 32 * 1024 * 1024
+
+    def _persistent_state_root(self):
+        root = self.services.get('v18_state_root') or self.services.get('state_root')
+        return Path(root).expanduser().resolve() if root and not self.fixture else None
+
+    def _compose_cloud_onboarding(self):
+        state_root = self._persistent_state_root()
+        if state_root is not None and not any(
+            self.services.get(name) is not None for name in ('cloud_onboarding', 'environments_store')
+        ):
+            # Both commercial onboarding and environments resolve this service lazily.
+            # Compose it here so initialization order cannot select a memory-only registry.
+            from adapters.plugin_gateway.security.device_attestation import DeviceAttestationRegistry
+            from deploy.mimi_cli.cloud_onboarding import CloudOnboardingManager
+            runner = self.services.get('cloud_ssh_runner')
+            self.services['cloud_onboarding'] = CloudOnboardingManager(
+                state_path=state_root / 'cloud_onboarding.json',
+                attestation_registry=DeviceAttestationRegistry(state_path=state_root / 'device_attestation.json'),
+                **({'runner': runner} if runner else {}),
+            )
+
+    def _device_attestation(self):
+        environments = self.services.get('environments_store')
+        cloud = getattr(environments, 'cloud', None) or self.services.get('cloud_onboarding')
+        return getattr(cloud, '_attestation', None)
+
+    def _remote_session_state_path(self, config):
+        if config.session_state_path:
+            return Path(config.session_state_path).expanduser().absolute()
+        state_root = self._persistent_state_root()
+        return state_root / 'remote_sessions.sqlite3' if state_root is not None else None
+
+    def _new_remote_sessions(self, config):
+        return RemoteSessionRegistry(
+            audit_log_path=config.audit_log_path, ttl_seconds=config.session_ttl_seconds,
+            state_path=self._remote_session_state_path(config), device_attestation=self._device_attestation,
+        )
 
     def _register_route(self, method, path):
         method = method.upper()
@@ -257,12 +366,16 @@ class App:
         self.auth_provider = provider
 
     def register_features(self):
-        index = json.loads((self.root / 'docs/worklines/index.json').read_text())
-        for line in index['lines']:
-            name = line['feature_id']
+        # The live host supplies services after constructing App, before registering features.
+        if self.remote_sessions._state_path != self._remote_session_state_path(self.remote_config):
+            if self.remote_sessions.has_state():
+                raise ValueError('Cannot change remote session storage after issuing sessions')
+            self.remote_sessions = self._new_remote_sessions(self.remote_config)
+
+        def register_file(name):
             path = self.root / 'server/features' / name / 'feature.py'
             if not path.is_file():
-                continue
+                return
             module_name = 'server.features.' + name + '.feature'
             module = sys.modules.get(module_name)
             # Composition may already have imported the concrete adapter class.
@@ -274,6 +387,12 @@ class App:
                 spec.loader.exec_module(module)
             module.register(self)
             self.features.append(name)
+
+        index = json.loads((self.root / 'docs/worklines/index.json').read_text())
+        for line in index['lines']:
+            register_file(line['feature_id'])
+        if 'vault' not in self.features:
+            register_file('vault')
 
         if 'mimi_profiles' in self.services:
             from server.features.mimi_profiles.feature import register
@@ -294,7 +413,16 @@ class App:
             'v18_state_root', 'official_services', 'billing_ledger',
             'commercial_payments', 'cloud_onboarding', 'first_run_flow', 'mimi_pure',
         )
-        if any(key in self.services for key in _commercial_keys):
+        _providers_env_keys = (
+            'providers_env', 'v18_state_root', 'official_services',
+            'cloud_onboarding', 'mimi_pure', 'account_auth',
+        )
+        commercial_enabled = any(key in self.services for key in _commercial_keys)
+        providers_env_enabled = any(key in self.services for key in _providers_env_keys)
+        if commercial_enabled or providers_env_enabled:
+            self._compose_cloud_onboarding()
+
+        if commercial_enabled:
             from server.features.commercial.feature import register as register_commercial
             register_commercial(self)
             self.features.append('commercial')
@@ -309,11 +437,7 @@ class App:
             register_ota(self)
             self.features.append('ota')
 
-        _providers_env_keys = (
-            'providers_env', 'v18_state_root', 'official_services',
-            'cloud_onboarding', 'mimi_pure', 'account_auth',
-        )
-        if any(key in self.services for key in _providers_env_keys):
+        if providers_env_enabled:
             from server.features.providers_env.feature import register as register_providers_env
             register_providers_env(self)
             self.features.append('providers_env')
@@ -494,9 +618,9 @@ class App:
         if request.path == '/api/health' and request.method == 'GET':
             return 200, {'host': 'ready', 'fixture': self.fixture, 'features': self.features,
                          'backends': 'not_probed'}
-        matching = [(m, regex, handler) for m, _, regex, handler in self.routes if regex.fullmatch(request.path)]
+        matching = [route for route in self.routes if route[2].fullmatch(request.path)]
         if matching:
-            if request.method not in [m for m, _, _ in matching]:
+            if request.method not in [m for m, _, _, _ in matching]:
                 raise ApiError(405, 'METHOD_NOT_ALLOWED', 'Method is not registered')
             _public_auth_routes = (
                 '/api/features/auth/providers',
@@ -505,9 +629,14 @@ class App:
             )
             if not self.fixture and not request.auth['authenticated'] and request.path not in _public_auth_routes:
                 raise ApiError(401, 'AUTH_REQUIRED', 'Trusted host identity is not connected')
-            for method, regex, handler in matching:
+            for method, path, regex, handler in matching:
                 if method == request.method:
                     request.params = {k: unquote(v) for k, v in regex.fullmatch(request.path).groupdict().items()}
+                    if (path == '/api/features/environments/cloud/<env_id>/pair'
+                            and isinstance(request.json, dict) and request.auth['authenticated']):
+                        # Pairing and remote revocation must bind the same trusted owner.
+                        request.json = {**request.json, 'principal': request.auth['principal'],
+                                        'profile': request.auth['profile'] or 'default'}
                     result = handler(request)
                     return result if isinstance(result, tuple) else (200, result)
         if request.path.startswith('/api/features/'):
@@ -525,10 +654,14 @@ def create_server(app, port=18260, remote_config=None):
         ctx.load_cert_chain(certfile=remote.tls_cert, keyfile=remote.tls_key)
     # Transport guards and application authentication must use the same config.
     if app.remote_config != remote:
-        if app.remote_sessions._tokens:
+        old_path = app.remote_sessions._state_path
+        # Live composition attaches HTTPS after constructing App. On restart it
+        # must be able to attach to the same durable registry before serving.
+        initializing_durable_https = (not app.remote_config.enabled and old_path is not None
+                                      and old_path == app._remote_session_state_path(remote))
+        if not initializing_durable_https and app.remote_sessions.has_state():
             raise ValueError('Cannot change remote config after issuing sessions')
-        app.remote_sessions = RemoteSessionRegistry(
-            audit_log_path=remote.audit_log_path, ttl_seconds=remote.session_ttl_seconds)
+        app.remote_sessions = app._new_remote_sessions(remote)
     app.remote_config = remote
 
     class Handler(BaseHTTPRequestHandler):
@@ -714,6 +847,7 @@ def main():
     parser.add_argument('--tls-cert', default=None, help='Path to TLS server certificate PEM for remote HTTPS mode')
     parser.add_argument('--tls-key', default=None, help='Path to TLS server private key PEM for remote HTTPS mode')
     parser.add_argument('--remote-audit-log', default=None, help='Append-only JSONL audit log for remote sessions')
+    parser.add_argument('--remote-session-state', default=None, help='Private SQLite file for persistent remote sessions')
     args = parser.parse_args()
     remote_enabled = bool(args.remote_host or args.tls_cert or args.tls_key or args.bind != '127.0.0.1')
     if remote_enabled:
@@ -735,6 +869,7 @@ def main():
         tls_cert=args.tls_cert,
         tls_key=args.tls_key,
         audit_log_path=args.remote_audit_log,
+        session_state_path=args.remote_session_state,
     )
     app = App(fixture=args.fixture, transport=Transport(upstreams), remote_config=remote_cfg)
     app.register_features()

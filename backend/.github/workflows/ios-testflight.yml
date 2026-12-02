@@ -17,60 +17,62 @@ on:
       build_unsigned_ipa:
         description: 'Build unsigned .ipa for 7-day free sideloading (no Apple Developer account required)'
         required: false
-        default: 'true'
+        type: boolean
+        default: true
       upload_testflight:
         description: 'Archive and upload signed IPA to TestFlight (requires App Store Connect secrets)'
         required: false
-        default: 'false'
+        type: boolean
+        default: false
+      xcode_cloud:
+        description: 'Trigger the configured Xcode Cloud workflow instead of uploading a local archive'
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   build-and-test:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Select Xcode
-        run: |
-          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
-          xcodebuild -version
-
-      - name: Stage bundled frontend assets
-        run: |
-          chmod +x ios/scripts/bundle_assets.sh
-          bash ios/scripts/bundle_assets.sh ios/build/WebAssets
+      - name: Check runner Xcode and SDK
+        run: bash ios/scripts/testflight_local.sh --check-xcode
 
       - name: Build & run MimiTests on iOS Simulator
         run: |
+          SIMULATOR_ID="$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          runtimes = json.load(sys.stdin)["devices"]
+          for runtime, devices in sorted(runtimes.items(),
+                  key=lambda item: tuple(int(part) for part in item[0].split("-")[1:] if part.isdigit()), reverse=True):
+              phones = [device for device in devices if device["name"].startswith("iPhone ")]
+              if runtime.startswith("com.apple.CoreSimulator.SimRuntime.iOS-") and phones:
+                  print(next((d["udid"] for d in phones if d["name"] == "iPhone 16 Pro"), phones[0]["udid"]))
+                  break
+          else:
+              sys.exit("No compatible iPhone simulator is installed")
+          ')"
           xcodebuild test \
             -project ios/Mimi.xcodeproj \
             -scheme Mimi \
-            -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
             CODE_SIGNING_ALLOWED=NO
 
   archive-and-testflight:
     needs: build-and-test
-    if: github.event_name == 'workflow_dispatch' && inputs.upload_testflight == 'true'
-    runs-on: macos-15
+    if: github.event_name == 'workflow_dispatch' && inputs.upload_testflight && !inputs.xcode_cloud
+    runs-on: macos-26
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Select Xcode
-        run: |
-          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
-          xcodebuild -version
+      - name: Check runner Xcode and SDK
+        run: bash ios/scripts/testflight_local.sh --check-xcode
 
-      - name: Verify App Store Connect secrets
-        env:
-          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
-          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
-        run: |
-          if [[ -z "${APP_STORE_CONNECT_API_KEY_ID}" || -z "${APP_STORE_CONNECT_ISSUER_ID}" || -z "${APP_STORE_CONNECT_PRIVATE_KEY}" ]]; then
-            echo "error: App Store Connect API secrets are not configured." >&2
-            exit 1
-          fi
+      - name: Install asc
+        run: brew install asc
 
       - name: Install Apple signing certificate
         env:
@@ -86,72 +88,64 @@ jobs:
           security import "$RUNNER_TEMP/cert.p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
           security list-keychain -d user -s "$KEYCHAIN_PATH"
 
-      - name: Archive IPA for App Store
+      - name: Archive, export and upload IPA
         env:
-          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_APP_ID: ${{ vars.ASC_APP_ID }}
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           IOS_BUNDLE_ID: ${{ secrets.IOS_BUNDLE_ID }}
+          IOS_BUILD_NUMBER: ${{ github.run_number }}
+          MIMI_ASSOCIATED_DOMAIN: ${{ vars.MIMI_ASSOCIATED_DOMAIN }}
         run: |
-          xcodebuild archive \
-            -project ios/Mimi.xcodeproj \
-            -scheme Mimi \
-            -configuration Release \
-            -sdk iphoneos \
-            -archivePath "$RUNNER_TEMP/Mimi.xcarchive" \
-            -destination 'generic/platform=iOS' \
-            DEVELOPMENT_TEAM="$TEAM_ID" \
-            PRODUCT_BUNDLE_IDENTIFIER="${IOS_BUNDLE_ID:-com.mimi.ios}" \
-            CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER}"
+          : "${ASC_KEY_ID:?Missing App Store Connect key ID}"
+          : "${ASC_ISSUER_ID:?Missing App Store Connect issuer ID}"
+          : "${ASC_PRIVATE_KEY:?Missing App Store Connect private key}"
+          umask 077
+          ASC_PRIVATE_KEY_PATH="$(mktemp "$RUNNER_TEMP/mimi-asc.XXXXXX")"
+          trap 'rm -f "$ASC_PRIVATE_KEY_PATH"' EXIT
+          printf '%s\n' "$ASC_PRIVATE_KEY" > "$ASC_PRIVATE_KEY_PATH"
+          unset ASC_PRIVATE_KEY
+          export ASC_PRIVATE_KEY_PATH
+          bash ios/scripts/testflight_local.sh --upload
 
-      - name: Export IPA & Upload to TestFlight
-        env:
-          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
-          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
-          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>method</key>
-            <string>app-store-connect</string>
-            <key>teamID</key>
-            <string>${TEAM_ID}</string>
-            <key>uploadSymbols</key>
-            <true/>
-          </dict>
-          </plist>
-          EOF
-          xcodebuild -exportArchive \
-            -archivePath "$RUNNER_TEMP/Mimi.xcarchive" \
-            -exportPath "$RUNNER_TEMP/export" \
-            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
-
-          mkdir -p "$HOME/.appstoreconnect/private_keys"
-          printf "%s" "$APP_STORE_CONNECT_PRIVATE_KEY" > "$HOME/.appstoreconnect/private_keys/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8"
-          xcrun altool --upload-app \
-            -f "$RUNNER_TEMP/export/Mimi.ipa" \
-            -t ios \
-            --apiKey "$APP_STORE_CONNECT_API_KEY_ID" \
-            --apiIssuer "$APP_STORE_CONNECT_ISSUER_ID"
-
-  build-unsigned-ipa:
-    if: github.event_name == 'workflow_dispatch' && inputs.build_unsigned_ipa == 'true'
-    runs-on: macos-15
+  run-xcode-cloud:
+    needs: build-and-test
+    if: github.event_name == 'workflow_dispatch' && inputs.xcode_cloud
+    runs-on: macos-26
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Select Xcode
-        run: |
-          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
-          xcodebuild -version
+      - name: Install asc
+        run: brew install asc
+
+      - name: Trigger Xcode Cloud
+        env:
+          ASC_APP_ID: ${{ vars.ASC_APP_ID }}
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          IOS_BUNDLE_ID: ${{ secrets.IOS_BUNDLE_ID }}
+          XCODE_CLOUD_WORKFLOW: ${{ vars.XCODE_CLOUD_WORKFLOW }}
+          XCODE_CLOUD_REF: ${{ github.ref_name }}
+        run: bash ios/scripts/testflight_local.sh --xcode-cloud
+
+  build-unsigned-ipa:
+    if: github.event_name == 'workflow_dispatch' && inputs.build_unsigned_ipa
+    runs-on: macos-26
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check runner Xcode and SDK
+        run: bash ios/scripts/testflight_local.sh --check-xcode
 
       - name: Build unsigned IPA
         run: |
           chmod +x ios/scripts/build_unsigned_ipa.sh ios/scripts/bundle_assets.sh
-          bash ios/scripts/build_unsigned_ipa.sh ios/build/unsigned-ipa
+          bash ios/scripts/build_unsigned_ipa.sh "$GITHUB_WORKSPACE/ios/build/unsigned-ipa"
 
       - name: Upload unsigned IPA artifact
         uses: actions/upload-artifact@v4

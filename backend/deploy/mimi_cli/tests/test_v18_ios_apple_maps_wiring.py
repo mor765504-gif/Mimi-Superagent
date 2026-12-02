@@ -7,12 +7,16 @@ import plistlib
 import subprocess
 import unittest
 
+from deploy.mimi_cli.apple_services import AppleEcosystemService
+
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 IOS_DIR = REPO_ROOT / "ios" / "Mimi"
 PBXPROJ_PATH = REPO_ROOT / "ios" / "Mimi.xcodeproj" / "project.pbxproj"
 INFO_PLIST_PATH = IOS_DIR / "Info.plist"
 APPLE_BRIDGE_PATH = IOS_DIR / "AppleEcosystemBridge.swift"
+PAYMENT_BRIDGE_PATH = IOS_DIR / "PaymentHandoffBridge.swift"
+MIMI_APP_PATH = IOS_DIR / "MimiApp.swift"
 MIMI_WEBVIEW_PATH = IOS_DIR / "MimiWebView.swift"
 
 
@@ -83,6 +87,7 @@ class IOSAppleMapsWiringTests(unittest.TestCase):
 
         self.assertIn("AppleEcosystemBridge.swift", compiled_paths)
         self.assertIn("PaymentHandoffBridge.swift", compiled_paths)
+        self.assertIn("MimiApp.swift", compiled_paths)
         self.assertIn("MimiWebView.swift", compiled_paths)
 
         mimi_group = next(
@@ -101,6 +106,8 @@ class IOSAppleMapsWiringTests(unittest.TestCase):
     def test_apple_ecosystem_bridge_snapshot_and_message_dispatch(self):
         source = APPLE_BRIDGE_PATH.read_text(encoding="utf-8")
         for expected in (
+            "import MapKit",
+            'public static let provider = "apple_maps"',
             "public func resolveAndSnapshot(",
             "CLGeocoder().geocodeAddressString",
             "MKLocalSearch(request:",
@@ -123,8 +130,7 @@ class IOSAppleMapsWiringTests(unittest.TestCase):
             'case "local_auth":',
             "window.__mimiAppleMapsResolve",
             "window.__mimiAppleEcosystemCallback",
-            "sole_map_provider",
-            "AppleMapKitNativeHook.soleMapProvider",
+            '"native_map_provider": AppleMapKitNativeHook.provider',
         ):
             self.assertIn(expected, source)
 
@@ -132,11 +138,36 @@ class IOSAppleMapsWiringTests(unittest.TestCase):
         search_pos = source.index("MKLocalSearch(request: request).start()", geocode_pos)
         self.assertLess(geocode_pos, search_pos)
 
+    def test_apple_ecosystem_advertises_regional_maps_policy(self):
+        for license_enabled, key, amap_active, amap_status in (
+            ("false", "fixture-key", False, "WAIT_COMMERCIAL"),
+            ("true", "", False, "WAIT_COMMERCIAL"),
+            ("true", "fixture-key", True, "READY"),
+        ):
+            with self.subTest(license_enabled=license_enabled, key_configured=bool(key)):
+                service = AppleEcosystemService(
+                    state_db_path=":memory:",
+                    credentials={
+                        "AMAP_COMMERCIAL_LICENSE": license_enabled,
+                        "AMAP_MAPS_KEY": key,
+                    },
+                )
+                policy = service.get_capability_matrix(principal="fixture", profile="default")["map_selection"]
+                self.assertEqual(policy["regional_providers"], {
+                    "cn_mainland": "tencent_maps",
+                    "overseas": "google_maps",
+                })
+                self.assertEqual(policy["native_preview_provider"], "apple_maps")
+                self.assertIn("ios", policy["native_preview_platforms"])
+                for provider in ("tencent_maps", "google_maps", "apple_maps"):
+                    self.assertTrue(policy["providers"][provider]["active"], provider)
+                self.assertEqual(policy["providers"]["amap"]["active"], amap_active)
+                self.assertEqual(policy["providers"]["amap"]["status"], amap_status)
+
     def test_mimi_webview_registers_handlers_and_js_bridge_surface(self):
         source = MIMI_WEBVIEW_PATH.read_text(encoding="utf-8")
         for expected in (
             "lazy var appleEcosystemBridge = AppleEcosystemBridge()",
-            "lazy var paymentHandoffBridge = PaymentHandoffBridge()",
             "config.userContentController.add(context.coordinator.appleEcosystemBridge, name: AppleEcosystemBridge.messageHandlerName)",
             "context.coordinator.appleEcosystemBridge.webView = webView",
             "context.coordinator.appleEcosystemBridge.originAuthorizer",
@@ -150,21 +181,61 @@ class IOSAppleMapsWiringTests(unittest.TestCase):
             "appleMapsAvailable: true",
             "appleMapsSnapshot(opts = {})",
             "appleMapsSearch(opts = {})",
+            "appleMapsRoute(opts = {})",
             "appleEcosystemCapabilities()",
             "appleSetConsent(capability, granted)",
-            "paymentHandoff(opts = {})",
             "message.body as? [String: Any]",
             'case "open_capabilities":',
             'case "manual_fallback":',
             'case "share":',
-            'case "payment_handoff":',
             'if message.name == "mimiNotifications"',
-            "paymentHandoffBridge.launchHandoff",
-            "payment-handoff",
-            "RETURNED_PENDING_MERCHANT_READBACK",
-            '"can_claim_paid": false',
         ):
             self.assertIn(expected, source)
+
+    def test_dedicated_payment_handoff_bridge_wires_launch_and_return(self):
+        webview = MIMI_WEBVIEW_PATH.read_text(encoding="utf-8")
+        for expected in (
+            "paymentHandoff(opts = {})",
+            "op: 'payment_handoff'",
+            'case "payment_handoff":',
+            "handlePaymentHandoff(body)",
+            "paymentHandoffBridge: paymentHandoffBridge",
+            "self.paymentHandoffBridge = paymentHandoffBridge",
+            "paymentHandoffBridge.launchHandoff(request, session: self.session)",
+            'dispatchHostEvent("mimi:payment-handoff",',
+            '"can_claim_paid": false',
+            'if host == "payment-handoff", path == "/return"',
+            "onPaymentReturn(url)",
+            "paymentHandoffBridge.returnEvent(for: session)",
+            'dispatchHostEvent("mimi:payment-handoff-return",',
+            '"requires_merchant_readback": event.requiresMerchantReadback',
+            '"can_claim_paid": event.canClaimPaid',
+        ):
+            self.assertIn(expected, webview)
+
+        app = MIMI_APP_PATH.read_text(encoding="utf-8")
+        for expected in (
+            "@StateObject private var paymentHandoff = PaymentHandoffBridge(",
+            "paymentHandoffBridge: paymentHandoff",
+            ".onOpenURL",
+            "PaymentHandoffBridge.isCustomReturnURL(url)",
+            "paymentHandoff.consumePendingReturn(url, session: session)",
+            ".onContinueUserActivity(NSUserActivityTypeBrowsingWeb)",
+            "paymentHandoff.handleUniversalLinkActivity(activity, session: session)",
+            "paymentHandoff.submitReturnToHost(",
+            "paymentHandoff.acknowledgeReturn(event)",
+        ):
+            self.assertIn(expected, app)
+
+        bridge = PAYMENT_BRIDGE_PATH.read_text(encoding="utf-8")
+        for expected in (
+            "final class PaymentHandoffBridge",
+            'case returnedPendingMerchantReadback = "RETURNED_PENDING_MERCHANT_READBACK"',
+            "state: .returnedPendingMerchantReadback,",
+            "requiresMerchantReadback: true,",
+            "canClaimPaid: false,",
+        ):
+            self.assertIn(expected, bridge)
 
     def test_swiftc_parse_all_ios_swift_files(self):
         swift_files = sorted(str(p) for p in IOS_DIR.glob("*.swift"))

@@ -17,7 +17,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 import base64
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, fields
 from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
@@ -72,7 +72,12 @@ _SUPPORTED_VAULT_SCOPES = frozenset((
     "oauth.token",
     "passkey.rp",
     "secret.use",
+    "card.reference",
 ))
+_FORBIDDEN_CARD_FIELDS = frozenset((
+    "pan", "card_number", "cvv", "cvc", "cvv2", "cid", "security_code", "pin", "track1", "track2",
+))
+_CARD_NUMBER_RE = re.compile(r"(?:[0-9][ -]?){12}[0-9]")
 
 
 def _utc_now(now: str | datetime | None = None) -> datetime:
@@ -170,11 +175,8 @@ class MacOSKeychainBackend(KeychainBackend):
                 import keyring
 
                 secret_val = keyring.get_password(service, account)
-            except Exception as exc:
-                raise PluginContractError(
-                    "E_AUTH_REQUIRED",
-                    f"Keychain read failed: {sanitize_error_message(str(exc))}",
-                ) from exc
+            except Exception:
+                raise PluginContractError("E_AUTH_REQUIRED", "Keychain read failed") from None
             return self._decode_key(secret_val) if secret_val else None
 
         proc = subprocess.run(
@@ -196,15 +198,23 @@ class MacOSKeychainBackend(KeychainBackend):
 
                 keyring.set_password(service, account, encoded)
                 return
-            except Exception as exc:
-                raise PluginContractError(
-                    "E_AUTH_REQUIRED",
-                    f"Keychain write failed: {sanitize_error_message(str(exc))}",
-                ) from exc
+            except Exception:
+                raise PluginContractError("E_AUTH_REQUIRED", "Keychain write failed") from None
 
+        # Security's interactive parser accepts double quotes and backslash escapes.
+        # Keep the command on one line and below the CLI's 4096-byte buffer.
+        def quote_arg(value: str) -> str:
+            if any(char in value for char in "\x00\r\n"):
+                raise PluginContractError("E_BAD_MANIFEST", "Invalid Keychain identifier")
+            escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+            return f'"{escaped}"'
+
+        command = f"add-generic-password -U -s {quote_arg(service)} -a {quote_arg(account)} -w {encoded}\n"
+        if len(command.encode("utf-8")) >= 4096:
+            raise PluginContractError("E_BAD_MANIFEST", "Keychain identifiers are too long")
         proc = subprocess.run(
-            [self._security_bin, "add-generic-password", "-U", "-s", service, "-a", account, "-w", encoded],
-            stdin=subprocess.DEVNULL,
+            [self._security_bin, "-i"],
+            input=command,
             capture_output=True,
             text=True,
             check=False,
@@ -335,6 +345,53 @@ class VaultEntryMetadata:
         if self.label is not None:
             out["label"] = self.label
         return out
+
+
+@dataclass(frozen=True)
+class CardReferenceRecord:
+    """Tokenized card reference and display metadata."""
+
+    card_ref: str
+    network: str
+    last4: str
+    exp_month: int
+    exp_year: int
+    billing_label: str | None = None
+    token_ref: str | None = None
+    provider: str | None = None
+    status: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.last4, str) or re.fullmatch(r"[0-9]{4}", self.last4) is None:
+            raise PluginContractError("E_BAD_MANIFEST", "last4 must contain exactly four ASCII digits")
+        if type(self.exp_month) is not int or not 1 <= self.exp_month <= 12:
+            raise PluginContractError("E_BAD_MANIFEST", "exp_month must be an integer from 1 to 12")
+        if type(self.exp_year) is not int or not 2000 <= self.exp_year <= 9999:
+            raise PluginContractError("E_BAD_MANIFEST", "exp_year must be a four-digit year")
+        for name in ("card_ref", "network", "billing_label", "token_ref", "provider", "status"):
+            value = getattr(self, name)
+            if value is None and name not in ("card_ref", "network"):
+                continue
+            if not isinstance(value, str) or not value.strip() or len(value) > 256 or not value.isprintable():
+                raise PluginContractError("E_BAD_MANIFEST", f"Invalid card reference field: {name}")
+            if _CARD_NUMBER_RE.search(value) or contains_secret_literal(value):
+                raise PluginContractError("E_BAD_MANIFEST", f"Sensitive data is forbidden in card reference field: {name}")
+
+    @classmethod
+    def from_mapping(cls, data: Mapping) -> "CardReferenceRecord":
+        if not isinstance(data, Mapping):
+            raise PluginContractError("E_BAD_MANIFEST", "Card reference must be an object")
+        for key in data:
+            if isinstance(key, str) and key.strip().lower() in _FORBIDDEN_CARD_FIELDS:
+                raise PluginContractError("E_BAD_MANIFEST", f"Forbidden card data field: {key.strip().lower()}")
+        if data.keys() - {field.name for field in fields(cls)}:
+            raise PluginContractError("E_BAD_MANIFEST", "Card reference contains an unsupported field")
+        if not {"card_ref", "network", "last4", "exp_month", "exp_year"} <= data.keys():
+            raise PluginContractError("E_BAD_MANIFEST", "Card reference requires card_ref, network, last4, exp_month and exp_year")
+        return cls(**data)
+
+    def to_dict(self) -> dict:
+        return {key: value for key, value in asdict(self).items() if value is not None}
 
 
 class _SealedVaultRecord:
@@ -518,11 +575,12 @@ class MimiVault:
         self._lock = threading.RLock()
         self._records: dict[str, _SealedVaultRecord] = {}
         self._revoked_handles: set[str] = set()
+        self._deleted_handles: set[str] = set()
         self._revoked_grants: set[str] = set()
-        self._host_gen_high_water: dict[tuple[str, str, str], int] = {}
+        self._host_gen_high_water: dict[str, int] = {}
         self._grant_gen_high_water: dict[str, int] = {}
         self._fenced_grant_generations: dict[str, int] = {}
-        self._known_secret_literals: set[str] = set()
+        self._known_secret_literals: dict[str | None, set[str]] = {}
         self._master_key = self._backend.get_or_create_master_key(service_name, key_account)
         self.revocation_fence.register_listener(self._on_revocation_event)
         if self._persistence_path is not None and self._persistence_path.is_file():
@@ -544,6 +602,11 @@ class MimiVault:
         )
         return hkdf.derive(self._master_key)
 
+    def _index_digest(self, kind: str, *parts: str) -> str:
+        # Keep persisted fences without retaining deleted handles or identities.
+        data = json.dumps([kind, *parts], separators=(",", ":")).encode("ascii")
+        return hmac.digest(self._master_key, b"mimi-vault-index:" + data, "sha256").hex()
+
     def _on_revocation_event(self, kind: str, target_id: str, _reason: str) -> None:
         with self._lock:
             if kind == "grant_revoked":
@@ -559,12 +622,13 @@ class MimiVault:
         rec.ciphertext = b""
         rec.nonce = b""
         rec.salt = b""
-        self._revoked_handles.add(rec.handle)
-        prev = self._fenced_grant_generations.get(rec.grant_id, 0)
-        self._fenced_grant_generations[rec.grant_id] = max(prev, rec.grant_generation)
+        self._revoked_handles.add(self._index_digest("handle", rec.handle))
+        grant_key = self._index_digest("grant", rec.grant_id)
+        prev = self._fenced_grant_generations.get(grant_key, 0)
+        self._fenced_grant_generations[grant_key] = max(prev, rec.grant_generation)
 
     def _revoke_grant_locked(self, grant_id: str) -> None:
-        self._revoked_grants.add(grant_id)
+        self._revoked_grants.add(self._index_digest("grant", grant_id))
         for rec in self._records.values():
             if rec.grant_id == grant_id:
                 self._revoke_record_locked(rec)
@@ -580,50 +644,70 @@ class MimiVault:
             if rec.installation_id == installation_id and rec.grant_generation < min_gen:
                 self._revoke_record_locked(rec)
 
-    def _remember_secret_locked(self, secret_text: str) -> None:
+    def _remember_secret_locked(self, secret_text: str, *, handle: str | None = None) -> None:
         if len(secret_text) >= 4:
-            self._known_secret_literals.add(secret_text)
+            self._known_secret_literals.setdefault(handle, set()).add(secret_text)
+
+    def _secret_literals_locked(self) -> set[str]:
+        return set().union(*self._known_secret_literals.values())
 
     def _persist_locked(self) -> None:
         if self._persistence_path is None:
             return
         self._persistence_path.parent.mkdir(parents=True, exist_ok=True)
         doc = {
-            "schema": "mimi-vault/1",
+            "schema": "mimi-vault/2",
             "records": {h: r.to_sealed_dict() for h, r in self._records.items()},
             "revoked_handles": sorted(self._revoked_handles),
+            "deleted_handles": sorted(self._deleted_handles),
             "revoked_grants": sorted(self._revoked_grants),
-            "host_gen_high_water": {
-                "|".join(k): v for k, v in self._host_gen_high_water.items()
-            },
+            "host_gen_high_water": dict(self._host_gen_high_water),
             "grant_gen_high_water": dict(self._grant_gen_high_water),
             "fenced_grant_generations": dict(self._fenced_grant_generations),
         }
         raw = json.dumps(doc, sort_keys=True, indent=2).encode("utf-8")
         tmp_path = self._persistence_path.with_suffix(".tmp")
         fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        try:
-            os.write(fd, raw)
-        finally:
-            os.close(fd)
+        with os.fdopen(fd, "wb") as file:
+            file.write(raw)
+            file.flush()
+            os.fsync(file.fileno())
         os.chmod(tmp_path, 0o600)
         os.replace(tmp_path, self._persistence_path)
 
     def _load_persisted_locked(self) -> None:
         doc = json.loads(self._persistence_path.read_text(encoding="utf-8"))
-        self._revoked_handles.update(doc.get("revoked_handles") or ())
-        self._revoked_grants.update(doc.get("revoked_grants") or ())
-        for k_str, gen in (doc.get("host_gen_high_water") or {}).items():
-            parts = tuple(k_str.split("|"))
-            if len(parts) == 3:
-                self._host_gen_high_water[parts] = max(self._host_gen_high_water.get(parts, 0), int(gen))
-        for gid, gen in (doc.get("grant_gen_high_water") or {}).items():
-            self._grant_gen_high_water[gid] = max(self._grant_gen_high_water.get(gid, 0), int(gen))
-        for gid, gen in (doc.get("fenced_grant_generations") or {}).items():
-            self._fenced_grant_generations[gid] = max(self._fenced_grant_generations.get(gid, 0), int(gen))
+        schema = doc.get("schema", "mimi-vault/1")
+        if schema not in ("mimi-vault/1", "mimi-vault/2"):
+            raise PluginContractError("E_BAD_MANIFEST", "Unsupported vault persistence schema")
+        legacy = schema == "mimi-vault/1"
+        if not legacy:
+            self._deleted_handles.update(doc.get("deleted_handles") or ())
+        for key in doc.get("revoked_handles") or ():
+            self._revoked_handles.add(self._index_digest("handle", key) if legacy else key)
+        for key in doc.get("revoked_grants") or ():
+            self._revoked_grants.add(self._index_digest("grant", key) if legacy else key)
+        for key, gen in (doc.get("host_gen_high_water") or {}).items():
+            if legacy:
+                parts = key.split("|")
+                if len(parts) != 3:
+                    continue
+                key = self._index_digest("host", *parts)
+            self._host_gen_high_water[key] = int(gen)
+        for field, index in (
+            ("grant_gen_high_water", self._grant_gen_high_water),
+            ("fenced_grant_generations", self._fenced_grant_generations),
+        ):
+            for key, gen in (doc.get(field) or {}).items():
+                index[self._index_digest("grant", key) if legacy else key] = int(gen)
         for handle, raw_rec in (doc.get("records") or {}).items():
             rec = _SealedVaultRecord.from_sealed_dict(raw_rec)
-            if handle in self._revoked_handles or rec.grant_id in self._revoked_grants:
+            if handle != rec.handle:
+                raise PluginContractError("E_BAD_MANIFEST", "Vault record handle mismatch")
+            handle_key = self._index_digest("handle", handle)
+            if handle_key in self._deleted_handles:
+                continue
+            if handle_key in self._revoked_handles or self._index_digest("grant", rec.grant_id) in self._revoked_grants:
                 rec.revoked = True
                 rec.ciphertext = b""
             self._records[handle] = rec
@@ -639,6 +723,13 @@ class MimiVault:
         if not is_vault_handle(handle) or contains_secret_literal(handle):
             raise PluginContractError("E_BAD_MANIFEST", "Vault handle must match vault://<namespace>/<id>")
         return handle
+
+    def _is_revoked_locked(self, handle: str, grant_id: str) -> bool:
+        handle_key = self._index_digest("handle", handle)
+        return (
+            handle_key in self._revoked_handles or handle_key in self._deleted_handles
+            or self._index_digest("grant", grant_id) in self._revoked_grants
+        )
 
     def _check_and_update_generations_locked(
         self,
@@ -656,7 +747,7 @@ class MimiVault:
         if type(host_generation) is not int or host_generation < 1:
             raise PluginContractError("E_BAD_MANIFEST", "host_generation must be an integer >= 1")
 
-        host_key = (principal, profile, account)
+        host_key = self._index_digest("host", principal, profile, account)
         host_hw = self._host_gen_high_water.get(host_key, 0)
         if host_generation < host_hw:
             raise PluginContractError(
@@ -666,20 +757,21 @@ class MimiVault:
         if host_generation > host_hw:
             self._host_gen_high_water[host_key] = host_generation
 
-        fenced_grant_gen = self._fenced_grant_generations.get(grant_id, 0)
+        grant_key = self._index_digest("grant", grant_id)
+        fenced_grant_gen = self._fenced_grant_generations.get(grant_key, 0)
         if grant_generation <= fenced_grant_gen:
             raise PluginContractError(
                 "E_STALE_GENERATION",
                 f"Grant generation {grant_generation} is fenced (<= {fenced_grant_gen})",
             )
-        grant_hw = self._grant_gen_high_water.get(grant_id, 0)
+        grant_hw = self._grant_gen_high_water.get(grant_key, 0)
         if grant_generation < grant_hw:
             raise PluginContractError(
                 "E_STALE_GENERATION",
                 f"ABA grant generation regression detected ({grant_generation} < {grant_hw})",
             )
         if is_store and grant_generation > grant_hw:
-            self._grant_gen_high_water[grant_id] = grant_generation
+            self._grant_gen_high_water[grant_key] = grant_generation
 
     def store_secret(
         self,
@@ -723,6 +815,8 @@ class MimiVault:
             raise PluginContractError("E_BAD_MANIFEST", "secret_value must be str or bytes")
         if not plaintext_bytes:
             raise PluginContractError("E_BAD_MANIFEST", "secret_value must not be empty")
+        if scope == "card.reference":
+            self._decode_card_reference(plaintext_bytes)
 
         if handle is None:
             ns = re.sub(r"[^a-z0-9._-]", "-", namespace.lower()).strip("-") or "secrets"
@@ -746,7 +840,7 @@ class MimiVault:
         expires_dt = now_dt + timedelta(seconds=ttl_seconds)
 
         with self._lock:
-            if resolved_handle in self._revoked_handles or grant_id in self._revoked_grants:
+            if self._is_revoked_locked(resolved_handle, grant_id):
                 raise PluginContractError("E_GRANT_REVOKED", "Revoked vault handle or grant cannot be reused")
             self._check_and_update_generations_locked(
                 principal=principal,
@@ -783,10 +877,36 @@ class MimiVault:
             aad = rec.aad_bytes()
             key = self._derive_record_key(aad, salt)
             rec.ciphertext = AESGCM(key).encrypt(nonce, plaintext_bytes, aad)
-            self._remember_secret_locked(secret_text)
+            self._remember_secret_locked(secret_text, handle=resolved_handle)
             self._records[resolved_handle] = rec
             self._persist_locked()
             return rec.metadata(now_dt)
+
+    @staticmethod
+    def _decode_card_reference(raw: bytes) -> CardReferenceRecord:
+        def unique_fields(pairs: list[tuple[str, object]]) -> dict:
+            data = dict(pairs)
+            if len(data) != len(pairs):
+                raise PluginContractError("E_BAD_MANIFEST", "Card reference fields must be unique")
+            return data
+
+        try:
+            data = json.loads(raw, object_pairs_hook=unique_fields)
+        except (UnicodeError, json.JSONDecodeError):
+            raise PluginContractError("E_BAD_MANIFEST", "Card reference is malformed") from None
+        return CardReferenceRecord.from_mapping(data)
+
+    def store_card_reference(self, record: CardReferenceRecord | Mapping, **binding) -> VaultEntryMetadata:
+        """Seal validated card metadata and return its scoped vault handle."""
+        if not isinstance(record, CardReferenceRecord):
+            record = CardReferenceRecord.from_mapping(record)
+        return self.store_secret(
+            secret_value=json.dumps(record.to_dict()), scope="card.reference", namespace="cards", **binding,
+        )
+
+    def resolve_card_reference(self, handle: str, **binding) -> CardReferenceRecord:
+        """Resolve card reference metadata through the host-only vault scope checks."""
+        return self._decode_card_reference(self.resolve_secret_bytes(handle, scope="card.reference", **binding))
 
     def _resolve_bytes_locked(
         self,
@@ -805,7 +925,7 @@ class MimiVault:
         self._validate_handle(handle)
         norm_origin = normalize_origin(origin)
 
-        if handle in self._revoked_handles or grant_id in self._revoked_grants:
+        if self._is_revoked_locked(handle, grant_id):
             raise PluginContractError("E_GRANT_REVOKED", f"Vault handle {handle!r} has been revoked")
 
         rec = self._records.get(handle)
@@ -975,7 +1095,10 @@ class MimiVault:
         """Immediately revoke a vault handle and wipe its ciphertext."""
         self._validate_handle(handle)
         with self._lock:
-            self._revoked_handles.add(handle)
+            handle_key = self._index_digest("handle", handle)
+            if handle_key in self._deleted_handles:
+                return False
+            self._revoked_handles.add(handle_key)
             rec = self._records.get(handle)
             if rec is None:
                 self._persist_locked()
@@ -983,6 +1106,49 @@ class MimiVault:
             self._revoke_record_locked(rec)
             self._persist_locked()
             return True
+
+    def _delete_records_locked(self, records: dict[str, _SealedVaultRecord]) -> None:
+        if not records:
+            return
+        tombstones = {self._index_digest("handle", handle) for handle in records}
+        previously_revoked = self._revoked_handles & tombstones
+        self._deleted_handles.update(tombstones)
+        self._revoked_handles.difference_update(tombstones)
+        for handle in records:
+            del self._records[handle]
+        try:
+            self._persist_locked()
+        except Exception:
+            self._records.update(records)
+            self._deleted_handles.difference_update(tombstones)
+            self._revoked_handles.update(previously_revoked)
+            raise
+        for handle in records:
+            self._known_secret_literals.pop(handle, None)
+
+    def delete_handle(self, handle: str, *, principal: str, profile: str, account: str) -> bool:
+        """Delete a scope-owned entry and tombstone the handle against reuse."""
+        self._validate_handle(handle)
+        with self._lock:
+            rec = self._records.get(handle)
+            if rec is None:
+                return False
+            if (rec.principal, rec.profile, rec.account) != (principal, profile, account):
+                raise PluginContractError("E_GRANT_DENIED", "Cross-scope vault deletion denied")
+            self._delete_records_locked({handle: rec})
+            return True
+
+    def purge_scope(self, principal: str, profile: str) -> int:
+        """Delete all entries for the given principal and profile across accounts."""
+        principal = self._validate_nonempty(principal, "principal")
+        profile = self._validate_nonempty(profile, "profile")
+        with self._lock:
+            records = {
+                handle: rec for handle, rec in self._records.items()
+                if (rec.principal, rec.profile) == (principal, profile)
+            }
+            self._delete_records_locked(records)
+            return len(records)
 
     def revoke_grant(self, grant_id: str, *, reason: str = "grant_revoked") -> int:
         """Immediately revoke all vault entries bound to `grant_id`."""
@@ -996,8 +1162,9 @@ class MimiVault:
     def fence_grant_generation(self, grant_id: str, through_generation: int) -> None:
         """Fence all grant generations <= `through_generation` to prevent ABA replay."""
         with self._lock:
-            prev = self._fenced_grant_generations.get(grant_id, 0)
-            self._fenced_grant_generations[grant_id] = max(prev, through_generation)
+            grant_key = self._index_digest("grant", grant_id)
+            prev = self._fenced_grant_generations.get(grant_key, 0)
+            self._fenced_grant_generations[grant_key] = max(prev, through_generation)
             for rec in self._records.values():
                 if rec.grant_id == grant_id and rec.grant_generation <= through_generation:
                     self._revoke_record_locked(rec)
@@ -1006,7 +1173,7 @@ class MimiVault:
     def advance_host_generation(self, principal: str, profile: str, account: str, new_generation: int) -> int:
         """Advance host ABA generation high-water mark so stale generations are rejected."""
         with self._lock:
-            key = (principal, profile, account)
+            key = self._index_digest("host", principal, profile, account)
             prev = self._host_gen_high_water.get(key, 0)
             if new_generation < prev:
                 raise PluginContractError(
@@ -1023,7 +1190,7 @@ class MimiVault:
             return ""
         out = sanitize_error_message(text, max_len=16384)
         with self._lock:
-            literals = tuple(sorted(self._known_secret_literals, key=len, reverse=True))
+            literals = tuple(sorted(self._secret_literals_locked(), key=len, reverse=True))
         for secret_val in literals:
             if secret_val and secret_val in out:
                 out = out.replace(secret_val, "[REDACTED]")
@@ -1033,7 +1200,7 @@ class MimiVault:
         """Recursively redact secrets for model context, logs, exceptions, and UI payloads."""
         redacted = redact_secrets(value)
         with self._lock:
-            literals = tuple(sorted(self._known_secret_literals, key=len, reverse=True))
+            literals = tuple(sorted(self._secret_literals_locked(), key=len, reverse=True))
 
         def _scrub(node):
             if isinstance(node, str):
@@ -1056,7 +1223,7 @@ class MimiVault:
         if contains_secret_literal(serialized):
             raise PluginContractError("E_GRANT_DENIED", "Payload contains a raw secret literal")
         with self._lock:
-            literals = tuple(self._known_secret_literals)
+            literals = self._secret_literals_locked()
         for secret_val in literals:
             if secret_val and secret_val in serialized:
                 raise PluginContractError("E_GRANT_DENIED", "Payload contains a vault-protected raw secret")

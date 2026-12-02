@@ -3,7 +3,8 @@
 Design & Security Invariants:
 - Capability `PAY03`: serves BOTH Mimi Life AND all Computer Use / WPE tasks.
 - Supports third-party merchant payments across:
-  `wechat_pay`, `alipay`, `apple_pay`, `google_pay`, `saved_merchant_card`, `raw_merchant_qr`.
+  `wechat_pay`, `alipay`, `apple_pay`, `google_pay`, `saved_merchant_card`, `raw_merchant_qr`,
+  `paypal`, `shop_pay`.
 - Supports generic authentication handoff via the same protocol (`handoff_kind="auth"`):
   `oauth_login`, `sms_otp`, `bank_auth`, `passkey`.
 - Yongen Custody Separation:
@@ -11,8 +12,8 @@ Design & Security Invariants:
   * `yongen_custody == False`
   * Strictly separate from T0 top-up/subscription (`PAY01`/`PAY02`).
 - Origin & Cryptographic Binding:
-  * Payment/auth URLs MUST match the registered merchant/order origin (`https://` by default,
-    no embedded credentials, no arbitrary/spoofed domains).
+  * URLs match the registered merchant/order origin or an allowlisted checkout endpoint
+    for the selected payment channel. Callback and readback origins remain merchant-bound.
   * Every handoff session binds `order_id`, `handoff_id`, single-use `nonce`,
     `auth_context_hash`, and `paired_device_id`.
   * Spent nonces cannot be replayed; cross-principal device or session access is denied.
@@ -26,6 +27,7 @@ Design & Security Invariants:
   `CREATED` -> `AWAITING_USER_APPROVAL` -> `DISPATCHED_TO_DEVICE` / `LOCAL_CASHIER_OR_QR`
   -> `DEVICE_LAUNCHED` -> `RETURNED_PENDING_MERCHANT_READBACK` ->
   `CONFIRMED_PAID` | `MERCHANT_FAILED` | `RECONCILIATION_UNKNOWN` | `FALLBACK_MANUAL_TAKEOVER` | `CANCELLED`.
+  A handoff that expires before return moves to `EXPIRED` and cannot dispatch or reconnect.
 - CRITICAL RULE:
   Mobile App / Universal Link / App Link return callback NEVER directly marks an order paid.
   It transitions strictly to `RETURNED_PENDING_MERCHANT_READBACK` and requires real
@@ -45,7 +47,7 @@ import secrets
 import sqlite3
 import threading
 from typing import Any, Callable, Mapping
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 import uuid
 
 from deploy.mimi_cli.payment_sandbox import (
@@ -95,6 +97,8 @@ PAYMENT_CHANNELS: tuple[str, ...] = (
     "google_pay",
     "saved_merchant_card",
     "raw_merchant_qr",
+    "paypal",
+    "shop_pay",
 )
 
 AUTH_TYPES: tuple[str, ...] = (
@@ -125,12 +129,14 @@ HANDOFF_STATES: tuple[str, ...] = (
     "RECONCILIATION_UNKNOWN",
     "FALLBACK_MANUAL_TAKEOVER",
     "CANCELLED",
+    "EXPIRED",
 )
 
 TERMINAL_STATES: frozenset[str] = frozenset({
     "CONFIRMED_PAID",
     "MERCHANT_FAILED",
     "CANCELLED",
+    "EXPIRED",
 })
 
 _VALID_TRANSITIONS: dict[str, frozenset[str]] = {
@@ -144,22 +150,26 @@ _VALID_TRANSITIONS: dict[str, frozenset[str]] = {
         "LOCAL_CASHIER_OR_QR",
         "FALLBACK_MANUAL_TAKEOVER",
         "CANCELLED",
+        "EXPIRED",
     }),
     "DISPATCHED_TO_DEVICE": frozenset({
         "DEVICE_LAUNCHED",
         "RETURNED_PENDING_MERCHANT_READBACK",
         "FALLBACK_MANUAL_TAKEOVER",
         "CANCELLED",
+        "EXPIRED",
     }),
     "LOCAL_CASHIER_OR_QR": frozenset({
         "RETURNED_PENDING_MERCHANT_READBACK",
         "FALLBACK_MANUAL_TAKEOVER",
         "CANCELLED",
+        "EXPIRED",
     }),
     "DEVICE_LAUNCHED": frozenset({
         "RETURNED_PENDING_MERCHANT_READBACK",
         "FALLBACK_MANUAL_TAKEOVER",
         "CANCELLED",
+        "EXPIRED",
     }),
     "RETURNED_PENDING_MERCHANT_READBACK": frozenset({
         "CONFIRMED_PAID",
@@ -179,10 +189,26 @@ _VALID_TRANSITIONS: dict[str, frozenset[str]] = {
         "DISPATCHED_TO_DEVICE",
         "LOCAL_CASHIER_OR_QR",
         "CANCELLED",
+        "EXPIRED",
     }),
     "CONFIRMED_PAID": frozenset(),
-    "MERCHANT_FAILED": frozenset(),
+    "MERCHANT_FAILED": frozenset({"CANCELLED"}),
     "CANCELLED": frozenset(),
+    "EXPIRED": frozenset({"CANCELLED"}),
+}
+
+_OFFICIAL_PAYMENT_ENDPOINTS = {
+    "https://paypal.com": ("paypal", "/checkoutnow"),
+    "https://www.paypal.com": ("paypal", "/checkoutnow"),
+    "https://sandbox.paypal.com": ("paypal", ""),
+    "https://www.sandbox.paypal.com": ("paypal", ""),
+    "https://shop.app": ("shop_pay", "/pay"),
+    "https://pay.shopify.com": ("shop_pay", ""),
+    "https://wx.tenpay.com": ("wechat_pay", ""),
+    "https://pay.weixin.qq.com": ("wechat_pay", ""),
+    "https://openapi.alipay.com": ("alipay", ""),
+    "https://mclient.alipay.com": ("alipay", ""),
+    "https://qr.alipay.com": ("alipay", ""),
 }
 
 _FORBIDDEN_T0_SCOPES = frozenset({
@@ -298,8 +324,8 @@ def normalize_origin(
     if not isinstance(url_or_origin, str) or not url_or_origin.strip():
         raise UntrustedOriginError("Origin or URL must be a non-empty string")
     raw = url_or_origin.strip()
-    if any(c.isspace() for c in raw):
-        raise UntrustedOriginError("Origin or URL must not contain whitespace")
+    if "\\" in raw or any(c.isspace() or ord(c) < 32 for c in raw):
+        raise UntrustedOriginError("Origin or URL contains invalid characters")
     parsed = urlsplit(raw)
     scheme = (parsed.scheme or "").lower()
     if scheme not in ("https", "http"):
@@ -321,12 +347,27 @@ def normalize_origin(
     return f"{scheme}://{host}:{port}"
 
 
+def _official_payment_channel(origin: str, path: str) -> str | None:
+    endpoint = _OFFICIAL_PAYMENT_ENDPOINTS.get(origin)
+    if endpoint is None:
+        return None
+    channel, path_prefix = endpoint
+    if path_prefix:
+        if path != path_prefix and not path.startswith(f"{path_prefix}/"):
+            return None
+        decoded_path = unquote(path)
+        if "\\" in decoded_path or any(part in (".", "..") for part in decoded_path.split("/")):
+            return None
+    return channel
+
+
 def _validate_url_against_origins(
     url: str,
     allowed_origins: tuple[str, ...],
     *,
     allow_loopback_http: bool = True,
     label: str = "target_url",
+    official_payment_channel: str | None = None,
 ) -> str:
     if not isinstance(url, str) or not url.strip():
         raise UntrustedOriginError(f"{label} must be a non-empty URL")
@@ -335,7 +376,8 @@ def _validate_url_against_origins(
     if parsed.scheme.lower() in ("javascript", "data", "vbscript", "file"):
         raise UntrustedOriginError(f"Forbidden URL scheme in {label}: {parsed.scheme!r}")
     origin = normalize_origin(clean, allow_loopback_http=allow_loopback_http)
-    if origin not in allowed_origins:
+    official_channel = _official_payment_channel(origin, parsed.path)
+    if origin not in allowed_origins and (official_channel is None or official_channel != official_payment_channel):
         raise UntrustedOriginError(
             f"{label} origin {origin!r} does not match registered merchant origins {list(allowed_origins)}"
         )
@@ -348,6 +390,7 @@ def _validate_app_launch_url(
     allowed_origins: tuple[str, ...],
     allowed_native_schemes: tuple[str, ...] = (),
     allow_loopback_http: bool = True,
+    official_payment_channel: str | None = None,
 ) -> str:
     clean = app_launch_url.strip()
     parsed = urlsplit(clean)
@@ -360,6 +403,7 @@ def _validate_app_launch_url(
             allowed_origins,
             allow_loopback_http=allow_loopback_http,
             label="app_launch_url",
+            official_payment_channel=official_payment_channel,
         )
     if scheme not in allowed_native_schemes:
         raise UntrustedOriginError(
@@ -554,6 +598,7 @@ def classify_wpe_redirect(
 
     trusted = True
     origin: str | None = None
+    official_channel: str | None = None
     if scheme in ("http", "https"):
         try:
             origin = normalize_origin(clean, allow_loopback_http=allow_loopback_http)
@@ -568,12 +613,13 @@ def classify_wpe_redirect(
                 "auth_type": None,
                 "redacted_url": redacted_url,
             }
+        official_channel = _official_payment_channel(origin, parsed.path)
         if registered_merchant_origin:
             expected_origin = normalize_origin(
                 registered_merchant_origin,
                 allow_loopback_http=allow_loopback_http,
             )
-            if origin != expected_origin:
+            if origin != expected_origin and official_channel is None:
                 trusted = False
 
     hints_str = ""
@@ -584,12 +630,19 @@ def classify_wpe_redirect(
     matched_kind: str | None = None
     matched_subtype: str | None = None
     matched_action = "NO_HANDOFF_NEEDED"
-    for kind, subtype, action, pattern in _REDIRECT_RULES:
-        if pattern.search(haystack):
-            matched_kind = kind
-            matched_subtype = subtype
-            matched_action = action
-            break
+    if official_channel is not None:
+        matched_kind = "payment"
+        matched_subtype = official_channel
+        matched_action = (
+            "LOCAL_CASHIER_OR_QR" if official_channel in ("paypal", "shop_pay") else "MOBILE_OR_QR_HANDOFF"
+        )
+    else:
+        for kind, subtype, action, pattern in _REDIRECT_RULES:
+            if pattern.search(haystack):
+                matched_kind = kind
+                matched_subtype = subtype
+                matched_action = action
+                break
 
     if not trusted:
         return {
@@ -884,6 +937,12 @@ class PaymentHandoffService:
             raw["expires_at"] = datetime.fromisoformat(raw["expires_at"])
             raw["allowed_app_origins"] = tuple(raw.get("allowed_app_origins") or ())
             sess = PaymentHandoffSession(**raw)
+            if sess.task_resumed and sess.status != "CONFIRMED_PAID":
+                # Repair sessions persisted by the old reconnect path.
+                sess.task_resumed = False
+                if sess.status != "CANCELLED":
+                    sess.wpe_paused = True
+                    sess.passive_observation_paused = True
             self._sessions[sess.handoff_id] = sess
 
         for row in self._conn.execute("SELECT nonce_hash FROM handoff_spent_nonces"):
@@ -1126,6 +1185,20 @@ class PaymentHandoffService:
             })
             return rec
 
+    def list_paired_devices(self, *, principal: str) -> list[dict[str, Any]]:
+        with self._lock:
+            return [
+                {
+                    "device_id": dev.device_id,
+                    "device_name": dev.device_name,
+                    "platform": dev.platform,
+                    "reachable": dev.reachable,
+                    "installed_channels": list(dev.installed_channels),
+                }
+                for dev in self._devices.values()
+                if dev.principal == principal and not dev.revoked
+            ]
+
     def _require_device_for_principal(self, device_id: str, *, principal: str) -> PairedDeviceRecord:
         dev = self._devices.get(device_id)
         if dev is None:
@@ -1166,6 +1239,38 @@ class PaymentHandoffService:
             )
         sess.status = next_state
         sess.updated_at = self._clock().isoformat()
+
+    def _require_unexpired(self, sess: PaymentHandoffSession) -> None:
+        if sess.status != "EXPIRED" and self._clock() < sess.expires_at:
+            return
+        if "EXPIRED" in _VALID_TRANSITIONS[sess.status]:
+            self._transition(sess, "EXPIRED")
+            self._persist_session(sess)
+            self._log("handoff.expired", {"handoff_id": sess.handoff_id})
+        raise PaymentHandoffError("Handoff session expired", code="HANDOFF_EXPIRED")
+
+    def _verify_user_approval(
+        self,
+        sess: PaymentHandoffSession,
+        verifier: Callable[[Mapping[str, Any]], bool] | None,
+        *,
+        action: str,
+        user_authenticated: bool,
+    ) -> bool:
+        if verifier is None:
+            return user_authenticated
+        return verifier({
+            "action": action,
+            "principal": sess.principal,
+            "handoff_id": sess.handoff_id,
+            "auth_context_hash": sess.auth_context_hash,
+            "order_id": sess.order_id,
+            "merchant_origin": sess.merchant_origin,
+            "amount_minor": sess.amount_minor,
+            "currency": sess.currency,
+            "nonce": sess.nonce,
+            "expires_at": sess.expires_at.isoformat(),
+        })
 
     # ------------------------------------------------------------------
     # Session Lifecycle
@@ -1281,12 +1386,14 @@ class PaymentHandoffService:
                 (resolved_origin,),
                 allow_loopback_http=self._allow_loopback_http,
                 label="target_url",
+                official_payment_channel=clean_channel,
             )
             validated_cashier_url = _validate_url_against_origins(
                 original_cashier_url or validated_target_url,
                 (resolved_origin,),
                 allow_loopback_http=self._allow_loopback_http,
                 label="original_cashier_url",
+                official_payment_channel=clean_channel,
             )
             validated_qr: str | None = None
             if raw_merchant_qr_payload is not None and str(raw_merchant_qr_payload).strip():
@@ -1297,6 +1404,7 @@ class PaymentHandoffService:
                         allowed_origins,
                         allow_loopback_http=self._allow_loopback_http,
                         label="raw_merchant_qr_payload",
+                        official_payment_channel=clean_channel,
                     )
                 else:
                     validated_qr = qr_str
@@ -1308,6 +1416,7 @@ class PaymentHandoffService:
                     allowed_origins=allowed_origins,
                     allowed_native_schemes=_channel_allowed_native_schemes(clean_kind, clean_channel, clean_auth_type),
                     allow_loopback_http=self._allow_loopback_http,
+                    official_payment_channel=clean_channel,
                 )
 
             now = self._clock()
@@ -1383,22 +1492,24 @@ class PaymentHandoffService:
         actor: str = "user",
         user_authenticated: bool = False,
         extra_flags: Mapping[str, Any] | None = None,
+        approval_verifier: Callable[[Mapping[str, Any]], bool] | None = None,
     ) -> dict[str, Any]:
         """MGRS E3/G12 user approval gate (never model/auto-approved)."""
-        _enforce_mgrs_user_actor(
-            actor=actor,
-            user_authenticated=user_authenticated,
-            extra_flags=extra_flags,
-        )
         with self._lock:
             sess = self._require_session(handoff_id, principal=principal)
+            _enforce_mgrs_user_actor(
+                actor=actor,
+                user_authenticated=self._verify_user_approval(
+                    sess, approval_verifier, action="payment_handoff.approve", user_authenticated=user_authenticated,
+                ),
+                extra_flags=extra_flags,
+            )
+            self._require_unexpired(sess)
             if sess.status != "AWAITING_USER_APPROVAL":
                 raise InvalidHandoffStateError(
                     f"Cannot approve handoff in state {sess.status}"
                 )
             now = self._clock()
-            if now >= sess.expires_at:
-                raise PaymentHandoffError("Handoff session expired", code="HANDOFF_EXPIRED")
             sess.user_approved_at = now.isoformat()
             sess.approval_actor = "user"
             sess.updated_at = now.isoformat()
@@ -1424,6 +1535,7 @@ class PaymentHandoffService:
         """Dispatch approved handoff to paired mobile device or local cashier/QR, or fallback on failure."""
         with self._lock:
             sess = self._require_session(handoff_id, principal=principal)
+            self._require_unexpired(sess)
             if sess.user_approved_at is None or sess.approval_actor != "user":
                 raise MGRSE3G12Violation("User approval required before dispatching handoff")
             target_device_id = (paired_device_id or sess.paired_device_id).strip()
@@ -1477,6 +1589,7 @@ class PaymentHandoffService:
     def mark_device_launched(self, handoff_id: str, *, principal: str) -> dict[str, Any]:
         with self._lock:
             sess = self._require_session(handoff_id, principal=principal)
+            self._require_unexpired(sess)
             self._transition(sess, "DEVICE_LAUNCHED")
             self._persist_session(sess)
             self._log("handoff.device_launched", {
@@ -1540,8 +1653,7 @@ class PaymentHandoffService:
                     raise UntrustedOriginError(f"Untrusted callback URL scheme: {cb_scheme!r}")
 
             now = self._clock()
-            if now >= sess.expires_at:
-                raise PaymentHandoffError("Handoff session expired", code="HANDOFF_EXPIRED")
+            self._require_unexpired(sess)
 
             # Spend single-use nonce atomically before state change
             self._mark_nonce_spent(sess.nonce, handoff_id=sess.handoff_id)
@@ -1680,8 +1792,6 @@ class PaymentHandoffService:
                 })
             elif merchant_status in ("FAILED", "DECLINED", "CANCELLED", "AUTH_FAILED"):
                 self._transition(sess, "MERCHANT_FAILED")
-                sess.passive_observation_paused = False
-                sess.wpe_paused = False
                 self._persist_session(sess)
                 self._log("handoff.merchant_failed", {
                     "handoff_id": sess.handoff_id,
@@ -1760,11 +1870,18 @@ class PaymentHandoffService:
         user_authenticated: bool = True,
         connection_state: str = "reconnected",
         manual_takeover_completed: bool = True,
+        approval_verifier: Callable[[Mapping[str, Any]], bool] | None = None,
     ) -> dict[str, Any]:
-        """Cleanly resume after reconnect / manual takeover, routing to merchant readback."""
-        _enforce_mgrs_user_actor(actor=actor, user_authenticated=user_authenticated)
+        """Restore the cashier or move a completed manual takeover to merchant readback."""
         with self._lock:
             sess = self._require_session(handoff_id, principal=principal)
+            _enforce_mgrs_user_actor(
+                actor=actor,
+                user_authenticated=self._verify_user_approval(
+                    sess, approval_verifier, action="payment_handoff.reconnect", user_authenticated=user_authenticated,
+                ),
+            )
+            self._require_unexpired(sess)
             self._require_device_for_principal(paired_device_id, principal=principal)
             if paired_device_id.strip() != sess.paired_device_id:
                 raise CrossPrincipalAccessError("paired_device_id binding mismatch", code="DEVICE_BINDING_MISMATCH")
@@ -1777,11 +1894,8 @@ class PaymentHandoffService:
                 sess.callback_received_at = self._clock().isoformat()
             else:
                 self._transition(sess, "LOCAL_CASHIER_OR_QR")
-            sess.task_resumed = True
-            sess.wpe_paused = False
-            sess.passive_observation_paused = False
             self._persist_session(sess)
-            self._log("handoff.resumed_after_reconnect", {
+            self._log("handoff.reconnected", {
                 "handoff_id": sess.handoff_id,
                 "connection_state": connection_state,
                 "status": sess.status,
@@ -1792,10 +1906,14 @@ class PaymentHandoffService:
     def cancel_handoff(self, handoff_id: str, *, principal: str, reason: str = "USER_CANCELLED") -> dict[str, Any]:
         with self._lock:
             sess = self._require_session(handoff_id, principal=principal)
+            if sess.status == "CANCELLED":
+                return self.get_session_readback(handoff_id, principal=principal)
+            clean_reason = str(reason or "USER_CANCELLED").strip()
+            _assert_no_sensitive_fields({"reason": clean_reason})
             self._transition(sess, "CANCELLED")
             sess.passive_observation_paused = False
             sess.wpe_paused = False
-            sess.fallback_reason = str(reason or "USER_CANCELLED").strip()
+            sess.fallback_reason = clean_reason
             self._persist_session(sess)
             self._log("handoff.cancelled", {
                 "handoff_id": sess.handoff_id,
@@ -1863,6 +1981,7 @@ class PaymentHandoffService:
                 "reference_provenance": REFERENCE_PROVENANCE,
                 "created_at": sess.created_at,
                 "updated_at": sess.updated_at,
+                "expires_at": sess.expires_at.isoformat(),
             }
             _assert_no_sensitive_fields(payload, reason="sensitive_data_in_readback")
             return payload

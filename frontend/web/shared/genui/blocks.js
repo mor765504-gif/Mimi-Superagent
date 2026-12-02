@@ -2,8 +2,57 @@ import { CATALOG_VERSION, GENUI_BUDGETS } from './catalog.js';
 import { guBuild, guHTML, guPlainText, guEval, guScope, guV, guN, guPrepareSyntax, guPrepareRender, guPreparePlain, guCountWork, guDependencyValues, esc, parseDataListProp, extractChartData } from './renderer.js';
 import { projectBlockPlainText } from './plain-projector.js';
 import { actionKind } from '../../features/gu_actions/actions.js';
-import { hasCommercePaymentTags, renderCommercePaymentBlock } from './templates/commerce-payment.js';
-import { hasLifeAppleCloudTags, LIFE_APPLE_CLOUD_TAGS, renderLifeAppleCloudBlock } from './templates/life-apple-cloud.js';
+import { canonicalCommercePayload, hasCommercePaymentTags, hmacSha256Hex, renderCommercePaymentBlock } from './templates/commerce-payment.js';
+import { extractLifeAppleCloudBlocksFromMarkup, hasLifeAppleCloudTags, LIFE_APPLE_CLOUD_TAGS, renderLifeAppleCloudBlock } from './templates/life-apple-cloud.js';
+
+export const SIGNED_LIFE_TAGS = Object.freeze(['TransactionApproval', 'PaymentHandoff', 'Cancellation', 'RefundStatus']);
+const signedLifeCardHTML = new RegExp(`data-lac-tag="(?:${SIGNED_LIFE_TAGS.join('|')})"`);
+const isLifeTag = tag => Object.hasOwn(LIFE_APPLE_CLOUD_TAGS, tag);
+
+export function isLifeAppleCloudBlock(block) {
+ return Boolean(block && (block.kind === 'life_apple_cloud' || block.life_apple_cloud_block ||
+  isLifeTag(block.type || block.tag) || hasLifeAppleCloudTags(block.raw_markup) ||
+  (Array.isArray(block.blocks) && block.blocks.some(isLifeAppleCloudBlock))));
+}
+
+function lifeSignatureErrors(block, options) {
+ if (typeof block.raw_markup === 'string' && !block.type && !block.tag && !Array.isArray(block.blocks)) {
+  return extractLifeAppleCloudBlocksFromMarkup(block.raw_markup).blocks.flatMap(node => lifeSignatureErrors(node, options));
+ }
+ if (Array.isArray(block.blocks)) return block.blocks.flatMap(node => node ? lifeSignatureErrors(node, options) : []);
+ const tag = block.type || block.tag;
+ if (!SIGNED_LIFE_TAGS.includes(tag)) return [];
+ const { host_signature: signature, signature_alg: algorithm } = block;
+ if (typeof signature !== 'string' || !/^[0-9a-f]{64}$/.test(signature) || (algorithm && algorithm !== 'hmac-sha256')) {
+  return [`life_signature_required:${tag}`];
+ }
+ try {
+  if (typeof options.verifySignature === 'function') {
+   if (options.verifySignature(block) === true) return [];
+  } else if (typeof options.secretKey === 'string' && options.secretKey) {
+   const expected = hmacSha256Hex(options.secretKey, canonicalCommercePayload(block));
+   let diff = 0;
+   for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ signature.charCodeAt(i);
+   if (diff === 0) return [];
+  } else {
+   return [`life_signature_verifier_missing_fail_closed:${tag}`];
+  }
+ } catch {
+  // A verifier error leaves the card untrusted.
+ }
+ return [`life_signature_invalid:${tag}`];
+}
+
+function rejectedLifeCard(diagnostics) {
+ return {
+  valid: false,
+  actions_enabled: false,
+  diagnostics,
+  blocks: [],
+  html: '<div class="gu-err gu-lac-rejected" role="alert" data-lac-valid="false">组件未通过宿主签名核验</div>',
+  plain_text: '组件未通过宿主签名核验',
+ };
+}
 
 const CONTROL_TAGS = new Set(['Slider', 'Choice', 'Checklist', 'TextInput', 'NumberInput', 'Tabs', 'Fold']);
 const RAW_DATA_ATTRS = Object.freeze({
@@ -58,7 +107,8 @@ export function extractBlocks(content){return createIncrementalParser().full(con
 const inspectionCache=new WeakMap(),controlTreeCache=new WeakMap(),openControlCache=new WeakMap(),openInspection=new WeakMap();
 export function compileBlock(block,parsed,options){const work=compileBlockWork(block,parsed,options);let step;do{step=work.next();}while(!step.done);return step.value;}
 export function* compileBlockWork(block, parsed, options = {}) {
-  if (block && (block.kind === 'commerce_payment' || block.commerce_block || block.type && ['ProductCard','CheckoutSummary','UserTakeoverGate','PaymentReceipt','PriceChangeAlert','PaymentUnknownReconcile'].includes(block.type) || Array.isArray(block.blocks) || hasCommercePaymentTags(block.raw_markup))) {
+  const isLife = isLifeAppleCloudBlock(block);
+  if (!isLife && block && (block.kind === 'commerce_payment' || block.commerce_block || block.type && ['ProductCard','CheckoutSummary','UserTakeoverGate','PaymentReceipt','PriceChangeAlert','PaymentUnknownReconcile'].includes(block.type) || Array.isArray(block.blocks) || hasCommercePaymentTags(block.raw_markup))) {
     const state = structuredClone(block.state || { __cl: {} });
     state.__cl ||= {};
     const {
@@ -108,18 +158,21 @@ export function* compileBlockWork(block, parsed, options = {}) {
       commerce_blocks: rendered.blocks,
     };
   }
-  if (block && (block.kind === 'life_apple_cloud' || block.life_apple_cloud_block || (block.type && Object.prototype.hasOwnProperty.call(LIFE_APPLE_CLOUD_TAGS, block.type)) || hasLifeAppleCloudTags(block.raw_markup))) {
+  if (isLife) {
     const state = structuredClone(block.state || { __cl: {} });
     state.__cl ||= {};
     const {
       leaves: _l, resolveRef: _r, catalog: _c, emit: _e,
-      secretKey: _sk, secret_key: _sk2, ...cleanBlock
+      verifySignature: _vs, secretKey: _sk, secret_key: _sk2, ...cleanBlock
     } = block;
-    const isStructured = Boolean(block.life_apple_cloud_block || block.type) && typeof block.raw_markup !== 'string';
+    const isStructured = Boolean(block.life_apple_cloud_block || block.type || block.tag || Array.isArray(block.blocks)) && typeof block.raw_markup !== 'string';
     const rawTarget = block.life_apple_cloud_block && typeof block.life_apple_cloud_block === 'object'
       ? block.life_apple_cloud_block
       : cleanBlock;
-    const rendered = renderLifeAppleCloudBlock(rawTarget, { resolveRef: options?.resolveRef });
+    const signatureErrors = lifeSignatureErrors(rawTarget, options);
+    const rendered = signatureErrors.length
+      ? rejectedLifeCard([...new Set(signatureErrors)])
+      : renderLifeAppleCloudBlock(rawTarget, { resolveRef: options?.resolveRef, lang: options?.lang });
     const diagnostics = [...(rendered.diagnostics || [])];
     if (!isStructured) {
       if (cleanBlock.closed === false) diagnostics.push('mimi-ui 围栏尚未闭合');
@@ -139,10 +192,11 @@ export function* compileBlockWork(block, parsed, options = {}) {
       controls: {},
       actions_enabled: enabled,
       diagnostics,
-      html: rendered.html,
+      html: enabled ? rendered.html : rendered.html.replaceAll('<button type="button" class="gu-lac-btn', '<button type="button" disabled class="gu-lac-btn'),
       plain_text: rendered.plain_text,
       actions: {},
       life_apple_cloud_blocks: rendered.blocks,
+      life_host_attested: valid && rendered.blocks.some(node => SIGNED_LIFE_TAGS.includes(node?.type || node?.tag)),
     };
   }
   const catalog = options?.catalog ?? block.catalog;
@@ -254,7 +308,7 @@ export function* compileBlockWork(block, parsed, options = {}) {
   }
   // Generate first in inert mode to collect all native expression/render diagnostics.
   yield* guPrepareRender(root,guBuild(m).X);
-  guHTML(m);
+  const previewHTML=guHTML(m);
   // U14 owns action semantics; check the actual evaluated declarations before enabling UI.
   for(const [key,action] of Object.entries(m.ui.acts)) {
     try { actionKind(action); } catch(error) { D.push(`动作 ${key}：${error.message}`); }
@@ -263,6 +317,11 @@ export function* compileBlockWork(block, parsed, options = {}) {
   if(!root.k.length) diagnostics.push('没有可渲染的目录内容');
   if(!cleanBlock.closed) diagnostics.push('mimi-ui 围栏尚未闭合');
   if(cleanBlock.catalog_version!==CATALOG_VERSION) diagnostics.push('目录版本不匹配');
+  // Generic ToolCard can render Life cards from JSON or evaluated props. Signed
+  // cards must enter through the attested Life block path above.
+  if(signedLifeCardHTML.test(previewHTML)) {
+    return {...cleanBlock,state,...rejectedLifeCard(['life_signature_required:ToolCard']),render_ready:false,local_interactive:false,action_ready:false,controls:{},actions:{}};
+  }
   const valid=diagnostics.length===0;
   // compileBlock also serves U26's pure syntax exporter (no identity metadata).
   // Runtime stores always supply native_identity, including explicit pending.

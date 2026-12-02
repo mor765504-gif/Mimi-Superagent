@@ -1,5 +1,6 @@
 """Directed regressions for the two U03 Luna source findings."""
 from test_adapter import CoreCase, NOW, IDENTITY
+from core.tests.authority_fixture import trusted_tools
 from server.features.mimi_today_brief.adapter import BriefAdapter, BoundCoreTools
 from assisthub_core.contracts import make_tool_response
 from assisthub_core.tools.registry import ToolContext
@@ -53,7 +54,8 @@ class CoreOutageTest(unittest.TestCase):
             raise OSError('isolated snapshot unreadable')
 
         core = BoundCoreTools({('test-owner', 'test-profile'): ToolContext(
-            broken_reader, {}, now=lambda: NOW)})
+            broken_reader, {}, now=lambda: NOW, owner_ref='test-owner', scope='test-profile',
+            **trusted_tools(principal='test-owner', scope='test-profile'))})
         self.assert_outage(self.adapter(core).today(IDENTITY),
                            'canonical_snapshot_unavailable', NOW.isoformat())
 
@@ -63,6 +65,14 @@ class CoreOutageTest(unittest.TestCase):
                 raise OSError('Core socket closed')
 
         self.assert_outage(self.adapter(Core()).today(IDENTITY), 'Core socket closed', None)
+
+    def test_malformed_brief_is_unavailable_and_other_sections_survive(self):
+        class Core:
+            def call(self, name, payload, identity):
+                return {'status': 'ok', 'as_of': NOW.isoformat(), 'data': ['invalid']}
+
+        self.assert_outage(self.adapter(Core()).today(IDENTITY),
+                           'Core brief returned no data object', NOW.isoformat())
 
     def test_one_failed_section_keeps_other_core_sections_independent(self):
         sections = {

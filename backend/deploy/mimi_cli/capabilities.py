@@ -3,6 +3,9 @@ from pathlib import Path
 from dataclasses import dataclass
 
 from .config import validate_config
+from .native_service_registry import ChannelRegistry, NativeServiceRegistry
+from .native_service_registry import PROVENANCES as NS01_PROVENANCES
+from .native_service_registry import TIERS as NS01_TIERS
 
 FULL_DOMAINS = ('Core', 'Lark', 'Google', 'Memory', 'Search', 'Student', 'Intake')
 
@@ -518,9 +521,17 @@ def check_skill_external_action_guard(
 
 # --- NS01: Canonical Native Service Registry & Orthogonal State Projection ---
 
-NS01_PROVENANCES = ('official_mcp', 'official_sdk', 'community_mcp', 'excluded')
-NS01_TIERS = ('A', 'B', 'C', 'D', 'E', 'EXCLUDED')
 NS01_ORTHOGONAL_STATES = ('discovery_state', 'auth_state', 'probe_state', 'readback_state')
+
+_ISO_3166_ALPHA2 = frozenset('''
+AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ
+CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR
+GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP
+KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT
+MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW
+SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG
+UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW
+'''.split())
 
 
 def resolve_native_service_availability(
@@ -533,12 +544,15 @@ def resolve_native_service_availability(
     auth_state: str,
     probe_state: str,
     readback_state: str,
+    execution_boundary: str = 'standard_mcp',
 ) -> str:
     """Honesty invariant: unverified, excluded, or channel-only providers NEVER report READY."""
     if excluded or channel_only or provenance == 'excluded':
         return 'EXCLUDED'
     if not enabled:
         return 'DISABLED'
+    if execution_boundary != 'standard_mcp' or provenance == 'unverified_candidate':
+        return 'UNVERIFIED'
     if probe_state != 'PROBED_OK' or readback_state != 'READBACK_OK':
         return 'UNVERIFIED'
     if provenance == 'official_mcp' and not official_mcp_verified:
@@ -548,19 +562,18 @@ def resolve_native_service_availability(
     return 'READY'
 
 
-def get_native_service_registry(*, grant_manager=None, channel_registry=None, clock=None):
-    """Instantiate the canonical 277-record NS01-NS02 NativeServiceRegistry."""
-    from .native_service_registry import NativeServiceRegistry
+def get_native_service_registry(*, grant_manager=None, channel_registry=None, clock=None) -> NativeServiceRegistry:
+    """Instantiate the native service registry with its base and incremental records."""
     return NativeServiceRegistry(
         grant_manager=grant_manager,
         channel_registry=channel_registry,
         clock=clock,
+        include_incremental=True,
     )
 
 
-def get_channel_registry():
+def get_channel_registry() -> ChannelRegistry:
     """Return the separated NS01 ChannelRegistry projection."""
-    from .native_service_registry import ChannelRegistry
     return ChannelRegistry()
 
 
@@ -569,10 +582,28 @@ def build_native_service_catalog(
     tier: str | None = None,
     provenance: str | None = None,
     include_excluded: bool = True,
+    country_code: str | None = None,
 ) -> list[dict]:
-    """Return canonical NS01 candidate records with orthogonal state & availability."""
-    return get_native_service_registry().list_records(
+    """Project canonical records and optionally restrict them to a country."""
+    records = get_native_service_registry().list_records(
         tier=tier,
         provenance=provenance,
         include_excluded=include_excluded,
     )
+    if country_code is None:
+        return records
+    code = country_code.strip().upper() if isinstance(country_code, str) else ''
+    if code not in _ISO_3166_ALPHA2:
+        raise ValueError(f'invalid_iso_country_code:{country_code}')
+    return [
+        record for record in records
+        if code not in record['blocked_regions']
+        and (code in record['supported_regions'] or 'GLOBAL' in record['supported_regions'])
+    ]
+
+
+def filter_services_by_region(country_code: str) -> list[dict]:
+    """Return non-excluded catalog records with documented coverage for an ISO country."""
+    if country_code is None:
+        raise ValueError('invalid_iso_country_code:None')
+    return build_native_service_catalog(country_code=country_code, include_excluded=False)

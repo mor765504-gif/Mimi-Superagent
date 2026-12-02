@@ -1,6 +1,7 @@
 """PAY01-PAY02 Payment Sandbox, Sensitive-Field Redactor & MGRS E3/G12 User Takeover Gate."""
 from __future__ import annotations
 
+from collections.abc import Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -226,6 +227,8 @@ def _strip_verified_hex_metadata(payload: dict[str, Any]) -> dict[str, Any]:
             continue
         if k == "host_signature" and isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v):
             continue
+        if k == "auth_context_hash" and isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v):
+            continue
         if k == "takeover_nonce" and isinstance(v, str) and re.fullmatch(r"[0-9a-f]{16,64}", v):
             continue
         if k == "effect_id" and isinstance(v, str) and re.fullmatch(r"[0-9a-f]{12,64}", v):
@@ -271,6 +274,23 @@ def verify_commerce_block_signature(
 
 def verify_commerce_block(payload: dict[str, Any], *, secret_key: str) -> bool:
     return verify_commerce_block_signature(payload, secret_key=secret_key, require_verifier=True)
+
+
+def verify_payment_approval(
+    proof: Any,
+    expected: Mapping[str, Any],
+    *,
+    verifier: Callable[[Any, Mapping[str, Any]], bool] | None,
+) -> bool:
+    """Require a host verifier to authenticate the proof against the entire server scope."""
+    if callable(verifier) and isinstance(proof, (str, Mapping)) and proof:
+        try:
+            if verifier(proof, expected) is True:
+                return True
+        except Exception:
+            # A failed verification is a denial. Verifier errors may contain proof data.
+            pass
+    raise MGRSE3G12Violation("valid_host_user_approval_proof_required")
 
 
 def _sanitize_sse_string(chunk: str) -> str:
@@ -1376,20 +1396,40 @@ class PaymentSandboxService:
         actor: str = "user",
         user_authenticated: bool = True,
         adapter: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+        approval_verifier: Callable[[Mapping[str, Any]], bool] | None = None,
     ) -> dict[str, Any]:
         """Validate user takeover + sandbox card in memory, discard PAN/CVV/expiry, and execute idempotently."""
         if actor != "user":
             raise MGRSE3G12Violation(f"actor_cannot_submit_payment:{actor}")
-        if user_authenticated is not True:
+        if approval_verifier is None and user_authenticated is not True:
             raise MGRSE3G12Violation("user_authentication_required_for_payment_takeover")
-        if not isinstance(idempotency_key, str) or not idempotency_key.strip():
-            raise PaymentSandboxError("idempotency_key_required", code="INVALID_IDEMPOTENCY_KEY")
-        idem = idempotency_key.strip()
 
         with self._lock:
             order = self._require_order(order_id, principal=principal)
             if not isinstance(takeover_nonce, str) or not takeover_nonce.strip():
                 raise MGRSE3G12Violation("invalid_or_consumed_takeover_nonce")
+            if approval_verifier is not None:
+                challenge = order.active_challenge
+                if challenge is None or takeover_nonce != challenge.takeover_nonce:
+                    raise MGRSE3G12Violation("invalid_or_consumed_takeover_nonce")
+                # The sandbox has no authoritative merchant web origin. The host
+                # attests the server-owned sandbox merchant and provider instead.
+                expected = {
+                    "action": "payment_sandbox.submit",
+                    "principal": principal,
+                    "order_id": order.order_id,
+                    "merchant_id": order.merchant_id,
+                    "provider": order.provider,
+                    "amount_minor": order.amount_minor,
+                    "currency": order.currency,
+                    "nonce": challenge.takeover_nonce,
+                    "expires_at": challenge.expires_at.isoformat(),
+                }
+                if approval_verifier(expected) is not True or self._clock() >= challenge.expires_at:
+                    raise MGRSE3G12Violation("valid_host_user_approval_proof_required")
+            if not isinstance(idempotency_key, str) or not idempotency_key.strip():
+                raise PaymentSandboxError("idempotency_key_required", code="INVALID_IDEMPOTENCY_KEY")
+            idem = idempotency_key.strip()
             prior = self._by_idempotency.get((order_id, idem))
             if prior is not None:
                 if order.status == "UNKNOWN":
@@ -1721,13 +1761,19 @@ class PaymentSandboxService:
         order_id: str,
         *,
         principal: str,
-        adapter: Callable[[str, str], dict[str, Any]],
+        adapter: Callable[[str, str], dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Reconcile an UNKNOWN order via provider readback by (order_id, effect_id); never double charges."""
         with self._lock:
             order = self._require_order(order_id, principal=principal)
             if order.status != "UNKNOWN" or not order.effect_id:
                 raise PaymentSandboxError(f"order_not_in_unknown_state:{order.status}", code="NOT_UNKNOWN")
+            if not callable(adapter):
+                return {
+                    "status": "UNKNOWN",
+                    "reconcile_required": True,
+                    "reason": "WAIT_PROVIDER_RECONCILE",
+                }
             readback = adapter(order.order_id, order.effect_id)
             provider_status = str(readback.get("status", "UNKNOWN")).upper()
             if provider_status == "SUCCEEDED":

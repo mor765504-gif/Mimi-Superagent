@@ -5,6 +5,7 @@ state transitions across *all* clients. No local state is authoritative.
 """
 from __future__ import annotations
 from copy import deepcopy
+from contextlib import contextmanager
 import asyncio
 import re
 import threading
@@ -210,6 +211,7 @@ class AsyncTakeover:
 MIMI_BROWSER_APP = 'mimi_browser'
 HANDOFF_BROWSER_APP = MIMI_BROWSER_APP
 HANDOFF_REASONS = frozenset({'login', 'mfa', 'payment', 'captcha'})
+SENSITIVE_CAPTURE_SIGNALS = frozenset({'sensitive_input_guard', 'vault_reveal', 'payment_handoff'})
 USER_TAKEOVER_REASONS = frozenset({'manual'})
 ALL_HANDOFF_REASONS = HANDOFF_REASONS | USER_TAKEOVER_REASONS
 HANDOFF_STATUSES = frozenset({'waiting_user', 'resumed', 'cancelled'})
@@ -406,6 +408,34 @@ class HandoffCoordinator:
         self._provider_auth: dict[str, dict] = {}
         self._control_states: dict[str, dict] = {}
         self._events: list[dict] = []
+        self._capture_pauses: dict[str, tuple[str | None, str]] = {}
+
+    def pause_sensitive_capture(self, reason: str, *, session_id: str | None = None) -> str:
+        """Hold capture for one session, or for all sessions when the host has no session ID."""
+        if reason not in SENSITIVE_CAPTURE_SIGNALS:
+            raise ValueError('invalid_capture_pause_signal')
+        if session_id is not None:
+            _valid_handoff_text(session_id, field='session_id')
+        with self._lock:
+            token = uuid.uuid4().hex
+            self._capture_pauses[token] = (session_id, reason)
+            return token
+
+    def release_sensitive_capture(self, token: str) -> None:
+        with self._lock:
+            self._capture_pauses.pop(token, None)
+
+    @contextmanager
+    def sensitive_input_guard(self, *, session_id: str | None = None, reason: str = 'sensitive_input_guard'):
+        token = self.pause_sensitive_capture(reason, session_id=session_id)
+        try:
+            yield
+        finally:
+            self.release_sensitive_capture(token)
+
+    def is_sensitive_capture_paused(self, session_id: str) -> bool:
+        with self._lock:
+            return any(sid is None or sid == session_id for sid, _ in self._capture_pauses.values())
 
     def _emit_event(
         self,
@@ -742,6 +772,8 @@ class HandoffCoordinator:
     def is_screenshot_blocked(self, session_id: str) -> bool:
         """Block screenshot capture whenever user is handling a sensitive gated handoff."""
         with self._lock:
+            if self.is_sensitive_capture_paused(session_id):
+                return True
             ids = self._session_handoffs.get(session_id, ())
             return any(
                 self._handoffs[hid]['status'] == 'waiting_user'

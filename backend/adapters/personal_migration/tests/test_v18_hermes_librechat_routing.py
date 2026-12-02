@@ -15,6 +15,7 @@ Verifies:
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,8 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+from zipfile import ZIP_DEFLATED, ZipFile
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 FRONTEND_DIR = REPO_ROOT / "frontend"
@@ -46,12 +49,15 @@ from adapters.personal_migration import (
 )
 from adapters.personal_migration.models import ScanReport, canonical_json_sha256, utc_now_iso
 from adapters.plugin_gateway import UnifiedPluginGateway
+from assisthub_core.memory_service import MemoryService, bind_host_memory
+from assisthub_core.store import Store
 from deploy.mimi_cli.mimi_onboarding import FirstRunFlow
 from frontend.server.app import App, Request
 from frontend.server.features.attachments.feature import list_library_attachments
 from frontend.server.features.mimi_memory.feature import MemoryBackend
 from frontend.server.features.personal_migration.feature import register as register_migration_feature
 from frontend.server.features.target_role.feature import list_imported_chat_history
+from frontend.server.shared.transport import ApiError
 
 
 class _InMemoryCoreMemoryClient:
@@ -342,26 +348,30 @@ class TestV18ImportAndMigration(unittest.TestCase):
         )
 
         # Build UI26 App with real services (single DB / store, NO second DB)
+        caller = dict(self.identity)
         app = App(
             FRONTEND_DIR,
             services={
                 "plugin_gateway": gw,
                 "mimi_memory": mem_backend,
-                "migration_allowed_roots": [str(self.roots_dir)],
-                "migration_auth": lambda _req: dict(self.identity),
+                "migration_allowed_roots": {("alice", "default"): [self.roots_dir]},
+                "migration_auth": lambda _req: dict(caller),
             },
         )
         register_migration_feature(app)
 
         def call(method: str, path: str, body: dict | None = None, query: dict | None = None):
-            status, resp_body = app.handle(Request(
-                method=method,
-                path=path,
-                query=query or {},
-                headers={"Content-Type": "application/json"},
-                json=body,
-                body=json.dumps(body).encode("utf-8") if body is not None else b"",
-            ))
+            try:
+                status, resp_body = app.handle(Request(
+                    method=method,
+                    path=path,
+                    query=query or {},
+                    headers={"Content-Type": "application/json"},
+                    json=body,
+                    body=json.dumps(body).encode("utf-8") if body is not None else b"",
+                ))
+            except ApiError as exc:
+                return exc.status, {"error": exc.code}
             if isinstance(resp_body, dict):
                 return status, resp_body
             return status, json.loads(resp_body.body.decode("utf-8"))
@@ -381,6 +391,7 @@ class TestV18ImportAndMigration(unittest.TestCase):
             "mapping": {
                 "n1": {"parent": None, "message": {"author": {"role": "user"}, "create_time": 1730000010, "content": {"content_type": "text", "parts": ["Check spec.pdf"]}, "metadata": {"attachments": [{"id": "att-99", "name": "spec.pdf", "mimeType": "application/pdf", "size": 4096}]}}},
                 "n2": {"parent": "n1", "message": {"author": {"role": "assistant"}, "create_time": 1730000020, "content": {"content_type": "text", "parts": ["Verified spec."]}}},
+                "n3": {"parent": "n2", "message": {"author": {"role": "tool"}, "content": {"content_type": "text", "parts": ["Archived tool approval"]}}},
             },
         }]
         st_parse, chat_scan = call("POST", "/api/features/migration/parse-import", {
@@ -422,6 +433,7 @@ class TestV18ImportAndMigration(unittest.TestCase):
         self.assertEqual(st_apply, 200)
         self.assertTrue(receipt["ok"], msg=repr(receipt))
         self.assertFalse(receipt["idempotent_replay"])
+        self.assertNotIn("Archived tool approval", json.dumps(receipt))
 
         routing = receipt["destination_routing"]
         self.assertEqual(len(routing["chat_history"]["created_session_ids"]), 1)
@@ -488,7 +500,35 @@ class TestV18ImportAndMigration(unittest.TestCase):
         self.assertEqual(len(receipt2["destination_routing"]["memory_management"]["created_memory_keys"]), 0)
         self.assertGreaterEqual(receipt2["destination_routing"]["memory_management"]["deduplicated"], 2)
 
-        # Receipt 3: Rollback removes ONLY newly created items across all 4 destinations & preserves pre-existing!
+        # A scan, plan and migration receipt are bound to the host identity.
+        caller["principal"] = "bob"
+        self.assertEqual(call("POST", "/api/features/migration/scan", {
+            "allowed_roots": [str(self.roots_dir)]
+        })[0], 403)
+        self.assertEqual(call("POST", "/api/features/migration/plan", {"scan_report": combined_report})[0], 404)
+        self.assertEqual(call("POST", "/api/features/migration/apply", {
+            "plan": plan_doc, "install_approved": True,
+        })[0], 404)
+        self.assertEqual(call("POST", "/api/features/migration/rollback", {"receipt": receipt})[0], 403)
+        self.assertEqual(call("GET", "/api/features/migration/destinations")[1], {
+            "chat_history": [], "library": [], "memory_management": [], "capability_center": [],
+        })
+        caller["principal"] = "alice"
+        forged = {**plan_doc, "operations": []}
+        self.assertEqual(call("POST", "/api/features/migration/apply", {
+            "plan": forged, "install_approved": True,
+        })[0], 409)
+        self.assertEqual(call("POST", "/api/features/migration/rollback", {
+            "receipt": {"migration_id": "made-up", "created_plugin_ids": receipt["created_plugin_ids"]},
+        })[0], 404)
+
+        # Receipt 3: An unconfirmed withdrawal stays retryable. The next undo removes only this migration's records.
+        with patch.object(mem_backend, "mutate", return_value={"receipt": {"applied": None}}):
+            failed_undo, _ = call("POST", "/api/features/migration/rollback", {"migration_id": receipt["migration_id"]})
+        self.assertEqual(failed_undo, 409)
+        status_after_failure = call("GET", "/api/features/migration/status", query={"migration_id": receipt["migration_id"]})[1]
+        self.assertFalse(status_after_failure["migration"]["rolled_back"])
+
         st_rb, rb = call("POST", "/api/features/migration/rollback", {
             "migration_id": receipt["migration_id"],
         })
@@ -508,6 +548,135 @@ class TestV18ImportAndMigration(unittest.TestCase):
 
         # Verify ZERO second SQLite DB anywhere
         self._assert_no_second_sqlite()
+
+    def test_real_core_memory_dedup_and_undo_preserve_existing_and_corrected_facts(self) -> None:
+        store = Store(self.state_root / "core.db", self.state_root / "blobs")
+        self.addCleanup(store.close)
+        grant = {"scope": "user:personal", "owner_ref": "alice", "read": True, "write": True}
+        core = MemoryService(
+            store, {"alice-memory": grant}, lambda: datetime.now(timezone.utc),
+            recovery_guard=bind_host_memory(store, provision=True),
+        )
+
+        class CorePort:
+            def memory(self, operation, args, *, selector):
+                return core.call(operation, args, selector)
+
+        memory = MemoryBackend(CorePort(), [{
+            **grant, "principal": "alice", "profile": "default", "selector": "alice-memory",
+        }])
+        existing = memory.mutate(self.identity, "remember", {
+            "scope": grant["scope"], "subject_key": "existing", "summary": "Prefer existing defaults",
+            "request_key": "seed-existing", "expected_scope_revision": "0", "expected_version": 0,
+        })
+        self.assertTrue(existing["receipt"]["applied"])
+
+        item = parse_quick_memory_text("- Prefer existing defaults\n- Prefer tab indentation\n- Prefer dry runs")
+        digest = canonical_json_sha256(item.to_dict())
+        scan = ScanReport(
+            scan_id="scan-core-memory", scanned_at=utc_now_iso(), host_label="local-host",
+            allowed_roots=(), items=(item,), blocked_paths=(),
+            coverage=compute_coverage_summary([item]), scan_digest=digest,
+        )
+        gw = UnifiedPluginGateway(self.state_root)
+        self.addCleanup(gw.shutdown)
+        mgr = PersonalMigrationManager(gateway=gw)
+        plan = plan_migration(self.identity, scan)
+        services = {"mimi_memory": memory}
+        receipt = apply_migration(gw, self.identity, plan, manager=mgr, destination_services=services)
+        self.assertTrue(receipt.ok, receipt.error)
+        routing = receipt.destination_routing["memory_management"]
+        self.assertEqual(routing["deduplicated"], 1)
+        self.assertEqual(len(routing["created_memory_keys"]), 2)
+
+        snapshot = memory.snapshot(self.identity, grant["scope"])
+        fact = next(row for row in snapshot["facts"] if "tab indentation" in row["summary"])
+        correction = memory.mutate(self.identity, "remember", {
+            "scope": grant["scope"], "subject_key": fact["subject_key"], "summary": "Prefer space indentation",
+            "request_key": "correct-indent", "expected_scope_revision": snapshot["scope_revision"],
+            "expected_version": fact["version"],
+        })
+        self.assertTrue(correction["receipt"]["applied"])
+        self.assertEqual(mgr.search_memories(self.identity, query="space indentation", mimi_memory=memory)["count"], 1)
+        undo = rollback_migration(gw, self.identity, receipt.migration_id, manager=mgr, destination_services=services)
+        self.assertFalse(undo.errors)
+        self.assertEqual(len(undo.removed_memory_keys), 1)
+        self.assertEqual(
+            {row["summary"] for row in memory.snapshot(self.identity, grant["scope"])["facts"]},
+            {"Prefer existing defaults", "Prefer space indentation"},
+        )
+        replay = apply_migration(gw, self.identity, plan, manager=mgr, destination_services=services)
+        self.assertTrue(replay.ok, replay.error)
+        self.assertNotEqual(replay.migration_id, receipt.migration_id)
+        self.assertEqual(replay.destination_routing["memory_management"]["skipped_withdrawn"], 1)
+        self.assertEqual(mgr.search_memories(self.identity, query="dry runs", mimi_memory=memory)["count"], 0)
+
+    def test_authorized_takeout_zip_history_conflict_and_reimport(self) -> None:
+        gw = UnifiedPluginGateway(self.state_root)
+        self.addCleanup(gw.shutdown)
+        app = App(FRONTEND_DIR, services={
+            "plugin_gateway": gw,
+            "migration_auth": lambda _req: dict(self.identity),
+        })
+        register_migration_feature(app)
+
+        def post(action, body):
+            try:
+                status, response = app.handle(Request(
+                    method="POST", path=f"/api/features/migration/{action}", query={},
+                    headers={}, json=body, body=b"",
+                ))
+            except ApiError as exc:
+                return exc.status, {"error": exc.code}
+            return status, response if isinstance(response, dict) else json.loads(response.body)
+
+        archive = self.roots_dir / "takeout.zip"
+        entry_name = "Takeout/My Activity/Gemini Apps/MyActivity.json"
+        activity = [{"title": "Prompted Hello", "time": "2026-12-01T01:02:03Z", "subtitles": [{
+            "name": "password: \"example phrase with spaces\"",
+        }]}]
+        with ZipFile(archive, "w", ZIP_DEFLATED) as bundle:
+            bundle.writestr(entry_name, json.dumps(activity))
+        request = {"source_path": str(archive), "source_type": "gemini"}
+        self.assertEqual(post("parse-import", {**request, "allowed_roots": [str(self.roots_dir)]})[0], 403)
+        app.services["migration_allowed_roots"] = [self.roots_dir]
+        credential_file = self.roots_dir / "auth.json"
+        credential_file.write_text('{"credentials": ["example fixture value"]}', encoding="utf-8")
+        self.assertEqual(post("parse-import", {"source_path": str(credential_file), "source_type": "quick-memory"})[0], 403)
+        self.assertEqual(post("scan", {"client_specs": [{"path": str(credential_file)}]})[0], 403)
+
+        def plan_archive():
+            status, scan = post("parse-import", request)
+            self.assertEqual(status, 200, scan)
+            self.assertNotIn("example phrase", json.dumps(scan))
+            status, plan = post("plan", {"scan_id": scan["scan_id"]})
+            self.assertEqual(status, 200, plan)
+            return plan
+
+        original = plan_archive()
+        status, imported = post("apply", {"plan": original, "install_approved": True})
+        self.assertEqual(status, 200, imported)
+        self.assertTrue(imported["ok"])
+        destination = list_imported_chat_history(app.services, self.identity)
+        self.assertEqual([msg["text"] for msg in destination[0]["messages"]], ["Hello", "[REDACTED]"])
+
+        activity[0]["title"] = "Prompted Changed"
+        with ZipFile(archive, "w", ZIP_DEFLATED) as bundle:
+            bundle.writestr(entry_name, json.dumps(activity))
+        changed = plan_archive()
+        status, rejected = post("apply", {"plan": changed, "install_approved": True})
+        self.assertEqual(status, 200, rejected)
+        self.assertFalse(rejected["ok"])
+        self.assertEqual(rejected["error"]["code"], "E_EXISTING_CONFLICT")
+        self.assertEqual(list_imported_chat_history(app.services, self.identity), destination)
+
+        self.assertTrue(post("rollback", {"migration_id": imported["migration_id"]})[1]["ok"])
+        self.assertTrue(post("apply", {"plan": changed, "install_approved": True})[1]["ok"])
+        self.assertEqual(list_imported_chat_history(app.services, self.identity)[0]["messages"][0]["text"], "Changed")
+
+        with ZipFile(archive, "w") as bundle:
+            bundle.writestr("../" + entry_name, json.dumps(activity))
+        self.assertEqual(post("parse-import", request)[0], 400)
 
     def test_mimi_onboarding_post_setup_shortcut_gating(self) -> None:
         """Verify first-run onboarding migration shortcut unlocks ONLY AFTER model & execution env config."""

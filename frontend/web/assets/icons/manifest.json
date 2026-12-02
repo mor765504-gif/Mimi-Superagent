@@ -208,6 +208,15 @@
       "source_url": "https://raw.githubusercontent.com/glincker/thesvg/926287a24607a7e814514e2b99dc6742551a3cf1/public/icons/tencentcloud/color.svg",
       "brand_color_preserved": true
     },
+    "tencent_cloud": {
+      "path": "/web/assets/icons/brand/tencent_cos.svg",
+      "upstream": "thesvg",
+      "repo": "glincker/thesvg",
+      "commit": "926287a24607a7e814514e2b99dc6742551a3cf1",
+      "license": "MIT",
+      "source_url": "https://raw.githubusercontent.com/glincker/thesvg/926287a24607a7e814514e2b99dc6742551a3cf1/public/icons/tencentcloud/color.svg",
+      "brand_color_preserved": true
+    },
     "tencent": {
       "path": "/web/assets/icons/brand/tencent.svg",
       "upstream": "thesvg",
@@ -929,6 +938,25 @@
       "monochrome": true,
       "upstream_blob_sha": "536e713902f68124e76a7f15e31455c5eb69247a",
       "sha256": "89eb7de9f0d02a41cfecd9109e253d7fd3529e27467dee4254faa67f3ac21451"
+    }
+  },
+  "payment": {
+    "repo": "elestyle/elepay-payment-logos",
+    "commit": "1d2caa44bc7782034959552f8c016e64c92953da",
+    "usage_terms": "/web/assets/icons/payment/THIRD_PARTY_NOTICES.md",
+    "icons": {
+      "visa": {
+        "path": "/web/assets/icons/payment/creditcard_visa.png",
+        "sha256": "3d65b25ef18f8e117ddf3c81bcf360144d9ec845c19d11f9b066fd1e3220baf7"
+      },
+      "mastercard": {
+        "path": "/web/assets/icons/payment/creditcard_mastercard.png",
+        "sha256": "88276c54788017baa7f34402446b8befaf336d693f38c8eccba010af9afb37c3"
+      },
+      "unionpay": {
+        "path": "/web/assets/icons/payment/unionpay.png",
+        "sha256": "db2754cbf20e614fd89774a875d1d963e1158fe0ce6425101f8202a7e0fa122a"
+      }
     }
   },
   "system": {

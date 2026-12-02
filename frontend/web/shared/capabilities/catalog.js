@@ -428,8 +428,15 @@ export function buildAuthQueue(allEntriesById, selectedIds, authRequiredIds, aut
 // --- NS01: Canonical Native Service Provenance, Channel Separation & Orthogonal State ---
 
 export const SERVICE_PROVENANCES = Object.freeze([
-  'official_mcp', 'official_sdk', 'community_mcp', 'excluded',
+  'official_mcp', 'official_sdk', 'community_mcp', 'unverified_candidate', 'excluded',
 ]);
+const ATTRIBUTION_BY_PROVENANCE = Object.freeze({
+  official_mcp: 'official_first_party',
+  official_sdk: 'official_sdk_wrapped',
+  community_mcp: 'community_unofficial',
+  unverified_candidate: 'unverified_candidate',
+  excluded: 'excluded',
+});
 export const SERVICE_TIERS = Object.freeze(['A', 'B', 'C', 'D', 'E', 'EXCLUDED']);
 export const CHANNEL_ROLES = Object.freeze([
   'channel_only', 'native_channel', 'api_consumer_channel', 'optional_org_channel_and_service',
@@ -480,7 +487,8 @@ export function resolveOrthogonalServiceReadiness({
   enabled = true,
   excluded = false,
   channel_only = false,
-  provenance = 'official_sdk',
+  provenance = 'unverified_candidate',
+  execution_boundary = 'standard_mcp',
   official_mcp_verified = false,
   auth_state = 'UNCONFIGURED',
   probe_state = 'NOT_PROBED',
@@ -488,6 +496,7 @@ export function resolveOrthogonalServiceReadiness({
 } = {}) {
   if (excluded || channel_only || provenance === 'excluded') return 'EXCLUDED';
   if (!enabled) return 'DISABLED';
+  if (execution_boundary !== 'standard_mcp' || provenance === 'unverified_candidate') return 'UNVERIFIED';
   if (probe_state !== 'PROBED_OK' || readback_state !== 'READBACK_OK') return 'UNVERIFIED';
   if (provenance === 'official_mcp' && official_mcp_verified !== true) return 'UNVERIFIED';
   if (auth_state !== 'AUTHORIZED' && auth_state !== 'NOT_REQUIRED') return 'AUTH_REQUIRED';
@@ -499,31 +508,37 @@ export function validateNativeServiceRecord(record) {
     throw new Error('native_service_record_invalid');
   }
   const id = record.service_id.trim();
-  const provenance = SERVICE_PROVENANCES.includes(record.provenance) ? record.provenance : null;
-  if (!provenance) throw new Error(`invalid_service_provenance:${id}`);
+  if (!SERVICE_PROVENANCES.includes(record.provenance)) throw new Error(`invalid_service_provenance:${id}`);
   const tier = SERVICE_TIERS.includes(record.tier) ? record.tier : null;
   if (!tier) throw new Error(`invalid_service_tier:${id}`);
+  const claimsOfficial = record.provenance === 'official_mcp' || record.provenance === 'official_sdk';
+  const provenance = tier === 'E' && claimsOfficial ? 'unverified_candidate' : record.provenance;
+  const executionBoundary = record.execution_boundary ?? 'standard_mcp';
   const channelOnly = record.channel_only === true || isChannelOnlyService(id);
   const excluded = record.excluded === true || isExcludedService(id) || provenance === 'excluded';
-  const discovery_state = DISCOVERY_STATES.includes(record.discovery_state)
-    ? record.discovery_state
+  const state = record.states ?? record;
+  const discovery_state = DISCOVERY_STATES.includes(state.discovery_state)
+    ? state.discovery_state
     : (excluded ? 'EXCLUDED' : 'CANDIDATE');
-  const auth_state = AUTH_STATES.includes(record.auth_state)
-    ? record.auth_state
+  const auth_state = AUTH_STATES.includes(state.auth_state)
+    ? state.auth_state
     : (excluded ? 'DENIED' : 'UNCONFIGURED');
-  const probe_state = PROBE_STATES.includes(record.probe_state)
-    ? record.probe_state
+  const probe_state = PROBE_STATES.includes(state.probe_state)
+    ? state.probe_state
     : (excluded ? 'UNSUPPORTED' : 'NOT_PROBED');
-  const readback_state = READBACK_STATES.includes(record.readback_state)
-    ? record.readback_state
+  const readback_state = READBACK_STATES.includes(state.readback_state)
+    ? state.readback_state
     : 'NOT_VERIFIED';
+  const officialMcpVerified = provenance === 'official_mcp'
+    && executionBoundary === 'standard_mcp' && state.official_mcp_verified === true;
 
   const availability = resolveOrthogonalServiceReadiness({
-    enabled: record.enabled !== false && !excluded,
+    enabled: state.enabled !== false && !excluded,
     excluded,
     channel_only: channelOnly,
     provenance,
-    official_mcp_verified: record.official_mcp_verified === true,
+    execution_boundary: executionBoundary,
+    official_mcp_verified: officialMcpVerified,
     auth_state,
     probe_state,
     readback_state,
@@ -535,9 +550,21 @@ export function validateNativeServiceRecord(record) {
 
   return {
     ...record,
+    ...(record.states && { states: { ...state, official_mcp_verified: officialMcpVerified } }),
     service_id: id,
     tier,
     provenance,
+    attribution_tier: ATTRIBUTION_BY_PROVENANCE[provenance],
+    is_official: provenance === 'official_mcp' || provenance === 'official_sdk',
+    official_mcp_verified: officialMcpVerified,
+    official_owner: record.official_owner ?? null,
+    license_spdx: record.license_spdx ?? null,
+    commercial_terms_url: record.commercial_terms_url ?? null,
+    commercial_approval_required: record.commercial_approval_required ?? null,
+    supported_regions: record.supported_regions ?? [],
+    blocked_regions: record.blocked_regions ?? [],
+    account_eligibility: record.account_eligibility ?? [],
+    execution_boundary: executionBoundary,
     channel_only: channelOnly,
     excluded,
     discovery_state,

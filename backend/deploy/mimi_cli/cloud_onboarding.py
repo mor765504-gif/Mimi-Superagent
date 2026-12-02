@@ -19,6 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import base64
 import hashlib
 import json
 import os
@@ -43,7 +44,7 @@ from .mac_confidential import (
 CommandRunner = Callable[..., subprocess.CompletedProcess[str]]
 
 _HOST_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,252}$")
-_USER_RE = re.compile(r"^[a-zA-Z0-9._-]{1,64}$")
+_USER_RE = re.compile(r"^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,63}$")
 
 
 class CloudOnboardingError(RuntimeError):
@@ -121,6 +122,8 @@ class HostImportSpec:
             raise CloudOnboardingError("E_BAD_USERNAME", f"Invalid SSH username: {self.username!r}")
         if type(self.port) is not int or not (1 <= self.port <= 65535):
             raise CloudOnboardingError("E_BAD_PORT", f"Invalid SSH port: {self.port!r}")
+        object.__setattr__(self, "host", self.host.strip())
+        object.__setattr__(self, "username", self.username.strip())
         if self.role not in ("byo_mac", "byo_server"):
             raise CloudOnboardingError("E_BAD_ROLE", f"Invalid role: {self.role!r}")
 
@@ -136,7 +139,7 @@ def verify_ssh_host_key_pinning(
     runner: CommandRunner = _default_runner,
 ) -> dict[str, Any]:
     """Fail-closed SSH host-key verification against pinned `known_hosts` and optional fingerprint."""
-    kh_path = Path(spec.known_hosts_path)
+    kh_path = Path(spec.known_hosts_path).expanduser().resolve()
     if not kh_path.is_file():
         raise SSHHostKeyError(
             "E_SSH_KNOWN_HOSTS_MISSING",
@@ -178,7 +181,7 @@ def verify_ssh_host_key_pinning(
             f"Could not extract pinned host key fingerprint for {spec.host_target!r}",
         )
 
-    if spec.expected_host_key_sha256 and spec.expected_host_key_sha256 not in fp_matches:
+    if spec.expected_host_key_sha256 and set(fp_matches) != {spec.expected_host_key_sha256}:
         raise SSHHostKeyError(
             "E_SSH_HOST_KEY_MISMATCH",
             f"Pinned host key fingerprint mismatch for {spec.host_target!r}",
@@ -202,10 +205,12 @@ def verify_ssh_host_key_pinning(
 
 def build_strict_ssh_argv(spec: HostImportSpec, remote_cmd: str) -> list[str]:
     """Construct SSH argv with strict host-key pinning (`StrictHostKeyChecking=yes`, no agent forwarding)."""
-    kh_path = str(Path(spec.known_hosts_path))
+    kh_path = str(Path(spec.known_hosts_path).expanduser().resolve())
     argv = [
-        "ssh",
+        "ssh", "-F", "/dev/null",
         "-o", "BatchMode=yes",
+        "-o", "GlobalKnownHostsFile=/dev/null",
+        "-o", "UpdateHostKeys=no",
         "-o", "StrictHostKeyChecking=yes",
         "-o", f"UserKnownHostsFile={kh_path}",
         "-o", "ForwardAgent=no",
@@ -213,8 +218,8 @@ def build_strict_ssh_argv(spec: HostImportSpec, remote_cmd: str) -> list[str]:
         "-p", str(spec.port),
     ]
     if spec.ssh_identity_path is not None:
-        argv.extend(["-i", str(spec.ssh_identity_path), "-o", "IdentitiesOnly=yes"])
-    argv.append(f"{spec.username}@{spec.host}")
+        argv.extend(["-i", str(Path(spec.ssh_identity_path).expanduser().resolve()), "-o", "IdentitiesOnly=yes"])
+    argv.extend(["--", f"{spec.username}@{spec.host}"])
     argv.append(remote_cmd)
     return argv
 
@@ -281,6 +286,7 @@ class CloudSKUOption:
             "currency": self.currency,
             "price_source": self.price_source,
             "is_hardware_cvm": self.is_hardware_cvm,
+            "confidential_compute_verified": False,
             "security_tier_estimate": self.security_tier_estimate,
             "is_baseline_test_candidate_only": self.vcpu <= 2 and self.memory_gb <= 4,
             "notes": self.notes,
@@ -356,11 +362,13 @@ TENCENT_INTL_REGIONS: frozenset[str] = frozenset(
     }
 )
 
-TENCENT_PRODUCTS: frozenset[str] = frozenset({"cvm", "lighthouse"})
+TENCENT_PRODUCTS: frozenset[str] = frozenset({"cvm", "lighthouse", "cvd"})
 
 TENCENT_NON_COMMISSION_OFFICIAL_URLS: dict[tuple[str, str], str] = {
     ("cn", "cvm"): "https://cloud.tencent.com/product/cvm",
     ("cn", "lighthouse"): "https://cloud.tencent.com/product/lighthouse",
+    ("cn", "cvd"): "https://cloud.tencent.com/product/cvd",
+    ("intl", "cvd"): "https://intl.cloud.tencent.com/zh/document/product/1167/76076",
     ("intl", "cvm"): "https://intl.cloud.tencent.com/product/cvm",
     ("intl", "lighthouse"): "https://intl.cloud.tencent.com/product/lighthouse",
 }
@@ -395,6 +403,7 @@ NEUTRAL_CLOUD_BUYING_ALTERNATIVES: tuple[dict[str, Any], ...] = (
         "urls": {
             "cvm": TENCENT_NON_COMMISSION_OFFICIAL_URLS[("cn", "cvm")],
             "lighthouse": TENCENT_NON_COMMISSION_OFFICIAL_URLS[("cn", "lighthouse")],
+            "cvd": TENCENT_NON_COMMISSION_OFFICIAL_URLS[("cn", "cvd")],
         },
     },
     {
@@ -406,6 +415,7 @@ NEUTRAL_CLOUD_BUYING_ALTERNATIVES: tuple[dict[str, Any], ...] = (
         "urls": {
             "cvm": TENCENT_NON_COMMISSION_OFFICIAL_URLS[("intl", "cvm")],
             "lighthouse": TENCENT_NON_COMMISSION_OFFICIAL_URLS[("intl", "lighthouse")],
+            "cvd": TENCENT_NON_COMMISSION_OFFICIAL_URLS[("intl", "cvd")],
         },
     },
     {
@@ -492,7 +502,7 @@ def validate_tencent_cps_url(
     - Explicit user/operator authorization (`authorized_by_user=True`).
     - Strict HTTPS + trusted Tencent Cloud host (`cloud.tencent.com` or `intl.cloud.tencent.com`).
     - Region-to-channel host matching and optional query `region=` matching.
-    - Product matching (`cvm` vs `lighthouse`) across path/query hints.
+    - Product matching (`cvm`, `lighthouse`, or `cvd`) across path/query hints.
     - Rejection of hijacked / off-domain redirects in query parameters or `resolved_redirect_url`.
     """
     if not authorized_by_user:
@@ -616,6 +626,13 @@ class TencentCPSReferral:
             "renewal_commission_promised": False,
             "fabricated_referral_code": False,
             "official_direct_url": official_direct_url,
+            "product": prod,
+            "product_name": {
+                "cvm": "Tencent Cloud Virtual Machine",
+                "lighthouse": "Tencent Cloud Lighthouse",
+                "cvd": "Tencent Cloud Virtual Desktop (CVD)",  # Alibaba Wuying is a separate product.
+            }[prod],
+            "confidential_compute_verified": False,
             "neutral_alternatives": list(NEUTRAL_CLOUD_BUYING_ALTERNATIVES),
         }
 
@@ -739,6 +756,311 @@ def build_tencent_cloud_advisor_plan(
 # --- CO01-CO03: Persistent State & Onboarding Coordinator ---
 
 
+
+def _remote_path(path: str) -> str:
+    if path.startswith("~/"):
+        return '"$HOME"/' + shlex.quote(path[2:])
+    return shlex.quote(path)
+
+
+def _runtime_script(job_dir: str, job_id: str, operation: str) -> str:
+    """Own only this installation's unit and private runtime directory."""
+    unit = f"mimi-cloud-{job_id}"
+    return f'root={_remote_path(job_dir)}\nunit={shlex.quote(unit)}\n' + {
+        "install": _RUNTIME_INSTALL,
+        "start": _RUNTIME_CHECK + 'service_start\nhealth\n',
+        "stop": _RUNTIME_CHECK + 'service_stop\nassert_stopped\nprintf "stopped\\n"\n',
+        "health": _RUNTIME_CHECK + 'health\n',
+        "rollback": _RUNTIME_ROLLBACK,
+    }[operation]
+
+
+_RUNTIME_FUNCTIONS = r'''
+service_pid() {
+    case "$(uname -s)" in
+        Linux) systemctl --user show --property=MainPID --value "$unit.service" ;;
+        Darwin) launchctl print "gui/$(id -u)/$unit" | awk '$1=="pid" && $2=="=" {print $3}' ;;
+    esac
+}
+service_start() {
+    case "$(uname -s)" in
+        Linux)
+            systemctl --user enable --now "$root/$unit.service"
+            ;;
+        Darwin)
+            domain="gui/$(id -u)"
+            if ! launchctl print "$domain/$unit" >/dev/null 2>&1; then
+                launchctl bootstrap "$domain" "$root/$unit.plist"
+            fi
+            launchctl kickstart "$domain/$unit"
+            ;;
+    esac
+}
+service_stop() {
+    case "$(uname -s)" in
+        Linux)
+            fragment=$(systemctl --user show -p FragmentPath --value "$unit.service")
+            if [ -n "$fragment" ]; then
+                [ "$(readlink -f -- "$fragment")" = "$root/$unit.service" ] || return 1
+                systemctl --user disable --now "$unit.service"
+            fi
+            ;;
+        Darwin)
+            domain="gui/$(id -u)"
+            if launchctl print "$domain/$unit" >/dev/null 2>&1; then
+                launchctl bootout "$domain/$unit"
+            fi
+            ;;
+    esac
+}
+assert_stopped() {
+    pid=$(service_pid) || pid=0
+    [ "${pid:-0}" -eq 0 ]
+}
+health() {
+    count=0
+    while [ "$count" -lt 20 ]; do
+        pid=$(service_pid) || pid=0
+        if [ "${pid:-0}" -gt 1 ] && kill -0 "$pid" 2>/dev/null &&
+           curl --noproxy '*' --max-time 2 --fail --silent http://127.0.0.1:18260/api/health |
+             python3 -c 'import json,sys; r=json.load(sys.stdin); sys.exit(not (r.get("host")=="ready" and r.get("fixture") is False))' 2>/dev/null; then
+            printf 'health_ok pid=%s provider=%s root=%s\n' "$pid" "$(cat "$root/compute-provider")" "$root"
+            return
+        fi
+        count=$((count + 1))
+        sleep 1
+    done
+    return 1
+}
+'''
+_RUNTIME_CHECK = r'''
+set -eu
+[ -d "$root" ] && [ ! -L "$root" ] && [ "$(cat "$root/owner")" = "$unit" ]
+root=$(cd "$root" && pwd -P)
+''' + _RUNTIME_FUNCTIONS
+_RUNTIME_INSTALL = r'''
+set -eu
+umask 077
+release=$(cd "$HOME/.local/share/mimi-release" && pwd -P)
+backend="$release"
+if [ -d "$release/backend/deploy/mimi_cli" ]; then backend="$release/backend"; fi
+export PYTHONPATH="$backend:$backend/core"
+test -f "$release/frontend/server/app.py"
+test -f "$backend/deploy/mimi_cli/mimi_harness.py"
+test -f "$release/cloud-provider.json"
+python="$release/.venv/bin/python"
+if [ ! -x "$python" ]; then python=$(command -v python3); fi
+"$python" -c 'import sys; sys.exit(sys.version_info < (3, 12))'
+command -v curl >/dev/null
+case "$(uname -s)" in
+    Linux) systemctl --user show-environment >/dev/null ;;
+    Darwin) launchctl print "gui/$(id -u)" >/dev/null ;;
+    *) exit 1 ;;
+esac
+if curl --noproxy '*' --max-time 2 --silent http://127.0.0.1:18260/ >/dev/null; then
+    echo 'Mimi loopback port 18260 is already occupied' >&2
+    exit 1
+fi
+mkdir -p "$(dirname "$root")"
+mkdir "$root"
+printf '%s\n' "$unit" > "$root/owner"
+root=$(cd "$root" && pwd -P)
+cd "$release"
+"$python" -m deploy.mimi_cli.mimi_harness setup --state-root "$root/state" \
+    --frontend-root "$release/frontend" --config "$root/state/config.json" >/dev/null
+"$python" - "$root" "$release" "$unit" <<'PYTHON'
+import json
+import os
+from pathlib import Path
+import plistlib
+import shlex
+import stat
+import sys
+
+from deploy.mimi_cli.mimi_onboarding import Onboarding
+from deploy.mimi_cli.install import _quote
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+
+root, release = map(Path, sys.argv[1:3])
+unit = sys.argv[3]
+state = root / "state"
+config = state / "config.json"
+settings = release / "cloud-provider.json"
+info = settings.lstat()
+if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+    raise SystemExit("Private cloud-provider.json required")
+provider = json.loads(settings.read_text())
+compute_provider = provider.pop("compute_provider", "byo_ssh")
+if compute_provider not in ("byo_ssh", "tencent_cloud", "other_cloud"):
+    raise SystemExit("Invalid compute_provider")
+(root / "compute-provider").write_text(compute_provider)
+if set(provider) != {"provider", "model", "credential"}:
+    raise SystemExit("Invalid cloud-provider.json")
+workspace = state / "workspace"
+workspace.mkdir()
+Onboarding(state, config).configure(dict(provider, workspace=str(workspace)))
+key = ec.generate_private_key(ec.SECP256R1())
+(state / "authority/cloud-device.pem").write_bytes(key.private_bytes(
+    serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+(state / "authority/cloud-device.pub").write_bytes(key.public_key().public_bytes(
+    serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
+argv = [sys.executable, "-m", "deploy.mimi_cli.mimi_harness", "start",
+        "--state-root", str(state), "--frontend-root", str(release / "frontend"),
+        "--config", str(config), "--port", "18260"]
+if sys.platform == "darwin":
+    with (root / (unit + ".plist")).open("xb") as stream:
+        plistlib.dump(dict(Label=unit, WorkingDirectory=str(release),
+                           ProgramArguments=argv, RunAtLoad=True,
+                           EnvironmentVariables={"PYTHONPATH": os.environ["PYTHONPATH"]}), stream)
+else:
+    command = " ".join(_quote(arg) for arg in argv).replace("$", "$$")
+    (root / (unit + ".service")).write_text(
+        "[Unit]\nDescription=Mimi cloud runtime\n[Service]\nType=simple\nUMask=0077\n"
+        "WorkingDirectory=" + _quote(release) + "\nEnvironment=" +
+        _quote("PYTHONPATH=" + os.environ["PYTHONPATH"]) + "\nExecStart=" + command +
+        "\nRestart=on-failure\n[Install]\nWantedBy=default.target\n")
+PYTHON
+''' + _RUNTIME_FUNCTIONS + 'service_start\n'
+
+_RUNTIME_ROLLBACK = r'''
+set -eu
+if [ ! -e "$root" ] && [ ! -L "$root" ]; then exit 0; fi
+[ -d "$root" ] && [ ! -L "$root" ] && [ "$(cat "$root/owner")" = "$unit" ]
+root=$(cd "$root" && pwd -P)
+''' + _RUNTIME_FUNCTIONS + r'''
+service_stop
+assert_stopped
+# Retain the canonical runtime state and workspace for recovery.
+case "$(uname -s)" in
+    Linux) rm -f -- "$root/$unit.service" ;;
+    Darwin) rm -f -- "$root/$unit.plist" ;;
+    *) exit 1 ;;
+esac
+'''
+
+
+def runtime_metrics(root: str, job_id: str) -> dict[str, Any]:
+    """Snapshot actual CPU, available RAM, and filesystem accounting on the SSH target."""
+    import shutil
+    import sys
+    import time
+
+    def bsd_sysctl(name):
+        return subprocess.check_output(["/usr/sbin/sysctl", "-n", name], text=True).strip()
+
+    def linux_cpu():
+        return [int(n) for n in Path("/proc/stat").read_text().splitlines()[0].split()[1:9]]
+
+    available = cpu_percent = None
+    if sys.platform == "darwin":
+        total = int(bsd_sysctl("hw.memsize"))
+        memory = subprocess.check_output(["/usr/bin/vm_stat"], text=True)
+        page = re.search(r"page size of (\d+) bytes", memory)
+        counts = re.findall(r"^Pages (?:free|inactive|speculative):\s+(\d+)\.$", memory, re.M)
+        if page and len(counts) == 3:
+            available = min(total, int(page[1]) * sum(map(int, counts)))
+        samples = subprocess.run(["/usr/bin/top", "-l", "2", "-n", "0"],
+                                 capture_output=True, text=True, timeout=5, check=False)
+        usage = re.findall(r"CPU usage: [^\n]*?([0-9.]+)% idle", samples.stdout)
+        if samples.returncode == 0 and len(usage) >= 2:
+            cpu_percent = round(100 - float(usage[-1]), 1)
+    else:
+        memory = dict((name, int(value.split()[0]) * 1024)
+                      for name, value in (line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines()))
+        total, available = memory["MemTotal"], memory.get("MemAvailable")
+        before = linux_cpu()
+        time.sleep(.15)
+        after = linux_cpu()
+        elapsed = sum(after) - sum(before)
+        if elapsed > 0:
+            cpu_percent = round(100 * (1 - ((after[3] + after[4]) - (before[3] + before[4])) / elapsed), 1)
+    disk = shutil.disk_usage(root)
+    result = subprocess.run(["sh", "-c", f"unit=mimi-cloud-{shlex.quote(job_id)}\n" + _RUNTIME_FUNCTIONS + "service_pid"],
+                            capture_output=True, text=True, timeout=5, check=False)
+    pid = result.stdout.strip()
+    seconds = None
+    if result.returncode == 0 and pid.isdecimal() and int(pid) > 1:
+        ps = subprocess.run(["ps", "-o", "etime=", "-p", pid], capture_output=True, text=True, timeout=5, check=False)
+        elapsed = re.fullmatch(r"(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)", ps.stdout.strip())
+        if ps.returncode == 0 and elapsed:
+            days, hours, minutes, secs = (int(n or 0) for n in elapsed.groups())
+            seconds = ((days * 24 + hours) * 60 + minutes) * 60 + secs
+    # A socket is an observed display, not a readiness assertion about the WPE session.
+    displays = [*Path("/tmp/.X11-unix").glob("X*"), *Path(f"/run/user/{os.getuid()}").glob("wayland-*")]
+    return {"cpu_count": os.cpu_count(), "cpu_percent": cpu_percent,
+            "memory_total_bytes": total, "memory_available_bytes": available,
+            "disk_total_bytes": disk.total, "disk_used_bytes": disk.used,
+            "runtime_uptime_seconds": seconds, "service_running": seconds is not None,
+            "display_present": (sys.platform == "darwin" or any(path.is_socket() for path in displays)),
+            "observed_at": _utc_now_iso()}
+
+
+_REMOTE_BROWSER_OPS = frozenset({"open", "status", "frame", "takeover", "release", "renew", "input", "disconnect", "pointer-events"})
+
+
+def serve_runtime_request() -> None:
+    """SSH-side adapter to the canonical loopback Harness and its SessionDB/SSE routes."""
+    import sys
+    from .chat_cli import HostSessionClient
+    from .mimi_run_control import normalize_run_status
+
+    def send(value):
+        print(json.dumps(value, ensure_ascii=False), flush=True)
+
+    request = json.loads(sys.stdin.buffer.read(1024 * 1024 + 1))
+    op = request["operation"]
+    state = Path(sys.argv[1]) / "state"
+    if op == "pair_key":
+        send({"result": (state / "authority/cloud-device.pub").read_text()})
+        return
+    if op == "pair_signature":
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        challenge = base64.b64decode(request["challenge"], validate=True)
+        if len(challenge) > 4096 or b"|mimi-cloud-pairing|" not in challenge:
+            raise ValueError("invalid_cloud_pairing_challenge")
+        key = serialization.load_pem_private_key((state / "authority/cloud-device.pem").read_bytes(), password=None)
+        send({"result": base64.urlsafe_b64encode(key.sign(challenge, ec.ECDSA(hashes.SHA256()))).decode()})
+        return
+    client = HostSessionClient(state_root=state, timeout=90)
+    client.authenticate()
+    if op == "submit":
+        session = client.create_session(title="Mimi managed remote task")
+        sid = (session.get("session") or {}).get("id") or session.get("id")
+        if not isinstance(sid, str) or not sid:
+            raise ValueError("remote_session_missing")
+        send({"session_id": sid})
+
+        def event(frame):
+            send({"session_id": sid, "run_id": frame["run_id"], "event": frame})
+
+        run = client.submit_turn(sid, request["goal"], event_emitter=event)
+        send({"result": {"session_id": sid, "run_id": run["run_id"],
+                         "status": normalize_run_status(run["status"]), "plain_text": run["plain_text"]}})
+    elif op == "read":
+        sid, rid = request["session_id"], request["run_id"]
+        snapshot = client.get_run(sid, rid)
+        status = snapshot.get("canonical_status") or normalize_run_status(snapshot.get("status"), payload=snapshot)
+        result = {"session_id": sid, "run_id": rid, "status": status}
+        if status in ("completed", "cancelled", "failed"):
+            result["plain_text"] = client.subscribe_run(sid, rid)["plain_text"]
+        send({"result": result})
+    elif op == "stop":
+        send({"result": client.stop_run(request["session_id"], request["run_id"], request_key=request["stop_id"])})
+    elif op in _REMOTE_BROWSER_OPS:
+        body = request["body"]
+        if op in ("open", "frame"):
+            path = "/api/features/desktop_target/runtime_stream"
+            body = {"session_id": request["session_id"], "operation": op, "body": body}
+        else:
+            path = "/api/features/browser_runtime/" + ("pointer/events" if op == "pointer-events" else op)
+        status, value, _ = client._request_json("POST", path, body)
+        send({"status": status, "result": value})
+    else:
+        raise ValueError("remote_operation_invalid")
+
+
 class CloudOnboardingManager:
     """Manages BYO host import, idempotent install/rollback, cloud purchase orders, and restart recovery."""
 
@@ -753,6 +1075,7 @@ class CloudOnboardingManager:
         self._runner = runner
         self._attestation = attestation_registry or DeviceAttestationRegistry()
         self._lock = threading.RLock()
+        self._installing: set[str] = set()
         self._state: dict[str, Any] = {
             "schema": "mimi-cloud-onboarding/1",
             "mode": "unconfigured",  # "unconfigured" | "local_only_skipped" | "connected"
@@ -797,7 +1120,8 @@ class CloudOnboardingManager:
     @staticmethod
     def _normalize_install_dir(remote_install_dir: str) -> str:
         raw = str(remote_install_dir or "").strip().rstrip("/")
-        if not raw or raw in ("/", "~", ".", "..", "$HOME") or "/../" in f"/{raw}/" or raw.startswith("../") or raw.endswith("/.."):
+        if (not re.fullmatch(r"(?:~/|/)[a-zA-Z0-9_. -]+(?:/[a-zA-Z0-9_. -]+)*", raw)
+                or any(part in (".", "..") for part in raw.split("/"))):
             raise CloudOnboardingError(
                 "E_UNSAFE_INSTALL_DIR",
                 f"Unsafe remote_install_dir refused: {remote_install_dir!r}",
@@ -838,9 +1162,9 @@ class CloudOnboardingManager:
         dir_targets.sort(key=len, reverse=True)
         cmds: list[str] = []
         if file_targets:
-            cmds.append("rm -f " + " ".join(shlex.quote(p) for p in file_targets))
+            cmds.append("rm -f " + " ".join(_remote_path(p) for p in file_targets))
         if dir_targets:
-            cmds.append("rmdir " + " ".join(shlex.quote(p) for p in dir_targets) + " 2>/dev/null || true")
+            cmds.append("rmdir " + " ".join(_remote_path(p) for p in dir_targets) + " 2>/dev/null || true")
         if not cmds:
             raise CloudOnboardingError("E_ROLLBACK_EMPTY_MANIFEST", "No owned paths recorded for rollback")
         return " && ".join(cmds), targets
@@ -859,23 +1183,34 @@ class CloudOnboardingManager:
                 raise CloudOnboardingError("E_JOB_NOT_FOUND", f"Unknown install job: {job_id!r}")
             install_dir = self._normalize_install_dir(job.get("remote_install_dir") or spec.remote_install_dir)
             owned_paths = list(job.get("owned_paths") or ())
+            if job["host_key"] != self._host_key(spec):
+                raise CloudOnboardingError("E_ROLLBACK_HOST_MISMATCH", "Install job belongs to a different host")
+            if job_id in self._installing:
+                raise CloudOnboardingError("E_INSTALL_IN_PROGRESS", "Install is still in progress")
 
-        cleanup_cmd, validated_targets = self._build_owned_rollback_cmd(
-            install_dir,
-            owned_paths,
-            requested_paths=requested_paths,
-        )
-        c_res = self._runner(build_strict_ssh_argv(spec, cleanup_cmd), timeout=10.0)
-        if c_res.returncode != 0:
-            raise CloudOnboardingError(
-                "E_ROLLBACK_FAILED",
-                f"Owned-path rollback failed: {c_res.stderr.strip() or f'rc={c_res.returncode}'}",
+        if owned_paths or requested_paths is not None or not job.get("runtime_dir"):
+            cleanup_cmd, validated_targets = self._build_owned_rollback_cmd(
+                install_dir, owned_paths, requested_paths=requested_paths,
             )
+            if job.get("runtime_dir"):
+                if validated_targets != owned_paths:
+                    raise CloudOnboardingError("E_ROLLBACK_PARTIAL_RUNTIME", "Roll back the complete runtime unit")
+                self._check_pin(spec, job)
+                cleanup_cmd = _runtime_script(job["runtime_dir"], job_id, "rollback")
+            result = self._runner(build_strict_ssh_argv(spec, cleanup_cmd), timeout=30.0)
+            if result.returncode != 0:
+                raise CloudOnboardingError("E_ROLLBACK_FAILED", f"Owned-path rollback failed (exit {result.returncode})")
+        else:
+            # The journal had not authorized a remote write before interruption.
+            validated_targets = []
         with self._lock:
             job = self._state["install_jobs"][job_id]
             job["state"] = "rolled_back"
             job["rolled_back_paths"] = validated_targets
             job["finished_at"] = _utc_now_iso()
+            host = self._state["hosts"].get(job["host_key"])
+            if host and host.get("job_id") == job_id:
+                host.update(status="rolled_back", install_complete=False, health_verified=False)
             self._persist_locked()
         return {"job_id": job_id, "state": "rolled_back", "rolled_back_paths": validated_targets}
 
@@ -921,35 +1256,43 @@ class CloudOnboardingManager:
             observed_host_key_sha256=observed_host_key_sha256,
             runner=self._runner,
         )
-        host_key = f"{spec.username}@{spec.host}:{spec.port}"
+        host_key = self._host_key(spec)
         job_id = f"inst-{secrets.token_hex(8)}"
 
         with self._lock:
             existing = self._state["hosts"].get(host_key)
-            if existing and existing.get("status") == "ready" and existing.get("install_complete"):
+            if existing and existing.get("install_complete") and existing.get("job_id"):
+                self._check_pin(spec, existing, pin_info=pin_info)
                 return {
                     "status": "ready",
                     "idempotent_noop": True,
                     "already_installed": True,
                     "host_key": host_key,
+                    "job_id": existing["job_id"],
+                    "paired_device_id": existing.get("paired_device_id"),
                     "security_tier": existing.get("security_tier", TIER_UNVERIFIED),
                     "health_verified": bool(existing.get("health_verified", False)),
                     "pin_info": pin_info,
                 }
+            if any(job["host_key"] == host_key and job["state"] in ("in_progress", "rollback_failed")
+                   for job in self._state["install_jobs"].values()):
+                raise CloudOnboardingError("E_INSTALL_UNRECONCILED", "Previous install must be reconciled")
+            runtime_dir = f"{install_dir}/{job_id}"
             self._state["install_jobs"][job_id] = {
                 "job_id": job_id,
                 "host_key": host_key,
                 "remote_install_dir": install_dir,
+                "runtime_dir": runtime_dir,
+                "ssh_fingerprints": pin_info["fingerprints"],
                 "state": "in_progress",
                 "applied_steps": [],
                 "owned_paths": [],
                 "started_at": _utc_now_iso(),
             }
             self._persist_locked()
+            self._installing.add(job_id)
 
-        applied_steps: list[str] = []
         owned_paths: list[str] = []
-        install_dir_q = shlex.quote(install_dir)
         try:
             # Step 1: Probe remote OS / arch / security controls
             probe_cmd = "uname -s && uname -m && (fdesetup status 2>/dev/null || lsblk -o NAME,FSTYPE 2>/dev/null || true)"
@@ -960,8 +1303,9 @@ class CloudOnboardingManager:
                     f"Remote capability probe failed: {probe_res.stderr.strip()}",
                 )
             lines = [ln.strip() for ln in (probe_res.stdout or "").splitlines() if ln.strip()]
-            remote_os = (lines[0] if lines else "linux").lower()
-            remote_arch = (lines[1] if len(lines) > 1 else "x86_64").lower()
+            if len(lines) < 2 or lines[0].lower() not in ("darwin", "linux"):
+                raise CloudOnboardingError("E_REMOTE_OS_UNSUPPORTED", "Mimi remote runtime requires Linux or macOS")
+            remote_os, remote_arch = (line.lower() for line in lines[:2])
             out_lower = (probe_res.stdout or "").lower()
 
             if remote_os == "darwin":
@@ -984,64 +1328,32 @@ class CloudOnboardingManager:
                     vps_ssh_pinned=True,
                 )
 
-            # Step 2: Idempotent directory creation (record owned paths before applying)
-            state_dir_path = f"{install_dir}/state"
-            self._record_owned_paths(job_id, owned_paths, [state_dir_path, install_dir])
-            prep_cmd = f"mkdir -p {install_dir_q}/state && chmod 700 {install_dir_q}"
-            prep_res = self._runner(build_strict_ssh_argv(spec, prep_cmd), timeout=15.0)
-            if prep_res.returncode != 0:
-                raise CloudOnboardingError("E_REMOTE_INSTALL_FAILED", f"Install prep failed: {prep_res.stderr.strip()}")
-            applied_steps.append("create_install_dir")
-            self._record_job_step(job_id, "create_install_dir")
-
-            # Step 3: Write service config marker (pre-register owned file path in manifest)
-            marker_path = f"{install_dir}/.installed"
-            self._record_owned_paths(job_id, owned_paths, [marker_path])
-            marker_cmd = f"printf '%s\\n' 'mimi-installed/1' > {install_dir_q}/.installed && chmod 600 {install_dir_q}/.installed"
-            mark_res = self._runner(build_strict_ssh_argv(spec, marker_cmd), timeout=15.0)
-            if mark_res.returncode != 0:
-                raise CloudOnboardingError("E_REMOTE_INSTALL_FAILED", f"Install marker failed: {mark_res.stderr.strip()}")
-            applied_steps.append("write_install_marker")
-            self._record_job_step(job_id, "write_install_marker")
-
-            # Step 4: Real command-output health validation (never trusts touching .installed alone)
-            effective_health_cmd = health_probe_cmd or (
-                f"test -d {install_dir_q}/state && command -v sh >/dev/null 2>&1 && printf 'health_ok\\nMIMI_READY\\n'"
-            )
-            ready_res = self._runner(build_strict_ssh_argv(spec, effective_health_cmd), timeout=15.0)
-            health_stdout = ready_res.stdout or ""
-            strict_health = bool(health_probe_cmd is not None or require_health_ok)
-            has_health_ok = "health_ok" in health_stdout
-            if strict_health:
-                if ready_res.returncode != 0 or not has_health_ok:
-                    raise CloudOnboardingError(
-                        "E_REMOTE_HEALTH_FAILED",
-                        "Remote health probe did not return exit 0 with explicit health_ok marker",
-                        details={"returncode": ready_res.returncode, "stdout": health_stdout.strip()},
-                    )
-            else:
-                if ready_res.returncode != 0 or (not has_health_ok and "MIMI_READY" not in health_stdout):
-                    raise CloudOnboardingError("E_REMOTE_NOT_READY", "Remote service readiness check failed")
-            applied_steps.append("verify_readiness")
+            suffix = "plist" if remote_os == "darwin" else "service"
+            unit_path = f"{runtime_dir}/mimi-cloud-{job_id}.{suffix}"
+            self._record_owned_paths(job_id, owned_paths, [unit_path])
+            self._run_runtime(spec, job_id, runtime_dir, "install", timeout=300)
+            self._record_job_step(job_id, "install_runtime")
+            health = self._run_runtime(spec, job_id, runtime_dir, "health", timeout=65)
+            if health_probe_cmd is not None:
+                self.verify_host_health(spec, health_probe_cmd=health_probe_cmd)
             self._record_job_step(job_id, "verify_readiness")
 
-            # Step 5: Optional device key pairing
             paired_device_id = None
             if device_public_key_pem is not None:
-                dev_id = spec.device_id or f"dev-{hashlib.sha256(host_key.encode('utf-8')).hexdigest()[:12]}"
-                if self._attestation.get_device(dev_id) is None:
-                    self._attestation.register_device(
-                        device_id=dev_id,
-                        principal=principal,
-                        profile=profile,
-                        workspace_id=workspace_id,
-                        algorithm=device_algorithm,
-                        public_key_pem=device_public_key_pem,
-                        key_backing="keychain_software_fallback",
-                        entitlement_verified=False,
-                        label=host_key,
-                    )
-                paired_device_id = dev_id
+                paired_device_id = spec.device_id or f"dev-{job_id}"
+                if self._attestation.get_device(paired_device_id) is not None:
+                    raise CloudOnboardingError("E_REMOTE_PAIR_CONFLICT", "Remote device id is already registered")
+                self._attestation.register_device(
+                    device_id=paired_device_id,
+                    principal=principal,
+                    profile=profile,
+                    workspace_id=workspace_id,
+                    algorithm=device_algorithm,
+                    public_key_pem=device_public_key_pem,
+                    key_backing="keychain_software_fallback",
+                    entitlement_verified=False,
+                    label=host_key,
+                )
 
             with self._lock:
                 self._state["mode"] = "connected"
@@ -1059,8 +1371,12 @@ class CloudOnboardingManager:
                     "ssh_pinned": True,
                     "ssh_fingerprints": pin_info["fingerprints"],
                     "paired_device_id": paired_device_id,
-                    "health_verified": has_health_ok,
-                    "health_probe_stdout": health_stdout.strip(),
+                    "health_verified": True,
+                    "job_id": job_id,
+                    "runtime_dir": health["root"],
+                    "service_pid": health["pid"],
+                    "provider": health["provider"],
+                    "confidential_compute_verified": False,
                     "owned_paths": list(owned_paths),
                     "install_complete": True,
                     "status": "ready",
@@ -1078,7 +1394,8 @@ class CloudOnboardingManager:
                 "job_id": job_id,
                 "security_tier": tier_cls.tier,
                 "paired_device_id": paired_device_id,
-                "health_verified": has_health_ok,
+                "health_verified": True,
+                "service_pid": health["pid"],
                 "owned_paths": list(owned_paths),
                 "pin_info": pin_info,
             }
@@ -1088,10 +1405,13 @@ class CloudOnboardingManager:
             rollback_ok = True
             cleanup_errors: list[str] = []
             rolled_back_paths: list[str] = []
-            if applied_steps or owned_paths:
+            if owned_paths:
                 try:
-                    cleanup_cmd, rolled_back_paths = self._build_owned_rollback_cmd(install_dir, owned_paths)
-                    c_res = self._runner(build_strict_ssh_argv(spec, cleanup_cmd), timeout=10.0)
+                    self._check_pin(spec, {"ssh_fingerprints": pin_info["fingerprints"]})
+                    cleanup_cmd = _runtime_script(runtime_dir, job_id, "rollback")
+                    c_res = self._runner(build_strict_ssh_argv(spec, cleanup_cmd), timeout=30.0)
+                    if c_res.returncode == 0:
+                        rolled_back_paths = list(owned_paths)
                     if c_res.returncode != 0:
                         rollback_ok = False
                         cleanup_errors.append(c_res.stderr.strip() or f"rc={c_res.returncode}")
@@ -1109,6 +1429,104 @@ class CloudOnboardingManager:
                 self._state["install_jobs"][job_id] = job
                 self._persist_locked()
             raise
+        finally:
+            with self._lock:
+                self._installing.discard(job_id)
+
+    @staticmethod
+    def _host_key(spec: HostImportSpec) -> str:
+        return f"{spec.username}@{spec.host}:{spec.port}"
+
+    def _check_pin(self, spec: HostImportSpec, record: Mapping[str, Any], *, pin_info=None) -> None:
+        pin = pin_info or verify_ssh_host_key_pinning(spec, runner=self._runner)
+        if set(pin["fingerprints"]) != set(record.get("ssh_fingerprints", ())):
+            raise SSHHostKeyError("E_SSH_HOST_KEY_MISMATCH", "Installed runtime's SSH pin changed")
+
+    def installed_runtime(self, spec: HostImportSpec, job_id: str) -> dict[str, Any]:
+        with self._lock:
+            host = dict(self._state["hosts"].get(self._host_key(spec)) or {})
+        if not host.get("install_complete") or not host.get("runtime_dir") or host.get("job_id") != job_id:
+            raise CloudOnboardingError("E_RUNTIME_NOT_INSTALLED", "No verified Mimi runtime for this install job")
+        return host
+
+    def record_runtime_pairing(self, spec, job_id, device_id):
+        with self._lock:
+            host = self.installed_runtime(spec, job_id)
+            self._state["hosts"][host["host_key"]]["paired_device_id"] = device_id
+            self._persist_locked()
+
+    def _run_runtime(self, spec, job_id, runtime_dir, operation, *, timeout):
+        res = self._runner(build_strict_ssh_argv(spec, _runtime_script(runtime_dir, job_id, operation)), timeout=timeout)
+        code = "E_REMOTE_HEALTH_FAILED" if operation == "health" else "E_REMOTE_" + operation.upper() + "_FAILED"
+        if res.returncode != 0:
+            raise CloudOnboardingError(code, f"Remote Mimi {operation} failed (SSH exit {res.returncode})")
+        if operation in ("start", "health"):
+            match = re.search(
+                r"^health_ok pid=([1-9][0-9]+|[2-9]) provider=(byo_ssh|tencent_cloud|other_cloud) root=(/[^\r\n]+)$",
+                res.stdout or "", re.M)
+            if not match or not match[3].endswith("/" + job_id):
+                raise CloudOnboardingError("E_REMOTE_HEALTH_FAILED", "Missing service PID and /api/health readback")
+            return {"status": "running", "pid": int(match[1]), "provider": match[2], "root": match[3]}
+        if operation == "stop" and "stopped" not in (res.stdout or "").splitlines():
+            raise CloudOnboardingError(code, "Missing service stop readback")
+        return {"status": "stopped"} if operation == "stop" else {}
+
+    def control_runtime(self, spec: HostImportSpec, job_id: str, operation: str) -> dict[str, Any]:
+        if operation not in ("start", "stop"):
+            raise ValueError("Invalid service operation")
+        with self._lock:
+            host = self.installed_runtime(spec, job_id)
+            self._check_pin(spec, host)
+            result = self._run_runtime(spec, job_id, host["runtime_dir"], operation, timeout=70)
+            self._state["hosts"][host["host_key"]].update(
+                status=result["status"], service_pid=result.get("pid"),
+                health_verified=operation == "start", updated_at=_utc_now_iso(),
+            )
+            self._persist_locked()
+            return {k: v for k, v in result.items() if k in ("status", "pid")}
+
+    @staticmethod
+    def _runtime_python_command() -> str:
+        return (
+            'set -e; cd "$HOME/.local/share/mimi-release"; '
+            'backend="$PWD"; if [ -d backend/deploy/mimi_cli ]; then backend="$PWD/backend"; fi; '
+            'export PYTHONPATH="$backend:$backend/core"; '
+            'python=.venv/bin/python; if [ ! -x "$python" ]; then python=python3; fi; '
+        )
+
+    def runtime_request_argv(self, spec: HostImportSpec, host: Mapping[str, Any]) -> list[str]:
+        self._check_pin(spec, host)
+        root = shlex.quote(host["runtime_dir"])
+        return build_strict_ssh_argv(spec,
+            self._runtime_python_command() + 'exec "$python" -c ' +
+            shlex.quote("from deploy.mimi_cli.cloud_onboarding import serve_runtime_request; serve_runtime_request()") +
+            f" {root}")
+
+    def request_runtime(self, spec, host, request):
+        data = json.dumps(request, ensure_ascii=False)
+        if len(data.encode()) > 1024 * 1024:
+            raise ValueError("remote_request_too_large")
+        proc = subprocess.run(self.runtime_request_argv(spec, host), input=data,
+                              capture_output=True, text=True, timeout=35, check=False)
+        if proc.returncode:
+            raise CloudOnboardingError("E_RUNTIME_REQUEST_FAILED", "Remote Mimi request unavailable")
+        return json.loads(proc.stdout)
+
+    def probe_runtime(self, spec: HostImportSpec, job_id: str) -> dict[str, Any]:
+        host = self.installed_runtime(spec, job_id)
+        self._check_pin(spec, host)
+        root = shlex.quote(host["runtime_dir"])
+        cmd = self._runtime_python_command() + 'exec "$python" -c ' + shlex.quote(
+            "from deploy.mimi_cli.cloud_onboarding import runtime_metrics; import json,sys; "
+            "print(json.dumps(runtime_metrics(sys.argv[1], sys.argv[2])))"
+        ) + f" {root} {shlex.quote(job_id)}"
+        res = self._runner(build_strict_ssh_argv(spec, cmd), timeout=15)
+        if res.returncode:
+            raise CloudOnboardingError("E_REMOTE_PROBE_FAILED", "Remote metrics unavailable")
+        try:
+            return json.loads(res.stdout)
+        except ValueError:
+            raise CloudOnboardingError("E_REMOTE_PROBE_FAILED", "Invalid remote metrics response") from None
 
     def _record_owned_paths(self, job_id: str, owned_paths: list[str], new_paths: Sequence[str]) -> None:
         with self._lock:

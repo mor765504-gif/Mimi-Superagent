@@ -6,6 +6,8 @@ set -euo pipefail
 #   --preflight-only   Validate repo readiness cleanly + report host Xcode/signing/ASC readiness.
 #   --archive-only     Build Release .xcarchive and export .ipa locally without uploading.
 #   --upload           Build Release .xcarchive, export .ipa, and upload to App Store Connect / TestFlight.
+#   --xcode-cloud      Trigger an existing Xcode Cloud workflow for a published Git ref.
+#   --check-xcode      Validate the installed Xcode and iPhoneOS SDK for App Store Connect.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IOS_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -17,16 +19,21 @@ for arg in "$@"; do
     --preflight-only) MODE="preflight" ;;
     --archive-only) MODE="archive" ;;
     --upload) MODE="upload" ;;
+    --xcode-cloud) MODE="cloud" ;;
+    --check-xcode) MODE="check-xcode" ;;
     -h|--help)
-      echo "Usage: $0 [--preflight-only | --archive-only | --upload]"
+      echo "Usage: $0 [--preflight-only | --archive-only | --upload | --xcode-cloud | --check-xcode]"
       echo "Env for --archive-only / --upload:"
       echo "  APPLE_TEAM_ID                      Apple Developer Team ID"
       echo "  IOS_BUNDLE_ID                      Bundle ID (default: com.mimi.ios)"
       echo "  IOS_BUILD_NUMBER                   Optional numeric CFBundleVersion override"
-      echo "Env additionally required for --upload:"
-      echo "  APP_STORE_CONNECT_API_KEY_ID       App Store Connect API Key ID"
-      echo "  APP_STORE_CONNECT_ISSUER_ID        App Store Connect Issuer UUID"
-      echo "  APP_STORE_CONNECT_PRIVATE_KEY_PATH Optional path (default: ~/.appstoreconnect/private_keys/AuthKey_<KEY_ID>.p8)"
+      echo "  MIMI_ASSOCIATED_DOMAIN             Universal Links hostname serving the AASA file"
+      echo "Env for --upload and --xcode-cloud:"
+      echo "  ASC_APP_ID                         App Store Connect app ID (defaults to the bundle ID)"
+      echo "  ASC_KEY_ID, ASC_ISSUER_ID, ASC_PRIVATE_KEY_PATH, or a configured asc keychain profile"
+      echo "Env for --xcode-cloud:"
+      echo "  XCODE_CLOUD_WORKFLOW                Existing workflow name"
+      echo "  XCODE_CLOUD_REF                     Published branch or tag"
       exit 0
       ;;
     *)
@@ -35,6 +42,37 @@ for arg in "$@"; do
       ;;
   esac
 done
+
+check_xcode() {
+  local xcode_version sdk_version
+  xcode_version="$(xcodebuild -version | awk 'NR==1 {print $2}')" || return 1
+  sdk_version="$(xcrun --sdk iphoneos --show-sdk-version)" || return 1
+  if [[ ! "${xcode_version%%.*}" =~ ^[0-9]+$ || ! "${sdk_version%%.*}" =~ ^[0-9]+$ ]] ||
+    (( ${xcode_version%%.*} < 26 || ${sdk_version%%.*} < 26 )); then
+    echo "Apple upload requires Xcode 26+ and the iOS 26+ SDK (found Xcode ${xcode_version}, iOS SDK ${sdk_version})." >&2
+    return 1
+  fi
+  echo "PASS: Xcode ${xcode_version}, iOS SDK ${sdk_version}"
+}
+
+BUNDLE_ID="${IOS_BUILD_BUNDLE_ID:-${IOS_BUNDLE_ID:-com.mimi.ios}}"
+export ASC_KEY_ID="${ASC_KEY_ID:-${APP_STORE_CONNECT_API_KEY_ID:-}}"
+export ASC_ISSUER_ID="${ASC_ISSUER_ID:-${APP_STORE_CONNECT_ISSUER_ID:-}}"
+export ASC_PRIVATE_KEY_PATH="${ASC_PRIVATE_KEY_PATH:-${APP_STORE_CONNECT_PRIVATE_KEY_PATH:-}}"
+if [[ -z "${ASC_PRIVATE_KEY_PATH}" && -n "${ASC_KEY_ID}" &&
+      -f "${HOME}/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8" ]]; then
+  export ASC_PRIVATE_KEY_PATH="${HOME}/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+fi
+
+if [[ "${MODE}" == "check-xcode" ]]; then
+  check_xcode
+  exit
+fi
+if [[ "${MODE}" == "cloud" ]]; then
+  exec asc xcode-cloud run --app "${ASC_APP_ID:-${BUNDLE_ID}}" \
+    --workflow "${XCODE_CLOUD_WORKFLOW:?Set XCODE_CLOUD_WORKFLOW}" \
+    --branch "${XCODE_CLOUD_REF:?Set XCODE_CLOUD_REF}" --wait
+fi
 
 echo "=== [1/2] Repository Readiness Check ==="
 REPO_OK=1
@@ -51,10 +89,10 @@ else
   REPO_OK=0
 fi
 
-if xmllint --noout "${INFO_PLIST}" "${PRIVACY_PLIST}" 2>/dev/null; then
-  echo "PASS: Info.plist and PrivacyInfo.xcprivacy valid XML"
+if plutil -lint "${IOS_DIR}/Mimi.xcodeproj/project.pbxproj" "${INFO_PLIST}" "${PRIVACY_PLIST}" "${IOS_DIR}/Mimi/Mimi.entitlements"; then
+  echo "PASS: Xcode project, Info.plist, privacy manifest and entitlements parse"
 else
-  echo "FAIL: Info.plist or PrivacyInfo.xcprivacy invalid XML" >&2
+  echo "FAIL: Invalid Xcode project or plist" >&2
   REPO_OK=0
 fi
 
@@ -100,21 +138,7 @@ echo ""
 echo "=== [2/2] Host & Apple Prerequisites Check ==="
 HOST_READY=1
 
-XCODE_DEV_DIR="$(xcode-select -p 2>/dev/null || echo "")"
-echo "xcode-select: ${XCODE_DEV_DIR:-MISSING}"
-if xcodebuild -version >/dev/null 2>&1; then
-  XCODE_VER="$(xcodebuild -version | tr '\n' ' ')"
-  echo "PASS: ${XCODE_VER}"
-else
-  echo "MISSING: Full Xcode.app (Xcode 26+ & iOS 26 SDK required for App Store Connect)"
-  HOST_READY=0
-fi
-
-if xcodebuild -showsdks 2>/dev/null | grep -q "iphoneos"; then
-  IOS_SDK="$(xcodebuild -showsdks 2>/dev/null | grep "iphoneos" | head -n 1)"
-  echo "PASS: ${IOS_SDK}"
-else
-  echo "MISSING: iphoneos SDK"
+if ! check_xcode; then
   HOST_READY=0
 fi
 
@@ -130,14 +154,15 @@ else
   HOST_READY=0
 fi
 
-ASC_KEY_COUNT=0
-if [[ -d "${HOME}/.appstoreconnect/private_keys" ]]; then
-  ASC_KEY_COUNT="$(find "${HOME}/.appstoreconnect/private_keys" -maxdepth 1 -name 'AuthKey_*.p8' | wc -l | tr -d ' ')"
+if [[ "${MODE}" == "upload" ]] && ! command -v asc >/dev/null; then
+  echo "MISSING: asc CLI"
+  HOST_READY=0
 fi
-if [[ "${ASC_KEY_COUNT}" -gt 0 || -n "${APP_STORE_CONNECT_PRIVATE_KEY_PATH:-}" ]]; then
-  echo "PASS: App Store Connect API .p8 key file detected"
+
+if [[ "${MIMI_ASSOCIATED_DOMAIN:-}" =~ ^([A-Za-z0-9-]+\.)+[A-Za-z0-9-]+$ ]]; then
+  echo "PASS: MIMI_ASSOCIATED_DOMAIN is set"
 else
-  echo "MISSING: App Store Connect API AuthKey_*.p8 under ~/.appstoreconnect/private_keys"
+  echo "MISSING: MIMI_ASSOCIATED_DOMAIN hostname"
   HOST_READY=0
 fi
 
@@ -164,7 +189,6 @@ if [[ "${HOST_READY}" -ne 1 ]]; then
 fi
 
 TEAM_ID="${APPLE_TEAM_ID}"
-BUNDLE_ID="${IOS_BUILD_BUNDLE_ID:-${IOS_BUNDLE_ID:-com.mimi.ios}}"
 BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/mimi-ios-release.XXXXXX")"
 trap 'rm -rf "${TMP_ASSETS}" "${BUILD_DIR}"' EXIT
 ARCHIVE_PATH="${BUILD_DIR}/Mimi.xcarchive"
@@ -180,14 +204,24 @@ BUILD_ARGS=(
   -archivePath "${ARCHIVE_PATH}"
   "DEVELOPMENT_TEAM=${TEAM_ID}"
   "PRODUCT_BUNDLE_IDENTIFIER=${BUNDLE_ID}"
+  "MIMI_ASSOCIATED_DOMAIN=${MIMI_ASSOCIATED_DOMAIN}"
   -allowProvisioningUpdates
 )
+PROVISIONING_AUTH=()
+if [[ -n "${ASC_PRIVATE_KEY_PATH}" ]]; then
+  [[ -r "${ASC_PRIVATE_KEY_PATH}" ]] || { echo "Cannot read ASC_PRIVATE_KEY_PATH" >&2; exit 1; }
+  PROVISIONING_AUTH=(
+    -authenticationKeyPath "${ASC_PRIVATE_KEY_PATH}"
+    -authenticationKeyID "${ASC_KEY_ID:?Set ASC_KEY_ID}"
+    -authenticationKeyIssuerID "${ASC_ISSUER_ID:?Set ASC_ISSUER_ID}"
+  )
+fi
 if [[ -n "${IOS_BUILD_NUMBER:-}" ]]; then
   BUILD_ARGS+=("CURRENT_PROJECT_VERSION=${IOS_BUILD_NUMBER}")
 fi
 
 echo "Archiving Mimi.xcarchive..."
-xcodebuild archive "${BUILD_ARGS[@]}"
+xcodebuild archive "${BUILD_ARGS[@]}" "${PROVISIONING_AUTH[@]+"${PROVISIONING_AUTH[@]}"}"
 
 cat > "${EXPORT_PLIST}" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -211,7 +245,7 @@ xcodebuild -exportArchive \
   -archivePath "${ARCHIVE_PATH}" \
   -exportPath "${EXPORT_PATH}" \
   -exportOptionsPlist "${EXPORT_PLIST}" \
-  -allowProvisioningUpdates
+  -allowProvisioningUpdates "${PROVISIONING_AUTH[@]+"${PROVISIONING_AUTH[@]}"}"
 
 IPA_PATH="$(find "${EXPORT_PATH}" -maxdepth 2 -name '*.ipa' | head -n 1)"
 if [[ -z "${IPA_PATH}" || ! -f "${IPA_PATH}" ]]; then
@@ -221,22 +255,10 @@ fi
 echo "IPA_SHA256: $(shasum -a 256 "${IPA_PATH}" | awk '{print $1}')"
 
 if [[ "${MODE}" == "archive" ]]; then
-  echo "Archive & export completed at ${EXPORT_PATH}."
+  OUTPUT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/mimi-ios-export.XXXXXX")"
+  mv "${ARCHIVE_PATH}" "${EXPORT_PATH}" "${OUTPUT_DIR}/"
+  echo "Archive & export completed at ${OUTPUT_DIR}."
   exit 0
 fi
 
-KEY_ID="${APP_STORE_CONNECT_API_KEY_ID:?APP_STORE_CONNECT_API_KEY_ID is required for --upload}"
-ISSUER_ID="${APP_STORE_CONNECT_ISSUER_ID:?APP_STORE_CONNECT_ISSUER_ID is required for --upload}"
-KEY_PATH="${APP_STORE_CONNECT_PRIVATE_KEY_PATH:-${HOME}/.appstoreconnect/private_keys/AuthKey_${KEY_ID}.p8}"
-if [[ ! -f "${KEY_PATH}" ]]; then
-  echo "error: ASC private key file not found at ${KEY_PATH}" >&2
-  exit 1
-fi
-
-echo "Uploading IPA to App Store Connect / TestFlight..."
-API_PRIVATE_KEYS_DIR="$(dirname "${KEY_PATH}")" xcrun altool --upload-app \
-  -f "${IPA_PATH}" \
-  -t ios \
-  --apiKey "${KEY_ID}" \
-  --apiIssuer "${ISSUER_ID}"
-echo "Upload command finished cleanly."
+asc builds upload --app "${ASC_APP_ID:-${BUNDLE_ID}}" --ipa "${IPA_PATH}" --wait

@@ -6238,7 +6238,9 @@ summary:focus-visible,
 }
 
 /* Apple Maps inline trigger & interactive right panel */
-.gu-map-turn-attach {
+[data-chat-tool-cards] {
+  display: grid;
+  gap: 10px;
   margin-top: 10px;
 }
 
@@ -6313,11 +6315,24 @@ summary:focus-visible,
   object-fit: cover;
 }
 
+.gu-map-panel-img[hidden] {
+  display: none;
+}
+
 .gu-map-panel-status {
-  padding: 14px;
+  position: absolute;
+  inset: auto 12px 12px 12px;
+  max-height: calc(100% - 24px);
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--sheet);
   font-size: 13px;
+  line-height: 1.35;
   color: var(--ink-2);
   text-align: center;
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
 
 .gu-map-panel-controls {

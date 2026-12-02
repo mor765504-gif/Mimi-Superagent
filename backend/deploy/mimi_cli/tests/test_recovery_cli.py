@@ -140,6 +140,22 @@ raise SystemExit(0 if report['state']=='verified_core_snapshot' else 1)
         self.assertEqual(set(p.name for p in self.target.iterdir()), {'data'})
         self.assertEqual(list(self.home.iterdir()), [])
 
+    def test_installed_cli_backup_and_restore_below_literal_uri_characters(self):
+        parent = self.base/'archive#%2F?mode=rw'
+        parent.mkdir(mode=0o700)
+        self.snapshot, self.target = parent/'snapshot', parent/'restore'
+        before = self.files(self.root)
+        backed_up = self.assert_success(self.backup(), 'backed_up_core')
+        self.assertEqual(backed_up['snapshot'], str(self.snapshot))
+        snapshot = self.files(self.snapshot)
+        restored = self.assert_success(self.restore(), 'restored_offline_core')
+        self.assertEqual(restored['target'], str(self.target))
+        self.assertEqual(restored['row_counts']['recovery_cli_probe'], 1)
+        self.assertEqual((self.target/'data/blobs'/self.sha).read_bytes(), b'synthetic CLI retained blob')
+        self.assertEqual(self.files(self.root), before)
+        self.assertEqual(self.files(self.snapshot), snapshot)
+        self.assertEqual(set(parent.iterdir()), {self.snapshot, self.target})
+
     def test_missing_scope_and_offline_flags_refuse_before_mutation(self):
         before, receipt = self.files(self.root), self.receipt.read_bytes()
         cases = (

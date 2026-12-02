@@ -12,8 +12,9 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+from urllib.parse import parse_qs, urlsplit
 
-from deploy.mimi_cli.maps_routing import MapsRoutingService
+from deploy.mimi_cli.maps_routing import MapsRoutingService, WAIT_WEATHER_CREDENTIALS
 from deploy.mimi_cli.native_service_registry import NativeServiceRegistry, VERTICAL_ACTION_CONTRACTS
 from frontend.server.app import App, create_server
 from frontend.server.features.browser_runtime.feature import register as register_browser_runtime
@@ -90,7 +91,7 @@ class MapsRoutingUnitTests(unittest.TestCase):
         )
         st = svc.status()
         self.assertEqual(
-            st,
+            {provider: st[provider] for provider in ("tencent_maps", "google_maps")},
             {
                 "tencent_maps": {
                     "configured": True,
@@ -390,6 +391,178 @@ class MapsRoutingUnitTests(unittest.TestCase):
         self.assertEqual(replay["items"], tc_poi["items"])
         self.assertEqual(len(upstream_calls), 3)
 
+    def test_regional_transit_subway_and_native_preview(self):
+        calls = []
+
+        def upstream(method, url, headers=None, body=None, timeout=10.0):
+            parsed = urlsplit(url)
+            params = parse_qs(parsed.query)
+            calls.append(parsed.path)
+            if parsed.path == "/ws/geocoder/v1/":
+                location = ({"lat": 39.90, "lng": 116.39} if params["address"] == ["北京站"]
+                            else {"lat": 39.91, "lng": 116.41})
+                return {"status": 0, "result": {"location": location}}
+            if parsed.path == "/ws/direction/v1/transit/":
+                self.assertEqual(params["from"], ["39.9,116.39"])
+                self.assertEqual(params["to"], ["39.91,116.41"])
+                self.assertEqual(params["policy"], ["SUBWAY_FIRST"])
+                return {"status": 0, "result": {"routes": [{
+                    "distance": 3000, "duration": 12.5, "steps": [{
+                        "mode": "TRANSIT", "lines": [{"title": "地铁2号线", "vehicle": "SUBWAY"}],
+                    }],
+                }]}}
+            self.assertEqual(parsed.netloc, "routes.googleapis.com")
+            self.assertEqual(json.loads(body)["travelMode"], "TRANSIT")
+            self.assertEqual(json.loads(body)["transitPreferences"], {"allowedTravelModes": ["SUBWAY"]})
+            self.assertIn("transitDetails", headers["X-Goog-FieldMask"])
+            return {"routes": [{
+                "distanceMeters": 1200, "duration": "300s", "legs": [{"steps": [{
+                    "transitDetails": {"transitLine": {"nameShort": "B", "vehicle": {"type": "SUBWAY"}}},
+                }]}],
+            }]}
+
+        keys = {"TENCENT_MAPS_KEY": "tencent-test", "GOOGLE_MAPS_API_KEY": "google-test"}
+        svc = MapsRoutingService(state_db_path=self.db_path, credential_provider=keys.get, http_client=upstream)
+        request = dict(principal="alice", profile="default", session_id="s", message_id=None, query_type="route_plan")
+        mainland = svc.query(**request, request_key="cn", origin="北京站", destination="北京国贸",
+                             client_platform="ios", travel_mode="subway")
+        self.assertEqual(mainland["routed_provider"], "tencent_maps")
+        self.assertEqual(mainland["native_preview_provider"], "apple_maps")
+        self.assertEqual(mainland["route"]["duration_s"], 750)
+        self.assertEqual(mainland["route"]["steps"][0]["transit_line"], "地铁2号线")
+        cn_link = urlsplit(mainland["map_url"])
+        self.assertEqual(cn_link.netloc, "map.qq.com")
+        self.assertEqual(parse_qs(cn_link.query)["type"], ["bus"])
+
+        for dest in ("Hong Kong Central", "Macau", "Taipei 101", "Paris Gare du Nord"):
+            with self.subTest(destination=dest):
+                overseas = svc.query(**request, request_key=dest, origin="Central Station", destination=dest,
+                                     client_platform="macos", preferred_provider="apple_maps", travel_mode="subway")
+                self.assertEqual(overseas["destination_region"], "overseas")
+                self.assertEqual(overseas["routed_provider"], "google_maps")
+                self.assertEqual(overseas["native_preview_provider"], "apple_maps")
+                self.assertEqual(overseas["route"]["steps"][0]["vehicle_type"], "SUBWAY")
+                self.assertTrue(overseas["map_url"].startswith("https://maps.google.com/?dirflg=r"))
+        self.assertEqual(calls.count("/ws/direction/v1/transit/"), 1)
+        self.assertEqual(calls.count("/directions/v2:computeRoutes"), 4)
+
+    def test_link_only_apple_preference_and_route_modes(self):
+        calls = []
+        svc = MapsRoutingService(state_db_path=self.db_path, credential_provider=lambda _: None,
+                                 http_client=lambda *args, **kwargs: calls.append(args))
+        common = dict(principal="alice", profile="default", session_id="s", message_id=None,
+                      query_type="route_plan", origin="Victoria Station", destination="London Heathrow")
+        for mode in ("transit", "walking", "bicycling"):
+            with self.subTest(mode=mode):
+                result = svc.query(**common, request_key=mode, client_platform="android", travel_mode=mode)
+                self.assertEqual(result["status"], "READY")
+                self.assertNotIn("native_preview_provider", result)
+                self.assertIsNone(result["route"])
+                params = parse_qs(urlsplit(result["map_url"]).query)
+                self.assertEqual(params["dirflg" if mode == "transit" else "travelmode"],
+                                 ["r" if mode == "transit" else mode])
+        apple = svc.query(**common, request_key="apple", client_platform="ios", preferred_provider="apple_maps",
+                          travel_mode="walking")
+        self.assertEqual(apple["routed_provider"], "apple_maps")
+        self.assertEqual(apple["regional_map_provider"], "google_maps")
+        self.assertTrue(apple["regional_map_url"].startswith("https://www.google.com/maps/dir/"))
+        self.assertEqual(apple["render_mode"], "native_mapkit")
+        self.assertEqual(parse_qs(urlsplit(apple["map_url"]).query)["dirflg"], ["w"])
+        replay = svc.query(**common, request_key="apple", client_platform="ios", preferred_provider="apple_maps",
+                           travel_mode="walking")
+        self.assertEqual(replay, {**apple, "deduplicated": True})
+        with self.assertRaisesRegex(ValueError, "request_key_conflict"):
+            svc.query(**common, request_key="apple", client_platform="ios", preferred_provider="apple_maps")
+        with self.assertRaisesRegex(ValueError, "unsupported_client_platform"):
+            svc.query(**common, request_key="invalid", client_platform="desktop")
+        self.assertEqual(calls, [])
+
+    def test_amap_requires_commercial_license_and_key(self):
+        seen = []
+
+        def upstream(method, url, headers=None, body=None, timeout=10.0):
+            parsed = urlsplit(url)
+            params = parse_qs(parsed.query)
+            seen.append(parsed.path)
+            self.assertEqual(parsed.netloc, "restapi.amap.com")
+            self.assertEqual(params["key"], ["amap-test"])
+            if parsed.path == "/v3/geocode/geo":
+                return {"status": "1", "geocodes": [{"location": "116.40,39.90", "citycode": "010"}]}
+            self.assertEqual(parsed.path, "/v3/direction/transit/integrated")
+            self.assertEqual(params["city"], ["010"])
+            self.assertEqual(params["origin"], ["116.40,39.90"])
+            return {"status": "1", "route": {"transits": [{
+                "distance": "4000", "duration": "600",
+                "segments": [{"bus": {"buslines": [{"name": "地铁1号线", "type": "地铁线路"}]}}],
+            }]}}
+
+        creds = {"AMAP_MAPS_KEY": "amap-test"}
+        svc = MapsRoutingService(state_db_path=self.db_path, credential_provider=creds.get, http_client=upstream)
+        route = dict(principal="alice", profile="default", session_id="s", message_id=None,
+                     query_type="route_plan", origin="北京站", destination="北京国贸", preferred_provider="amap",
+                     travel_mode="subway")
+        key_only = svc.query(**route, request_key="key-only")
+        creds.update(AMAP_COMMERCIAL_LICENSE="true", AMAP_MAPS_KEY="")
+        license_only = svc.query(**route, request_key="license-only")
+        for blocked in (key_only, license_only):
+            self.assertEqual(blocked["status"], "WAIT_COMMERCIAL")
+            self.assertEqual(blocked["map_url"], "")
+            self.assertEqual(blocked["embed_url"], "")
+            self.assertIsNone(blocked["route"])
+        self.assertEqual(seen, [])
+        creds["AMAP_MAPS_KEY"] = "amap-test"
+        result = svc.query(**route, request_key="licensed")
+        self.assertEqual(result["routed_provider"], "amap")
+        self.assertEqual(result["route"]["duration_s"], 600)
+        self.assertIn("mode=bus", result["map_url"])
+        self.assertNotIn(creds["AMAP_MAPS_KEY"], json.dumps(result))
+        self.assertEqual(seen, ["/v3/geocode/geo", "/v3/geocode/geo", "/v3/direction/transit/integrated"])
+
+    def test_weather_waits_without_credentials_and_replays_observed_weather(self):
+        rejected = False
+
+        def upstream(method, url, headers=None, body=None, timeout=10.0):
+            self.assertTrue(url.startswith("https://weather.googleapis.com/v1/currentConditions:lookup?"))
+            self.assertEqual(parse_qs(urlsplit(url).query)["location.latitude"], ["35.68"])
+            if rejected:
+                return 403, {}
+            return {"temperature": {"degrees": 0}, "weatherCondition": {"type": "CLEAR"}}
+
+        creds = {}
+        svc = MapsRoutingService(state_db_path=self.db_path, credential_provider=creds.get, http_client=upstream)
+        request = dict(principal="alice", profile="default", session_id="s", message_id=None,
+                       query_type="weather_now", destination="Tokyo", lat=35.68, lng=139.76)
+        wait = svc.query(**request, request_key="missing")
+        self.assertEqual(wait["status"], WAIT_WEATHER_CREDENTIALS)
+        self.assertIsNone(wait["routed_provider"])
+        self.assertEqual(wait["items"], [])
+        self.assertIsNone(wait["weather"]["current"])
+        creds["GOOGLE_WEATHER_API_KEY"] = "weather-test"
+        ready = svc.query(**request, request_key="current")
+        self.assertEqual(ready["weather"]["provider"], "google_maps")
+        self.assertEqual(ready["items"][0]["temperature"], 0)
+        self.assertEqual(ready["weather"]["hourly"], [])
+        self.assertEqual(ready, svc.get_result("alice", "default", ready["result_id"]))
+        rejected = True
+        invalid = svc.query(**request, request_key="rejected")
+        self.assertEqual(invalid["status"], WAIT_WEATHER_CREDENTIALS)
+        self.assertEqual(invalid["items"], [])
+
+    def test_old_default_request_replays_after_schema_upgrade(self):
+        request = dict(principal="alice", profile="default", session_id="s", message_id=None,
+                       request_key="old", query_type="search_poi", destination="London Bridge")
+        svc = MapsRoutingService(state_db_path=self.db_path, credential_provider=lambda _: None)
+        original = svc.query(**request)
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("ALTER TABLE map_query_results DROP COLUMN routing_details_json")
+        upgraded = MapsRoutingService(state_db_path=self.db_path, credential_provider=lambda _: None)
+        replay = upgraded.query(**request)
+        self.assertTrue(replay["deduplicated"])
+        self.assertEqual(replay["result_id"], original["result_id"])
+        self.assertEqual(replay["client_platform"], "web")
+        self.assertEqual(replay["routed_provider"], "google_maps")
+        self.assertEqual(replay["map_url"], original["map_url"])
+
     def test_native_service_registry_has_tencent_maps_vertical_contract(self):
         self.assertIn("tencent_maps", VERTICAL_ACTION_CONTRACTS)
         contract = VERTICAL_ACTION_CONTRACTS["tencent_maps"]
@@ -483,19 +656,24 @@ class MapsFeatureHttpLoopbackTests(unittest.TestCase):
                 "session_id": "s-http-1",
                 "message_id": "m-http-1",
                 "request_key": "rk-http-1",
+                "client_platform": "macos",
+                "preferred_provider": "auto",
+                "travel_mode": "walking",
                 "query_type": "search_poi",
                 "destination": "深圳南山",
             },
         )
         self.assertEqual(q_code, 200)
         self.assertEqual(q_body["routed_provider"], "tencent_maps")
+        self.assertEqual(q_body["native_preview_provider"], "apple_maps")
+        self.assertEqual(q_body["travel_mode"], "walking")
         self.assertEqual(q_body["items"][0]["name"], "腾讯滨海大厦")
         self.assertNotIn(secret_tc, json.dumps(q_body))
 
         # Readback by result_id
         r_code, r_body = _http_json(f"{base}/api/features/maps/results/{q_body['result_id']}")
         self.assertEqual(r_code, 200)
-        self.assertEqual(r_body["result_id"], q_body["result_id"])
+        self.assertEqual(r_body, q_body)
         self.assertNotIn(secret_tc, json.dumps(r_body))
 
         # 3. Cross-principal isolation: bob gets 404

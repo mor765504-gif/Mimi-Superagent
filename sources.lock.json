@@ -22,7 +22,7 @@
   },
   "release_mapping": {
     "repository": "mor765504-gif/assisthub",
-    "source_commit": "6e7ff9f178c31f15f13d3cfcce2224f4a39a8e34",
+    "source_commit": "441c6ca25c9653cd0526243199c6d9a748df52dc",
     "layout": "paired",
     "visibility": "private",
     "path_mapping": {
@@ -34,8 +34,8 @@
     "scope": "private rebuild, tests, deploy, migrate and maintenance source; unrelated consolidated projects excluded",
     "integration_baseline": "5d06e86955171b6d4254a4aa046f183281f73ace",
     "production": "UNVERIFIED; source mapping is not deployment",
-    "previous_source_commit": "6c5109624a6bdb168d43a1fc0fc4aa078d27c893",
-    "promotion": "VNext18 FINAL unified incremental construction plan (2026-12-03, 93-item audit) & final release closure contract",
+    "previous_source_commit": "6e7ff9f178c31f15f13d3cfcce2224f4a39a8e34",
+    "promotion": "exact accepted paired delta from assisthub VNext18 6e7ff9f17 to 441c6ca25 (v18/plan-int; 12 exclusions, 6 documentation overlays & independent release assets preserved)",
     "scope_policy": "docs/SOURCE-PROMOTION.md",
     "excluded_source_paths": [
       "docs/reports/2026-11-11-audit/repository-index.json",

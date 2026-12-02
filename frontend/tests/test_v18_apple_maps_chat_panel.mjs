@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   APPLE_MAPS_PROVIDER,
   classifyRegionFromText,
@@ -17,6 +18,10 @@ import {
   toPlainText,
 } from '../web/shared/genui/templates/index.js';
 import guRendererFeature from '../web/features/gu_renderer/feature.js';
+import { chatToolTemplates } from '../web/features/target_role/feature.js';
+import { CATALOG_VERSION } from '../web/shared/genui/catalog.js';
+import { compileBlock } from '../web/shared/genui/blocks.js';
+import { signCommercePayload } from '../web/shared/genui/templates/commerce-payment.js';
 
 function createMockDom({ winExtras = {} } = {}) {
   function matchesSelector(el, selector) {
@@ -34,6 +39,7 @@ function createMockDom({ winExtras = {} } = {}) {
       if (m) {
         const [, prefix, attr, val, notAttr] = m;
         if (prefix && prefix.startsWith('.') && !el.classList.contains(prefix.slice(1))) return false;
+        if (prefix && !prefix.startsWith('.') && prefix !== '*' && el.tagName !== prefix.toUpperCase()) return false;
         const actual = el.getAttribute(attr);
         if (actual === null || actual === undefined) return false;
         if (val !== undefined && actual !== val) return false;
@@ -277,8 +283,10 @@ test('renderMapRouteBlock and mappers support apple_maps native_mapkit and stay 
   assert.equal(html.includes('data-map-open-browser'), false);
 
   const plain = toPlainText(mapped);
-  assert.ok(plain.includes('[Apple 地图] READY_DIRECT_URL (cn_mainland)'));
+  assert.ok(plain.includes('Apple 地图原生视图 · 中国大陆'));
   assert.ok(plain.includes('北京国贸'));
+  assert.doesNotMatch(plain, /READY_DIRECT_URL|cn_mainland|apple-map-gm|routing_reason/);
+  assert.doesNotMatch(html.replace(/<[^>]*>/g, ''), /READY_DIRECT_URL|cn_mainland|路由依据|apple-map-gm/);
 
   // Fail closed on WAIT_AUTH
   const waitHtml = renderMapRouteBlock({
@@ -327,8 +335,8 @@ test('gu_renderer hydrates Apple Maps native snapshot, updates metadata, and ope
   const buildAppleCardNode = (query, panelId) => {
     const titleEl = new MockElement('strong', { class: 'gu-tpl-title' });
     titleEl.textContent = query;
-    const regionChip = new MockElement('code', { class: 'gu-tpl-mono-chip', 'data-map-region': 'overseas' });
-    regionChip.textContent = 'overseas';
+    const regionChip = new MockElement('span', { class: 'gu-tpl-pill', 'data-map-region-label': 'true' });
+    regionChip.textContent = '境外';
     const img = new MockElement('img', { class: 'gu-map-preview-img', hidden: '' });
     const triggerBtn = new MockElement('button', {
       type: 'button',
@@ -427,7 +435,7 @@ test('gu_renderer hydrates Apple Maps native snapshot, updates metadata, and ope
     assert.equal(live.viewport.dataset.mapLng, '116.4585');
     assert.equal(live.viewport.dataset.mapName, '中国国际贸易中心');
     assert.equal(live.titleEl.textContent, '中国国际贸易中心');
-    assert.equal(live.regionChip.textContent, 'cn_mainland');
+    assert.equal(live.regionChip.textContent, '中国大陆');
     assert.ok(live.placeMeta.textContent.includes('北京市朝阳区建国门外大街1号'));
     assert.equal(live.placeMeta.hidden, false);
 
@@ -477,8 +485,8 @@ test('renderAppleMapRightPanelHTML renders interactive zoom/pan/mapType controls
   }, { lang: 'zh' });
 
   assert.ok(htmlZh.includes('data-apple-map-panel="true"'));
-  assert.ok(htmlZh.includes('Apple 地图 · Tokyo Tower'));
-  assert.ok(htmlZh.includes('海外 / 港澳台 · JP'));
+  assert.match(htmlZh, /class="gu-map-panel-title">Tokyo Tower</);
+  assert.ok(htmlZh.includes('Apple 地图原生视图 · 境外'));
   assert.ok(htmlZh.includes('class="gu-map-panel-stage"'));
   assert.ok(htmlZh.includes('class="gu-map-panel-img"'));
   assert.ok(htmlZh.includes('src="data:image/png;base64,QUJD"'));
@@ -510,4 +518,119 @@ test('renderAppleMapRightPanelHTML renders interactive zoom/pan/mapType controls
   assert.equal(htmlHostile.includes('evil.example.com'), false);
   assert.equal(htmlHostile.includes('javascript:'), false);
   assert.ok(htmlHostile.includes('Open in Apple Maps'));
+});
+
+test('map cards localize the provider and render only supplied transit leg details', () => {
+  const mapped = mapToolResultToTemplate('amap', {
+    auth_state: 'READY', origin: '西直门', destination: '东单', destination_region: 'cn_mainland',
+    result_id: 'map-internal-01', routing_reason: 'cn_mainland_transit_policy',
+    route: { steps: [
+      { mode: 'subway', line_name: '地铁 2 号线', boarding_stop: '西直门', alighting_stop: '建国门', stop_count: 8, duration_s: 720 },
+      { vehicle_type: 'subway', transit_line: '地铁 1 号线', boarding_stop: '建国门', alighting_stop: '东单', stop_count: 1, duration_s: 180 },
+    ] },
+  });
+  const html = renderToolTemplate(mapped);
+  assert.match(html, /高德地图 · 公交地铁/);
+  assert.match(html, /地铁 2 号线/);
+  assert.match(html, /西直门 → 建国门 · 8 站 · 12 分钟/);
+  assert.match(html, /data-map-transfer="true">换乘/);
+  assert.doesNotMatch(html, /map-internal-01|cn_mainland_transit_policy/);
+  const english = toPlainText(mapped, { lang: 'en' });
+  assert.match(english, /Amap · Public transit/);
+  assert.match(english, /1 stop · 3 min · Transfer/);
+  const google = renderMapRouteBlock({ provider: 'google_maps', auth_state: 'READY', destination_region: 'overseas' });
+  assert.match(google.replace(/<[^>]*>/g, ''), /Google Maps境外/);
+});
+
+test('chat uses matched map tool results before structured fallback and ignores prose', () => {
+  const user = { role: 'user', session_id: 's1', content: '帮我在 Apple 地图上标出北京国贸' };
+  const assistant = { role: 'assistant', session_id: 's1', presentation_key: 'm1', content: 'Here is the map.' };
+  assert.deepEqual(chatToolTemplates(assistant, [user, assistant]), []);
+  const desk = { ...assistant, map_route: buildAppleMapCardData('北京国贸') };
+  assert.equal(chatToolTemplates(desk, [user, desk])[0].data.routed_provider, 'apple_maps');
+  const called = { ...desk, tool_calls: [{ id: 'r1', function: { name: 'map_route' } }] };
+  const result = { role: 'tool', session_id: 's1', tool_call_id: 'r1', content: JSON.stringify({ data: {
+    routed_provider: 'tencent_maps', auth_state: 'WAIT_AUTH', destination: '北京国贸',
+  } }) };
+  const cards = chatToolTemplates(called, [user, called, result]);
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].data.routed_provider, 'tencent_maps');
+  assert.equal(cards[0].data.auth_state, 'WAIT_AUTH');
+  assert.equal(chatToolTemplates(called, [user, called, { ...result, session_id: 'other' }])[0].data.routed_provider, 'apple_maps');
+});
+
+test('right-panel loading status overlays an existing map image', () => {
+  const css = readFileSync(new URL('../web/styles/mimi-rebuild.css', import.meta.url), 'utf8');
+  assert.match(css, /\.gu-map-panel-stage\s*\{[^}]*position:\s*relative/);
+  assert.match(css, /\.gu-map-panel-status\s*\{[^}]*position:\s*absolute;\s*inset:\s*auto 12px 12px 12px;/);
+  const html = renderAppleMapRightPanelHTML({
+    name: '北京国贸', region: 'cn_mainland', loading: true, image_data_url: 'data:image/png;base64,QUJD',
+  });
+  assert.match(html, /<img[^>]+src="data:image\/png;base64,QUJD"><div class="gu-map-panel-status"[^>]*role="status">正在更新 Apple 地图视图\.\.\.<\/div>/);
+});
+
+test('delegates Life action intents and gates signed actions on authenticated Core readback', async () => {
+  const { MockElement, doc } = createMockDom({ winExtras: {
+    CustomEvent: class {
+      constructor(type, options) { Object.assign(this, { type, ...options }); }
+    },
+  } });
+  const wrap = (tag, action, extra = {}) => {
+    const button = new MockElement('button', {
+      'data-lac-tag': tag, 'data-lac-action': action, 'data-item-id': 'item-1',
+    }, [new MockElement('span')]);
+    const card = new MockElement('section', { class: 'gu-lac-card', 'data-lac-tag': tag, 'data-order-ref': 'order-1' }, [button]);
+    const group = new MockElement('div', { 'data-lac-valid': 'true' }, [card]);
+    const scope = new MockElement('div', { 'data-lac-actions-enabled': 'true', 'data-lac-block-id': 'ui_0', ...extra }, [group]);
+    return { button, scope };
+  };
+  const { button: ordinary, scope: ordinaryScope } = wrap('ProductCarousel', 'select_product');
+  const { button: payment, scope: paymentScope } = wrap('PaymentHandoff', 'reconcile_payment', { 'data-gu-block': 'pay' });
+  const row = new MockElement('div', { 'data-session-id': 'life', 'data-message-id': 'm1' }, [ordinaryScope, paymentScope]);
+  const root = new MockElement('main', {}, [row]);
+  root.ownerDocument = doc;
+  const payload = { type: 'PaymentHandoff', order_ref: 'order-1', merchant_name: 'Shop', currency: 'CNY' };
+  const key = 'test-only-life-core-key';
+  const { host_signature } = signCommercePayload(payload, key);
+  const raw = `<PaymentHandoff order_ref="order-1" merchant_name="Shop" currency="CNY" host_signature="${host_signature}" />\n`;
+  const message = { role: 'assistant', session_id: 'life', message_id: 'm1', run_id: 'r1', native_identity: 'verified', presentation_key: 'p1', content: '```mimi-ui\n' + raw + '```' };
+  const block = compileBlock({
+    raw_markup: raw, closed: true, status: 'complete', block_id: 'ui_0', state_revision: 0, catalog_version: CATALOG_VERSION,
+  }, undefined, { secretKey: key });
+  assert.equal(block.life_host_attested, true);
+  let finishReadback;
+  const response = new Promise(resolve => { finishReadback = resolve; });
+  const proto = { THREADS: { life: [message] } };
+  const events = [];
+  const listeners = new Map();
+  root.addEventListener('mimi:lac-action', event => events.push(event.detail));
+  const unmount = guRendererFeature.mount({
+    root, ui: { toast() {} }, http: () => response, emit() {},
+    prototype: { get: key => proto[key], set: (key, value) => { proto[key] = value; }, call: (key, ...args) => proto[key]?.(...args) },
+    on: (name, callback) => {
+      listeners.set(name, [...(listeners.get(name) || []), callback]);
+      return () => {};
+    },
+  });
+  try {
+    ordinary.children[0].dispatchEvent({ type: 'click', bubbles: true });
+    payment.dispatchEvent({ type: 'click', bubbles: true });
+    assert.deepEqual(events.map(detail => detail.action), ['select_product']);
+    assert.equal(events[0].item_id, 'item-1');
+    finishReadback({ records: [{ ...message, final_received: true, terminal: 'completed', blocks: [block] }] });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(proto.guHTML(message), /data-lac-action="reconcile_payment"/);
+    payment.dispatchEvent({ type: 'click', bubbles: true });
+    assert.deepEqual(events.map(detail => detail.action), ['select_product', 'reconcile_payment']);
+    assert.equal(events[1].requires_user_takeover, true);
+    assert.equal(events[1].reconcile_only, true);
+    assert.equal(events[1].order_ref, 'order-1');
+    assert.equal(events[1].session_id, 'life');
+    assert.equal(events[1].message_id, 'm1');
+    for (const callback of listeners.get('auth:stale')) callback();
+    payment.dispatchEvent({ type: 'click', bubbles: true });
+    assert.equal(events.length, 2);
+  } finally {
+    unmount();
+  }
 });

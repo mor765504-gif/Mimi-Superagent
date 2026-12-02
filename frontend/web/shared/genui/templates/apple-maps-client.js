@@ -3,6 +3,12 @@
 
 export const APPLE_MAPS_PROVIDER = 'apple_maps';
 
+export function mapRegionLabel(region, lang = 'zh') {
+  if (region === 'cn_mainland') return lang === 'en' ? 'Mainland China' : '中国大陆';
+  if (region === 'overseas') return lang === 'en' ? 'Outside mainland China' : '境外';
+  return '';
+}
+
 const HK_MO_TW_ZH = [
   '香港', '九龙', '新界', '中环', '尖沙咀', '铜锣湾', '旺角', '赤鱲角',
   '澳门', '氹仔', '路环', '澳門',
@@ -285,16 +291,11 @@ export function renderAppleMapRightPanelHTML(state, opts = {}) {
   const e = escapeHTML;
 
   const titlePlace = String(s.name || s.query || s.destination || '').trim();
-  const headerTitle = titlePlace
-    ? `${en ? 'Apple Maps' : 'Apple 地图'} · ${titlePlace}`
-    : (en ? 'Apple Maps' : 'Apple 地图');
+  const headerTitle = titlePlace || (en ? 'Apple Maps' : 'Apple 地图');
 
   const region = String(s.region || s.destination_region || '').trim();
-  const regionLabel = region === 'cn_mainland'
-    ? (en ? 'CN Mainland' : '中国大陆')
-    : (region === 'overseas' ? (en ? 'Overseas' : '海外 / 港澳台') : '');
+  const regionLabel = mapRegionLabel(region, en ? 'en' : 'zh');
   const countryCode = String(s.country_code || '').trim();
-  const pillParts = [regionLabel, countryCode].filter(Boolean);
 
   const imgDataUrl = sanitizeImageDataUrl(s.image_data_url);
   const loading = Boolean(s.loading);
@@ -317,7 +318,9 @@ export function renderAppleMapRightPanelHTML(state, opts = {}) {
 
   const statusText = loading
     ? (en ? 'Updating Apple Maps snapshot...' : '正在更新 Apple 地图视图...')
-    : (errorMsg || (!imgDataUrl ? (en ? 'Waiting for Apple Maps snapshot...' : '等待加载 Apple 地图预览...') : ''));
+    : (errorMsg
+        ? (en ? 'Apple Maps preview is unavailable.' : 'Apple 地图预览暂不可用。')
+        : (!imgDataUrl ? (en ? 'Waiting for Apple Maps snapshot...' : '等待加载 Apple 地图预览...') : ''));
 
   const typeOptions = [
     { id: 'standard', zh: '标准', en: 'Standard' },
@@ -334,9 +337,7 @@ export function renderAppleMapRightPanelHTML(state, opts = {}) {
     ` data-span-meters="${e(String(Math.round(spanMeters)))}">` +
       `<header class="gu-map-panel-head">` +
         `<strong class="gu-map-panel-title">${e(headerTitle)}</strong>` +
-        (pillParts.length
-          ? `<span class="gu-tpl-pill" data-apple-map-region-pill="true">${e(pillParts.join(' · '))}</span>`
-          : '') +
+        `<span class="gu-tpl-pill" data-apple-map-region-pill="true">${e([en ? 'Native Apple Maps view' : 'Apple 地图原生视图', regionLabel].filter(Boolean).join(' · '))}</span>` +
       `</header>` +
       `<div class="gu-map-panel-stage" data-apple-map-stage="true">` +
         `<img class="gu-map-panel-img" alt="${e(titlePlace || (en ? 'Apple Maps' : 'Apple 地图'))}"${imgDataUrl ? ` src="${e(imgDataUrl)}"` : ' hidden'}>` +

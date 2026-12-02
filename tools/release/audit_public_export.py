@@ -10,7 +10,7 @@ Checks enforced:
    signing keys `.p8`/`.p12`/`.pem`/`.key`/`.jks`/`.keystore`, `.ipa`/`.apk`, `*.log`,
    personal/private directories)
 3. No private local filesystem paths (`/Users/<user>`, `/home/<user>`), private repo URLs,
-   internal tailscale/private IPs, or personal identifiers
+   internal Tailscale URLs, or unreviewed email addresses
 4. No secret tokens, API keys, or PEM private key blocks
 5. No unverified experimental feature flags defaulted to enabled (`True` / `true`)
 6. MIT / Apache-2.0 root `LICENSE` + third-party notices verification (including Mika
@@ -18,17 +18,21 @@ Checks enforced:
 7. Trilingual open-source README verification (`README.md` English, `README.zh-CN.md`
    简体中文, `README.zh-TW.md` 繁體中文) with required capability-status, build, and
    security/permissions sections
+
+This checks filenames and text. Binary payloads and archive contents require
+their own review before publication.
 """
 from __future__ import annotations
 
 import argparse
+from codecs import BOM_UTF16_BE, BOM_UTF16_LE, BOM_UTF32_BE, BOM_UTF32_LE
 from dataclasses import dataclass, field
 import json
 from pathlib import Path
 import re
 import shutil
-import sys
-from typing import Any, Iterable
+from typing import Any, Iterator
+from urllib.parse import unquote
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 PINNED_MIKA_COMMIT = "834f331afdd5f4d3e063da2fb49d13a3dac8fac7"
@@ -69,15 +73,25 @@ ALLOWED_ENV_NAMES: frozenset[str] = frozenset({
     ".env.template",
 })
 
-TEXT_SCAN_MAX_BYTES: int = 2 * 1024 * 1024
-
 PRIVATE_PATH_AND_URL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("PRIVATE_MACOS_HOME_PATH", re.compile(r"/Users/[A-Za-z0-9._-]+")),
-    ("PRIVATE_LINUX_HOME_PATH", re.compile(r"/home/[A-Za-z0-9._-]+")),
-    ("PRIVATE_REPO_URL", re.compile(r"github\.com[:/][A-Za-z0-9._-]+/assisthub(?:\.git|/|$)", re.IGNORECASE)),
+    ("PRIVATE_MACOS_HOME_PATH", re.compile(r"""/Users/[^/\s\\<>\"'`]+""", re.IGNORECASE)),
+    ("PRIVATE_LINUX_HOME_PATH", re.compile(r"""/home/[^/\s\\<>\"'`]+""")),
+    ("PRIVATE_REPO_URL", re.compile(r"github\.com[:/][A-Za-z0-9._-]+/assisthub(?:\.git)?(?![A-Za-z0-9._-])", re.IGNORECASE)),
     ("PRIVATE_TAILSCALE_URL", re.compile(r"https?://[a-z0-9.-]+\.ts\.net\b", re.IGNORECASE)),
     ("PRIVATE_RUNTIME_DIR", re.compile(r"vnext18-runtime|vnext18-worktrees", re.IGNORECASE)),
 )
+
+EMAIL_PATTERN = re.compile(
+    r"(?<![a-z0-9.!#$%&'*+/=?^_`{|}~-])[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}"
+    r"@([a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})(?![a-z0-9-])",
+    re.IGNORECASE,
+)
+EXAMPLE_EMAIL_DOMAINS = ("example", "example.com", "example.net", "example.org", "invalid", "test", "localhost")
+SECRET_FIELD = (
+    r"api[-_]?key|secret[-_]?key|access[-_]?token|refresh[-_]?token|"
+    r"private[-_]?key|auth[-_]?token|client[-_]?secret"
+)
+SECRET_LITERAL = r"[A-Za-z0-9_./+~=\-]{16,}"
 
 SECRET_TOKEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("PEM_PRIVATE_KEY", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
@@ -85,10 +99,19 @@ SECRET_TOKEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("GITHUB_PAT", re.compile(r"\b(?:ghp|gho|ghu|ghs)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b")),
     ("AWS_ACCESS_KEY", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
     ("SLACK_TOKEN", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
+    ("BEARER_TOKEN", re.compile(r"(?i)\bBearer[ \t]+[a-z0-9._~+/-]{20,}={0,2}")),
+    ("JWT", re.compile(r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")),
     (
         "HARDCODED_SECRET_ASSIGNMENT",
         re.compile(
-            r"""(?i)\b(?:api_key|secret_key|access_token|private_key|auth_token)\s*[:=]\s*["'][A-Za-z0-9_\-./+]{16,}["']"""
+            rf"""(?ix)
+            (?:
+                (?:["'](?:{SECRET_FIELD}|token)["']\s*:|(?<![a-z0-9])(?:{SECRET_FIELD})\s*[:=])
+                \s*["']{SECRET_LITERAL}["']
+              | ^[ \t]*(?:export[ \t]+)?(?:[a-z0-9]+_)*(?:{SECRET_FIELD}|token)\s*[:=]
+                \s*(?:["']{SECRET_LITERAL}["']|{SECRET_LITERAL})(?=\s|[,;\#]|$)
+            )
+            """
         ),
     ),
 )
@@ -159,20 +182,35 @@ def _is_env_secret_file(name: str) -> bool:
     return lower == ".env" or lower.startswith(".env.")
 
 
-def _iter_text_lines(path: Path) -> Iterable[tuple[int, str]] | None:
-    try:
-        if path.stat().st_size > TEXT_SCAN_MAX_BYTES:
-            return None
-        raw = path.read_bytes()
-    except OSError:
-        return None
-    if b"\x00" in raw[:4096]:
-        return None
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError:
-        return None
-    return list(enumerate(text.splitlines(), start=1))
+def _iter_text_lines(path: Path) -> Iterator[tuple[int, str]]:
+    with path.open("rb") as probe:
+        prefix = probe.read(4096)
+    if prefix.startswith((BOM_UTF32_LE, BOM_UTF32_BE)):
+        encoding = "utf-32"
+    elif prefix.startswith((BOM_UTF16_LE, BOM_UTF16_BE)):
+        encoding = "utf-16"
+    elif b"\x00" in prefix:
+        return
+    else:
+        encoding = "utf-8-sig"
+    with path.open(encoding=encoding, errors="surrogateescape") as source:
+        yield from enumerate(source, start=1)
+
+
+def _sensitive_matches(value: str) -> Iterator[tuple[str, str]]:
+    decoded = unquote(value).replace(r"\/", "/")
+    for code, pattern in PRIVATE_PATH_AND_URL_PATTERNS:
+        if pattern.search(decoded):
+            yield code, "Private local path or internal URL."
+    if "@" in decoded:
+        for match in EMAIL_PATTERN.finditer(decoded):
+            domain = match[1].lower()
+            if not any(domain == safe or domain.endswith("." + safe) for safe in EXAMPLE_EMAIL_DOMAINS):
+                yield "PRIVATE_EMAIL_ADDRESS", "Email address outside reserved example domains."
+                break
+    for code, pattern in SECRET_TOKEN_PATTERNS:
+        if pattern.search(value):
+            yield code, "Potential credential or secret."
 
 
 def render_trilingual_readme_templates(destination: Path, *, overwrite: bool = False) -> list[str]:
@@ -189,6 +227,8 @@ def render_trilingual_readme_templates(destination: Path, *, overwrite: bool = F
     for src_name, dst_name in mapping.items():
         src = TEMPLATES_DIR / src_name
         dst = destination / dst_name
+        if dst.is_symlink():
+            raise FileExistsError(f"Refusing to write templates through a symbolic link: {dst}")
         if dst.exists() and not overwrite:
             raise FileExistsError(f"Refusing to overwrite existing file without overwrite=True: {dst}")
         shutil.copyfile(src, dst)
@@ -216,7 +256,15 @@ def audit_export_tree(
     # 1 & 2. Walk directory tree checking forbidden directories, files, paths, secrets, and flags.
     for path in sorted(root.rglob("*")):
         rel = path.relative_to(root).as_posix()
-        name = path.name
+        name = path.name.lower()
+        path_matches = list(_sensitive_matches("/" + rel))
+        if path_matches:
+            rel = "[redacted export path]"
+            findings.extend(AuditFinding(code, "ERROR", rel, detail) for code, detail in path_matches)
+
+        if path.is_symlink():
+            findings.append(AuditFinding("FORBIDDEN_SYMLINK", "ERROR", rel, "Export contains a symbolic link."))
+            continue
 
         if path.is_dir():
             if name in FORBIDDEN_DIR_NAMES:
@@ -237,10 +285,12 @@ def audit_export_tree(
 
         if _is_env_secret_file(name):
             findings.append(
-                AuditFinding("FORBIDDEN_ENV_FILE", "ERROR", rel, f"Secret/environment file '{name}' must not be exported.")
+                AuditFinding("FORBIDDEN_ENV_FILE", "ERROR", rel, "Secret/environment file must not be exported.")
             )
 
         suffix = path.suffix.lower()
+        if re.search(r"\.p8(?:\.|$)", name, re.IGNORECASE):
+            suffix = ".p8"
         if suffix in FORBIDDEN_FILE_EXTENSIONS:
             findings.append(
                 AuditFinding(
@@ -251,47 +301,29 @@ def audit_export_tree(
                 )
             )
 
-        lines = _iter_text_lines(path)
-        if lines is None:
+        if not path.is_file():
+            findings.append(AuditFinding("UNSCANNABLE_FILE", "ERROR", rel, "Export entry is not a regular file."))
             continue
 
-        for lineno, line in lines:
-            for code, pat in PRIVATE_PATH_AND_URL_PATTERNS:
-                if pat.search(line):
-                    findings.append(
-                        AuditFinding(
-                            code,
-                            "ERROR",
-                            f"{rel}:{lineno}",
-                            f"Private local path or internal URL matched pattern {code}.",
-                        )
-                    )
-            for code, pat in SECRET_TOKEN_PATTERNS:
-                if pat.search(line):
-                    findings.append(
-                        AuditFinding(
-                            code,
-                            "ERROR",
-                            f"{rel}:{lineno}",
-                            f"Potential credential/secret matched pattern {code}.",
-                        )
-                    )
-            for code, pat in EXPERIMENTAL_FLAG_DEFAULT_ON_PATTERNS:
-                if pat.search(line):
-                    findings.append(
-                        AuditFinding(
-                            code,
-                            "ERROR",
-                            f"{rel}:{lineno}",
-                            "Unverified experimental feature flag must default to False/false.",
-                        )
-                    )
+        try:
+            for lineno, line in _iter_text_lines(path):
+                location = f"{rel}:{lineno}"
+                findings.extend(
+                    AuditFinding(code, "ERROR", location, detail) for code, detail in _sensitive_matches(line)
+                )
+                for code, pat in EXPERIMENTAL_FLAG_DEFAULT_ON_PATTERNS:
+                    if pat.search(line):
+                        findings.append(AuditFinding(
+                            code, "ERROR", location, "Unverified experimental feature flag must default to False/false.",
+                        ))
+        except (OSError, UnicodeError):
+            findings.append(AuditFinding("UNSCANNABLE_FILE", "ERROR", rel, "Export file could not be scanned."))
 
     # 3. License & Third-Party Notices verification (MIT / Apache-2.0 + Mika attribution).
     license_ok = True
     if require_license:
         lic_file = root / "LICENSE"
-        if not lic_file.is_file():
+        if lic_file.is_symlink() or not lic_file.is_file():
             license_ok = False
             findings.append(
                 AuditFinding("MISSING_ROOT_LICENSE", "ERROR", "LICENSE", "Root LICENSE file (MIT/Apache-2.0) is missing.")
@@ -311,7 +343,7 @@ def audit_export_tree(
 
     notices_ok = True
     notices_file = root / "THIRD_PARTY_NOTICES.md"
-    if not notices_file.is_file():
+    if notices_file.is_symlink() or not notices_file.is_file():
         notices_ok = False
         findings.append(
             AuditFinding(
@@ -334,9 +366,12 @@ def audit_export_tree(
                 )
             )
         # If android/ is exported, verify Mika Apache-2.0 pinned attribution!
-        if (root / "android").is_dir():
-            for required_token in ("wangzan101/Mika", PINNED_MIKA_COMMIT, "Copyright 2026 wangzan101", "Apache"):
-                if required_token not in notices_text:
+        android_dir = root / "android"
+        if not android_dir.is_symlink() and android_dir.is_dir():
+            mika_section = re.search(r"^## Mika\b[^\n]*\n(.*?)(?=^## |\Z)", notices_text, re.MULTILINE | re.DOTALL)
+            mika_notice = mika_section[1] if mika_section else ""
+            for required_token in ("wangzan101/Mika", PINNED_MIKA_COMMIT, "Copyright 2026 wangzan101", "Apache License, Version 2.0"):
+                if required_token not in mika_notice:
                     notices_ok = False
                     findings.append(
                         AuditFinding(
@@ -346,7 +381,8 @@ def audit_export_tree(
                             f"android/ is present but THIRD_PARTY_NOTICES.md is missing '{required_token}'.",
                         )
                     )
-            if not (root / "android" / "UPSTREAM_REFERENCE.md").is_file():
+            upstream_ref = android_dir / "UPSTREAM_REFERENCE.md"
+            if upstream_ref.is_symlink() or not upstream_ref.is_file():
                 notices_ok = False
                 findings.append(
                     AuditFinding(
@@ -362,7 +398,7 @@ def audit_export_tree(
     if require_trilingual_readme:
         for filename, required_markers in REQUIRED_TRILINGUAL_READMES.items():
             fpath = root / filename
-            if not fpath.is_file():
+            if fpath.is_symlink() or not fpath.is_file():
                 readme_ok = False
                 findings.append(
                     AuditFinding(
@@ -389,7 +425,7 @@ def audit_export_tree(
     checks = {
         "no_private_history_or_artifacts": "PASS"
         if not any(
-            f.code in ("PRIVATE_GIT_HISTORY", "FORBIDDEN_PRIVATE_DIRECTORY", "FORBIDDEN_ENV_FILE", "FORBIDDEN_ARTIFACT_EXTENSION")
+            f.code.startswith("FORBIDDEN_") or f.code in ("PRIVATE_GIT_HISTORY", "UNSCANNABLE_FILE")
             for f in findings
         )
         else "FAIL",

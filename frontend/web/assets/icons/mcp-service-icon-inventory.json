@@ -1950,5 +1950,135 @@
       "status": "excluded"
     }
   ],
-  "scope": "Static identity mapping only. Not verified MCP availability, true UI rendering, or exhaustive actual domain/favicon coverage. Pending assets remain visible; no fake brand."
+  "focus_entries": [
+    {
+      "service_id": "apple_maps",
+      "name": "Apple Maps",
+      "icon_id": "globe",
+      "status": "service_fallback",
+      "reason": "no_verified_local_brand_asset",
+      "record_origin": "v18_incremental_20261203"
+    },
+    {
+      "service_id": "weatherkit",
+      "name": "WeatherKit",
+      "icon_id": "service_fallback",
+      "status": "service_fallback",
+      "reason": "no_verified_local_brand_asset",
+      "record_origin": "v18_incremental_20261203"
+    },
+    {
+      "service_id": "visa",
+      "name": "Visa",
+      "icon_id": "visa",
+      "status": "local_brand",
+      "record_origin": "v18_incremental_20261203"
+    },
+    {
+      "service_id": "mastercard",
+      "name": "Mastercard",
+      "icon_id": "mastercard",
+      "status": "local_brand",
+      "record_origin": "v18_incremental_20261203"
+    },
+    {
+      "service_id": "tencent_cloud",
+      "name": "Tencent Cloud",
+      "icon_id": "tencent_cloud",
+      "status": "local_brand",
+      "record_origin": "v18_incremental_20261203"
+    },
+    {
+      "service_id": "foodpanda",
+      "name": "foodpanda",
+      "icon_id": "service_fallback",
+      "status": "service_fallback",
+      "reason": "no_verified_local_brand_asset",
+      "record_origin": "v18_incremental_20261203"
+    },
+    {
+      "service_id": "grabfood",
+      "name": "GrabFood",
+      "icon_id": "service_fallback",
+      "status": "service_fallback",
+      "reason": "no_verified_local_brand_asset",
+      "record_origin": "v18_incremental_20261203"
+    },
+    {
+      "service_id": "taobao_shangou",
+      "name": "淘宝闪购",
+      "icon_id": "service_fallback",
+      "status": "service_fallback",
+      "reason": "no_verified_local_brand_asset",
+      "record_origin": "v18_incremental_20261203"
+    },
+    {
+      "service_id": "jd_waimai",
+      "name": "京东外卖",
+      "icon_id": "service_fallback",
+      "status": "service_fallback",
+      "reason": "no_verified_local_brand_asset",
+      "record_origin": "v18_incremental_20261203"
+    }
+  ],
+  "payment_icon_entries": [
+    {
+      "service_id": "unionpay",
+      "name": "UnionPay",
+      "icon_id": "unionpay",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "visa_intelligent_commerce",
+      "name": "Visa Intelligent Commerce",
+      "icon_id": "visa",
+      "status": "vendor_brand"
+    },
+    {
+      "service_id": "mastercard_agent_pay",
+      "name": "Mastercard Agent Pay",
+      "icon_id": "mastercard",
+      "status": "vendor_brand"
+    },
+    {
+      "service_id": "alipay",
+      "name": "Alipay",
+      "icon_id": "creditcard",
+      "status": "service_fallback",
+      "reason": "no_verified_local_brand_asset"
+    },
+    {
+      "service_id": "wechat_pay",
+      "name": "WeChat Pay",
+      "icon_id": "creditcard",
+      "status": "service_fallback",
+      "reason": "no_verified_local_brand_asset"
+    },
+    {
+      "service_id": "apple_pay",
+      "name": "Apple Pay",
+      "icon_id": "creditcard",
+      "status": "service_fallback",
+      "reason": "no_verified_local_brand_asset"
+    },
+    {
+      "service_id": "paypal",
+      "name": "PayPal",
+      "icon_id": "paypal",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "stripe",
+      "name": "Stripe",
+      "icon_id": "stripe",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "shopify",
+      "name": "Shopify",
+      "icon_id": "shopify",
+      "status": "local_brand"
+    }
+  ],
+  "scope": "The denominator and counts cover the original rows. Focus and payment icon entries supplement the baseline. Static identity mapping only. Not verified MCP availability, true UI rendering, or exhaustive actual domain/favicon coverage. Pending assets remain visible; no fake brand."
 }

@@ -17,6 +17,7 @@ from .hermes_importers import classify_memory_layer
 from .models import (
     MEMORY_LAYERS,
     MigrationItem,
+    PersonalMigrationError,
     assert_zero_secrets,
     build_dsh_resource_ref,
     canonical_json_sha256,
@@ -60,23 +61,30 @@ def route_item_to_destination(
 
     if route == "chat_history":
         sessions_map = routed_bucket.setdefault("chat_history", {})
-        ext_id = str(cfg.get("external_id") or item.item_id)
+        ext_id = str(cfg.get("external_id") or cfg.get("session_ref") or item.item_id)
+        prefix = f"mig-chat-{item.source_client}-"
+        if len(prefix + ext_id) > 96:
+            ext_id = "sha256-" + hashlib.sha256(ext_id.encode("utf-8")).hexdigest()
         dedup_key = f"{item.source_client}:{ext_id}"
-        for existing in sessions_map.values():
-            if existing.get("dedup_key") == dedup_key:
-                return {
-                    "destination_route": "chat_history",
-                    "action_taken": "deduplicated",
-                    "target_ref": existing["session_id"],
-                }
-        session_id = f"mig-chat-{item.source_client}-{ext_id}"[:96]
+        session_id = prefix + ext_id
         conv_payload = {
             "source_client": item.source_client,
             "external_id": ext_id,
             "title": str(cfg.get("title") or item.name),
             "created_at": cfg.get("created_at"),
-            "messages": list(cfg.get("messages") or ()),
+            "messages": [
+                {**{key: msg[key] for key in ("message_id", "text", "created_at", "model") if key in msg},
+                 "role": msg["role"]}
+                for msg in cfg.get("messages") or ()
+                if isinstance(msg, Mapping) and msg.get("role") in ("user", "assistant")
+            ],
         }
+        existing = sessions_map.get(session_id)
+        if existing is not None:
+            if any(existing.get(key) != value for key, value in conv_payload.items()):
+                raise PersonalMigrationError("E_EXISTING_CONFLICT", "A different version of this conversation is already imported")
+            return {"destination_route": "chat_history", "action_taken": "deduplicated", "target_ref": session_id}
+        assert_zero_secrets(conv_payload)
         app_services = services.get("app_services")
         if app_services is not None:
             try:
@@ -94,7 +102,7 @@ def route_item_to_destination(
             "created_at": conv_payload["created_at"],
             "messages": conv_payload["messages"],
             "message_count": len(conv_payload["messages"]),
-            "history_mode": item.history_mode,
+            "history_mode": "readonly_artifact_summary",
             "migration_id": migration_id,
         }
         assert_zero_secrets(record, f"$.routed.chat_history[{session_id}]")
@@ -112,14 +120,10 @@ def route_item_to_destination(
         src_ref = str(cfg.get("source_ref") or fname)
         att_digest = hashlib.sha256(f"{item.source_client}:{src_ref}:{fname}".encode("utf-8")).hexdigest()[:16]
         att_id = f"lib-att-{att_digest}"
-        if att_id in lib_map:
-            return {
-                "destination_route": "library",
-                "action_taken": "deduplicated",
-                "target_ref": att_id,
-                "dsh_preview_ref": lib_map[att_id].get("dsh_preview_ref"),
-            }
-        dsh_file_ref = str(cfg.get("dsh_preview_ref") or build_dsh_resource_ref("file", att_digest, fname))
+        existing = lib_map.get(att_id)
+        dsh_file_ref = (
+            existing["dsh_preview_ref"] if existing else build_dsh_resource_ref("file", att_digest, fname)
+        )
         dsh_art_ref = build_dsh_resource_ref("artifact", migration_id, fname)
         att_payload = {
             "filename": fname,
@@ -131,6 +135,16 @@ def route_item_to_destination(
             "dsh_artifact_ref": dsh_art_ref,
             "extracted_preview": scrub_inline_secrets(str(cfg.get("extracted_preview") or ""))[:400],
         }
+        if existing is not None:
+            if any(existing.get(key) != att_payload[key] for key in ("mime_type", "size_bytes", "extracted_preview")):
+                raise PersonalMigrationError("E_EXISTING_CONFLICT", "A different version of this attachment is already imported")
+            return {
+                "destination_route": "library",
+                "action_taken": "deduplicated",
+                "target_ref": att_id,
+                "dsh_preview_ref": dsh_file_ref,
+            }
+        assert_zero_secrets(att_payload)
         app_services = services.get("app_services")
         if app_services is not None:
             try:
@@ -144,6 +158,7 @@ def route_item_to_destination(
             **att_payload,
             "preview_component": "ui-sidebar-documentpreview",
             "destination_route": "library",
+            "original_available": False,
             "migration_id": migration_id,
         }
         assert_zero_secrets(record, f"$.routed.library[{att_id}]")
@@ -166,8 +181,10 @@ def route_item_to_destination(
             raw_entries = [{"summary": summary, "layer": classify_memory_layer(summary), "source_kind": "instruction"}] if summary else []
 
         prepared_entries: list[dict[str, Any]] = []
+        prepared_norms: set[str] = set()
         created_keys: list[str] = []
         dedup_keys: list[str] = []
+        withdrawn_count = 0
         layer_counts = {layer: 0 for layer in sorted(MEMORY_LAYERS)}
 
         for entry in raw_entries:
@@ -181,36 +198,54 @@ def route_item_to_destination(
                 layer = "layer_c_derived_knowledge"
             if not raw_sum:
                 continue
+            raw_sum = raw_sum[:500].strip()
             norm = _normalize_text(raw_sum)
             digest = hashlib.sha256(f"{item.source_client}:{layer}:{norm}".encode("utf-8")).hexdigest()[:16]
             skey = f"mig:{item.source_client}:{layer}:{digest}"
-            if skey in mem_map or any(_normalize_text(v.get("raw_summary", "")) == norm for v in mem_map.values()):
+            if norm in prepared_norms or (
+                services.get("mimi_memory") is None
+                and any(_normalize_text(v.get("raw_summary", "")) == norm for v in mem_map.values())
+            ):
                 dedup_keys.append(skey)
                 continue
+            prepared_norms.add(norm)
             prepared_entries.append({
                 "subject_key": skey,
-                "summary": raw_sum[:500],
+                "summary": raw_sum,
                 "layer": layer,
                 "source_client": item.source_client,
             })
 
         mimi_mem = services.get("mimi_memory")
-        core_imported_by_key: dict[str, dict[str, Any]] = {}
-        if mimi_mem is not None and prepared_entries and hasattr(mimi_mem, "import_four_layer_memories"):
-            mem_res = mimi_mem.import_four_layer_memories(
-                svc_identity,
-                prepared_entries,
-                migration_id=migration_id,
-                idempotency_key=idempotency_key,
-            )
-            for rec in mem_res.get("imported") or ():
-                if isinstance(rec, Mapping) and rec.get("subject_key"):
-                    core_imported_by_key[str(rec["subject_key"])] = dict(rec)
+        if mimi_mem is None and services.get("app_services") is not None:
+            raise PersonalMigrationError("E_DESTINATION_UNAVAILABLE", "Memory Management is unavailable")
 
         for prep in prepared_entries:
             skey = prep["subject_key"]
             layer = prep["layer"]
-            core_rec = core_imported_by_key.get(skey) or {}
+            core_rec: Mapping[str, Any] = {}
+            if mimi_mem is not None:
+                mem_res = mimi_mem.import_four_layer_memories(
+                    svc_identity,
+                    [prep],
+                    migration_id=migration_id,
+                    idempotency_key=migration_id,
+                )
+                imported = mem_res.get("imported") or ()
+                if mem_res.get("deduplicated") and not imported:
+                    dedup_keys.append(skey)
+                    continue
+                if len(imported) != 1 or not imported[0].get("context_id"):
+                    skipped = mem_res.get("skipped") or ()
+                    reason = skipped[0].get("reason") if skipped else None
+                    if reason == "withdrawn":
+                        withdrawn_count += 1
+                        continue
+                    if reason in ("version_conflict", "scope_revision_conflict"):
+                        raise PersonalMigrationError("E_EXISTING_CONFLICT", "Memory changed during import")
+                    raise PersonalMigrationError("E_UNKNOWN_SIDE_EFFECT", "Memory destination did not confirm the write")
+                core_rec = imported[0]
+                skey = core_rec["subject_key"]
             record = {
                 "subject_key": skey,
                 "context_id": core_rec.get("context_id") or skey,
@@ -233,6 +268,7 @@ def route_item_to_destination(
             "action_taken": action_taken,
             "created_keys": created_keys,
             "deduplicated_keys": dedup_keys,
+            "withdrawn_count": withdrawn_count,
             "layer_counts": layer_counts,
         }
 
@@ -261,7 +297,7 @@ def retrieve_four_layer_memories(
 
     q = _normalize_text(query)
     mem_map = routed_bucket.get("memory_management") if isinstance(routed_bucket, Mapping) else {}
-    if isinstance(mem_map, Mapping):
+    if mimi_memory is None and isinstance(mem_map, Mapping):
         for skey, rec in mem_map.items():
             if not isinstance(rec, Mapping):
                 continue
@@ -334,22 +370,54 @@ def rollback_routed_destinations(
     # 3. Memory Management (4-layer)
     mem_map = routed_bucket.get("memory_management")
     removed_memories: list[str] = []
+    errors: list[dict[str, Any]] = []
     if isinstance(mem_map, dict):
         to_rm_mem = [
             dict(rec)
             for rec in mem_map.values()
             if isinstance(rec, Mapping) and rec.get("migration_id") == migration_id
         ]
-        if to_rm_mem and mimi_mem is not None and hasattr(mimi_mem, "rollback_imported_memories"):
-            mimi_mem.rollback_imported_memories(svc_identity, to_rm_mem, migration_id=migration_id)
         for rec in to_rm_mem:
             skey = str(rec.get("subject_key") or "")
-            if skey:
-                mem_map.pop(skey, None)
+            if not skey:
+                continue
+            try:
+                if mimi_mem is None and app_services is not None:
+                    raise PersonalMigrationError("E_DESTINATION_UNAVAILABLE", "Memory Management is unavailable")
+                removed = _withdraw_memory(mimi_mem, svc_identity, rec, migration_id)
+            except Exception:
+                errors.append({"code": "E_ROLLBACK_FAILED", "message": "Memory withdrawal was not confirmed", "subject_key": skey})
+                continue
+            mem_map.pop(skey, None)
+            if removed:
                 removed_memories.append(skey)
 
     return {
         "removed_session_ids": removed_sessions,
         "removed_attachment_ids": removed_attachments,
         "removed_memory_keys": removed_memories,
+        "errors": errors,
     }
+
+
+def _withdraw_memory(memory, identity, record, migration_id):
+    if memory is None:
+        return True  # Adapter-only projection.
+    scope = record["scope"]
+    key = record["subject_key"]
+    snapshot = memory.snapshot(identity, scope)
+    fact = next((row for row in snapshot["facts"] if row["subject_key"] == key), None)
+    if fact is None:
+        return True
+    if fact["context_id"] != record["context_id"] or fact["version"] != record["version"]:
+        return False  # A later correction or replacement belongs to the user.
+    result = memory.mutate(identity, "forget", {
+        "scope": scope,
+        "subject_key": key,
+        "request_key": "migration-undo:" + canonical_json_sha256([migration_id, key])[7:],
+        "expected_version": record["version"],
+        "expected_scope_revision": snapshot["scope_revision"],
+    })
+    if result["receipt"]["applied"] is not True:
+        raise PersonalMigrationError("E_ROLLBACK_FAILED", "Memory destination did not confirm withdrawal")
+    return True

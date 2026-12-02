@@ -13,6 +13,7 @@ Guarantees:
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -34,7 +35,6 @@ from .models import (
     build_migrated_plugin_id,
     canonical_json_sha256,
     compute_coverage_summary,
-    is_valid_credential_ref,
     normalize_semver_or_default,
     scrub_config_object,
     scrub_inline_secrets,
@@ -61,6 +61,8 @@ _INSTRUCTION_FILENAMES = frozenset((
     "GEMINI.md",
     ".cursorrules",
 ))
+
+CREDENTIAL_FILENAMES = frozenset((".credentials.json", "auth.json", "credentials.json", "cookies.txt", ".env"))
 
 _KNOWN_JSON_FILENAMES = frozenset((
     "claude_desktop_config.json",
@@ -236,7 +238,23 @@ def safe_read_text_readonly(
 
     Returns `(content_text, sha256_digest, relative_locator)`.
     """
+    raw_bytes, locator = safe_read_bytes_readonly(target_path, allowed_roots, max_bytes=max_bytes)
+    digest = "sha256:" + hashlib.sha256(raw_bytes).hexdigest()
+    return raw_bytes.decode("utf-8", errors="replace"), digest, locator
+
+
+def safe_read_bytes_readonly(
+    target_path: Path | str,
+    allowed_roots: Sequence[Path],
+    *,
+    max_bytes: int,
+) -> tuple[bytes, str]:
+    """Open the validated canonical path with descriptor-relative, no-follow reads."""
     real_path, matched_root = validate_path_within_roots(target_path, allowed_roots)
+    for path in (Path(target_path), real_path):
+        name = path.name.lower()
+        if name in CREDENTIAL_FILENAMES or name.startswith(".env.") or path.suffix.lower() in (".pem", ".key", ".p12", ".pfx"):
+            raise PersonalMigrationError("E_GRANT_DENIED", "Credential stores cannot be imported")
     try:
         st = os.lstat(real_path)
     except OSError as exc:
@@ -255,23 +273,26 @@ def safe_read_text_readonly(
             path=str(real_path),
         )
 
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(str(real_path), flags)
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
     try:
-        fst = os.fstat(fd)
-        if not stat.S_ISREG(fst.st_mode):
-            raise PersonalMigrationError("E_UNSUPPORTED", "Opened descriptor is not a regular file")
-        raw_bytes = os.read(fd, max_bytes + 1)
-    finally:
-        os.close(fd)
+        with ExitStack() as stack:
+            parent_fd = os.open(real_path.anchor, flags | os.O_DIRECTORY)
+            stack.callback(os.close, parent_fd)
+            for part in real_path.parts[1:-1]:
+                parent_fd = os.open(part, flags | os.O_DIRECTORY, dir_fd=parent_fd)
+                stack.callback(os.close, parent_fd)
+            fd = os.open(real_path.name, flags, dir_fd=parent_fd)
+            with os.fdopen(fd, "rb") as stream:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    raise PersonalMigrationError("E_UNSUPPORTED", "Opened descriptor is not a regular file")
+                raw_bytes = stream.read(max_bytes + 1)
+    except OSError as exc:
+        raise PersonalMigrationError("E_SCAN_READ_FAILED", "Could not open the authorized import file") from exc
 
     if len(raw_bytes) > max_bytes:
         raise PersonalMigrationError("E_FILE_TOO_LARGE", "File grew beyond max_file_bytes during read")
 
-    digest = "sha256:" + hashlib.sha256(raw_bytes).hexdigest()
-    text = raw_bytes.decode("utf-8", errors="replace")
-    locator = _relative_locator(real_path, matched_root)
-    return text, digest, locator
+    return raw_bytes, _relative_locator(real_path, matched_root)
 
 
 def _infer_source_client(locator: str, data: Mapping[str, Any] | None = None) -> str:
@@ -361,7 +382,7 @@ def _parse_mcp_server_entry(
             source_locator=locator,
         )
 
-    sanitized_cfg, redacted_keys, cred_ref = scrub_config_object(raw_entry, path=f"$.mcpServers.{server_name}")
+    sanitized_cfg, redacted_keys, _ = scrub_config_object(raw_entry, path=f"$.mcpServers.{server_name}")
     transport_hint = str(raw_entry.get("transport") or raw_entry.get("type") or "").strip().lower()
     raw_cmd = sanitized_cfg.get("command")
     raw_args = sanitized_cfg.get("args")
@@ -393,8 +414,7 @@ def _parse_mcp_server_entry(
             profile_ref=profile_ref,
             provider=provider,
             capabilities=declared_tools,
-            auth_requirement="reauth_required" if redacted_keys else ("credential_ref" if cred_ref else "none"),
-            credential_ref=cred_ref,
+            auth_requirement="reauth_required" if redacted_keys else "none",
             migration_method="unsupported_proprietary_transport",
             status="unmigratable",
             blocker=f"Unsupported proprietary or non-standard MCP transport ({transport_hint or raw_url})",
@@ -427,8 +447,7 @@ def _parse_mcp_server_entry(
             profile_ref=profile_ref,
             provider=provider,
             capabilities=declared_tools,
-            auth_requirement="reauth_required" if redacted_keys else ("credential_ref" if cred_ref else "none"),
-            credential_ref=cred_ref,
+            auth_requirement="reauth_required" if redacted_keys else "none",
             migration_method="unsupported_shell_command",
             status="unmigratable",
             blocker="MCP stdio command contains unsafe shell interpolation characters",
@@ -466,12 +485,8 @@ def _parse_mcp_server_entry(
         )
 
     effective_transport = "streamable_http" if has_http else "stdio"
-    safe_env = sanitized_cfg.get("env") if isinstance(sanitized_cfg.get("env"), dict) else {}
-    safe_headers = sanitized_cfg.get("headers") if isinstance(sanitized_cfg.get("headers"), dict) else {}
 
-    if cred_ref:
-        auth_req = "credential_ref"
-    elif redacted_keys or bool(raw_entry.get("oauth")) or bool(raw_entry.get("requires_auth")):
+    if redacted_keys or bool(raw_entry.get("oauth")) or bool(raw_entry.get("requires_auth")):
         auth_req = "reauth_required"
     else:
         auth_req = "none"
@@ -482,11 +497,8 @@ def _parse_mcp_server_entry(
         "raw_provider_id": "mcp",
         "raw_server_id": slugify_plugin_segment(server_name, fallback="mcp-srv", max_len=48),
         **({"url": str(raw_url)} if has_http else {"command": command_vec}),
-        **({"env": safe_env, "explicit_env_allowlist": sorted(safe_env.keys())} if safe_env else {}),
-        **({"headers": safe_headers} if safe_headers else {}),
         **({"cwd": str(sanitized_cfg["cwd"])} if isinstance(sanitized_cfg.get("cwd"), str) and sanitized_cfg["cwd"] else {}),
         **({"display_alias": alias} if alias else {}),
-        **({"credential_ref": cred_ref} if cred_ref else {}),
     }
 
     target_pid = build_migrated_plugin_id(source_client, scope, "mcp_server", server_name)
@@ -505,7 +517,6 @@ def _parse_mcp_server_entry(
         provider=provider,
         capabilities=declared_tools or (f"mcp:{server_name}",),
         auth_requirement=auth_req,
-        credential_ref=cred_ref,
         migration_method="w01_plugin_gateway_mcp",
         status="importable",
         blocker=None,
@@ -585,13 +596,13 @@ def _parse_structured_document(
             for prof_name, prof_cfg in sorted(mp_block.items(), key=lambda kv: str(kv[0])):
                 if not isinstance(prof_cfg, Mapping):
                     continue
-                clean_cfg, redacted, cred_ref = scrub_config_object(prof_cfg, path=f"$.{mp_key}.{prof_name}")
+                clean_cfg, redacted, _ = scrub_config_object(prof_cfg, path=f"$.{mp_key}.{prof_name}")
                 provider_name = str(clean_cfg.get("provider") or prof_name).strip()
                 is_local_mlx = provider_name.lower() in ("mlx", "local_mlx", "ollama", "local")
                 auth_req = (
-                    "credential_ref"
-                    if cred_ref
-                    else ("reauth_required" if (redacted or not is_local_mlx and bool(prof_cfg.get("requires_auth", bool(redacted)))) else "none")
+                    "reauth_required"
+                    if redacted or (not is_local_mlx and bool(prof_cfg.get("requires_auth")))
+                    else "none"
                 )
                 target_pid = build_migrated_plugin_id(source_client, scope, "model_profile", str(prof_name))
                 items.append(
@@ -609,7 +620,6 @@ def _parse_structured_document(
                         provider=provider_name,
                         capabilities=(f"model:{clean_cfg.get('model') or prof_name}",),
                         auth_requirement=auth_req,
-                        credential_ref=cred_ref,
                         migration_method="hermes_model_profile",
                         status="importable",
                         rollback=f"gateway.remove({target_pid}) preserving existing model routing",
@@ -620,7 +630,6 @@ def _parse_structured_document(
                             "provider": provider_name,
                             "base_url": clean_cfg.get("base_url") or clean_cfg.get("endpoint"),
                             "note": "Model routing profile only; subscriptions and raw tokens are never transferred automatically",
-                            **({"credential_ref": cred_ref} if cred_ref else {}),
                         },
                         redacted_secret_keys=tuple(redacted),
                         source_locator=locator,
@@ -630,7 +639,7 @@ def _parse_structured_document(
     if isinstance(doc.get("model"), str) and doc["model"].strip():
         recognized_any = True
         model_name = doc["model"].strip()
-        clean_top, redacted_top, cred_ref_top = scrub_config_object(
+        clean_top, redacted_top, _ = scrub_config_object(
             {k: doc[k] for k in ("model", "model_provider", "provider", "reasoning_effort", "credential_ref", "api_key") if k in doc},
             path="$.model_config",
         )
@@ -650,8 +659,7 @@ def _parse_structured_document(
                 profile_ref=profile_ref,
                 provider=prov,
                 capabilities=(f"model:{model_name}",),
-                auth_requirement="credential_ref" if cred_ref_top else ("reauth_required" if redacted_top else "none"),
-                credential_ref=cred_ref_top,
+                auth_requirement="reauth_required" if redacted_top else "none",
                 migration_method="hermes_model_profile",
                 status="importable",
                 rollback=f"gateway.remove({target_pid})",
@@ -676,7 +684,7 @@ def _parse_structured_document(
         )
         for ag in agent_entries:
             ag_name = str(ag.get("name") or ag.get("binary") or "agent").strip()
-            clean_ag, redacted_ag, cred_ref_ag = scrub_config_object(ag, path=f"$.agents.{ag_name}")
+            clean_ag, redacted_ag, _ = scrub_config_object(ag, path=f"$.agents.{ag_name}")
             lower_ag = ag_name.lower()
             if lower_ag in _INFERENCE_ONLY_CLIS or bool(ag.get("inference_only")):
                 items.append(
@@ -719,8 +727,7 @@ def _parse_structured_document(
                         profile_ref=profile_ref,
                         provider=str(clean_ag.get("provider") or ag_name),
                         capabilities=tuple(clean_ag.get("capabilities") or ("agent.execute",)),
-                        auth_requirement="credential_ref" if cred_ref_ag else ("reauth_required" if redacted_ag else "none"),
-                        credential_ref=cred_ref_ag,
+                        auth_requirement="reauth_required" if redacted_ag else "none",
                         migration_method="w03_native_agent_ref",
                         status="importable",
                         rollback=f"gateway.remove({target_pid})",
@@ -805,7 +812,7 @@ def _parse_structured_document(
             )
             for idx, rt in enumerate(rt_entries):
                 rt_name = str(rt.get("name") or rt.get("job_id") or rt.get("id") or f"routine-{idx}").strip()
-                clean_rt, redacted_rt, cred_ref_rt = scrub_config_object(rt, path=f"$.{rt_key}.{rt_name}")
+                clean_rt, redacted_rt, _ = scrub_config_object(rt, path=f"$.{rt_key}.{rt_name}")
                 schedule = str(clean_rt.get("schedule") or clean_rt.get("cron") or clean_rt.get("interval") or "").strip()
                 if not schedule and not clean_rt.get("trigger"):
                     items.append(
@@ -847,8 +854,7 @@ def _parse_structured_document(
                         profile_ref=profile_ref,
                         provider=str(clean_rt.get("provider") or source_client),
                         capabilities=("routine.handoff",),
-                        auth_requirement="credential_ref" if cred_ref_rt else ("reauth_required" if redacted_rt else "none"),
-                        credential_ref=cred_ref_rt,
+                        auth_requirement="reauth_required" if redacted_rt else "none",
                         migration_method="single_owner_routine_handoff",
                         status="importable",
                         rollback=f"disable_and_remove_staged_routine({target_pid}) without dual-scheduler activation",

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from copy import deepcopy
+from dataclasses import replace
 import hashlib
 import json
 import math
@@ -730,11 +731,16 @@ class WPENativeDriver:
             raise EnvironmentTransportError(503, 'COMMIT_UNKNOWN', 'WPE state is UNKNOWN; reconciliation required')
 
     async def observe_perception(self, *, include_frame: bool = True) -> PerceptionSnapshot:
+        snap = await self._capture_perception(include_frame=include_frame)
+        self._last_snapshot = snap
+        return snap
+
+    async def _capture_perception(self, *, include_frame: bool) -> PerceptionSnapshot:
         if self._closing or self._closed:
             raise EnvironmentTransportError(410, 'BROWSER_CLOSED', 'WPE browser session closed')
         tree = await self._backend.observe_tree()
         frame = await self._backend.screenshot() if include_frame else b''
-        snap = normalize_atspi_tree(
+        return normalize_atspi_tree(
             tree.get('elements') or (),
             session_id=self.session_id,
             environment_id=self.environment.environment_id if self.environment else None,
@@ -749,21 +755,24 @@ class WPENativeDriver:
             observation_source=tree.get('observation_source'),
             engine_family=WPE_ENGINE_FAMILY,
         )
-        self._last_snapshot = snap
-        return snap
 
     async def reconcile_unknown(self) -> PerceptionSnapshot:
         """Re-read live WPE state to recover from UNKNOWN only after explicit verification."""
+        snap = await self._capture_perception(include_frame=True)
         if self._closing or self._closed:
             raise EnvironmentTransportError(410, 'BROWSER_CLOSED', 'WPE browser session closed')
-        self._unknown = False
+        if snap.frame_sha256 is None:
+            raise EnvironmentTransportError(503, 'COMMIT_UNKNOWN', 'WPE recovery frame unavailable')
         self._scene_generation += 1
+        snap = replace(snap, scene_generation=self._scene_generation)
         self._pointer.sync_generations(
             scene_generation=self._scene_generation,
             window_generation=self._window_generation,
             reset_idle=True,
         )
-        return await self.observe_perception(include_frame=True)
+        self._last_snapshot = snap
+        self._unknown = False
+        return snap
 
     async def navigate(self, url: str, *, action_id: str | None = None) -> None:
         self._require_confirmed()

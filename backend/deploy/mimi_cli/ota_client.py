@@ -7,10 +7,11 @@ Implements U03 and U04:
   `auto_update` toggle, and manual check/download/install.
 - Strict TUF v1.0 verification (root rotation, threshold Ed25519 signatures, anti-rollback,
   anti-freeze expiry, anti-mix-and-match bindings, SHA-256 + byte-length + endless-data guard).
-- Staged download with disk-space check, safe archive extraction, SQLite task & Pure-plugin
-  checkpoint/drain, pre-migration DB backup, atomic symlink swap, real subprocess health
-  check, post-upgrade recovery readback, and automatic rollback to trusted local LKG install
-  without ever weakening TUF anti-rollback metadata.
+- Staged download, preflight, SQLite task and Pure-plugin checkpoint/drain, and an atomic
+  release switch with post-upgrade health and recovery readback.
+- Optional signed preflight.py probes run against a disposable installation view and DB copy.
+- Compatible rollback retains all live SQLite records and TUF trust state. Incompatible
+  changes require a forward fix with effectful dispatch paused.
 """
 
 from __future__ import annotations
@@ -20,7 +21,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import fcntl
 import hashlib
-import io
 import json
 import os
 from pathlib import Path
@@ -41,12 +41,13 @@ from .ota_tuf import (
     TufError,
     VerifiedTufState,
     canonical_json,
+    check_not_expired,
     compare_versions,
     format_utc_timestamp,
     parse_metadata_bytes,
     parse_semver,
-    sha256_file,
     validate_target_custom,
+    verify_signatures,
     verify_target_stream,
     verify_tuf_workflow,
 )
@@ -94,6 +95,14 @@ def enforce_platform_ota_guard(platform_name: str) -> None:
         )
 
 
+def _sync_directory(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def _atomic_write_bytes(path: Path, data: bytes, mode: int = 0o644) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
@@ -105,6 +114,7 @@ def _atomic_write_bytes(path: Path, data: bytes, mode: int = 0o644) -> None:
             os.fsync(fh.fileno())
         os.chmod(tmp_path, mode)
         os.replace(tmp_path, path)
+        _sync_directory(path.parent)
     except BaseException:
         if tmp_path.exists():
             tmp_path.unlink(missing_ok=True)
@@ -118,6 +128,7 @@ def _atomic_symlink(target: Path, link_path: Path) -> None:
         tmp_link.unlink()
     os.symlink(str(target), str(tmp_link))
     os.replace(str(tmp_link), str(link_path))
+    _sync_directory(link_path.parent)
 
 
 def _safe_extract_archive(archive_path: Path, dest_dir: Path) -> None:
@@ -417,13 +428,28 @@ class LocalRuntimeStateStore:
         with self._connect() as src, sqlite3.connect(str(dest_db_path)) as dst:
             src.backup(dst)
 
-    def restore_from(self, backup_db_path: Path) -> None:
+    def restore_from(self, backup_db_path: Path, *, expected_schema: Optional[int] = None) -> None:
+        """Restore schema markers only if the live database has the same SQL schema."""
         if not backup_db_path.is_file():
             raise OtaMigrationError("db_backup_missing", f"missing DB backup {backup_db_path}")
-        with sqlite3.connect(str(backup_db_path)) as src, self._connect() as dst:
-            src.backup(dst)
-            dst.commit()
-            dst.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        schema_query = "SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name"
+        marker_query = "SELECT key, value FROM schema_meta WHERE key IN ('schema_version', 'migration_id')"
+        with sqlite3.connect(backup_db_path.resolve().as_uri() + "?mode=ro", uri=True) as src, self._connect() as dst:
+            dst.execute("BEGIN IMMEDIATE")
+            backup_schema = src.execute(schema_query).fetchall()
+            if backup_schema != [tuple(row) for row in dst.execute(schema_query)]:
+                raise OtaMigrationError(
+                    "forward_fix_required",
+                    "live database schema changed; rollback would require a compatible release",
+                )
+            if any(kind == "trigger" and table == "schema_meta" for kind, _, table, _ in backup_schema):
+                raise OtaMigrationError("forward_fix_required", "schema markers have write triggers")
+            markers = dict(src.execute(marker_query))
+            if set(markers) != {"schema_version", "migration_id"}:
+                raise OtaMigrationError("db_backup_invalid", "backup lacks schema markers")
+            if expected_schema is not None and int(markers["schema_version"]) != expected_schema:
+                raise OtaMigrationError("forward_fix_required", "backup schema differs from rollback release")
+            dst.executemany("UPDATE schema_meta SET value=? WHERE key=?", [(value, key) for key, value in markers.items()])
 
     def apply_forward_migration(self, target_schema_version: int, migration_id: str) -> None:
         current_ver, _ = self.schema_info()
@@ -672,13 +698,12 @@ class OtaClient:
         return VerifiedTufState(root=root, timestamp=ts, snapshot=snap, targets=targets)
 
     def _save_trusted_tuf_state(self, state: VerifiedTufState) -> None:
-        _atomic_write_bytes(self.tuf_dir / "root.json", canonical_json(state.root), mode=0o644)
-        if state.timestamp is not None:
-            _atomic_write_bytes(self.tuf_dir / "timestamp.json", canonical_json(state.timestamp), mode=0o644)
-        if state.snapshot is not None:
-            _atomic_write_bytes(self.tuf_dir / "snapshot.json", canonical_json(state.snapshot), mode=0o644)
-        if state.targets is not None:
-            _atomic_write_bytes(self.tuf_dir / "targets.json", canonical_json(state.targets), mode=0o644)
+        # Persist the timestamp floor first. Keep the files readable by older
+        # executables so emergency rollback also retains the accepted metadata.
+        for role in ("timestamp", "snapshot", "targets", "root"):
+            metadata = getattr(state, role)
+            if metadata is not None:
+                _atomic_write_bytes(self.tuf_dir / f"{role}.json", canonical_json(metadata))
 
     def current_version(self) -> str:
         if self.lkg_path.is_file() and self.current_link.is_symlink():
@@ -719,6 +744,10 @@ class OtaClient:
     def sync_tuf_metadata(self, *, now: Optional[datetime] = None) -> VerifiedTufState:
         """Fetch and strictly verify the full TUF metadata chain from repo mirrors."""
         enforce_platform_ota_guard(self.platform)
+        with self._update_lock():
+            return self._sync_tuf_metadata(now=now)
+
+    def _sync_tuf_metadata(self, *, now: Optional[datetime]) -> VerifiedTufState:
         trusted = self._load_trusted_tuf_state()
         cur_root_ver = trusted.root["signed"]["version"]
 
@@ -835,37 +864,84 @@ class OtaClient:
         required_free = max(expected_len * 3, self.min_free_bytes)
         self._check_disk_space(required_free)
 
-        stage_key = f"{custom['version']}-{expected_sha[:12]}"
-        stage_root = self.staging_dir / stage_key
-        if stage_root.exists():
-            shutil.rmtree(stage_root)
-        stage_root.mkdir(parents=True, exist_ok=True)
+        stage_root = Path(tempfile.mkdtemp(prefix="download-", dir=self.staging_dir))
         archive_path = stage_root / Path(candidate.target_name).name
         extract_dir = stage_root / "unpacked"
 
-        self._fetch_to_file_verified(
-            f"targets/{candidate.target_name}",
-            archive_path,
-            expected_sha,
-            expected_len,
-        )
-        _safe_extract_archive(archive_path, extract_dir)
-
-        manifest_path = extract_dir / "manifest.json"
-        if not manifest_path.is_file():
-            raise OtaClientError("staged_manifest_missing", "extracted release lacks manifest.json")
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        if manifest.get("version") != custom["version"]:
-            raise OtaClientError(
-                "staged_version_mismatch",
-                f"archive manifest version {manifest.get('version')!r} != TUF {custom['version']!r}",
+        try:
+            self._fetch_to_file_verified(
+                f"targets/{candidate.target_name}",
+                archive_path,
+                expected_sha,
+                expected_len,
             )
+            _safe_extract_archive(archive_path, extract_dir)
+            manifest_path = extract_dir / "manifest.json"
+            if not manifest_path.is_file():
+                raise OtaClientError("staged_manifest_missing", "extracted release lacks manifest.json")
+            manifest = json.loads(manifest_path.read_bytes())
+            if not isinstance(manifest, dict) or manifest.get("version") != custom["version"]:
+                raise OtaClientError("staged_version_mismatch", "archive manifest version differs from TUF")
+        except BaseException:
+            shutil.rmtree(stage_root, ignore_errors=True)
+            raise
         return StagedRelease(
             target_name=candidate.target_name,
             archive_path=archive_path,
             extracted_dir=extract_dir,
             custom=custom,
         )
+
+    def _prepare_release(self, staged: StagedRelease, work: Path, now: datetime) -> Path:
+        """Recheck trusted metadata and unpack verified bytes under the install lock."""
+        state = self._load_trusted_tuf_state()
+        for metadata in (state.root, state.timestamp, state.snapshot, state.targets):
+            if metadata is None:
+                raise OtaClientError("trusted_chain_missing", "sync TUF metadata before installing")
+            check_not_expired(metadata["signed"], now=now)
+        timestamp = state.timestamp["signed"]
+        snapshot = state.snapshot["signed"]
+        signed = state.targets["signed"]
+        if (
+            timestamp["meta"]["snapshot.json"]["version"] != snapshot["version"]
+            or snapshot["meta"]["targets.json"]["version"] != signed["version"]
+        ):
+            raise OtaClientError("trusted_chain_incomplete", "sync TUF metadata before installing")
+        for role in ("timestamp", "snapshot", "targets"):
+            verify_signatures(getattr(state, role), role, state.root["signed"])
+        entry = signed["targets"].get(staged.target_name)
+        if entry is None or entry["custom"] != staged.custom:
+            raise OtaCompatibilityError("staged_release_untrusted", "staged release is absent from current TUF targets")
+        custom = staged.custom
+        if (
+            custom["channel"] != self.channel
+            or custom["platform"].lower() != self.platform
+            or custom["arch"].lower() != self.arch
+            or (signed.get("x_mimi_channels") or {}).get(self.channel, {}).get("paused")
+            or not _is_instance_eligible(custom, self.instance_id)[0]
+            or self._is_failed_release(custom["version"], custom["sha256"])
+        ):
+            raise OtaCompatibilityError("staged_release_ineligible", "staged release is ineligible for this installation")
+        archive = work / Path(staged.target_name).name
+        with staged.archive_path.open("rb") as stream:
+            verify_target_stream(stream, archive, custom["sha256"], custom["length"])
+        release = work / "release"
+        _safe_extract_archive(archive, release)
+        return release
+
+    def _run_preflight(self, release: Path, custom: Mapping[str, Any], work: Path) -> None:
+        manifest = json.loads((release / "manifest.json").read_bytes())
+        if not isinstance(manifest, dict):
+            raise OtaHealthCheckError("preflight_manifest_invalid", "release manifest must be an object")
+        for key in ("version", "platform", "arch", "db_schema_version", "migration_id"):
+            if manifest.get(key) != custom[key]:
+                raise OtaHealthCheckError("preflight_manifest_mismatch", f"manifest {key} differs from TUF")
+        compile((release / "health.py").read_bytes(), "health.py", "exec")
+        if (release / "preflight.py").is_file():
+            preview = work / "preflight"
+            shutil.copytree(release, preview / "current")
+            self.store.backup_to(preview / "data" / self.store.db_path.name)
+            self._run_probe(preview / "current" / "preflight.py", preview, custom)
 
     def _run_health_check(self, installed_link: Path, custom: Mapping[str, Any]) -> Dict[str, Any]:
         if self._health_check_fn is not None:
@@ -877,11 +953,14 @@ class OtaClient:
                 )
             return res
 
-        probe = installed_link / "health.py"
+        return self._run_probe(installed_link / "health.py", self.install_root, custom)
+
+    def _run_probe(self, probe: Path, root: Path, custom: Mapping[str, Any]) -> Dict[str, Any]:
         if not probe.is_file():
             raise OtaHealthCheckError("health_probe_missing", f"missing {probe}")
         proc = subprocess.run(
-            [sys.executable, str(probe), "--root", str(self.install_root)],
+            [sys.executable, str(probe), "--root", str(root)],
+            cwd=root,
             capture_output=True,
             text=True,
             timeout=15,
@@ -896,7 +975,7 @@ class OtaClient:
             res = json.loads(proc.stdout)
         except json.JSONDecodeError as exc:
             raise OtaHealthCheckError("health_probe_invalid_json", proc.stdout) from exc
-        if res.get("status") != "healthy" or res.get("version") != custom["version"]:
+        if not isinstance(res, dict) or res.get("status") != "healthy" or res.get("version") != custom["version"]:
             raise OtaHealthCheckError("health_check_unhealthy", f"unexpected probe result: {res!r}")
         return res
 
@@ -905,7 +984,6 @@ class OtaClient:
         *,
         lkg: Mapping[str, Any],
         db_backup_path: Optional[Path],
-        migrated: bool,
         failed_custom: Optional[Mapping[str, Any]],
         reason: str,
         checkpoint: Optional[Mapping[str, Any]],
@@ -913,21 +991,35 @@ class OtaClient:
         lkg_release = Path(lkg["release_path"])
         if not lkg_release.is_dir():
             raise OtaClientError("lkg_release_missing", f"cannot rollback; missing {lkg_release}")
-        _atomic_symlink(lkg_release, self.current_link)
-        if migrated and db_backup_path is not None and db_backup_path.is_file():
-            self.store.restore_from(db_backup_path)
-        self.store.set_dispatch_mode("active")
-        recovery = (
-            self.store.verify_recovery_readback(checkpoint)
-            if checkpoint is not None
-            else {"tasks_count": None, "plugins_count": None}
-        )
         if failed_custom is not None:
             self._record_failed_release(
                 str(failed_custom["version"]),
                 str(failed_custom["sha256"]),
                 reason,
             )
+        try:
+            if db_backup_path is not None:
+                self.store.restore_from(db_backup_path, expected_schema=int(lkg["db_schema_version"]))
+        except OtaMigrationError as exc:
+            if exc.code != "forward_fix_required":
+                raise
+            self.store.set_dispatch_mode("draining")
+            result = {
+                "status": "forward_fix_required",
+                "active_version": self.current_version(),
+                "failed_version": failed_custom["version"] if failed_custom else None,
+                "reason": str(exc),
+            }
+            self._record_history({"event": "forward_fix_required", **result})
+            _atomic_write_bytes(self.journal_path, canonical_json({"state": result["status"]}))
+            return result
+        _atomic_symlink(lkg_release, self.current_link)
+        recovery = (
+            self.store.verify_recovery_readback(checkpoint)
+            if checkpoint is not None
+            else {"tasks_count": None, "plugins_count": None}
+        )
+        self.store.set_dispatch_mode("active")
         _atomic_write_bytes(
             self.journal_path,
             canonical_json(
@@ -960,23 +1052,127 @@ class OtaClient:
 
     def recover_interrupted_update(self) -> Optional[Dict[str, Any]]:
         """Recover cleanly from a crash/power interruption recorded in ota_journal.json."""
+        enforce_platform_ota_guard(self.platform)
+        with self._update_lock():
+            return self._recover_interrupted_update()
+
+    def _pending_transaction(self) -> Optional[Dict[str, Any]]:
         if not self.journal_path.is_file():
             return None
         journal = json.loads(self.journal_path.read_text(encoding="utf-8"))
-        state = journal.get("state")
-        if state in ("committed", "rolled_back", None):
+        if journal.get("state") in ("committed", "rolled_back", "rollback_refused", "forward_fix_required", None):
             return None
+        return journal
+
+    def _recover_interrupted_update(self) -> Optional[Dict[str, Any]]:
+        journal = self._pending_transaction()
+        if journal is None:
+            return None
+        if journal["state"] == "verified":
+            self._commit_verified_update(journal)
+            return {"status": "updated", "active_version": journal["to_version"]}
+        if journal["state"] == "emergency_rollback":
+            return self._finish_emergency_rollback(journal)
+        lkg = json.loads(self.lkg_path.read_bytes())
+        db_backup = Path(journal["db_backup_path"]) if journal.get("db_backup_path") else None
+        return self._rollback_to_lkg(
+            lkg=lkg,
+            db_backup_path=db_backup,
+            failed_custom=journal.get("target_custom"),
+            reason=f"interrupted_in_state:{journal['state']}",
+            checkpoint=journal.get("checkpoint"),
+        )
+
+    def _commit_verified_update(self, journal: Mapping[str, Any]) -> None:
+        new_lkg = journal["verified_lkg"]
+        _atomic_symlink(Path(journal["lkg_path"]), self.previous_link)
+        _atomic_write_bytes(self.lkg_path, canonical_json(new_lkg))
+        self.store.set_dispatch_mode("active")
+        self._record_history(
+            {
+                "event": "upgrade_committed",
+                "from_version": journal["from_version"],
+                "to_version": journal["to_version"],
+                "sha256": new_lkg["sha256"],
+                "candidate_sha": new_lkg["candidate_sha"],
+                "paired_sha": new_lkg["paired_sha"],
+                "timestamp": new_lkg["committed_at"],
+            }
+        )
+        _atomic_write_bytes(
+            self.journal_path,
+            canonical_json({"state": "committed", "from_version": journal["from_version"], "to_version": journal["to_version"]}),
+        )
+
+    def emergency_rollback(self) -> Dict[str, Any]:
+        """Switch to the previous local release only when its database schema is compatible."""
+        enforce_platform_ota_guard(self.platform)
         with self._update_lock():
-            lkg = json.loads(self.lkg_path.read_text(encoding="utf-8"))
-            db_backup = Path(journal["db_backup_path"]) if journal.get("db_backup_path") else None
-            return self._rollback_to_lkg(
-                lkg=lkg,
-                db_backup_path=db_backup,
-                migrated=bool(journal.get("migrated", False)),
-                failed_custom=journal.get("target_custom"),
-                reason=f"interrupted_in_state:{state}",
-                checkpoint=journal.get("checkpoint"),
+            interrupted = self._recover_interrupted_update()
+            if interrupted is not None and interrupted["status"] != "updated":
+                return interrupted
+            if not self.previous_link.is_symlink() or self.previous_link.resolve() == self.current_link.resolve():
+                raise OtaClientError("no_rollback_target", "no previous local LKG install available")
+            prev_dir = self.previous_link.resolve()
+            manifest_path = prev_dir / "manifest.json"
+            if not prev_dir.is_relative_to(self.releases_dir) or not manifest_path.is_file():
+                raise OtaClientError("invalid_rollback_target", "previous release directory or manifest missing")
+            prev = json.loads(manifest_path.read_bytes())
+            prev_ver = prev["version"]
+            cur_ver = self.current_version()
+            parse_semver(prev_ver)
+            parse_semver(cur_ver)
+            prev_schema = int(prev.get("db_schema_version", 1))
+            lkg = json.loads(self.lkg_path.read_bytes())
+            backups = sorted(
+                self.backups_dir.glob(f"{prev_ver}-to-{cur_ver}-*.sqlite3"),
+                key=lambda path: path.stat().st_mtime,
+                reverse=True,
             )
+            journal = {
+                "state": "emergency_rollback",
+                "from_version": cur_ver,
+                "from_sha256": lkg.get("sha256") if lkg.get("version") == cur_ver else None,
+                "to_version": prev_ver,
+                "to_path": str(prev_dir),
+                "to_schema": prev_schema,
+                "db_backup_path": str(backups[0]) if backups else None,
+                "dispatch_mode": self.store.dispatch_mode(),
+            }
+            _atomic_write_bytes(self.journal_path, canonical_json(journal))
+            return self._finish_emergency_rollback(journal)
+
+    def _finish_emergency_rollback(self, journal: Mapping[str, Any]) -> Dict[str, Any]:
+        self.store.set_dispatch_mode("draining")
+        try:
+            if journal["db_backup_path"]:
+                self.store.restore_from(Path(journal["db_backup_path"]), expected_schema=journal["to_schema"])
+            elif self.store.schema_info()[0] != journal["to_schema"]:
+                raise OtaMigrationError("forward_fix_required", "no compatible database backup markers available")
+        except OtaMigrationError:
+            self.store.set_dispatch_mode(journal["dispatch_mode"])
+            _atomic_write_bytes(self.journal_path, canonical_json({"state": "rollback_refused"}))
+            raise
+
+        if journal["from_sha256"]:
+            self._record_failed_release(journal["from_version"], journal["from_sha256"], "emergency_rollback")
+        _atomic_symlink(Path(journal["to_path"]), self.current_link)
+        schema, migration = self.store.schema_info()
+        now = format_utc_timestamp(datetime.now(timezone.utc))
+        new_lkg = {
+            "version": journal["to_version"],
+            "release_path": journal["to_path"],
+            "db_schema_version": schema,
+            "migration_id": migration,
+            "rolled_back_at": now,
+        }
+        _atomic_write_bytes(self.lkg_path, canonical_json(new_lkg))
+        self.store.set_dispatch_mode("active")
+        self._record_history({"event": "manual_rollback", "from_version": journal["from_version"],
+                              "restored_version": journal["to_version"], "timestamp": now})
+        _atomic_write_bytes(self.journal_path, canonical_json({"state": "rolled_back"}))
+        return {"status": "rolled_back", "from_version": journal["from_version"],
+                "active_version": journal["to_version"], "release_path": journal["to_path"]}
 
     def install_update(
         self,
@@ -990,7 +1186,9 @@ class OtaClient:
         custom = staged.custom
         ts_now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
 
-        with self._update_lock():
+        with self._update_lock(), tempfile.TemporaryDirectory(prefix="install-", dir=self.staging_dir) as temp:
+            if self._pending_transaction() is not None:
+                raise OtaConcurrencyError("ota_recovery_required", "recover the interrupted OTA before installing")
             lkg = json.loads(self.lkg_path.read_text(encoding="utf-8"))
             from_ver = self.current_version()
             to_ver = str(custom["version"])
@@ -1009,83 +1207,68 @@ class OtaClient:
             required_free = max(int(custom["length"]) * 2, self.min_free_bytes)
             self._check_disk_space(required_free)
 
-            # 1. Checkpoint & drain active tasks before switching
-            checkpoint_id = f"cp-{from_ver}-to-{to_ver}-{int(ts_now.timestamp())}"
-            checkpoint = self.store.checkpoint_and_drain(checkpoint_id, now=ts_now)
-
-            # 2. Pre-migration DB backup & schema compatibility check
-            live_schema, live_mig = self.store.schema_info()
+            live_schema, _ = self.store.schema_info()
             target_schema = int(custom["db_schema_version"])
             target_mig = str(custom["migration_id"])
             if target_schema < live_schema:
-                self.store.set_dispatch_mode("active")
                 raise OtaMigrationError(
                     "irreversible_schema_downgrade_refused",
                     f"cannot downgrade schema {live_schema} -> {target_schema}",
                 )
 
-            db_backup_path = self.backups_dir / f"{from_ver}-to-{to_ver}-{int(ts_now.timestamp())}.sqlite3"
-            self.store.backup_to(db_backup_path)
-            migrated = False
-
-            _atomic_write_bytes(
-                self.journal_path,
-                canonical_json(
-                    {
-                        "state": "migrating",
-                        "from_version": from_ver,
-                        "to_version": to_ver,
-                        "lkg_path": lkg["release_path"],
-                        "db_backup_path": str(db_backup_path),
-                        "migrated": False,
-                        "target_custom": custom,
-                        "checkpoint": checkpoint,
-                    }
-                ),
-                mode=0o644,
-            )
-
+            work = Path(temp)
+            prepared = self._prepare_release(staged, work, ts_now)
             try:
-                if target_schema > live_schema:
+                self._run_preflight(prepared, custom, work)
+            except (ValueError, OSError, SyntaxError, subprocess.TimeoutExpired, OtaHealthCheckError) as exc:
+                self._record_failed_release(to_ver, str(custom["sha256"]), "preflight_failed")
+                self._record_history(
+                    {"event": "preflight_failed", "from_version": from_ver, "to_version": to_ver,
+                     "sha256": custom["sha256"], "timestamp": format_utc_timestamp(ts_now)}
+                )
+                raise OtaHealthCheckError("preflight_failed", str(exc)) from exc
+
+            # Prepare the executable and backup before pausing dispatch.
+            release_dest = self.releases_dir / f"{to_ver}-{custom['sha256'][:12]}"
+            if release_dest.exists():
+                shutil.rmtree(release_dest)
+            shutil.copytree(prepared, release_dest)
+            attempt = work.name
+            db_backup_path = self.backups_dir / f"{from_ver}-to-{to_ver}-{attempt}.sqlite3"
+            self.store.backup_to(db_backup_path)
+            journal = {
+                "state": "migrating",
+                "from_version": from_ver,
+                "to_version": to_ver,
+                "lkg_path": lkg["release_path"],
+                "db_backup_path": str(db_backup_path),
+                "target_custom": custom,
+            }
+            _atomic_write_bytes(self.journal_path, canonical_json(journal))
+            checkpoint = self.store.checkpoint_and_drain(f"cp-{from_ver}-to-{to_ver}-{attempt}", now=ts_now)
+            journal["checkpoint"] = checkpoint
+            _atomic_write_bytes(self.journal_path, canonical_json(journal))
+
+            migrated = target_schema > live_schema
+            try:
+                if migrated:
                     if self._migration_fn is not None:
                         self._migration_fn(self.store, custom)
                     else:
                         self.store.apply_forward_migration(target_schema, target_mig)
-                    migrated = True
+                    if self.store.schema_info() != (target_schema, target_mig):
+                        raise OtaMigrationError("migration_schema_mismatch", "migration did not reach signed schema")
             except Exception as exc:
-                self.store.restore_from(db_backup_path)
-                self.store.set_dispatch_mode("active")
-                self._record_failed_release(to_ver, str(custom["sha256"]), f"migration_failed:{exc}")
-                _atomic_write_bytes(
-                    self.journal_path,
-                    canonical_json({"state": "rolled_back", "reason": "migration_failed"}),
-                    mode=0o644,
+                result = self._rollback_to_lkg(
+                    lkg=lkg, db_backup_path=db_backup_path, failed_custom=custom,
+                    reason=f"migration_failed:{exc}", checkpoint=checkpoint,
                 )
+                if result["status"] == "forward_fix_required":
+                    return result
                 raise OtaMigrationError("migration_failed", str(exc)) from exc
 
-            # 3. Install release directory and atomically swap symlink
-            release_dest = self.releases_dir / f"{to_ver}-{custom['sha256'][:12]}"
-            if release_dest.exists():
-                shutil.rmtree(release_dest)
-            shutil.copytree(staged.extracted_dir, release_dest)
-
-            _atomic_write_bytes(
-                self.journal_path,
-                canonical_json(
-                    {
-                        "state": "switched_pending_health",
-                        "from_version": from_ver,
-                        "to_version": to_ver,
-                        "lkg_path": lkg["release_path"],
-                        "db_backup_path": str(db_backup_path),
-                        "migrated": migrated,
-                        "target_custom": custom,
-                        "checkpoint": checkpoint,
-                    }
-                ),
-                mode=0o644,
-            )
-            _atomic_symlink(Path(lkg["release_path"]), self.previous_link)
+            journal["state"] = "switched_pending_health"
+            _atomic_write_bytes(self.journal_path, canonical_json(journal))
             _atomic_symlink(release_dest, self.current_link)
 
             if simulate_crash_before_health:
@@ -1099,14 +1282,12 @@ class OtaClient:
                 return self._rollback_to_lkg(
                     lkg=lkg,
                     db_backup_path=db_backup_path,
-                    migrated=migrated,
                     failed_custom=custom,
                     reason=str(exc),
                     checkpoint=checkpoint,
                 )
 
             # 5. Commit new LKG (never modifies/weakens TUF trusted state)
-            self.store.set_dispatch_mode("active")
             new_lkg = {
                 "version": to_ver,
                 "release_path": str(release_dest),
@@ -1114,34 +1295,12 @@ class OtaClient:
                 "candidate_sha": custom["candidate_sha"],
                 "paired_sha": custom["paired_sha"],
                 "db_schema_version": target_schema,
-                "migration_id": target_mig,
+                "migration_id": self.store.schema_info()[1],
                 "committed_at": format_utc_timestamp(ts_now),
             }
-            _atomic_write_bytes(self.lkg_path, canonical_json(new_lkg), mode=0o644)
-            _atomic_write_bytes(
-                self.journal_path,
-                canonical_json(
-                    {
-                        "state": "committed",
-                        "from_version": from_ver,
-                        "to_version": to_ver,
-                        "release_path": str(release_dest),
-                        "committed_at": format_utc_timestamp(ts_now),
-                    }
-                ),
-                mode=0o644,
-            )
-            self._record_history(
-                {
-                    "event": "upgrade_committed",
-                    "from_version": from_ver,
-                    "to_version": to_ver,
-                    "sha256": custom["sha256"],
-                    "candidate_sha": custom["candidate_sha"],
-                    "paired_sha": custom["paired_sha"],
-                    "timestamp": format_utc_timestamp(ts_now),
-                }
-            )
+            journal.update(state="verified", verified_lkg=new_lkg)
+            _atomic_write_bytes(self.journal_path, canonical_json(journal))
+            self._commit_verified_update(journal)
             return {
                 "status": "updated",
                 "from_version": from_ver,
@@ -1175,8 +1334,7 @@ class OtaClient:
                 "active_version": self.current_version(),
             }
         staged = self.download_update(candidate)
-        return self.install_update(
-            staged,
-            now=now,
-            simulate_crash_before_health=simulate_crash_before_health,
-        )
+        try:
+            return self.install_update(staged, now=now, simulate_crash_before_health=simulate_crash_before_health)
+        finally:
+            shutil.rmtree(staged.archive_path.parent, ignore_errors=True)

@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 #if canImport(UIKit)
+import CryptoKit
 import UIKit
 #endif
 
@@ -144,6 +145,9 @@ public enum PaymentHandoffBridgeError: Error, Equatable {
     case bindingMismatch(String)
     case nonceReplayDetected
     case hostRequestFailed(Int)
+    case missingPendingHandoff
+    case workspaceBindingMismatch
+    case invalidLaunchTarget
 }
 
 public enum HandoffOriginValidator {
@@ -195,40 +199,69 @@ public final class PaymentHandoffBridge: ObservableObject {
         self.urlSession = urlSession
     }
 
-    /// Launch external app / Universal Link after validating MGRS user approval and merchant origin.
+    private static let paymentSchemes: Set<String> = ["weixin", "alipays", "alipay", "paypal"]
+
+    /// Launch only a validated request from the approved handoff channel.
     public func launchHandoff(
         _ request: PaymentHandoffDispatchRequest,
         universalLinksOnly: Bool = true
     ) async throws -> PaymentHandoffLaunchOutcome {
+        try await launchHandoff(request, universalLinksOnly: universalLinksOnly, beforeOpen: {})
+    }
+
+    private func launchHandoff(
+        _ request: PaymentHandoffDispatchRequest,
+        universalLinksOnly: Bool,
+        beforeOpen: () throws -> Void
+    ) async throws -> PaymentHandoffLaunchOutcome {
         guard request.userApproved else {
             throw PaymentHandoffBridgeError.userApprovalRequired
         }
-        guard HandoffOriginValidator.isAuthorized(request.targetURL, expectedOrigin: request.merchantOrigin),
-              HandoffOriginValidator.isAuthorized(request.fallbackCashierURL, expectedOrigin: request.merchantOrigin) else {
+        guard HandoffOriginValidator.isAuthorized(request.fallbackCashierURL, expectedOrigin: request.merchantOrigin) else {
             throw PaymentHandoffBridgeError.untrustedMerchantOrigin
         }
 
-        let launchURL: URL
-        if let universal = request.universalLinkURL {
-            guard HandoffOriginValidator.isAuthorized(universal, expectedOrigin: request.merchantOrigin) else {
-                throw PaymentHandoffBridgeError.untrustedMerchantOrigin
+        let target = request.targetURL
+        let isPaymentScheme = Self.paymentSchemes.contains(target.scheme?.lowercased() ?? "")
+        if isPaymentScheme {
+            guard request.handoffKind == .payment, target.user == nil, target.password == nil,
+                  target.host?.isEmpty == false else {
+                throw PaymentHandoffBridgeError.invalidLaunchTarget
             }
-            launchURL = universal
-        } else {
-            launchURL = request.targetURL
+            if target.scheme?.lowercased() == "weixin",
+               let channel = request.channel, channel != .wechatPay {
+                throw PaymentHandoffBridgeError.invalidLaunchTarget
+            }
+            if ["alipay", "alipays"].contains(target.scheme?.lowercased() ?? ""),
+               let channel = request.channel, channel != .alipay {
+                throw PaymentHandoffBridgeError.invalidLaunchTarget
+            }
+        } else if target.scheme?.lowercased() != "https"
+                    || !HandoffOriginValidator.isAuthorized(target, expectedOrigin: request.merchantOrigin) {
+            throw PaymentHandoffBridgeError.untrustedMerchantOrigin
         }
 
-        #if canImport(UIKit)
-        let options: [UIApplication.OpenExternalURLOptionsKey: Any] = universalLinksOnly
-            ? [.universalLinksOnly: true]
-            : [:]
-        let opened = await withCheckedContinuation { continuation in
-            UIApplication.shared.open(launchURL, options: options) { success in
-                continuation.resume(returning: success)
+        if let universal = request.universalLinkURL {
+            guard universal.scheme?.lowercased() == "https",
+                  HandoffOriginValidator.isAuthorized(universal, expectedOrigin: request.merchantOrigin) else {
+                throw PaymentHandoffBridgeError.untrustedMerchantOrigin
             }
         }
+
+        try beforeOpen()
+
+        #if canImport(UIKit)
+        var opened = false
+        if let universal = request.universalLinkURL {
+            opened = await open(universal, options: [.universalLinksOnly: true])
+        }
+        if !opened, target != request.universalLinkURL {
+            let options: [UIApplication.OpenExternalURLOptionsKey: Any] = !isPaymentScheme && universalLinksOnly
+                ? [.universalLinksOnly: true] : [:]
+            opened = await open(target, options: options)
+        }
         if opened {
-            lastState = .deviceLaunched
+            if lastReturnEvent?.handoffId != request.handoffId { lastState = .deviceLaunched }
             return PaymentHandoffLaunchOutcome(
                 launched: true,
                 state: .deviceLaunched,
@@ -250,13 +283,19 @@ public final class PaymentHandoffBridge: ObservableObject {
         )
     }
 
+    #if canImport(UIKit)
+    private func open(_ url: URL, options: [UIApplication.OpenExternalURLOptionsKey: Any]) async -> Bool {
+        await UIApplication.shared.open(url, options: options)
+    }
+    #endif
+
     /// Parse NSUserActivity Universal Link return without EVER marking the order paid.
     public func handleUniversalLinkActivity(
         _ userActivity: NSUserActivity,
         pendingRequest: PaymentHandoffDispatchRequest
     ) throws -> PaymentHandoffReturnEvent {
         guard userActivity.activityType == NSUserActivityTypeBrowsingWeb,
-              let url = userActivity.webpageURL else {
+              let url = userActivity.webpageURL, url.scheme?.lowercased() == "https" else {
             throw PaymentHandoffBridgeError.invalidReturnURL
         }
         return try handleReturnURL(url, pendingRequest: pendingRequest)
@@ -267,14 +306,22 @@ public final class PaymentHandoffBridge: ObservableObject {
         _ url: URL,
         pendingRequest: PaymentHandoffDispatchRequest
     ) throws -> PaymentHandoffReturnEvent {
+        try validateReturnURL(url, pendingRequest: pendingRequest, record: { _ in })
+    }
+
+    private func validateReturnURL(
+        _ url: URL,
+        pendingRequest: PaymentHandoffDispatchRequest,
+        record: (PaymentHandoffReturnEvent) throws -> Void
+    ) throws -> PaymentHandoffReturnEvent {
         let scheme = url.scheme?.lowercased() ?? ""
-        if scheme == "https" || scheme == "http" {
+        if scheme == "https" {
             let allowedOrigin = expectedReturnBaseURL.flatMap { HandoffOriginValidator.normalizedOrigin(from: $0) }
                 ?? pendingRequest.merchantOrigin
             guard HandoffOriginValidator.isAuthorized(url, expectedOrigin: allowedOrigin) else {
                 throw PaymentHandoffBridgeError.untrustedMerchantOrigin
             }
-        } else if scheme != returnScheme {
+        } else if scheme != returnScheme || !Self.isCustomReturnURL(url, scheme: returnScheme) {
             throw PaymentHandoffBridgeError.invalidReturnURL
         }
 
@@ -307,8 +354,6 @@ public final class PaymentHandoffBridge: ObservableObject {
         guard !spentNonces.contains(nonce) else {
             throw PaymentHandoffBridgeError.nonceReplayDetected
         }
-        spentNonces.insert(nonce)
-
         let hadPaidClaim = (queryMap["paid"] != nil || queryMap["status"] != nil || queryMap["claimed_status"] != nil)
         // CRITICAL: Universal Link / App return NEVER directly marks an order paid.
         let event = PaymentHandoffReturnEvent(
@@ -323,10 +368,117 @@ public final class PaymentHandoffBridge: ObservableObject {
             callbackPaidClaimIgnored: hadPaidClaim,
             sourceURL: url
         )
+        try record(event)
+        spentNonces.insert(nonce)
         lastState = .returnedPendingMerchantReadback
         lastReturnEvent = event
         return event
     }
+
+    static func isCustomReturnURL(_ url: URL, scheme: String = "mimi") -> Bool {
+        url.scheme?.lowercased() == scheme && url.host?.lowercased() == "payment-handoff"
+            && url.path == "/return" && url.user == nil && url.password == nil && url.port == nil
+    }
+
+    #if canImport(UIKit)
+    private struct Workspace: Codable, Equatable {
+        let origin: String
+        let principal: String
+        let profile: String?
+
+        @MainActor
+        init(session: SessionManager) throws {
+            guard let url = session.remoteBaseURL,
+                  let origin = HandoffOriginValidator.normalizedOrigin(from: url),
+                  let token = session.sessionToken, !token.isEmpty else {
+                throw PaymentHandoffBridgeError.workspaceBindingMismatch
+            }
+            self.origin = origin
+            self.principal = session.boundPrincipal ?? "session:" + SHA256.hash(data: Data(token.utf8)).description
+            self.profile = session.boundProfile
+        }
+    }
+
+    private var lastReturnWorkspace: Workspace?
+
+    func returnEvent(for session: SessionManager) -> PaymentHandoffReturnEvent? {
+        guard let workspace = try? Workspace(session: session), workspace == lastReturnWorkspace else { return nil }
+        return lastReturnEvent
+    }
+
+    private struct PendingPaymentHandoff: Codable {
+        let request: PaymentHandoffDispatchRequest
+        let workspace: Workspace
+        var returnURL: URL?
+    }
+
+    private var handoffVault: AppleKeychainVaultBridge {
+        AppleKeychainVaultBridge(service: "com.mimi.ios.payment-handoff")
+    }
+
+    func launchHandoff(
+        _ request: PaymentHandoffDispatchRequest,
+        session: SessionManager
+    ) async throws -> PaymentHandoffLaunchOutcome {
+        let workspace = try Workspace(session: session)
+        guard !request.handoffId.isEmpty, request.handoffId.utf8.count <= 256,
+              !request.orderId.isEmpty, !request.nonce.isEmpty, !request.authContextHash.isEmpty,
+              request.pairedDeviceId == session.deviceId else {
+            throw PaymentHandoffBridgeError.workspaceBindingMismatch
+        }
+        return try await launchHandoff(request, universalLinksOnly: true) {
+            guard try handoffVault.readSecret(account: request.handoffId) == nil else {
+                throw PaymentHandoffBridgeError.nonceReplayDetected
+            }
+            let pendingPaymentHandoff = PendingPaymentHandoff(request: request, workspace: workspace)
+            try store(pendingPaymentHandoff)
+        }
+    }
+
+    func handleUniversalLinkActivity(
+        _ activity: NSUserActivity,
+        session: SessionManager
+    ) throws -> PaymentHandoffReturnEvent {
+        guard activity.activityType == NSUserActivityTypeBrowsingWeb,
+              let url = activity.webpageURL, url.scheme?.lowercased() == "https" else {
+            throw PaymentHandoffBridgeError.invalidReturnURL
+        }
+        return try consumePendingReturn(url, session: session)
+    }
+
+    func consumePendingReturn(_ url: URL, session: SessionManager) throws -> PaymentHandoffReturnEvent {
+        guard let handoffID = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first(where: { $0.name == "handoff_id" })?.value,
+              !handoffID.isEmpty, handoffID.utf8.count <= 256,
+              let value = try handoffVault.readSecret(account: handoffID) else {
+            throw PaymentHandoffBridgeError.missingPendingHandoff
+        }
+        guard value != "null" else { throw PaymentHandoffBridgeError.nonceReplayDetected }
+        var pendingPaymentHandoff = try JSONDecoder().decode(PendingPaymentHandoff.self, from: Data(value.utf8))
+        guard pendingPaymentHandoff.workspace == (try Workspace(session: session)),
+              pendingPaymentHandoff.request.pairedDeviceId == session.deviceId else {
+            throw PaymentHandoffBridgeError.workspaceBindingMismatch
+        }
+        guard pendingPaymentHandoff.returnURL == nil else {
+            throw PaymentHandoffBridgeError.nonceReplayDetected
+        }
+        return try validateReturnURL(url, pendingRequest: pendingPaymentHandoff.request) { event in
+            pendingPaymentHandoff.returnURL = event.sourceURL
+            try store(pendingPaymentHandoff)
+            lastReturnWorkspace = pendingPaymentHandoff.workspace
+        }
+    }
+
+    func acknowledgeReturn(_ event: PaymentHandoffReturnEvent) throws {
+        // Keep a replay marker while dropping the stored payment URL and approval data.
+        try handoffVault.storeSecret("null", account: event.handoffId)
+    }
+
+    private func store(_ handoff: PendingPaymentHandoff) throws {
+        let encoded = try JSONEncoder().encode(handoff)
+        try handoffVault.storeSecret(String(decoding: encoded, as: UTF8.self), account: handoff.request.handoffId)
+    }
+    #endif
 
     /// Forward verified app-return metadata to host `/api/features/payment_handoff/callback`.
     public func submitReturnToHost(
@@ -334,7 +486,9 @@ public final class PaymentHandoffBridge: ObservableObject {
         sessionToken: String,
         event: PaymentHandoffReturnEvent
     ) async throws -> Data {
-        guard let endpoint = URL(string: "/api/features/payment_handoff/callback", relativeTo: baseURL) else {
+        guard baseURL.scheme?.lowercased() == "https",
+              HandoffOriginValidator.normalizedOrigin(from: baseURL) != nil,
+              let endpoint = URL(string: "/api/features/payment_handoff/callback", relativeTo: baseURL) else {
             throw PaymentHandoffBridgeError.invalidReturnURL
         }
         var request = URLRequest(url: endpoint)
@@ -352,8 +506,15 @@ public final class PaymentHandoffBridge: ObservableObject {
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: payload, options: [])
 
+        #if canImport(UIKit)
+        let (data, response) = try await urlSession.data(for: request, delegate: SessionCredentialRequestDelegate())
+        #else
         let (data, response) = try await urlSession.data(for: request)
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+        #endif
+        guard let http = response as? HTTPURLResponse else {
+            throw PaymentHandoffBridgeError.hostRequestFailed(0)
+        }
+        guard (200..<300).contains(http.statusCode) else {
             throw PaymentHandoffBridgeError.hostRequestFailed(http.statusCode)
         }
         return data

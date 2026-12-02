@@ -21,8 +21,9 @@ import {createMaterialPresentation} from './material-presentation.js';
 import {createActivityPanel, setActivityRenderer, getActivityPanel, FALLBACK_ACTIVITY_CSS} from './activity-panel.js';
 import {mountPluginAppContainer, PLUGIN_APPS_STYLESHEET_PATH} from '../plugin_apps/index.js';
 import {mountMultiAgentCard} from '../../shared/chat/multi-agent-card.js';
-import {extractAppleMapPlaceQuery, buildAppleMapCardData} from '../../shared/genui/templates/apple-maps-client.js';
-import {renderMapRouteBlock} from '../../shared/genui/templates/map-route.js';
+import {compileBlock} from '../../shared/genui/blocks.js';
+import {LIFE_TOOL_TEMPLATE_ID, mapToolResultToTemplate} from '../../shared/genui/templates/mappers.js';
+import {MAP_ROUTE_TEMPLATE_ID, renderMapRouteBlock} from '../../shared/genui/templates/map-route.js';
 export {setActivityRenderer, getActivityPanel};
 const mounted = new WeakMap();
 const mountKey = ctx => ctx?.runtimeKey ?? ctx?.root ?? ctx;
@@ -149,15 +150,68 @@ export function displayableMessage(m) {
   const hasActivities=Array.isArray(m.activities) && m.activities.some(a=>a.type!=='generic' || a.status!=='completed');
   const hasInteractiveApp=m.role==='assistant' && Boolean(m.chat_app_interactive===true || extractInteractiveChatAppDescriptor(m));
   const hasCollab=m.role==='assistant' && Boolean((Array.isArray(m.collab_runs)&&m.collab_runs.length) || (Array.isArray(m.display_metadata?.mimi_collab_runs_v1)&&m.display_metadata.mimi_collab_runs_v1.length));
-  return Boolean((m.role==='assistant' && m.chat_app_preview===true) || hasInteractiveApp || hasCollab || (typeof content==='string' ? content.trim() : content!=null && JSON.stringify(content)!=='[]') || (Array.isArray(blocks) && blocks.length) || (Array.isArray(m.tool_calls) && m.tool_calls.length) || hasActivities);
+  return Boolean((m.role==='assistant' && m.chat_app_preview===true) || hasInteractiveApp || hasCollab || (typeof content==='string' ? content.trim() : content!=null && JSON.stringify(content)!=='[]') || (Array.isArray(blocks) && blocks.length) || (Array.isArray(m.tool_calls) && m.tool_calls.length) || hasActivities || structuredMapTemplate(m));
 }
 export function toolActivityParts(message,rows) {
   const calls=Array.isArray(message.tool_calls)?message.tool_calls:[];
+  if(!calls.length)return [];
   const index=rows.findIndex(r=>r.presentation_key===message.presentation_key && r.session_id===message.session_id);
   const following=index<0?[]:rows.slice(index+1);
   const nextMessage=following.findIndex(r=>r.role==='assistant' || r.role==='user');
   const results=nextMessage<0?following:following.slice(0,nextMessage);
   return calls.map(call=>{const result=results.find(r=>r.role==='tool' && r.session_id===message.session_id && call.id!=null && r.tool_call_id===call.id);return {name:call.function?.name || call.name || '',args:call.function?.arguments ?? call.arguments,result:result?.content,call,record:result};});
+}
+function structuredMapTemplate(message) {
+  if(message.role!=='assistant')return null;
+  const payload=message.map_route ?? message.display_metadata?.mimi_map_route_v1;
+  if(!payload||typeof payload!=='object'||Array.isArray(payload))return null;
+  const mapped=mapToolResultToTemplate('',payload);
+  return mapped?.template===MAP_ROUTE_TEMPLATE_ID ? mapped : null;
+}
+
+export function chatToolTemplates(message,rows) {
+  if(message.role!=='assistant')return [];
+  const templates=toolActivityParts(message,rows).flatMap(({name,result,call})=>{
+    const mapped=mapToolResultToTemplate(name,result);
+    return mapped && [MAP_ROUTE_TEMPLATE_ID,LIFE_TOOL_TEMPLATE_ID].includes(mapped.template)
+      ? [{...mapped,block_id:`tool:${call.id}`}] : [];
+  });
+  if(!templates.some(template=>template.template===MAP_ROUTE_TEMPLATE_ID)){
+    const mapped=structuredMapTemplate(message);
+    if(mapped)templates.push({...mapped,block_id:'map:structured'});
+  }
+  return templates;
+}
+
+const toolCardHTMLByElement=new WeakMap();
+function syncChatToolCards(node,message,rows) {
+  let region=node.querySelector('[data-chat-tool-cards]');
+  const templates=chatToolTemplates(message,rows);
+  const lang=english()?'en':'zh';
+  const opts={lang,session_id:message.session_id};
+  const allowActions=message.native_identity==='verified' && message.message_id!=null
+    && ['completed','unknown'].includes(message.status);
+  const html=templates.map(mapped=>{
+    if(mapped.template===MAP_ROUTE_TEMPLATE_ID){
+      if(mapped.block_id==='map:structured' && node.querySelector('[data-genui-slot] .gu-map-card'))return '';
+      return renderMapRouteBlock(mapped.data,opts);
+    }
+    const block=compileBlock({kind:'life_apple_cloud',blocks:mapped.data.blocks,core_confirmed:allowActions},undefined,{lang});
+    return `<div data-lac-actions-enabled="${block.actions_enabled}" data-lac-block-id="${esc(mapped.block_id)}">${block.html}</div>`;
+  }).join('');
+  if(!html){region?.remove();return false;}
+  if(!region){
+    region=node.ownerDocument.createElement('div');
+    region.dataset.chatToolCards='';
+    const container=node.querySelector('.mbody')||node;
+    const actions=container.querySelector(':scope > .macts');
+    if(actions)container.insertBefore(region,actions);
+    else container.append(region);
+  }
+  if(toolCardHTMLByElement.get(region)===html)return false;
+  region.innerHTML=html;
+  toolCardHTMLByElement.set(region,html);
+  return templates.some(template=>template.template===MAP_ROUTE_TEMPLATE_ID);
 }
 function safeToolValue(value) {
   if (typeof value === 'string') {
@@ -673,46 +727,11 @@ function project(ctx, session, redraw = false) {
       }});
     });
     const effectiveStatus = s.sender.isStopping(session) ? 'stopping' : session.status;
-    let attachedAppleMap = false;
-    projected.forEach((m, i) => {
-      if (m.role !== 'assistant') return;
-      const msgEl = nodes[i];
-      if (!msgEl) return;
-      const turnStatus = m.status || session.status;
-      const isCompletedTurn = m.status === 'completed' || (
-        (!m.status || m.status === 'idle')
-        && (session.status === 'completed' || (session.status === 'idle' && !session.pending))
-      );
-      if (!isCompletedTurn || turnStatus === 'running' || turnStatus === 'submitting' || turnStatus === 'stopping') return;
-      const prev = i > 0 ? projected[i - 1] : null;
-      if (!prev || prev.role !== 'user') return;
-      const userText = typeof prev.content === 'string' ? prev.content : (prev.text || '');
-      const q = extractAppleMapPlaceQuery(userText);
-      if (!q) return;
-      if (msgEl.querySelector?.('.gu-map-card') || msgEl.querySelector?.('[data-apple-map-attached="true"]')) return;
-      const lang = english() ? 'en' : 'zh';
-      const sid = session.origin_session_id || session.session_id;
-      const cardData = buildAppleMapCardData(q.query, {
-        regionHint: q.regionHint,
-        session_id: sid,
-        result_id: `apple-map-${m.presentation_key || m.message_id || i}`,
-      });
-      const cardHtml = renderMapRouteBlock(cardData, { lang, session_id: sid });
-      const doc = msgEl.ownerDocument;
-      if (doc?.createElement) {
-        const container = msgEl.querySelector?.('.mbody') || msgEl;
-        const wrap = doc.createElement('div');
-        wrap.className = 'gu-map-turn-attach';
-        wrap.dataset.appleMapAttached = 'true';
-        wrap.innerHTML = cardHtml;
-        const acts = container.querySelector?.(':scope > .macts');
-        if (acts && container.insertBefore) container.insertBefore(wrap, acts);
-        else container.append?.(wrap);
-        attachedAppleMap = true;
-        try { ctx.ui?.refreshMaps?.(msgEl); } catch {}
-      }
+    let mapsUpdated=false;
+    projected.forEach((message,i)=>{
+      if(nodes[i] && syncChatToolCards(nodes[i],message,session.messages))mapsUpdated=true;
     });
-    if (attachedAppleMap) {
+    if (mapsUpdated) {
       ctx.emit?.('mimi:hydrate-maps', { root: thread, session_id: session.session_id });
     }
     s.activityPanel?.syncSession({ thread, session, projected, nodes, effectiveStatus });

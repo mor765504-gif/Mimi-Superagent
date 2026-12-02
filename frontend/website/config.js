@@ -66,7 +66,7 @@
     { path: '/docs', id: 'docs', navKey: 'nav.docs' },
     { path: '/privacy', id: 'privacy', navKey: 'nav.privacy' },
     { path: '/status', id: 'status', navKey: 'nav.status' },
-    { path: '/admin', id: 'admin', navKey: 'nav.admin' },
+    { path: '/admin', id: 'admin' },
   ];
 
   function resolveApiBase(explicitBase) {

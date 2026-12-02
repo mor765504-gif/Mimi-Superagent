@@ -18,6 +18,9 @@ const LOBE_COMMIT = '05260484d9f4de68f90cc87a634ae68fa4043efd';
 const THESVG_COMMIT = '926287a24607a7e814514e2b99dc6742551a3cf1';
 const SIMPLE_ICONS_COMMIT = '43ae128a54f326a1f3a5dd64e0b2a18ce14b5e48';
 const LUCIDE_COMMIT = 'd912cb423d7822204e40ecd9f1d043c870fb8676';
+const ELEPAY_COMMIT = '1d2caa44bc7782034959552f8c016e64c92953da';
+
+const CREDIT_CARD_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="100%" height="100%" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 10h20"/></svg>';
 
 export const BRAND_REGISTRY = Object.freeze({
   aws: { file: 'aws.svg', label: 'AWS', kind: 'service', upstream: 'lobehub/lobe-icons', commit: LOBE_COMMIT, license: 'MIT' },
@@ -59,6 +62,7 @@ export const BRAND_REGISTRY = Object.freeze({
   zotero: { file: 'zotero.svg', label: 'Zotero', kind: 'service', upstream: 'glincker/thesvg', commit: THESVG_COMMIT, license: 'MIT' },
   feishu: { file: 'feishu.svg', label: 'Feishu / Lark', kind: 'service', upstream: 'glincker/thesvg', commit: THESVG_COMMIT, license: 'MIT' },
   tencent_cos: { file: 'tencent_cos.svg', label: 'Tencent COS', kind: 'cloud', upstream: 'glincker/thesvg', commit: THESVG_COMMIT, license: 'MIT' },
+  tencent_cloud: { file: 'tencent_cos.svg', label: 'Tencent Cloud', kind: 'cloud', upstream: 'glincker/thesvg', commit: THESVG_COMMIT, license: 'MIT' },
   tencent: { file: 'tencent.svg', label: 'Tencent', kind: 'cloud', upstream: 'glincker/thesvg', commit: THESVG_COMMIT, license: 'MIT' },
   douyin: { file: 'douyin.svg', label: 'Douyin', kind: 'service', upstream: 'glincker/thesvg', commit: THESVG_COMMIT, license: 'MIT' },
   wecom: { file: 'wecom.svg', label: 'WeCom (Tencent)', kind: 'service', upstream: 'local_cn_fallback', commit: 'local', license: 'Apache-2.0' },
@@ -107,6 +111,11 @@ export const BRAND_REGISTRY = Object.freeze({
   nvidia: { file: 'nvidia.svg', label: 'NVIDIA', kind: 'model', upstream: 'simple-icons/simple-icons', commit: SIMPLE_ICONS_COMMIT, license: 'CC0-1.0', monochrome: true },
   mistralai: { file: 'mistralai.svg', label: 'Mistral AI', kind: 'model', upstream: 'simple-icons/simple-icons', commit: SIMPLE_ICONS_COMMIT, license: 'CC0-1.0', monochrome: true },
   perplexity: { file: 'perplexity.svg', label: 'Perplexity', kind: 'model', upstream: 'simple-icons/simple-icons', commit: SIMPLE_ICONS_COMMIT, license: 'CC0-1.0', monochrome: true },
+
+  // See assets/icons/payment/THIRD_PARTY_NOTICES.md for bundled usage terms.
+  visa: { directory: 'payment', file: 'creditcard_visa.png', label: 'Visa', kind: 'payment', upstream: 'elestyle/elepay-payment-logos', commit: ELEPAY_COMMIT },
+  mastercard: { directory: 'payment', file: 'creditcard_mastercard.png', label: 'Mastercard', kind: 'payment', upstream: 'elestyle/elepay-payment-logos', commit: ELEPAY_COMMIT },
+  unionpay: { directory: 'payment', file: 'unionpay.png', label: 'UnionPay', kind: 'payment', upstream: 'elestyle/elepay-payment-logos', commit: ELEPAY_COMMIT },
 });
 
 export const BRAND_ALIASES = Object.freeze({
@@ -152,6 +161,24 @@ export const BRAND_ALIASES = Object.freeze({
   twitter: 'x',
   stack_overflow: 'stackoverflow',
   'stack-overflow': 'stackoverflow',
+  visa_intelligent_commerce: 'visa',
+  visa_vic: 'visa',
+  mastercard_agent_pay: 'mastercard',
+  tencent_cloud_compute: 'tencent_cloud',
+});
+
+const FUNCTIONAL_FALLBACKS = Object.freeze({
+  alipay: 'creditcard',
+  wechat_pay: 'creditcard',
+  apple_pay: 'creditcard',
+  payment: 'creditcard',
+  commerce: 'creditcard',
+  apple_maps: 'globe',
+  weatherkit: 'service_fallback',
+  foodpanda: 'service_fallback',
+  grabfood: 'service_fallback',
+  taobao_shangou: 'service_fallback',
+  jd_waimai: 'service_fallback',
 });
 
 export const SYSTEM_REGISTRY = Object.freeze({
@@ -203,7 +230,7 @@ export const SYSTEM_REGISTRY = Object.freeze({
   law: 'docs.svg',
   security: 'auth.svg',
   ops: 'tool.svg',
-  // Cloud & payment providers without dedicated local brand SVGs fall back honestly
+  // Cloud providers without dedicated local brand icons fall back honestly
   cloudflare: 'globe.svg',
   netlify: 'globe.svg',
   vercel: 'globe.svg',
@@ -211,12 +238,7 @@ export const SYSTEM_REGISTRY = Object.freeze({
   gcp: 'storage.svg',
   azure: 'storage.svg',
   cloud: 'storage.svg',
-  stripe: 'auth.svg',
-  alipay: 'auth.svg',
-  wechat_pay: 'auth.svg',
-  apple_pay: 'auth.svg',
-  payment: 'auth.svg',
-  commerce: 'auth.svg',
+  service_fallback: 'generic.svg',
   generic: 'generic.svg',
 });
 
@@ -239,7 +261,7 @@ export function resetIconResolutionStats() {
 function normalizeId(raw) {
   const s = String(raw || '').trim().toLowerCase();
   if (!s) return '';
-  if (BRAND_ALIASES[s]) return BRAND_ALIASES[s];
+  if (Object.hasOwn(BRAND_ALIASES, s)) return BRAND_ALIASES[s];
   // Match model families by prefix (e.g. gpt-6.1-sol -> openai, claude-3.7 -> claude, deepseek-v4 -> deepseek)
   if (/^(gpt-|o[134]-|chatgpt)/.test(s)) return 'openai';
   if (/^claude/.test(s)) return s.includes('code') ? 'claudecode' : 'claude';
@@ -304,7 +326,7 @@ function resolveNamespacedIcon(rawId, label) {
       return {
         id: candidate,
         iconifyId: `${ns}:${slug}`,
-        src: `/web/assets/icons/brand/${brand.file}`,
+        src: localBrandSrc(brand),
         inlineSvg: null,
         alt: label || brand.label,
         label: label || brand.label,
@@ -393,10 +415,14 @@ function recordResolution(brandHit) {
   else resolutionStats.genericFallbacks += 1;
 }
 
+function localBrandSrc(brand) {
+  return `/web/assets/icons/${brand.directory || 'brand'}/${brand.file}`;
+}
+
 /**
  * Resolve an icon following strict 4-tier priority:
  * 1. Trusted & validated MCP icons metadata (brandHit: true)
- * 2. Local static brand SVG (/web/assets/icons/brand/...) (brandHit: true)
+ * 2. Bundled brand image (brandHit: true)
  * 3. Existing trusted cached favicon (never eager network fetch) (brandHit: true)
  * 4. Local Lucide system functional fallback (/web/assets/icons/system/...) (brandHit: false, genericFallback: true)
  */
@@ -409,7 +435,7 @@ function resolveWebsiteIcon(parsed) {
   if(favicon){recordResolution(true);return {id:host,src:favicon,fallbackSrc,inlineSvg:null,alt:label,label,source:'cached_favicon',brandHit:true,genericFallback:false,brandColorPreserved:true,monochrome:false,upstream:'host_site_favicon'};}
   const id=brandForWebsite(host);
   const brand=Object.hasOwn(BRAND_REGISTRY,id)?BRAND_REGISTRY[id]:null;
-  if(brand){recordResolution(true);return {id,src:'/web/assets/icons/brand/'+brand.file,fallbackSrc,inlineSvg:null,alt:label,label,source:'brand_local',brandHit:true,genericFallback:false,brandColorPreserved:true,monochrome:Boolean(brand.monochrome),upstream:brand.upstream+'@'+brand.commit};}
+  if(brand){recordResolution(true);return {id,src:localBrandSrc(brand),fallbackSrc,inlineSvg:null,alt:label,label,source:'brand_local',brandHit:true,genericFallback:false,brandColorPreserved:true,monochrome:Boolean(brand.monochrome),upstream:brand.upstream+'@'+brand.commit};}
   recordResolution(false);return {id:'globe',host,src:fallbackSrc,fallbackSrc,inlineSvg:null,alt:label,label,source:'system_fallback',brandHit:false,genericFallback:true,brandColorPreserved:false,monochrome:true,upstream:'lucide-icons/lucide@'+LUCIDE_COMMIT};
 }
 
@@ -456,17 +482,22 @@ export function resolveIcon(identity, options = {}) {
   const namespaced = resolveNamespacedIcon(parsed.id, label);
   if (namespaced) return namespaced;
 
-  // Tier 2: Local static brand SVG
-  const brand = BRAND_REGISTRY[canonicalId];
+  // Tier 2: Bundled brand image
+  const brand = Object.hasOwn(BRAND_REGISTRY, canonicalId) ? BRAND_REGISTRY[canonicalId] : null;
   if (brand) {
+    const vendorAlias = (canonicalId === 'tencent_cloud' || brand.directory === 'payment') &&
+      canonicalId !== parsed.id.toLowerCase();
+    const brandLabel = serviceAlias || (vendorAlias && parsed.name && parsed.name !== parsed.id)
+      ? label
+      : (brand.label || label);
     recordResolution(true);
     return {
       id: canonicalId,
-      src: `/web/assets/icons/brand/${brand.file}`,
+      src: localBrandSrc(brand),
       inlineSvg: null,
-      alt: serviceAlias ? label : (brand.label || label),
-      label: serviceAlias ? label : (brand.label || label),
-      brand_scope: serviceAlias && !MCP_EXACT_ICON_ALIASES.includes(parsed.id) ? 'vendor' : 'identity',
+      alt: brandLabel,
+      label: brandLabel,
+      brand_scope: vendorAlias || (serviceAlias && !MCP_EXACT_ICON_ALIASES.includes(parsed.id)) ? 'vendor' : 'identity',
       source: 'brand_local',
       brandHit: true,
       genericFallback: false,
@@ -477,12 +508,11 @@ export function resolveIcon(identity, options = {}) {
   }
 
   const fallbackKey =
-    (SYSTEM_REGISTRY[canonicalId] && canonicalId) ||
-    (SYSTEM_REGISTRY[parsed.role] && parsed.role) ||
-    (SYSTEM_REGISTRY[parsed.category] && parsed.category) ||
-    (SYSTEM_REGISTRY[parsed.kind] && parsed.kind) ||
+    [canonicalId, parsed.role, parsed.category, parsed.kind]
+      .map(key => Object.hasOwn(FUNCTIONAL_FALLBACKS, key) ? FUNCTIONAL_FALLBACKS[key] : key)
+      .find(key => key === 'creditcard' || Object.hasOwn(SYSTEM_REGISTRY, key)) ||
     'generic';
-  const sysFile = SYSTEM_REGISTRY[fallbackKey] || SYSTEM_REGISTRY.generic;
+  const sysFile = fallbackKey === 'creditcard' ? SYSTEM_REGISTRY.generic : SYSTEM_REGISTRY[fallbackKey];
   const fallbackSrc = `/web/assets/icons/system/${sysFile}`;
 
   // Tier 3: Existing trusted cached favicon (supplied/cached only; zero startup fetch)
@@ -511,7 +541,7 @@ export function resolveIcon(identity, options = {}) {
     id: fallbackKey,
     src: fallbackSrc,
     fallbackSrc,
-    inlineSvg: null,
+    inlineSvg: fallbackKey === 'creditcard' ? CREDIT_CARD_SVG : null,
     alt: label,
     label,
     source: 'system_fallback',
@@ -519,7 +549,7 @@ export function resolveIcon(identity, options = {}) {
     genericFallback: true,
     brandColorPreserved: false,
     monochrome: true,
-    upstream: `lucide-icons/lucide@${LUCIDE_COMMIT}`,
+    upstream: fallbackKey === 'creditcard' ? 'local' : `lucide-icons/lucide@${LUCIDE_COMMIT}`,
   };
 }
 

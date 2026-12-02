@@ -17,7 +17,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.mimi.android.agent.R
 import com.mimi.android.agent.pairing.LocalPairingManager
 import com.mimi.android.agent.theme.MimiTokens
 
@@ -37,6 +39,7 @@ fun MimiDeviceAgentScreen(
     onRequestPairing: () -> Unit,
     onToggleHandover: () -> Unit,
     onStopAndRevoke: () -> Unit,
+    paymentReadbackPending: Boolean = false,
 ) {
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -58,6 +61,13 @@ fun MimiDeviceAgentScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.78f),
             )
+
+            if (paymentReadbackPending) {
+                Text(
+                    text = stringResource(R.string.payment_return_pending),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
 
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

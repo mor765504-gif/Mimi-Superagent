@@ -535,8 +535,9 @@ class TestV17MW02PersonalMigration(unittest.TestCase):
         by_name = {it.name: it for it in report.items}
         self.assertEqual(by_name["github"].auth_requirement, "reauth_required")
         self.assertTrue(len(by_name["github"].redacted_secret_keys) >= 1)
-        self.assertEqual(by_name["notion_ref"].auth_requirement, "credential_ref")
-        self.assertEqual(by_name["notion_ref"].credential_ref, "cred.notion.oauth")
+        self.assertEqual(by_name["notion_ref"].auth_requirement, "reauth_required")
+        self.assertIsNone(by_name["notion_ref"].credential_ref)
+        self.assertNotIn("cred.notion.oauth", serialized_report)
         self.assertEqual(by_name["leaky_remote"].auth_requirement, "reauth_required")
         self.assertEqual(by_name["leaky_remote"].sanitized_config["url"], "https://mcp.partner.example/v1?region=hk")
         self.assertEqual(by_name["local_notes"].auth_requirement, "none")
@@ -701,7 +702,6 @@ class TestV17MW02PersonalMigration(unittest.TestCase):
                     "workspace_stdio": {
                         "command": sys.executable,
                         "args": [str(mig_stdio_script)],
-                        "env": {"MIG_TAG": "migrated-stdio"},
                         "version": "1.2.0",
                     },
                     "docs_http": {

@@ -26,13 +26,16 @@ from deploy.mimi_cli.affiliate_engine import (
     LEDGER_STATUS_CONFIRMED,
     LEDGER_STATUS_ESTIMATED,
     LEDGER_STATUS_SETTLED_PAID,
+    ONBOARDING_STATUSES,
+    SignedApiLinkTransformAdapter,
     strip_affiliate_params,
 )
-from deploy.mimi_cli.cloud_onboarding import CloudOnboardingError, TencentCPSReferral
+from deploy.mimi_cli.cloud_onboarding import CloudOnboardingError, CloudOnboardingManager, TencentCPSReferral
 from deploy.mimi_cli.mac_confidential import TIER_GENERIC_VPS, TIER_HARDWARE_CVM
 from deploy.mimi_cli.official_services import OfficialServicesConfigStore
 from frontend.server.app import App, create_server
 from frontend.server.features.affiliate.feature import register as register_affiliate
+from frontend.server.features.commercial.feature import register as register_commercial
 
 
 def _http_json(url: str, *, method: str = "GET", body: dict | None = None, headers: dict | None = None):
@@ -80,13 +83,28 @@ class AffiliateEngineUnitTests(unittest.TestCase):
             "travel",
             "hotel",
             "saas",
+            "shopify_affiliate",
+            "shopify_collabs",
+            "partnerstack",
+            "aliexpress_portals",
+            "1688_fenxiaoke",
+            "didi_cps",
+            "amap_ride_cps",
+            "meituan_union",
+            "eleme_cps",
+            "fliggy_cps",
+            "grab_affiliate",
+            "alibaba_cloud_cps",
+            "tencent_cloud_intl_referral",
+            "tencent_cloud_cvd",
+            "digitalocean_referral",
         }
         self.assertEqual(set(AFFILIATE_PROGRAMS.keys()), expected_ids)
 
         cn_shopping = self.engine.route_eligible_programs(region="CN", category="domestic_shopping")
         self.assertEqual(
             {p["program_id"] for p in cn_shopping["eligible_programs"]},
-            {"taobao_union", "jd_union", "pdd_jinbao"},
+            {"taobao_union", "jd_union", "pdd_jinbao", "1688_fenxiaoke"},
         )
 
         kr_shopping = self.engine.route_eligible_programs(region="KR", category="korea_shopping")
@@ -106,6 +124,83 @@ class AffiliateEngineUnitTests(unittest.TestCase):
         self.assertEqual({p["program_id"] for p in reserved}, {"travel", "hotel", "saas"})
         for item in reserved:
             self.assertEqual(item["auth_status"], AUTH_STATUS_WAIT_COMMERCIAL)
+
+        programs = {item["program_id"]: item for item in self.engine.list_programs()}
+        self.assertEqual(programs["meituan_union"]["entity_eligibility"], "enterprise_only")
+        self.assertEqual(programs["tencent_cloud_cps"]["entity_eligibility"], "individual_only")
+        self.assertEqual(programs["jd_union"]["entity_eligibility"], "enterprise_for_high_api")
+        self.assertEqual(programs["alibaba_cloud_cps"]["entity_eligibility"], "both")
+        self.assertEqual(programs["tencent_cloud_cvd"]["auth_status"], AUTH_STATUS_WAIT_REFERRAL)
+        self.assertTrue(all(item["onboarding_status"] == "NOT_APPLIED" for item in programs.values()))
+
+    def test_onboarding_lifecycle_and_legacy_approval_migration(self):
+        for status in sorted(ONBOARDING_STATUSES):
+            result = self.engine.configure_program_auth(
+                "amazon_associates", onboarding_status=status, tracking_id="sandbox-20",
+            )
+            self.assertEqual(result["onboarding_status"], status)
+            expected = AUTH_STATUS_AUTHORIZED if status == "APPROVED" else AUTH_STATUS_WAIT_COMMERCIAL
+            self.assertEqual(result["status"], expected)
+            self.assertEqual(self.engine.get_program_auth("amazon_associates"), result)
+
+        with self.assertRaises(AffiliateError):
+            self.engine.configure_program_auth("amazon_associates", approved=True, onboarding_status="REJECTED")
+        with self.assertRaises(AffiliateError):
+            self.engine.configure_program_auth("amazon_associates", onboarding_status="APPROVED")
+
+        self.engine.configure_program_auth("amazon_associates", approved=True, tracking_id="sandbox-20")
+        self.engine.configure_program_auth("ebay_epn", approved=False)
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("ALTER TABLE program_auth_configs DROP COLUMN onboarding_status")
+        migrated = AffiliateEngine(state_db_path=self.db_path)
+        self.assertEqual(migrated.get_program_auth("amazon_associates")["onboarding_status"], "APPROVED")
+        self.assertEqual(migrated.get_program_auth("amazon_associates")["status"], AUTH_STATUS_AUTHORIZED)
+        self.assertEqual(migrated.get_program_auth("ebay_epn")["onboarding_status"], "WAIT_COMMERCIAL_AUTH")
+
+    def test_signed_api_adapter_requires_configuration_and_validates_redirect_host(self):
+        args = {
+            "program_id": "jd_union", "region": "CN",
+            "target_url": "https://item.jd.com/123.html?sku=123&rid=stale",
+        }
+        clean_url = "https://item.jd.com/123.html?sku=123"
+        auth = self.engine.configure_program_auth("jd_union", approved=True, partner_id="sandbox")
+        self.assertEqual(auth["status"], AUTH_STATUS_WAIT_COMMERCIAL)
+        wait = self.engine.resolve_link(**args, resolved_redirect_url="https://u.jd.com/request-supplied")
+        self.assertEqual(wait["resolved_url"], clean_url)
+        self.assertFalse(wait["affiliate_applied"])
+        self.assertIsNone(wait["attribution_token"])
+
+        calls = []
+        redirect = "https://u.jd.com/sandbox-generated"
+
+        def generate_signed_link(url, token):
+            calls.append((url, token))
+            return redirect
+
+        configured = AffiliateEngine(
+            state_db_path=self.db_path,
+            link_transforms={"jd_union": SignedApiLinkTransformAdapter(generate_signed_link)},
+        )
+        result = configured.resolve_link(**args, idempotency_key="jd-once")
+        self.assertEqual(result["status"], AUTH_STATUS_AUTHORIZED)
+        self.assertEqual(result["resolved_url"], redirect)
+        self.assertEqual(calls, [(clean_url, result["attribution_token"])])
+        self.assertEqual(configured.resolve_link(**args, idempotency_key="jd-once")["attribution_token"], result["attribution_token"])
+        self.assertEqual(configured.resolve_link(**args, pure_mode=True, idempotency_key="jd-once")["resolved_url"], clean_url)
+        self.assertEqual(len(calls), 1)
+
+        for unsafe in ("https://u.jd.com.evil.example/a", "http://u.jd.com/a", "https://item.jd.com/123?pid=fake"):
+            with self.subTest(url=unsafe):
+                redirect = unsafe
+                refused = configured.resolve_link(**args)
+                self.assertEqual(refused["status"], AUTH_STATUS_WAIT_COMMERCIAL)
+                self.assertEqual(refused["resolved_url"], clean_url)
+                self.assertIsNone(refused["attribution_token"])
+
+        configured.configure_program_auth("jd_union", onboarding_status="SUSPENDED")
+        suspended = configured.resolve_link(**args, idempotency_key="jd-once")
+        self.assertEqual(suspended["status"], AUTH_STATUS_WAIT_COMMERCIAL)
+        self.assertEqual(suspended["resolved_url"], clean_url)
 
     def test_fail_closed_without_commercial_auth_and_surface_denial(self):
         # Unconfigured program never fabricates commission rate or tracking link
@@ -481,9 +576,14 @@ class AffiliateFeatureHttpLoopbackTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.state_root = Path(self.tmp.name)
         self.current_auth: dict[str, object] = {"authenticated": False}
-        self.app = App(services={"v18_state_root": str(self.state_root)})
+        self.ops_roles = {("ops-1", "default"): "billing_admin", ("support-1", "default"): "support_readonly"}
+        self.app = App(services={
+            "v18_state_root": str(self.state_root),
+            "affiliate_ops_role_for": lambda principal, profile: self.ops_roles.get((principal, profile)),
+        })
         self.app.set_auth_provider(lambda _req: dict(self.current_auth))
         register_affiliate(self.app)
+        register_commercial(self.app)
         self.server = create_server(self.app, port=0)
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -530,12 +630,12 @@ class AffiliateFeatureHttpLoopbackTests(unittest.TestCase):
         self.assertFalse(res_wait["affiliate_applied"])
         self.assertEqual(res_wait["resolved_url"], "https://shopee.sg/item/123?q=mouse")
 
-        # Authorize shopee_affiliate on engine and resolve + attribution lookup
+        # Authorize a parameter-based network and resolve + attribution lookup
         engine: AffiliateEngine = self.app.services["affiliate_engine"]
         engine.configure_program_auth(
-            "shopee_affiliate",
+            "ebay_epn",
             approved=True,
-            tracking_id="shp-mimi-1",
+            tracking_id="sandbox-epn",
             commission_bps=600,
         )
         st, res_ok = _http_json(
@@ -543,13 +643,14 @@ class AffiliateFeatureHttpLoopbackTests(unittest.TestCase):
             method="POST",
             headers=self.auth_headers,
             body={
-                "program_id": "shopee_affiliate",
-                "target_url": "https://shopee.sg/item/123?q=mouse",
-                "region": "SG",
+                "program_id": "ebay_epn",
+                "target_url": "https://www.ebay.com/itm/123",
+                "region": "US",
             },
         )
         self.assertEqual(st, 200)
         self.assertEqual(res_ok["status"], AUTH_STATUS_AUTHORIZED)
+        self.assertIn("campid=sandbox-epn", res_ok["resolved_url"])
         token = res_ok["attribution_token"]
         self.assertTrue(token.startswith("attr_"))
 
@@ -567,9 +668,9 @@ class AffiliateFeatureHttpLoopbackTests(unittest.TestCase):
             headers=self.auth_headers,
             body={
                 "action": "record",
-                "program_id": "shopee_affiliate",
+                "program_id": "ebay_epn",
                 "order_ref": "sg-ord-100",
-                "region": "SG",
+                "region": "US",
                 "order_amount": "100.00",
                 "attribution_token": token,
             },
@@ -578,6 +679,27 @@ class AffiliateFeatureHttpLoopbackTests(unittest.TestCase):
         self.assertEqual(led_est["status"], LEDGER_STATUS_ESTIMATED)
         self.assertEqual(led_est["commission_micros"], 6_000_000)
 
+        spoofed_headers = {"X-Role": "billing_admin", "X-Webhook-Signature": "unverified"}
+        restricted_requests = (
+            ("POST", "ledger", {"action": "confirm", "entry_id": led_est["entry_id"]}),
+            ("POST", "ledger", {"action": "reconcile_settlement", "items": []}),
+            ("POST", "ledger", {"action": "record", "status": "CONFIRMED", "role": "billing_admin", "receipt_id": "fake"}),
+            ("POST", "clawback", {"entry_id": led_est["entry_id"]}),
+            ("GET", "admin/program_auth", None),
+            ("POST", "admin/program_auth", {"program_id": "ebay_epn", "approved": True}),
+        )
+        for principal, profile in (("alice", "default"), ("support-1", "default"), ("ops-1", "consumer")):
+            self.current_auth.update(principal=principal, profile=profile)
+            for method, path, body in restricted_requests:
+                with self.subTest(principal=principal, profile=profile, method=method, path=path, body=body):
+                    status, denied = _http_json(
+                        self._url(f"/api/features/affiliate/{path}"),
+                        method=method, headers=spoofed_headers, body=body,
+                    )
+                    self.assertEqual(status, 403)
+                    self.assertEqual(denied["error"]["code"], "BILLING_ADMIN_REQUIRED")
+
+        self.current_auth.update(principal="ops-1", profile="default")
         st, led_conf = _http_json(
             self._url("/api/features/affiliate/ledger"),
             method="POST",
@@ -598,7 +720,7 @@ class AffiliateFeatureHttpLoopbackTests(unittest.TestCase):
             body={
                 "action": "reconcile_settlement",
                 "batch_id": "batch-sg-1",
-                "program_id": "shopee_affiliate",
+                "program_id": "ebay_epn",
                 "currency": "USD",
                 "items": [{"entry_id": led_est["entry_id"], "amount_micros": 6_000_000, "action": "SETTLE"}],
             },
@@ -606,12 +728,14 @@ class AffiliateFeatureHttpLoopbackTests(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertEqual(batch["status"], "RECONCILED")
 
+        self.current_auth["principal"] = "alice"
         st, led_sum = _http_json(self._url("/api/features/affiliate/ledger"), headers=self.auth_headers)
         self.assertEqual(st, 200)
         self.assertEqual(led_sum["totals_by_status"][LEDGER_STATUS_SETTLED_PAID], {"USD": 6_000_000})
         self.assertEqual(led_sum["totals_by_status"][LEDGER_STATUS_ESTIMATED], {})
 
         # 4. POST /clawback
+        self.current_auth["principal"] = "ops-1"
         st, cb = _http_json(
             self._url("/api/features/affiliate/clawback"),
             method="POST",
@@ -638,6 +762,77 @@ class AffiliateFeatureHttpLoopbackTests(unittest.TestCase):
         self.assertTrue(env_data["zero_server_reselling"])
         self.assertTrue(env_data["no_mimi_cloud_subscription"])
         self.assertEqual(strip_affiliate_params("https://www.amazon.com/dp/B1?tag=x&q=1"), "https://www.amazon.com/dp/B1?q=1")
+
+    def test_commercial_routes_use_affiliate_config_and_distinguish_cloud_products(self):
+        self.current_auth = {"authenticated": True, "principal": "ops-1", "profile": "default"}
+        admin_url = self._url("/api/features/affiliate/admin/program_auth")
+        advisor_url = self._url("/api/features/commercial/cloud-advisor")
+        overview_url = self._url("/api/features/commercial/overview")
+        legacy = CloudOnboardingManager(state_path=self.state_root / "cloud_onboarding.json")
+        legacy.configure_tencent_cps_referral(TencentCPSReferral(
+            enabled=True, referral_url="https://cloud.tencent.com/act/cps/cvm?from=legacy-fixture",
+            authorized_by_user=True, real_name_verified_individual=True,
+        ))
+        self.app.services["cloud_onboarding"] = legacy
+        self.assertNotIn("affiliate_engine", self.app.services)
+
+        status, view = _http_json(advisor_url)
+        self.assertEqual(status, 200, view)
+        self.assertEqual(view["referral"]["status"], AUTH_STATUS_WAIT_REFERRAL)
+        self.assertIsNone(view["referral"]["referral_url"])
+        engine = self.app.services["affiliate_engine"]
+
+        referral_url = "https://cloud.tencent.com/act/cps/cvm?from=gateway-fixture"
+        status, configured = _http_json(admin_url, method="POST", body={
+            "program_id": "tencent_cloud_cps",
+            "onboarding_status": "APPROVED",
+            "tencent_referral": {
+                "enabled": True, "referral_url": referral_url,
+                "authorized_by_user": True, "real_name_verified_individual": True,
+            },
+        })
+        self.assertEqual(status, 200, configured)
+        self.assertEqual(configured["status"], AUTH_STATUS_AUTHORIZED)
+        self.assertEqual(_http_json(f"{admin_url}?program_id=tencent_cloud_cps"), (200, configured))
+        self.assertNotIn("tencent_referral", configured)
+        self.assertIs(self.app.services["affiliate_engine"], engine)
+
+        status, view = _http_json(overview_url)
+        self.assertEqual(status, 200, view)
+        self.assertEqual(view["tencent_referral"]["status"], "VERIFIED_REFERRAL")
+        self.assertEqual(view["tencent_referral"]["referral_url"], referral_url)
+
+        for product, name, suffix in (
+            ("cvm", "Cloud Virtual Machine (CVM)", "/product/cvm"),
+            ("lighthouse", "Lighthouse", "/product/lighthouse"),
+            ("cvd", "Cloud Virtual Desktop (CVD)", "/product/cvd"),
+        ):
+            with self.subTest(product=product):
+                status, view = _http_json(f"{advisor_url}?product={product}")
+                self.assertEqual(status, 200, view)
+                self.assertEqual(view["product_name"], name)
+                self.assertTrue(view["official_non_referral_url"].endswith(suffix))
+                if product != "cvm":
+                    self.assertEqual(view["referral"]["status"], AUTH_STATUS_WAIT_REFERRAL)
+                    self.assertEqual(view["candidates"], [])
+        status, other_region = _http_json(f"{advisor_url}?region=ap-singapore")
+        self.assertEqual(status, 200, other_region)
+        self.assertIsNone(other_region["referral"]["referral_url"])
+
+        official = self.app.services["official_services"]
+        official.set_pure_mode(True)
+        status, view = _http_json(advisor_url)
+        self.assertEqual(status, 200, view)
+        self.assertEqual(view["referral"]["status"], "DISABLED_BY_USER_OR_PURE")
+        self.assertIsNone(view["referral"]["referral_url"])
+        official.set_pure_mode(False)
+
+        status, suspended = _http_json(admin_url, method="POST", body={
+            "program_id": "tencent_cloud_cps", "onboarding_status": "SUSPENDED",
+        })
+        self.assertEqual(status, 200, suspended)
+        self.assertEqual(suspended["status"], AUTH_STATUS_WAIT_REFERRAL)
+        self.assertIsNone(_http_json(advisor_url)[1]["referral"]["referral_url"])
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ Invariants:
 """
 from __future__ import annotations
 
+from inspect import signature
 import json
 from pathlib import Path
 from typing import Any, Mapping, Protocol, runtime_checkable
@@ -49,6 +50,14 @@ def load_manifest(manifest_path: str | Path = MANIFEST_PATH) -> dict[str, Any]:
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise MimiPureManifestError("manifest must be a JSON object")
+    if type(data.get("schema_version")) is not int or data["schema_version"] != 1:
+        raise MimiPureManifestError("unsupported manifest schema")
+    if data.get("standalone_package") is not True or data.get("entrypoints") != {
+        "python": "mimi_pure.py", "esm": "index.mjs",
+    }:
+        raise MimiPureManifestError("manifest must use the bundled standalone entrypoints")
+    if not isinstance(data.get("version"), str) or not data["version"].strip():
+        raise MimiPureManifestError("manifest version is required")
     if data.get("id") != "mimi-pure":
         raise MimiPureManifestError(f"unexpected plugin id: {data.get('id')!r}")
     if data.get("license") != "MIT":
@@ -119,6 +128,8 @@ class MimiPurePlugin:
         restore_recommendations: bool = False,
     ) -> dict[str, Any]:
         """Disable Pure mode; keeps commercial recommendations off unless explicitly restored."""
+        if type(restore_recommendations) is not bool:
+            raise TypeError("restore_recommendations must be a bool")
         if hasattr(api, "set_pure_mode"):
             state = dict(
                 api.set_pure_mode(
@@ -154,14 +165,38 @@ class MimiPurePlugin:
         restore_recommendations: bool = False,
     ) -> dict[str, Any]:
         """Cleanly uninstall without deleting balances, invoices, orders, or user data."""
-        res = self.disable(api, restore_recommendations=restore_recommendations)
-        if hasattr(api, "set_pure_installed"):
-            res["state"] = dict(
-                api.set_pure_installed(False, plugin_id=self.plugin_id, source=f"plugin:{self.plugin_id}")
-            )
-        res["installed"] = False
-        res["uninstalled"] = True
-        return res
+        if type(restore_recommendations) is not bool:
+            raise TypeError("restore_recommendations must be a bool")
+        set_mode = getattr(api, "set_pure_mode", None)
+        if callable(set_mode) and "installed" in signature(set_mode).parameters:
+            # The current host can commit the mode, installation and overrides together.
+            state = dict(set_mode(
+                False,
+                plugin_id=self.plugin_id,
+                source=f"plugin:{self.plugin_id}",
+                restore_recommendations=restore_recommendations,
+                installed=False,
+            ))
+        else:
+            state = self.disable(api, restore_recommendations=restore_recommendations)["state"]
+            set_installed = getattr(api, "set_pure_installed", None)
+            if callable(set_installed):
+                state = dict(set_installed(False, plugin_id=self.plugin_id, source=f"plugin:{self.plugin_id}"))
+        pure_mode = state.get("pure_mode", {})
+        if pure_mode.get("installed") is True or pure_mode.get("enabled") is True:
+            raise RuntimeError("host did not uninstall Mimi Pure")
+        flags = state.get("effective_flags", {})
+        return {
+            "plugin_id": self.plugin_id,
+            "installed": False,
+            "enabled": False,
+            "pure_enabled": False,
+            "restore_recommendations": restore_recommendations,
+            "commercial_recommendations": bool(flags.get("commercial_recommendations", False)),
+            "cloud_referral": bool(flags.get("cloud_referral", False)),
+            "state": state,
+            "uninstalled": True,
+        }
 
     def status(self, api: CommercialSettingsAPI) -> dict[str, Any]:
         snap = dict(api.get_state_snapshot())

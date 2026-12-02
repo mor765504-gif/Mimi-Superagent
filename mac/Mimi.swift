@@ -685,10 +685,8 @@ final class MimiWorkshopWindowController: NSWindowController {
 
 enum MimiNativeAppleMapsEngine {
     private static func parseDouble(_ raw: Any?) -> Double? {
-        if raw is Bool { return nil }
-        if let d = raw as? Double, d.isFinite { return d }
-        if let i = raw as? Int { return Double(i) }
         if let n = raw as? NSNumber {
+            guard CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
             let d = n.doubleValue
             return d.isFinite ? d : nil
         }
@@ -772,6 +770,100 @@ enum MimiNativeAppleMapsEngine {
                 }
                 let errMsg = searchError?.localizedDescription ?? geoError?.localizedDescription ?? "place_not_found"
                 completion(nil, nil, nil, errMsg)
+            }
+        }
+    }
+
+    private static func resolveRouteEndpoint(
+        latitude: Any?, longitude: Any?, query: String?,
+        completion: @escaping (MKMapItem?) -> Void
+    ) {
+        if latitude != nil || longitude != nil {
+            guard let lat = parseDouble(latitude), let lng = parseDouble(longitude) else {
+                completion(nil)
+                return
+            }
+            let coordinate = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+            guard CLLocationCoordinate2DIsValid(coordinate) else { completion(nil); return }
+            let item = MKMapItem(placemark: MKPlacemark(coordinate: coordinate))
+            item.name = query
+            completion(item)
+            return
+        }
+        resolvePlace(query: query ?? "") { coordinate, placemark, item, _ in
+            let resolved = coordinate.map { MKMapItem(placemark: MKPlacemark(coordinate: $0)) }
+            resolved?.name = placemark?.name ?? query
+            completion(item ?? resolved)
+        }
+    }
+
+    static func route(params: [String: Any], completion: @escaping ([String: Any]) -> Void) {
+        func failure(_ code: String) {
+            completion(["ok": false, "provider": "apple_maps", "error": code])
+        }
+        let mode = ((params["transportType"] ?? params["transport_type"] ?? params["mode"]) as? String ?? "automobile")
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let transport: MKDirectionsTransportType
+        switch mode {
+        case "automobile", "driving": transport = .automobile
+        case "walking": transport = .walking
+        case "transit": transport = .transit
+        default: failure("unsupported_transport_type"); return
+        }
+        let useCase = ((params["useCase"] ?? params["use_case"]) as? String) ?? "general"
+
+        resolveRouteEndpoint(
+            latitude: params["originLat"] ?? params["origin_lat"],
+            longitude: params["originLng"] ?? params["origin_lng"],
+            query: (params["origin"] as? String) ?? (params["originQuery"] as? String) ?? (params["from"] as? String)
+        ) { source in
+            guard let source else { failure("invalid_or_unresolved_origin"); return }
+            resolveRouteEndpoint(
+                latitude: params["destLat"] ?? params["dest_lat"],
+                longitude: params["destLng"] ?? params["dest_lng"],
+                query: (params["destination"] as? String) ?? (params["destinationQuery"] as? String) ?? (params["to"] as? String)
+            ) { destination in
+                guard let destination else { failure("invalid_or_unresolved_destination"); return }
+                let request = MKDirections.Request()
+                request.source = source
+                request.destination = destination
+                request.transportType = transport
+                let directions = MKDirections(request: request)
+                directions.calculate { response, error in
+                    _ = directions
+                    guard error == nil, let routes = response?.routes, !routes.isEmpty else {
+                        failure("route_unavailable")
+                        return
+                    }
+                    let summaries: [[String: Any]] = routes.map { route in
+                        let shape = route.polyline
+                        let points = shape.points()
+                        let polyline = (0..<shape.pointCount).map { index in
+                            let coordinate = points[index].coordinate
+                            return ["lat": coordinate.latitude, "lng": coordinate.longitude]
+                        }
+                        return [
+                            "name": route.name,
+                            "provider": "apple_maps",
+                            "use_case": useCase,
+                            "distance_meters": route.distance,
+                            "expected_travel_time_seconds": route.expectedTravelTime,
+                            "polyline": polyline,
+                            "steps": route.steps.map { ["instructions": $0.instructions, "distance_meters": $0.distance] as [String: Any] },
+                        ]
+                    }
+                    func endpoint(_ item: MKMapItem) -> [String: Any] {
+                        let coordinate = item.placemark.coordinate
+                        return ["name": item.name ?? "", "lat": coordinate.latitude, "lng": coordinate.longitude]
+                    }
+                    var payload = summaries[0]
+                    payload["ok"] = true
+                    payload["provider_label"] = "Apple 地图"
+                    payload["origin"] = endpoint(source)
+                    payload["destination"] = endpoint(destination)
+                    payload["routes"] = summaries
+                    completion(payload)
+                }
             }
         }
     }
@@ -1107,6 +1199,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     private var sharedWebConfig: WKWebViewConfiguration!
     private var quickLookHost: MimiQuickLookHost?
     private var externalMapsAppLaunchedCount: Int = 0
+    private var pendingPaymentReturns: [[String: Any]] = []
+    private var captureProtectionReasons: [NSWindow: Set<String>] = [:]
 
     private var effectiveReduceTransparency: Bool {
         NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
@@ -1253,6 +1347,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
               const payload = typeof opts === 'string' ? { query: opts } : (opts && typeof opts === 'object' ? opts : {});
               return callAppleEcosystem('maps_search', payload, 20000);
             },
+            appleMapsRoute(opts = {}) {
+              return callAppleEcosystem('maps_route', opts, 25000);
+            },
             appleEcosystemCapabilities() {
               return callAppleEcosystem('capabilities', {}, 10000);
             },
@@ -1263,7 +1360,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
               postHost({op:'activate_browser', browser_app:String(browserApp || '').slice(0, 32)});
             },
             openManualFallback(url = '') {
-              postHost({op:'manual_fallback', url:String(url || '').slice(0, 256)});
+              postHost({op:'manual_fallback', url:String(url || '')});
+            },
+            setSensitiveTakeover(surface, active) {
+              postHost({op:'sensitive_takeover', surface, active});
             },
             probeDeviceAttestation() {
               postHost({op:'device_capabilities'});
@@ -1534,6 +1634,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         let actionLit = String(data: actionData, encoding: .utf8).map { String($0.dropFirst().dropLast()) } ?? "\"unknown\""
         let js = "window.__mimiNativeDispatch?.(\(actionLit), \(payloadJSON));"
         DispatchQueue.main.async {
+            guard self.isAllowedWebURL(targetWeb.url) else { return }
             targetWeb.evaluateJavaScript(js, completionHandler: nil)
         }
     }
@@ -1567,6 +1668,84 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         }
     }
 
+    private func setCaptureProtection(for window: NSWindow?, reason: String, active: Bool) {
+        guard let window else { return }
+        var reasons = captureProtectionReasons[window] ?? []
+        if active {
+            guard reasons.insert(reason).inserted else { return }
+        } else {
+            guard reasons.remove(reason) != nil else { return }
+        }
+        captureProtectionReasons[window] = reasons.isEmpty ? nil : reasons
+        window.sharingType = reasons.isEmpty ? .readOnly : .none
+    }
+
+    private func dispatchPaymentHandoff(_ body: [String: Any], from targetWeb: WKWebView?) {
+        let handoffId = (body["handoff_id"] as? String) ?? ""
+        let deviceId = (body["paired_device_id"] as? String) ?? ""
+        func reply(state: String = "FALLBACK_MANUAL_TAKEOVER", pairedDevice: String? = nil, code: String? = nil) {
+            var payload: [String: Any] = [
+                "ok": code == nil,
+                "handoff_id": handoffId,
+                "paired_device_id": pairedDevice ?? deviceId,
+                "state": state,
+                "qr_fallback_preserved": true,
+                "can_claim_paid": false,
+            ]
+            payload["code"] = code
+            dispatchToTargetWeb(targetWeb, action: "payment_handoff_state", payload: payload)
+        }
+        guard !handoffId.isEmpty, handoffId.count <= 96, deviceId.count <= 96 else {
+            reply(code: "INVALID_HANDOFF_REQUEST")
+            return
+        }
+        guard let targetWeb, isAllowedWebURL(targetWeb.url),
+              acceptanceConfigPath != nil || trustedListener() else {
+            reply(code: "handoff_transport_required")
+            return
+        }
+
+        // Use the requesting WebView's authenticated session and refuse redirects.
+        let script = """
+        if (location.origin !== expectedOrigin) return null;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 15000);
+        try {
+          const response = await fetch('/api/features/payment_handoff/dispatch', {
+            method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
+            headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),
+            signal: controller.signal
+          });
+          const result = await response.json();
+          if (response.ok && result.handoff_id === payload.handoff_id &&
+              typeof result.paired_device_id === 'string' &&
+              (!payload.paired_device_id || result.paired_device_id === payload.paired_device_id) &&
+              typeof result.status === 'string') {
+            return {state: result.status, paired_device_id: result.paired_device_id};
+          }
+          if (response.status >= 400 && response.status < 500 && typeof result.error?.code === 'string') {
+            return {code: result.error.code};
+          }
+          return null;
+        } finally {
+          clearTimeout(timer);
+        }
+        """
+        var payload = ["handoff_id": handoffId]
+        if !deviceId.isEmpty { payload["paired_device_id"] = deviceId }
+        targetWeb.callAsyncJavaScript(
+            script, arguments: ["expectedOrigin": "http://127.0.0.1:\(allowedOriginPort)", "payload": payload],
+            in: nil, in: .defaultClient
+        ) { result in
+            let response = (try? result.get()) as? [String: String]
+            if let state = response?["state"], let pairedDevice = response?["paired_device_id"] {
+                reply(state: state, pairedDevice: pairedDevice)
+            } else {
+                reply(code: response?["code"] ?? "handoff_transport_required")
+            }
+        }
+    }
+
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         let originPortAllowed = (acceptanceConfigPath == nil)
             ? (message.frameInfo.securityOrigin.port == 18260)
@@ -1588,13 +1767,17 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                 MimiNativeAppleMapsEngine.searchPlaces(query: query) { [weak self] result in
                     self?.sendAppleEcosystemReply(to: targetWeb, requestId: requestId, payload: result)
                 }
+            case "maps_route":
+                MimiNativeAppleMapsEngine.route(params: body) { [weak self] result in
+                    self?.sendAppleEcosystemReply(to: targetWeb, requestId: requestId, payload: result)
+                }
             case "capabilities":
                 let laCtx = LAContext()
                 var laErr: NSError?
                 let biometryOrPasscode = laCtx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &laErr)
                 sendAppleEcosystemReply(to: targetWeb, requestId: requestId, payload: [
                     "ok": true,
-                    "sole_map_provider": "apple_maps",
+                    "native_map_provider": "apple_maps",
                     "apple_maps_available": true,
                     "appleMapsAvailable": true,
                     "local_auth_available": biometryOrPasscode,
@@ -1661,6 +1844,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                     ])
                     return
                 }
+                let reason = UUID().uuidString
+                let targetWindow = message.webView?.window
+                setCaptureProtection(for: targetWindow, reason: reason, active: true)
+                defer { setCaptureProtection(for: targetWindow, reason: reason, active: false) }
                 let opened = NSWorkspace.shared.open(url)
                 self.dispatchToTargetWeb(message.webView, action: "payment_handoff_state", payload: [
                     "ok": opened,
@@ -1669,22 +1856,17 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                     "can_claim_paid": false,
                 ])
             case "payment_handoff_to_phone":
-                let handoffId = (body["handoff_id"] as? String) ?? ""
-                let deviceId = (body["paired_device_id"] as? String) ?? ""
-                self.dispatchToTargetWeb(message.webView, action: "payment_handoff_state", payload: [
-                    "ok": !handoffId.isEmpty,
-                    "handoff_id": handoffId,
-                    "paired_device_id": deviceId,
-                    "state": (!handoffId.isEmpty && !deviceId.isEmpty) ? "DISPATCHED_TO_DEVICE" : "FALLBACK_MANUAL_TAKEOVER",
-                    "qr_fallback_preserved": true,
-                    "can_claim_paid": false,
-                ])
+                dispatchPaymentHandoff(body, from: message.webView)
+            case "sensitive_takeover":
+                guard let surface = body["surface"] as? String, ["vault", "payment"].contains(surface),
+                      let active = body["active"] as? Bool else { return }
+                setCaptureProtection(for: message.webView?.window, reason: surface, active: active)
             case "apple_ecosystem_capabilities":
                 let laCtx = LAContext()
                 var laErr: NSError?
                 let biometryOrPasscode = laCtx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &laErr)
                 self.dispatchToTargetWeb(message.webView, action: "apple_ecosystem_capabilities", payload: [
-                    "sole_map_provider": "apple_maps",
+                    "native_map_provider": "apple_maps",
                     "local_auth_available": biometryOrPasscode,
                     "quick_look_available": true,
                     "vision_ocr_available": true,
@@ -1694,12 +1876,20 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                 let reason = (body["reason"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
                 let prompt = (reason?.isEmpty == false) ? reason! : "Confirm payment or security handoff"
                 let laCtx = LAContext()
+                let protectionReason = UUID().uuidString
+                let targetWeb = message.webView
+                let targetWindow = targetWeb?.window
+                let handoffId = (body["handoff_id"] as? String) ?? ""
+                setCaptureProtection(for: targetWindow, reason: protectionReason, active: true)
                 laCtx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: prompt) { ok, err in
-                    self.dispatchToTargetWeb(message.webView, action: "apple_local_auth_result", payload: [
-                        "ok": ok,
-                        "handoff_id": (body["handoff_id"] as? String) ?? "",
-                        "error": err?.localizedDescription ?? "",
-                    ])
+                    DispatchQueue.main.async {
+                        self.setCaptureProtection(for: targetWindow, reason: protectionReason, active: false)
+                        self.dispatchToTargetWeb(targetWeb, action: "apple_local_auth_result", payload: [
+                            "ok": ok,
+                            "handoff_id": handoffId,
+                            "error": err?.localizedDescription ?? "",
+                        ])
+                    }
                 }
             default:
                 break
@@ -1775,17 +1965,31 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         }
     }
 
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls { handleMimiScheme(url) }
+    }
+
     func handleMimiScheme(_ url: URL) {
         guard url.scheme?.lowercased() == "mimi" else { return }
         if url.host?.lowercased() == "payment-handoff", url.path == "/return" {
-            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-            let handoffId = items.first(where: { $0.name == "handoff_id" })?.value ?? ""
-            guard !handoffId.isEmpty, handoffId.count <= 96 else { return }
-            dispatchToWeb(action: "payment_handoff_return", payload: [
-                "handoff_id": handoffId,
+            guard url.user == nil, url.password == nil, url.port == nil, url.fragment == nil,
+                  let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return }
+            let fields: Set<String> = ["handoff_id", "order_id", "nonce", "auth_context_hash", "paired_device_id", "status"]
+            var payload: [String: Any] = [
                 "state": "RETURNED_PENDING_MERCHANT_READBACK",
                 "can_claim_paid": false,
-            ])
+            ]
+            for item in items where fields.contains(item.name) {
+                guard payload[item.name] == nil, let value = item.value else { return }
+                payload[item.name] = value
+            }
+            let handoffId = (payload["handoff_id"] as? String) ?? ""
+            guard !handoffId.isEmpty, handoffId.count <= 96 else { return }
+            if let web, isAllowedWebURL(web.url), !web.isLoading {
+                dispatchToWeb(action: "payment_handoff_return", payload: payload)
+            } else {
+                pendingPaymentReturns.append(payload)
+            }
             return
         }
         guard url.host?.lowercased() == "settings",
@@ -2049,19 +2253,95 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
 
-    func readLocalPassword() throws -> String {
+    private var localPasswordKeychainItem: [String: Any] {
+        let scope = SHA256.hash(data: Data(dataRoot.resolvingSymlinksInPath().path.utf8))
+            .map { String(format: "%02x", $0) }.joined()
+        return [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "org.mimi.superagent.local") + ".local-login",
+            kSecAttrAccount as String: "local-owner:" + scope,
+        ]
+    }
+
+    func readLocalPassword() throws -> String? {
+        var query = localPasswordKeychainItem
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = result as? Data,
+              let password = String(data: data, encoding: .utf8), !password.isEmpty else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(status == errSecSuccess ? errSecDecode : status))
+        }
+        return password
+    }
+
+    private func storeLocalPassword(_ password: String, replacing stalePassword: String?) -> Bool {
+        let item = localPasswordKeychainItem
+        let value = Data(password.utf8)
+        var add = item
+        add[kSecValueData as String] = value
+        let status = SecItemAdd(add as CFDictionary, nil)
+        if status == errSecDuplicateItem {
+            guard let current = try? readLocalPassword() else { return false }
+            if current == password { return true }
+            guard current == stalePassword else { return false }
+            let attributes = [kSecValueData as String: value]
+            return SecItemUpdate(item as CFDictionary, attributes as CFDictionary) == errSecSuccess
+        }
+        return status == errSecSuccess
+    }
+
+    // The local harness still owns this credential file. Import only a password the
+    // trusted harness accepts, and leave its file in place for CLI and backend use.
+    private func readHarnessPasswordForMigration() throws -> String {
         let path = dataRoot.appendingPathComponent("state/authority/local-password").path
-        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        let fd = Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else { throw NSError(domain: "Mimi", code: 1) }; defer { close(fd) }
         var st = stat()
         guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == getuid(), (st.st_mode & 0o077) == 0, st.st_size > 0, st.st_size <= 4096 else { throw NSError(domain: "Mimi", code: 2) }
-        let data = FileHandle(fileDescriptor: fd, closeOnDealloc: false).readDataToEndOfFile()
+        let data = try FileHandle(fileDescriptor: fd, closeOnDealloc: false).read(upToCount: 4097) ?? Data()
+        guard data.count <= 4096 else { throw NSError(domain: "Mimi", code: 2) }
         guard let password = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines), !password.isEmpty else { throw NSError(domain: "Mimi", code: 3) }
         return password
     }
 
     func loginOwned(completion: @escaping (HTTPCookie?) -> Void) {
-        guard trustedListener(), let password = try? readLocalPassword() else { completion(nil); return }
+        guard trustedListener() else { completion(nil); return }
+        if Bundle.main.object(forInfoDictionaryKey: "MimiHome") is String {
+            // Explicit test bundles use their isolated harness and never write the user's Keychain.
+            guard let password = try? readHarnessPasswordForMigration() else { completion(nil); return }
+            requestOwnedLogin(password: password) { cookie, _ in completion(cookie) }
+            return
+        }
+        do {
+            if let password = try readLocalPassword() {
+                requestOwnedLogin(password: password) { cookie, rejected in
+                    if rejected {
+                        self.migrateLocalPassword(replacing: password, completion: completion)
+                    } else {
+                        completion(cookie)
+                    }
+                }
+            } else {
+                migrateLocalPassword(replacing: nil, completion: completion)
+            }
+        } catch {
+            completion(nil)
+        }
+    }
+
+    private func migrateLocalPassword(replacing stalePassword: String?, completion: @escaping (HTTPCookie?) -> Void) {
+        guard trustedListener(), let password = try? readHarnessPasswordForMigration(),
+              password != stalePassword else { completion(nil); return }
+        requestOwnedLogin(password: password) { cookie, _ in
+            guard let cookie, self.storeLocalPassword(password, replacing: stalePassword) else { completion(nil); return }
+            completion(cookie)
+        }
+    }
+
+    private func requestOwnedLogin(password: String, completion: @escaping (HTTPCookie?, Bool) -> Void) {
         var request = URLRequest(url: origin.appendingPathComponent("api/local-login"), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.httpMethod = "POST"; request.setValue("application/json", forHTTPHeaderField: "Content-Type"); request.setValue("http://127.0.0.1:18260", forHTTPHeaderField: "Origin")
         request.httpBody = try? JSONSerialization.data(withJSONObject: ["password": password])
@@ -2072,8 +2352,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             let http = response as? HTTPURLResponse
             let headers = http?.allHeaderFields.reduce(into: [String: String]()) { result, item in if let k = item.key as? String, let v = item.value as? String { result[k] = v } } ?? [:]
             let cookies = HTTPCookie.cookies(withResponseHeaderFields: headers, for: self.origin).filter { $0.name == "ui26_session" && $0.value == password && $0.domain == "127.0.0.1" && $0.path == "/" && !$0.isSecure && $0.isHTTPOnly }
-            guard error == nil, http?.statusCode == 200, http?.url == request.url, cookies.count == 1, self.trustedListener() else { completion(nil); return }
-            completion(cookies[0])
+            guard error == nil, http?.url == request.url, self.trustedListener() else { completion(nil, false); return }
+            guard http?.statusCode == 200, cookies.count == 1 else { completion(nil, http?.statusCode == 401); return }
+            completion(cookies[0], false)
         }.resume()
     }
 
@@ -2111,6 +2392,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         let dismissOverviewJS = "(function(){try{localStorage.setItem('mimi.overview.dismissed','1');}catch(_){} var c=document.querySelector('#overview-close');if(c)c.click();var ov=document.querySelector('#mimi-overview');if(ov&&ov.open)ov.close();var a=document.querySelector('#app');if(a)a.inert=false;})();"
         if webView === self.web {
+            if isAllowedWebURL(webView.url) {
+                for payload in pendingPaymentReturns {
+                    dispatchToWeb(action: "payment_handoff_return", payload: payload)
+                }
+                pendingPaymentReturns.removeAll()
+            }
             window.title = "秘秘"
             if acceptanceConfigPath != nil {
                 webView.evaluateJavaScript(dismissOverviewJS)
@@ -2124,6 +2411,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                 webView.evaluateJavaScript(dismissOverviewJS)
             }
             dispatchToTargetWeb(webView, action: "set_appearance", payload: appearanceDispatchPayload())
+        }
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        for surface in ["vault", "payment"] {
+            setCaptureProtection(for: webView.window, reason: surface, active: false)
         }
     }
     private func isAllowlistedMapEmbedSubframe(_ url: URL, targetFrame: WKFrameInfo?) -> Bool {

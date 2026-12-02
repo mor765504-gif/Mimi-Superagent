@@ -1,15 +1,50 @@
 import SwiftUI
+import UIKit
+import UserNotifications
 
 typealias MimiViewState<Value> = SwiftUI.State<Value>
 
+@MainActor
+final class MimiAppDelegate: NSObject, UIApplicationDelegate {
+    private(set) var apnsDeviceToken: Data?
+
+    func registerForPushIfAuthorized() {
+        Task {
+            let settings = await UNUserNotificationCenter.current().notificationSettings()
+            switch settings.authorizationStatus {
+            case .authorized, .provisional, .ephemeral:
+                UIApplication.shared.registerForRemoteNotifications()
+            default:
+                break
+            }
+        }
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        apnsDeviceToken = deviceToken
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        apnsDeviceToken = nil
+    }
+}
+
 @main
 struct MimiApp: App {
+    @UIApplicationDelegateAdaptor(MimiAppDelegate.self) private var appDelegate
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var session = SessionManager(channel: "appstore")
     @StateObject private var notifications = NotificationManager()
 
     var body: some Scene {
         WindowGroup {
-            MimiRootView(session: session, notifications: notifications)
+            MimiRootView(
+                session: session, notifications: notifications,
+                registerForPush: appDelegate.registerForPushIfAuthorized
+            )
+            .onChange(of: scenePhase, initial: true) {
+                if scenePhase == .active { appDelegate.registerForPushIfAuthorized() }
+            }
         }
     }
 }
@@ -27,7 +62,13 @@ private struct ChatConnection: Equatable {
 struct MimiRootView: View {
     @ObservedObject var session: SessionManager
     @ObservedObject var notifications: NotificationManager
+    let registerForPush: () -> Void
     @StateObject private var chat = NativeChatStore()
+    @StateObject private var paymentHandoff = PaymentHandoffBridge(
+        expectedReturnBaseURL: Bundle.main.object(forInfoDictionaryKey: "MimiAssociatedDomain")
+            .flatMap { ($0 as? String).flatMap { URL(string: "https://" + $0) } }
+    )
+    @MimiViewState private var paymentMessage: String?
     @MimiViewState private var sheet: ChatSheet?
     @MimiViewState private var sharePayload: [Any]?
     @MimiViewState private var pendingLink: URL?
@@ -43,9 +84,31 @@ struct MimiRootView: View {
             await chat.connect(baseURL: session.remoteBaseURL, token: session.sessionToken)
         }
         .onOpenURL { url in
+            if url.scheme?.lowercased() == "https" {
+                handlePaymentReturn(showInvalidLink: false) {
+                    try paymentHandoff.consumePendingReturn(url, session: session)
+                }
+                return
+            }
+            if PaymentHandoffBridge.isCustomReturnURL(url) {
+                handlePaymentReturn { try paymentHandoff.consumePendingReturn(url, session: session) }
+                return
+            }
             guard url.scheme?.lowercased() == "mimi" else { return }
             pendingLink = url
             sheet = .workspace
+        }
+        .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+            handlePaymentReturn(showInvalidLink: false) {
+                try paymentHandoff.handleUniversalLinkActivity(activity, session: session)
+            }
+        }
+        .alert("支付交接", isPresented: Binding(
+            get: { paymentMessage != nil }, set: { if !$0 { paymentMessage = nil } }
+        )) {
+            Button("确定") { paymentMessage = nil }
+        } message: {
+            Text(paymentMessage ?? "")
         }
         .sheet(item: $sheet, onDismiss: { pendingLink = nil }) { selected in
             switch selected {
@@ -55,8 +118,15 @@ struct MimiRootView: View {
                 ExecutionDeviceSheet(session: session, conversationID: chat.selectedID)
             case .workspace:
                 NavigationStack {
-                    MimiWebView(session: session, notifications: notifications,
-                                sharePayload: $sharePayload, pendingDeepLinkURL: pendingLink)
+                    MimiWebView(
+                        session: session, notifications: notifications,
+                        sharePayload: $sharePayload, pendingDeepLinkURL: pendingLink,
+                        conversationID: pendingLink == nil ? chat.selectedID : nil,
+                        paymentHandoffBridge: paymentHandoff, registerForPush: registerForPush,
+                        onPaymentReturn: { url in
+                            handlePaymentReturn { try paymentHandoff.consumePendingReturn(url, session: session) }
+                        }
+                    )
                         .navigationTitle("工作区")
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
@@ -71,6 +141,29 @@ struct MimiRootView: View {
                         }
                 }
             }
+        }
+    }
+
+    private func handlePaymentReturn(
+        showInvalidLink: Bool = true,
+        resolve: () throws -> PaymentHandoffReturnEvent
+    ) {
+        guard let baseURL = session.remoteBaseURL, let token = session.sessionToken else { return }
+        do {
+            let event = try resolve()
+            Task {
+                do {
+                    _ = try await paymentHandoff.submitReturnToHost(baseURL: baseURL, sessionToken: token, event: event)
+                    try paymentHandoff.acknowledgeReturn(event)
+                    paymentMessage = "已返回，等待商家核验订单。"
+                } catch {
+                    paymentMessage = "暂无法确认工作区已收到支付返回。请在商家页面查询订单状态。"
+                }
+            }
+        } catch PaymentHandoffBridgeError.nonceReplayDetected {
+            return
+        } catch {
+            if showInvalidLink { paymentMessage = "无法验证此支付返回。请在商家页面查询订单状态。" }
         }
     }
 }

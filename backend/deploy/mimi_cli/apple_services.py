@@ -22,32 +22,19 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 import jwt
 
-from .maps_routing import (
-    _CJK_RE,
-    _CN_MAINLAND_EN_RE,
-    _CN_MAINLAND_ZH,
-    _HK_MO_TW_EN_RE,
-    _HK_MO_TW_ZH,
-    _OVERSEAS_EN_RE,
-    _OVERSEAS_ZH,
-    _classify_coords,
-    _contains_any_zh,
-)
+from .maps_routing import APPLE_MAPS, MapsRoutingService, _build_deep_link
+
+try:
+    from . import apple_asc_config
+except ImportError:  # Older install payloads omit the ASC helper.
+    apple_asc_config = None
 
 
-SOLE_FIRST_VERSION_MAP_PROVIDER = "apple_maps"
-CANCELLED_DUPLICATE_MAP_PROCUREMENT = "CANCELLED_DUPLICATE_MAP_PROCUREMENT"
 WAIT_APPLE_DEVELOPER_PROGRAM = "WAIT_APPLE_DEVELOPER_PROGRAM"
 USER_CONSENT_REQUIRED = "USER_CONSENT_REQUIRED"
 NATIVE_READY = "NATIVE_READY"
 CONFIGURED_READY = "READY"
 DEFERRED_OPTIONAL = "DEFERRED_OPTIONAL"
-
-DUPLICATE_MAP_PROCUREMENTS = (
-    "google_maps",
-    "tencent_maps",
-    "custom_map_database",
-)
 
 DEFAULT_APPLE_MAPS_SERVER_BASE_URL = "https://maps-api.apple.com"
 DEFAULT_WEATHERKIT_BASE_URL = "https://weatherkit.apple.com"
@@ -89,7 +76,7 @@ APPLE_ECOSYSTEM_CAPABILITIES: tuple[CapabilitySpec, ...] = (
         framework="MapKit",
         category="locally_wireable",
         platform="ios_macos",
-        purpose="Native Apple Maps rendering, place lookup, and directions (sole first-version map provider)",
+        purpose="Native Apple Maps rendering, place lookup, and directions",
     ),
     CapabilitySpec(
         capability_id="quick_look",
@@ -372,34 +359,10 @@ def classify_apple_maps_destination(
     lat: float | None = None,
     lng: float | None = None,
 ) -> dict[str, str]:
-    """Deterministically classify a place into cn_mainland or overseas for Apple Maps cards."""
-    dest = str(destination or "").strip()
-    hint = str(region_hint or "").strip().lower()
-    if hint in ("cn_mainland", "overseas"):
-        return {
-            "region": hint,
-            "provider": SOLE_FIRST_VERSION_MAP_PROVIDER,
-            "reason": f"explicit_region_hint_{hint}",
-        }
-    if not dest and not _is_finite_coord(lat, lng):
-        raise ValueError("destination_or_coordinates_required")
-
-    if dest:
-        if _contains_any_zh(dest, _HK_MO_TW_ZH) or _HK_MO_TW_EN_RE.search(dest):
-            return {"region": "overseas", "provider": SOLE_FIRST_VERSION_MAP_PROVIDER, "reason": "hk_mo_tw_destination"}
-        if _contains_any_zh(dest, _OVERSEAS_ZH) or _OVERSEAS_EN_RE.search(dest):
-            return {"region": "overseas", "provider": SOLE_FIRST_VERSION_MAP_PROVIDER, "reason": "overseas_destination_match"}
-        if _contains_any_zh(dest, _CN_MAINLAND_ZH) or _CN_MAINLAND_EN_RE.search(dest):
-            return {"region": "cn_mainland", "provider": SOLE_FIRST_VERSION_MAP_PROVIDER, "reason": "cn_mainland_destination_match"}
-
-    if _is_finite_coord(lat, lng):
-        region, _legacy_provider, reason = _classify_coords(float(lat), float(lng))
-        return {"region": region, "provider": SOLE_FIRST_VERSION_MAP_PROVIDER, "reason": reason}
-
-    if dest and _CJK_RE.search(dest):
-        return {"region": "cn_mainland", "provider": SOLE_FIRST_VERSION_MAP_PROVIDER, "reason": "cn_text_heuristic"}
-
-    return {"region": "overseas", "provider": SOLE_FIRST_VERSION_MAP_PROVIDER, "reason": "default_overseas"}
+    """Return the regional authority for an Apple Maps preview."""
+    return MapsRoutingService.classify_destination(
+        destination, lat=lat, lng=lng, region_hint=str(region_hint or "").strip().lower(),
+    )
 
 
 def build_apple_maps_chat_card(
@@ -441,8 +404,11 @@ def build_apple_maps_chat_card(
         "ok": True,
         "template": "map_route",
         "result_id": clean_result_id,
-        "routed_provider": SOLE_FIRST_VERSION_MAP_PROVIDER,
-        "provider": SOLE_FIRST_VERSION_MAP_PROVIDER,
+        "routed_provider": APPLE_MAPS,
+        "provider": APPLE_MAPS,
+        "native_preview_provider": APPLE_MAPS,
+        "regional_map_provider": classified["provider"],
+        "regional_map_url": _build_deep_link(classified["provider"], "search_poi", clean_query, lat=lat, lng=lng),
         "routing_reason": f"apple_maps_{classified['reason']}",
         "destination_region": classified["region"],
         "auth_state": "READY_DIRECT_URL",
@@ -580,7 +546,7 @@ def normalize_apple_maps_place(
         "lng": float(lng) if _is_finite_coord(lat, lng) else None,
         "category": category,
         "country_code": country_code,
-        "provider": SOLE_FIRST_VERSION_MAP_PROVIDER,
+        "provider": APPLE_MAPS,
         "use_case": clean_use_case,
         "map_url": map_url,
     }
@@ -639,7 +605,7 @@ def normalize_apple_maps_route(
 
     resolved_transport = str(r0.get("transportType") or transport_type or "Automobile")
     return {
-        "provider": SOLE_FIRST_VERSION_MAP_PROVIDER,
+        "provider": APPLE_MAPS,
         "use_case": clean_use_case,
         "origin": str(origin or "").strip(),
         "destination": str(destination or "").strip(),
@@ -921,6 +887,18 @@ class AppleEcosystemService:
     def _resolve_private_key(self, key_name: str, path_name: str) -> str:
         return _read_key_material(self._get_cred(key_name), self._get_cred(path_name))
 
+    def _asc_credentials_ready(self) -> bool:
+        if apple_asc_config is None:
+            return False
+        env = dict(os.environ)
+        if self._explicit_credentials or self._credential_provider is not None:
+            env.update((name, self._get_cred(name)) for name in apple_asc_config._AUTH_OVERRIDES)
+        try:
+            apple_asc_config.resolve_asc_credentials(env)
+        except apple_asc_config.AscConfigurationError:
+            return False
+        return True
+
     def _credential_status_for(self, spec: CapabilitySpec) -> tuple[bool, list[str]]:
         missing: list[str] = []
         for req in spec.required_credentials:
@@ -933,23 +911,8 @@ class AppleEcosystemService:
         return (len(missing) == 0), missing
 
     def map_provider_policy(self) -> dict[str, Any]:
-        """Return sole first-version map provider selection and cancelled duplicate procurements."""
-        return {
-            "sole_first_version_provider": SOLE_FIRST_VERSION_MAP_PROVIDER,
-            "providers": {
-                SOLE_FIRST_VERSION_MAP_PROVIDER: {
-                    "status": "SELECTED_SOLE_PROVIDER",
-                    "active": True,
-                },
-                **{
-                    name: {
-                        "status": CANCELLED_DUPLICATE_MAP_PROCUREMENT,
-                        "active": False,
-                    }
-                    for name in DUPLICATE_MAP_PROCUREMENTS
-                },
-            },
-        }
+        """Expose the router's map provider policy alongside Apple capabilities."""
+        return MapsRoutingService.map_provider_policy(bool(MapsRoutingService.licensed_amap_key(self._get_cred)))
 
     def get_capability_matrix(
         self,
@@ -962,6 +925,8 @@ class AppleEcosystemService:
         if principal and profile:
             consent_map = self.list_consents(principal, profile)
 
+        asc_ready = self._asc_credentials_ready()
+        team_ready = bool(self._get_cred("APPLE_TEAM_ID"))
         capabilities: dict[str, dict[str, Any]] = {}
         summary = {
             "locally_wireable": 0,
@@ -994,7 +959,14 @@ class AppleEcosystemService:
                 else:
                     entry["status"] = NATIVE_READY
             elif spec.category == "credential_gated":
-                ok, missing = self._credential_status_for(spec)
+                if spec.capability_id in ("xcode_cloud", "testflight"):
+                    # Keep existing diagnostic names. ASC fields are one credential set.
+                    missing = [] if team_ready else ["APPLE_TEAM_ID"]
+                    if not asc_ready:
+                        missing.extend(name for name in spec.required_credentials if name != "APPLE_TEAM_ID")
+                    ok = not missing
+                else:
+                    ok, missing = self._credential_status_for(spec)
                 entry["required_credentials"] = list(spec.required_credentials)
                 entry["missing_credentials"] = missing
                 entry["status"] = CONFIGURED_READY if ok else WAIT_APPLE_DEVELOPER_PROGRAM
@@ -1009,7 +981,6 @@ class AppleEcosystemService:
             capabilities[spec.capability_id] = entry
 
         return {
-            "sole_first_version_map_provider": SOLE_FIRST_VERSION_MAP_PROVIDER,
             "map_selection": self.map_provider_policy(),
             "endpoints": {
                 "apple_maps_server_api_base_url": self._maps_base_url,
@@ -1137,7 +1108,7 @@ class AppleEcosystemService:
                 "ok": False,
                 "status": WAIT_APPLE_DEVELOPER_PROGRAM,
                 "capability": "apple_maps_server_api",
-                "provider": SOLE_FIRST_VERSION_MAP_PROVIDER,
+                "provider": APPLE_MAPS,
                 "missing_credentials": missing,
             }
 
@@ -1153,7 +1124,7 @@ class AppleEcosystemService:
                 "ok": False,
                 "status": "INVALID_APPLE_CREDENTIAL",
                 "capability": "apple_maps_server_api",
-                "provider": SOLE_FIRST_VERSION_MAP_PROVIDER,
+                "provider": APPLE_MAPS,
                 "error_code": str(exc).upper(),
             }
 
@@ -1171,7 +1142,7 @@ class AppleEcosystemService:
                 "ok": False,
                 "status": "UPSTREAM_ERROR",
                 "capability": "apple_maps_server_api",
-                "provider": SOLE_FIRST_VERSION_MAP_PROVIDER,
+                "provider": APPLE_MAPS,
                 "error_code": f"APPLE_MAPS_TOKEN_FAILED:{safe_type}",
             }
 
@@ -1180,7 +1151,7 @@ class AppleEcosystemService:
                 "ok": False,
                 "status": "UPSTREAM_ERROR",
                 "capability": "apple_maps_server_api",
-                "provider": SOLE_FIRST_VERSION_MAP_PROVIDER,
+                "provider": APPLE_MAPS,
                 "error_code": f"APPLE_MAPS_TOKEN_HTTP_{status_code}",
             }
         return data["accessToken"].strip(), None
@@ -1204,26 +1175,45 @@ class AppleEcosystemService:
         if lat is not None and not _is_finite_coord(lat, lng):
             raise ValueError("invalid_coordinates")
 
+        params: dict[str, str] = {"q": clean_query, "lang": str(language or "en-US").strip() or "en-US"}
+        if lat is not None:
+            params["searchLocation"] = f"{float(lat)},{float(lng)}"
+        return self._fetch_places("search", params, query=clean_query, lat=lat, lng=lng, use_case=clean_use_case)
+
+    def geocode_place(
+        self, *, query: str, lat: float | None = None, lng: float | None = None,
+    ) -> dict[str, Any]:
+        """Forward-geocode an address or reverse-geocode coordinates."""
+        if query:
+            endpoint, params = "geocode", {"q": query}
+        elif _is_finite_coord(lat, lng):
+            endpoint, params = "reverseGeocode", {"loc": f"{float(lat)},{float(lng)}"}
+        else:
+            raise ValueError("destination_or_coordinates_required")
+        return self._fetch_places(endpoint, params, query=query, lat=lat, lng=lng, use_case="general")
+
+    def _fetch_places(
+        self, endpoint: str, params: dict[str, str], *, query: str, lat: float | None,
+        lng: float | None, use_case: str,
+    ) -> dict[str, Any]:
         map_url = _build_apple_maps_link(
-            query=clean_query,
-            lat=float(lat) if lat is not None else None,
-            lng=float(lng) if lng is not None else None,
+            query=query,
+            lat=lat,
+            lng=lng,
         )
 
         access_token, err = self._resolve_maps_server_bearer()
         if err is not None:
             return {
                 **err,
-                "use_case": clean_use_case,
-                "query": clean_query,
+                "use_case": use_case,
+                "query": query,
                 "items": [],
                 "map_url": map_url,
             }
 
-        params: dict[str, str] = {"q": clean_query, "lang": str(language or "en-US").strip() or "en-US"}
-        if lat is not None and lng is not None:
-            params["searchLocation"] = f"{float(lat)},{float(lng)}"
-        url = f"{self._maps_base_url}/v1/search?{urllib.parse.urlencode(params)}"
+        url = f"{self._maps_base_url}/v1/{endpoint}?{urllib.parse.urlencode(params)}"
+        operation = "SEARCH" if endpoint == "search" else "GEOCODE"
 
         try:
             status_code, data = self._invoke_json_http(
@@ -1237,12 +1227,12 @@ class AppleEcosystemService:
                 "ok": False,
                 "status": "UPSTREAM_ERROR",
                 "capability": "apple_maps_server_api",
-                "provider": SOLE_FIRST_VERSION_MAP_PROVIDER,
-                "use_case": clean_use_case,
-                "query": clean_query,
+                "provider": APPLE_MAPS,
+                "use_case": use_case,
+                "query": query,
                 "items": [],
                 "map_url": map_url,
-                "error_code": f"APPLE_MAPS_SEARCH_FAILED:{safe_type}",
+                "error_code": f"APPLE_MAPS_{operation}_FAILED:{safe_type}",
             }
 
         if status_code >= 400:
@@ -1250,22 +1240,22 @@ class AppleEcosystemService:
                 "ok": False,
                 "status": "UPSTREAM_ERROR",
                 "capability": "apple_maps_server_api",
-                "provider": SOLE_FIRST_VERSION_MAP_PROVIDER,
-                "use_case": clean_use_case,
-                "query": clean_query,
+                "provider": APPLE_MAPS,
+                "use_case": use_case,
+                "query": query,
                 "items": [],
                 "map_url": map_url,
-                "error_code": f"APPLE_MAPS_SEARCH_HTTP_{status_code}",
+                "error_code": f"APPLE_MAPS_{operation}_HTTP_{status_code}",
             }
 
-        items = normalize_apple_maps_places(data, use_case=clean_use_case)
+        items = normalize_apple_maps_places(data, use_case=use_case)
         return {
             "ok": True,
             "status": CONFIGURED_READY,
             "capability": "apple_maps_server_api",
-            "provider": SOLE_FIRST_VERSION_MAP_PROVIDER,
-            "use_case": clean_use_case,
-            "query": clean_query,
+            "provider": APPLE_MAPS,
+            "use_case": use_case,
+            "query": query,
             "items": items,
             "map_url": map_url,
         }
@@ -1319,7 +1309,7 @@ class AppleEcosystemService:
                 "ok": False,
                 "status": "UPSTREAM_ERROR",
                 "capability": "apple_maps_server_api",
-                "provider": SOLE_FIRST_VERSION_MAP_PROVIDER,
+                "provider": APPLE_MAPS,
                 "use_case": clean_use_case,
                 "origin": clean_origin,
                 "destination": clean_dest,
@@ -1333,7 +1323,7 @@ class AppleEcosystemService:
                 "ok": False,
                 "status": "UPSTREAM_ERROR",
                 "capability": "apple_maps_server_api",
-                "provider": SOLE_FIRST_VERSION_MAP_PROVIDER,
+                "provider": APPLE_MAPS,
                 "use_case": clean_use_case,
                 "origin": clean_origin,
                 "destination": clean_dest,
@@ -1353,7 +1343,7 @@ class AppleEcosystemService:
             "ok": True,
             "status": CONFIGURED_READY,
             "capability": "apple_maps_server_api",
-            "provider": SOLE_FIRST_VERSION_MAP_PROVIDER,
+            "provider": APPLE_MAPS,
             "use_case": clean_use_case,
             "origin": clean_origin,
             "destination": clean_dest,
@@ -1362,6 +1352,26 @@ class AppleEcosystemService:
         }
 
     def get_weather(
+        self,
+        *,
+        lat: float,
+        lng: float,
+        data_sets: tuple[str, ...] | list[str] = WEATHERKIT_DEFAULT_DATA_SETS,
+        language: str = "en",
+        country_code: str | None = None,
+        use_case: str = "general",
+    ) -> dict[str, Any]:
+        """Compatibility entry point for the shared weather router."""
+        router = MapsRoutingService(
+            state_db_path=":memory:", credential_provider=self._get_cred,
+            http_client=self._http_client, timeout=self._timeout,
+        )
+        return router.get_weather(
+            lat=lat, lng=lng, data_sets=data_sets, language=language,
+            country_code=country_code, use_case=use_case, apple_service=self,
+        )
+
+    def fetch_weatherkit(
         self,
         *,
         lat: float,
@@ -1490,10 +1500,30 @@ class AppleEcosystemService:
             lng=float(lng),
             use_case=clean_use_case,
         )
+        next_hour = (data.get("forecastNextHour") or {}).get("minutes") or []
+        alerts = (data.get("weatherAlerts") or {}).get("alerts") or []
+        current = normalized["current"]
+        if not current or (current["temperature_c"] is None and not current["condition_code"]):
+            normalized["current"] = None
+        delivered = {
+            "currentWeather": normalized["current"],
+            "forecastHourly": normalized["hourly"],
+            "forecastDaily": normalized["daily"],
+            "forecastNextHour": next_hour,
+            "weatherAlerts": alerts,
+        }
+        available = [name for name in clean_sets if delivered[name]]
+        missing_sets = [name for name in clean_sets if name not in available]
+        if "forecastNextHour" in available:
+            normalized["next_hour"] = next_hour
+        if "weatherAlerts" in available:
+            normalized["alerts"] = alerts
         return {
-            "ok": True,
-            "status": CONFIGURED_READY,
+            "ok": bool(available),
+            "status": CONFIGURED_READY if available else "UPSTREAM_ERROR",
             "capability": "weatherkit",
+            "available_data_sets": available,
+            "missing_data_sets": missing_sets,
             **normalized,
         }
 
@@ -1674,7 +1704,7 @@ class AppleEcosystemService:
         result_id: str | None = None,
         use_case: str = "chat",
     ) -> dict[str, Any]:
-        """Build a native Apple Maps chat card payload via the sole map provider contract."""
+        """Build a native Apple Maps chat card payload."""
         return build_apple_maps_chat_card(
             query=query,
             region_hint=region_hint,

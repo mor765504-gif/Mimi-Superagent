@@ -11,67 +11,165 @@ function readUint32LE(bytes, offset) {
   return (bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16) | (bytes[offset + 3] << 24)) >>> 0;
 }
 
-/** Parse ZIP End-of-Central-Directory and Central Directory headers. */
-export function parseZipEntries(bytes) {
-  if (!(bytes instanceof Uint8Array) || bytes.length < 22) return null;
-  // Find EOCD signature 0x06054b50 scanning backwards (up to 64 KiB comment)
-  const minOffset = Math.max(0, bytes.length - 65557);
-  let eocd = -1;
-  for (let i = bytes.length - 22; i >= minOffset; i -= 1) {
-    if (bytes[i] === 0x50 && bytes[i + 1] === 0x4b && bytes[i + 2] === 0x05 && bytes[i + 3] === 0x06) {
-      eocd = i;
-      break;
+const MAX_ARCHIVE_ENTRIES = 4096;
+const MAX_ENTRY_BYTES = 16 * 1024 * 1024;
+const MAX_ARCHIVE_BYTES = 64 * 1024 * 1024;
+const MAX_COMPRESSION_RATIO = 200;
+const validatedZipEntries = new WeakMap();
+
+function isSafeMemberPath(name) {
+  if (!name || name.startsWith('/') || name.includes('//') || /[\\:\x00-\x1f\x7f]/.test(name)) return false;
+  return !name.split('/').some((part) => /^\.\.[. ]*$/.test(part));
+}
+
+function validZipExtraFields(bytes, start, end) {
+  while (start < end) {
+    if (start + 4 > end) return false;
+    const tag = readUint16LE(bytes, start);
+    const size = readUint16LE(bytes, start + 2);
+    const data = start + 4;
+    start = data + size;
+    if (start > end) return false;
+    // These Unix fields can carry link targets outside the central directory's mode bits.
+    if (tag === 0x756e || (tag === 0x000d && size !== 12)) return false;
+    if (tag === 0x7075 && (size < 6 || !isSafeMemberPath(decoderUtf8.decode(bytes.subarray(data + 5, start))))) {
+      return false;
     }
   }
-  if (eocd < 0) return null;
-  const totalEntries = readUint16LE(bytes, eocd + 10);
-  const cdOffset = readUint32LE(bytes, eocd + 16);
-  if (cdOffset >= bytes.length) return null;
+  return true;
+}
 
-  const entries = [];
+function zipDataStart(bytes, entry, nameBytes, flags, cdOffset) {
+  const off = entry.localHeaderOffset;
+  if (off + 30 > cdOffset || readUint32LE(bytes, off) !== 0x04034b50) return null;
+  const nameLen = readUint16LE(bytes, off + 26);
+  const extraLen = readUint16LE(bytes, off + 28);
+  const extraStart = off + 30 + nameLen;
+  const dataStart = extraStart + extraLen;
+  if (nameLen !== nameBytes.length || dataStart + entry.compressedSize > cdOffset) return null;
+  if (readUint16LE(bytes, off + 6) !== flags || readUint16LE(bytes, off + 8) !== entry.method) return null;
+  const compressed = readUint32LE(bytes, off + 18);
+  const uncompressed = readUint32LE(bytes, off + 22);
+  const hasDescriptor = (flags & 8) !== 0;
+  if (compressed !== entry.compressedSize && !(hasDescriptor && compressed === 0)) return null;
+  if (uncompressed !== entry.uncompressedSize && !(hasDescriptor && uncompressed === 0)) return null;
+  if (!nameBytes.every((byte, i) => byte === bytes[off + 30 + i])) return null;
+  if (!validZipExtraFields(bytes, extraStart, dataStart)) return null;
+  return dataStart;
+}
+
+/** Validate the whole ZIP directory and its local headers before exposing any entries. */
+export function parseZipEntries(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 22) return null;
+  // The EOCD comment must end at EOF. A signature inside the comment is not enough.
+  const minOffset = Math.max(0, bytes.length - 65557);
+  let eocd = bytes.length - 22;
+  while (eocd >= minOffset &&
+      (readUint32LE(bytes, eocd) !== 0x06054b50 || eocd + 22 + readUint16LE(bytes, eocd + 20) !== bytes.length)) {
+    eocd -= 1;
+  }
+  if (eocd < minOffset) return null;
+  const totalEntries = readUint16LE(bytes, eocd + 10);
+  const cdSize = readUint32LE(bytes, eocd + 12);
+  const cdOffset = readUint32LE(bytes, eocd + 16);
+  if (totalEntries > MAX_ARCHIVE_ENTRIES || cdOffset + cdSize !== eocd ||
+      readUint32LE(bytes, eocd + 4) !== 0 || readUint16LE(bytes, eocd + 8) !== totalEntries) {
+    return null;
+  }
+
+  const records = [];
+  let totalSize = 0;
   let ptr = cdOffset;
-  for (let idx = 0; idx < totalEntries && ptr + 46 <= bytes.length; idx += 1) {
-    if (readUint32LE(bytes, ptr) !== 0x02014b50) break;
+  for (let idx = 0; idx < totalEntries; idx += 1) {
+    if (ptr + 46 > eocd || readUint32LE(bytes, ptr) !== 0x02014b50) return null;
+    const flags = readUint16LE(bytes, ptr + 8);
     const method = readUint16LE(bytes, ptr + 10);
     const compressedSize = readUint32LE(bytes, ptr + 20);
     const uncompressedSize = readUint32LE(bytes, ptr + 24);
     const nameLen = readUint16LE(bytes, ptr + 28);
     const extraLen = readUint16LE(bytes, ptr + 30);
     const commentLen = readUint16LE(bytes, ptr + 32);
+    const attributes = readUint32LE(bytes, ptr + 38);
+    const unixType = attributes >>> 28;
     const localHeaderOffset = readUint32LE(bytes, ptr + 42);
-    const nameBytes = bytes.subarray(ptr + 46, ptr + 46 + nameLen);
+    const nameEnd = ptr + 46 + nameLen;
+    const extraEnd = nameEnd + extraLen;
+    const next = extraEnd + commentLen;
+    totalSize += uncompressedSize;
+    if (next > eocd || readUint16LE(bytes, ptr + 34) !== 0 || (flags & 0x2041) !== 0 ||
+        (unixType !== 0 && unixType !== 4 && unixType !== 8) || (attributes & 0x0400) !== 0 ||
+        uncompressedSize > MAX_ENTRY_BYTES || totalSize > MAX_ARCHIVE_BYTES ||
+        uncompressedSize > compressedSize * MAX_COMPRESSION_RATIO ||
+        (method === 0 && compressedSize !== uncompressedSize) ||
+        !validZipExtraFields(bytes, nameEnd, extraEnd)) {
+      return null;
+    }
+
+    const nameBytes = bytes.subarray(ptr + 46, nameEnd);
     const name = decoderUtf8.decode(nameBytes);
-    entries.push({
-      name,
-      directory: name.endsWith('/'),
-      method,
-      compressedSize,
-      uncompressedSize,
-      localHeaderOffset,
-    });
-    ptr += 46 + nameLen + extraLen + commentLen;
+    if (!isSafeMemberPath(name)) return null;
+    const directory = name.endsWith('/') || unixType === 4 || (attributes & 0x10) !== 0;
+    if (directory && uncompressedSize !== 0) return null;
+    const entry = Object.freeze({ name, directory, method, compressedSize, uncompressedSize, localHeaderOffset });
+    const dataStart = zipDataStart(bytes, entry, nameBytes, flags, cdOffset);
+    if (dataStart === null) return null;
+    records.push({ entry, dataStart });
+    ptr = next;
   }
-  return entries;
+  if (ptr !== eocd) return null;
+
+  const localOrder = [...records].sort((a, b) => a.entry.localHeaderOffset - b.entry.localHeaderOffset);
+  let previousEnd = 0;
+  for (const { entry, dataStart } of localOrder) {
+    if (entry.localHeaderOffset < previousEnd) return null;
+    previousEnd = dataStart + entry.compressedSize;
+  }
+  return records.map(({ entry, dataStart }) => {
+    validatedZipEntries.set(entry, { bytes, dataStart });
+    return entry;
+  });
 }
 
-/** Extract raw or deflated bytes for a single ZIP entry using browser/Node DecompressionStream('deflate-raw'). */
-export async function readZipEntryBytes(bytes, entry) {
-  if (!entry || entry.directory) return new Uint8Array(0);
-  const off = entry.localHeaderOffset;
-  if (off + 30 > bytes.length || readUint32LE(bytes, off) !== 0x04034b50) {
-    throw new Error('Invalid ZIP local header');
+async function decompressBounded(bytes, format, maxBytes, limitMessage) {
+  const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream(format)).getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) {
+        await reader.cancel();
+        throw new Error(limitMessage);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
   }
-  const nameLen = readUint16LE(bytes, off + 26);
-  const extraLen = readUint16LE(bytes, off + 28);
-  const dataStart = off + 30 + nameLen + extraLen;
-  const slice = bytes.subarray(dataStart, dataStart + entry.compressedSize);
+
+  const output = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    output.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return output;
+}
+
+/** Extract stored or deflated bytes from a validated ZIP without trusting its declared output size. */
+export async function readZipEntryBytes(bytes, entry) {
+  const validated = validatedZipEntries.get(entry);
+  if (!validated || validated.bytes !== bytes) throw new Error('ZIP entry has not been validated for this archive');
+  if (entry.directory) return new Uint8Array(0);
+  const start = validated.dataStart;
+  const slice = bytes.subarray(start, start + entry.compressedSize);
   if (entry.method === 0) return slice;
   if (entry.method === 8 && typeof DecompressionStream === 'function') {
-    const ds = new DecompressionStream('deflate-raw');
-    const writer = ds.writable.getWriter();
-    void writer.write(slice).then(() => writer.close());
-    const buf = await new Response(ds.readable).arrayBuffer();
-    return new Uint8Array(buf);
+    const output = await decompressBounded(slice, 'deflate-raw', entry.uncompressedSize, 'ZIP entry exceeds its declared size');
+    if (output.byteLength !== entry.uncompressedSize) throw new Error('ZIP entry does not match its declared size');
+    return output;
   }
   throw new Error(`Unsupported ZIP compression method ${entry.method}`);
 }
@@ -81,41 +179,55 @@ export async function readZipEntryText(bytes, entry) {
   return decoderUtf8.decode(raw);
 }
 
-/** Parse USTAR 512-byte TAR headers into archive TOC entries. */
+function tarNameField(field) {
+  const terminator = field.indexOf(0);
+  if (terminator < 0) return decoderUtf8.decode(field);
+  // NUL padding is valid. Bytes after that padding would make the path ambiguous.
+  if (field.subarray(terminator).some((b) => b !== 0)) return null;
+  return decoderUtf8.decode(field.subarray(0, terminator));
+}
+
+/** Validate regular files and directories in a TAR; reject link and path-override records. */
 export function parseTarEntries(bytes) {
-  if (!(bytes instanceof Uint8Array) || bytes.length < 512) return null;
+  if (!(bytes instanceof Uint8Array) || bytes.length < 512 || bytes.length % 512 !== 0 ||
+      bytes.length > MAX_ARCHIVE_BYTES + (MAX_ARCHIVE_ENTRIES * 2 + 2) * 512) {
+    return null;
+  }
   const entries = [];
+  let totalSize = 0;
   let ptr = 0;
-  while (ptr + 512 <= bytes.length) {
+  while (ptr < bytes.length) {
     const header = bytes.subarray(ptr, ptr + 512);
-    if (header.every((b) => b === 0)) break;
-    const rawName = decoderUtf8.decode(header.subarray(0, 100)).replace(/\0.*$/, '');
-    const prefix = decoderUtf8.decode(header.subarray(345, 500)).replace(/\0.*$/, '');
-    const name = prefix ? `${prefix}/${rawName}` : rawName;
-    const sizeOctal = decoderUtf8.decode(header.subarray(124, 136)).replace(/\0.*$/, '').trim();
-    const size = Number.parseInt(sizeOctal || '0', 8) || 0;
-    const typeFlag = String.fromCharCode(header[156] || 48);
-    if (name) {
-      entries.push({
-        name,
-        directory: typeFlag === '5' || name.endsWith('/'),
-        uncompressedSize: size,
-        compressedSize: size,
-      });
+    if (header.every((b) => b === 0)) {
+      if (bytes.subarray(ptr).some((b) => b !== 0)) return null;
+      break;
     }
+    const rawName = tarNameField(header.subarray(0, 100));
+    const prefix = header[262] === 0 ? tarNameField(header.subarray(345, 500)) : '';
+    if (!rawName || prefix === null) return null;
+    const name = prefix ? `${prefix}/${rawName}` : rawName;
+    const sizeField = decoderUtf8.decode(header.subarray(124, 136));
+    if (!/^[ ]*[0-7]+[\0 ]*$/.test(sizeField)) return null;
+    const size = Number.parseInt(sizeField, 8);
+    totalSize += size;
+    const type = header[156];
+    const directory = type === 53;
     ptr += 512 + Math.ceil(size / 512) * 512;
+    if (entries.length >= MAX_ARCHIVE_ENTRIES || !isSafeMemberPath(name) ||
+        (type !== 0 && type !== 48 && !directory) || (directory && size !== 0) ||
+        size > MAX_ENTRY_BYTES || totalSize > MAX_ARCHIVE_BYTES || ptr > bytes.length) {
+      return null;
+    }
+    entries.push({ name, directory, uncompressedSize: size, compressedSize: size });
   }
   return entries.length ? entries : null;
 }
 
-/** Decompress .gz / .tgz using DecompressionStream('gzip') when available. */
+/** Decompress .gz / .tgz within the aggregate byte and ratio limits. */
 export async function gunzipBytes(bytes) {
   if (typeof DecompressionStream !== 'function') return null;
-  const ds = new DecompressionStream('gzip');
-  const writer = ds.writable.getWriter();
-  void writer.write(bytes).then(() => writer.close());
-  const buf = await new Response(ds.readable).arrayBuffer();
-  return new Uint8Array(buf);
+  const maxBytes = Math.min(MAX_ARCHIVE_BYTES, bytes.byteLength * MAX_COMPRESSION_RATIO);
+  return decompressBounded(bytes, 'gzip', maxBytes, 'Gzip output exceeds the archive preview limits');
 }
 
 function decodeXmlEntities(str) {

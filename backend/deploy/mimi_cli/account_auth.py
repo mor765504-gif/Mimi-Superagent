@@ -52,7 +52,7 @@ import sqlite3
 import ssl
 import threading
 import time
-from typing import Any
+from typing import Any, TypeVar
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
@@ -170,6 +170,8 @@ _SENSITIVE_KEY_MARKERS = (
     "raw_token",
     "private_key",
 )
+
+_PasskeyRegistrationResult = TypeVar("_PasskeyRegistrationResult", "AuthLoginResult", "DevicePairingRecord")
 
 
 # ---------------------------------------------------------------------------
@@ -1051,7 +1053,13 @@ class BillingAuditRecord:
 # ---------------------------------------------------------------------------
 
 class AccountAuthAuthority:
-    """Single Mimi `account_id` authority backed by WAL SQLite (`0600` permissions)."""
+    """Mimi identity and sessions, independent of model and external-service auth.
+
+    A configured vault_purge_hook(account_id) must purge only that Mimi account's
+    vault scope and be idempotent. Pending purges are retried on restart with the
+    hook configured. The hook runs after durable revocation and outside SQLite
+    transactions.
+    """
 
     def __init__(
         self,
@@ -1067,6 +1075,7 @@ class AccountAuthAuthority:
         passkey_rp_name: str = "Mimi Assistant",
         passkey_allowed_origins: Sequence[str] = ("https://mimi.local",),
         deletion_preflight_hook: Callable[[str], Mapping[str, Any]] | None = None,
+        vault_purge_hook: Callable[[str], object] | None = None,
     ) -> None:
         self._db_path = Path(db_path)
         self.registry = registry or build_default_registry()
@@ -1076,6 +1085,8 @@ class AccountAuthAuthority:
         self._http_timeout = float(http_timeout_seconds)
         self._ssl_context = ssl_context
         self._deletion_preflight_hook = deletion_preflight_hook
+        self._vault_purge_hook = vault_purge_hook
+        self._vault_purge_lock = threading.Lock()
         self._lock = threading.RLock()
         self._jwks_cache: dict[str, tuple[datetime, list[dict[str, Any]]]] = {}
         self._local_signup_challenges: dict[str, dict[str, Any]] = {}
@@ -1093,6 +1104,11 @@ class AccountAuthAuthority:
         self._init_schema()
         self._rehydrate_passkeys()
         self._enforce_db_permissions()
+        try:
+            self.retry_pending_vault_purges()
+        except AccountAuthError:
+            self.close()
+            raise
 
     def close(self) -> None:
         with self._lock:
@@ -1250,6 +1266,11 @@ class AccountAuthAuthority:
                     pending_billing_count INTEGER NOT NULL DEFAULT 0,
                     pending_refund_count INTEGER NOT NULL DEFAULT 0,
                     updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS pending_vault_purges (
+                    account_id TEXT PRIMARY KEY REFERENCES mimi_accounts(account_id),
+                    purge_id TEXT NOT NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS billing_audit_trail (
@@ -2413,10 +2434,11 @@ class AccountAuthAuthority:
         return self._run_write_tx(_tx)
 
     def logout(self, raw_token: str, *, reason: str = "user_logout") -> SessionRecord:
-        session, _ = self._require_valid_session(raw_token)
+        """Revoke the session and its bound passkey, if any, and purge the account vault scope."""
         now_iso = _iso_z(self._now())
 
         def _tx(conn: sqlite3.Connection) -> SessionRecord:
+            session, _ = self._require_valid_session(raw_token)
             conn.execute(
                 """
                 UPDATE account_sessions
@@ -2425,6 +2447,18 @@ class AccountAuthAuthority:
                 """,
                 (now_iso, reason, session.session_id),
             )
+            if session.device_id and self._revoke_passkeys_locked(
+                conn, session.account_id, now_iso, reason, device_id=session.device_id,
+            ):
+                conn.execute(
+                    """
+                    UPDATE account_sessions
+                    SET revoked = 1, revoked_at = ?, revocation_reason = ?
+                    WHERE account_id = ? AND device_id = ? AND revoked = 0
+                    """,
+                    (now_iso, reason, session.account_id, session.device_id),
+                )
+            self._queue_vault_purge_locked(conn, session.account_id)
             row = conn.execute(
                 "SELECT * FROM account_sessions WHERE session_id = ?", (session.session_id,)
             ).fetchone()
@@ -2438,12 +2472,17 @@ class AccountAuthAuthority:
             )
             return self._row_to_session(row)
 
-        return self._run_write_tx(_tx)
+        session = self._run_write_tx(_tx)
+        if session.device_id:
+            self._revoke_cached_passkeys(session.account_id, reason, device_id=session.device_id)
+        self._purge_account_vault(session.account_id)
+        return session
 
     def revoke_all_sessions(self, account_id: str, *, reason: str = "revoked_all") -> int:
+        """Sign out the account on all devices and revoke its passkeys."""
         now_iso = _iso_z(self._now())
 
-        def _tx(conn: sqlite3.Connection) -> int:
+        def _tx(conn: sqlite3.Connection) -> tuple[int, tuple[str, ...]]:
             cur = conn.execute(
                 """
                 UPDATE account_sessions
@@ -2452,6 +2491,11 @@ class AccountAuthAuthority:
                 """,
                 (now_iso, reason, account_id),
             )
+            devices = self._revoke_passkeys_locked(conn, account_id, now_iso, reason)
+            if conn.execute(
+                "SELECT 1 FROM mimi_accounts WHERE account_id = ? AND status = 'active'", (account_id,),
+            ).fetchone():
+                self._queue_vault_purge_locked(conn, account_id)
             self._append_audit_locked(
                 conn,
                 event_type="sessions_revoke_all",
@@ -2459,9 +2503,53 @@ class AccountAuthAuthority:
                 account_id=account_id,
                 detail={"count": cur.rowcount, "reason": reason},
             )
-            return cur.rowcount
+            return cur.rowcount, devices
 
-        return self._run_write_tx(_tx)
+        count, devices = self._run_write_tx(_tx)
+        for device_id in devices:
+            self._revoke_cached_passkeys(account_id, reason, device_id=device_id)
+        self._purge_account_vault(account_id)
+        return count
+
+    def _queue_vault_purge_locked(self, conn: sqlite3.Connection, account_id: str) -> None:
+        if self._vault_purge_hook is not None:
+            conn.execute(
+                """
+                INSERT INTO pending_vault_purges (account_id, purge_id) VALUES (?, ?)
+                ON CONFLICT(account_id) DO UPDATE SET purge_id = excluded.purge_id
+                """,
+                (account_id, uuid.uuid4().hex),
+            )
+
+    def _purge_account_vault(self, account_id: str) -> None:
+        if self._vault_purge_hook is None:
+            return
+        with self._vault_purge_lock:
+            with self._lock:
+                pending = self._conn.execute(
+                    "SELECT purge_id FROM pending_vault_purges WHERE account_id = ?", (account_id,),
+                ).fetchone()
+            if pending is None:
+                return
+            try:
+                self._vault_purge_hook(account_id)
+            except Exception:
+                raise AccountAuthError(
+                    "E_VAULT_PURGE_PENDING", "Account access was revoked. Vault cleanup is pending.",
+                ) from None
+            self._run_write_tx(lambda conn: conn.execute(
+                "DELETE FROM pending_vault_purges WHERE account_id = ? AND purge_id = ?",
+                (account_id, pending["purge_id"]),
+            ))
+
+    def retry_pending_vault_purges(self) -> None:
+        """Retry durable vault cleanup without requiring a revoked session token."""
+        if self._vault_purge_hook is None:
+            return
+        with self._lock:
+            pending = self._conn.execute("SELECT account_id FROM pending_vault_purges").fetchall()
+        for row in pending:
+            self._purge_account_vault(row["account_id"])
 
     def host_session_adapter(
         self,
@@ -2646,17 +2734,6 @@ class AccountAuthAuthority:
                 """,
                 (now_iso, reason, device_id),
             )
-            if self._passkey_rp is not None and row["credential_id"]:
-                try:
-                    self._passkey_rp.revoke_device(
-                        device_id,
-                        principal=account.account_id,
-                        profile="local",
-                        account=account.account_id,
-                        reason=reason,
-                    )
-                except Exception:
-                    pass
             updated = conn.execute("SELECT * FROM device_pairings WHERE device_id = ?", (device_id,)).fetchone()
             self._append_audit_locked(
                 conn,
@@ -2667,11 +2744,47 @@ class AccountAuthAuthority:
             )
             return self._row_to_device(updated)
 
-        return self._run_write_tx(_tx)
+        device = self._run_write_tx(_tx)
+        self._revoke_cached_passkeys(account.account_id, reason, device_id=device_id)
+        return device
 
     # ------------------------------------------------------------------
     # Local Passkey & Local Account Offline Continuity (No T0 Bypass!)
     # ------------------------------------------------------------------
+
+    def _revoke_passkeys_locked(
+        self,
+        conn: sqlite3.Connection,
+        account_id: str,
+        now_iso: str,
+        reason: str,
+        *,
+        device_id: str | None = None,
+    ) -> tuple[str, ...]:
+        where = """
+            WHERE account_id = ? AND revoked = 0 AND credential_blob_b64 IS NOT NULL
+              AND (? IS NULL OR device_id = ?)
+        """
+        scope = (account_id, device_id, device_id)
+        rows = conn.execute(
+            "SELECT device_id FROM device_pairings " + where, scope,
+        ).fetchall()
+        conn.execute(
+            """
+            UPDATE device_pairings
+            SET revoked = 1, revoked_at = ?, revocation_reason = ?
+            """ + where,
+            (now_iso, reason, *scope),
+        )
+        return tuple(row["device_id"] for row in rows)
+
+    def _revoke_cached_passkeys(self, account_id: str, reason: str, *, device_id: str | None = None) -> None:
+        if self._passkey_rp is None:
+            return
+        scope = {"principal": account_id, "profile": "local", "account": account_id}
+        for device in self._passkey_rp.list_devices(**scope):
+            if not device.revoked and (device_id is None or device_id == device.device_id):
+                self._passkey_rp.revoke_device(device.device_id, **scope, reason=reason)
 
     def _rehydrate_passkeys(self) -> None:
         """Rehydrate persisted WebAuthn passkeys into MimiPasskeyRP across cold restarts."""
@@ -2701,6 +2814,34 @@ class AccountAuthAuthority:
                 )
                 self._passkey_rp._devices[row["device_id"]] = rec
                 self._passkey_rp._cred_to_device[cred_data.credential_id] = row["device_id"]
+
+    def _persist_passkey_registration(
+        self,
+        record: _PairedDeviceRecord,
+        register: Callable[[sqlite3.Connection], _PasskeyRegistrationResult],
+    ) -> _PasskeyRegistrationResult:
+        def _tx(conn: sqlite3.Connection) -> _PasskeyRegistrationResult:
+            prior = conn.execute(
+                """
+                SELECT revoked FROM device_pairings
+                WHERE credential_id = ? AND credential_blob_b64 IS NOT NULL
+                ORDER BY revoked DESC LIMIT 1
+                """,
+                (record.credential_id_b64,),
+            ).fetchone()
+            if prior is not None:
+                code = "E_PASSKEY_REVOKED" if prior["revoked"] else "E_PASSKEY_ALREADY_PAIRED"
+                raise DevicePairingError(code, "Passkey credential was previously paired")
+            return register(conn)
+
+        try:
+            return self._run_write_tx(_tx)
+        except Exception:
+            # The RP adds the verified credential to its cache before SQLite commits.
+            with self._passkey_rp._lock:
+                self._passkey_rp._devices.pop(record.device_id, None)
+                self._passkey_rp._cred_to_device.pop(record.credential_id, None)
+            raise
 
     def begin_local_passkey_signup(
         self,
@@ -2839,7 +2980,7 @@ class AccountAuthAuthority:
                 provider_readiness=cfg.evaluate_readiness(),
             )
 
-        return self._run_write_tx(_tx)
+        return self._persist_passkey_registration(rec, _tx)
 
     def enroll_local_passkey(
         self,
@@ -2890,6 +3031,7 @@ class AccountAuthAuthority:
         cfg = self.registry.get("local_passkey")
 
         def _tx(conn: sqlite3.Connection) -> DevicePairingRecord:
+            self._require_valid_session(session_token)
             conn.execute(
                 "UPDATE mimi_accounts SET local_passkey_enabled = 1, updated_at = ? WHERE account_id = ?",
                 (now_iso, account.account_id),
@@ -2943,7 +3085,7 @@ class AccountAuthAuthority:
             )
             return self._row_to_device(dev_row)
 
-        return self._run_write_tx(_tx)
+        return self._persist_passkey_registration(rec, _tx)
 
     def begin_local_passkey_login(
         self,
@@ -2990,10 +3132,15 @@ class AccountAuthAuthority:
         cfg = self.registry.get("local_passkey")
 
         def _tx(conn: sqlite3.Connection) -> AuthLoginResult:
-            conn.execute(
-                "UPDATE device_pairings SET sign_count = ?, last_seen_at = ? WHERE device_id = ?",
-                (receipt.sign_count, now_iso, receipt.device_id),
+            updated = conn.execute(
+                """
+                UPDATE device_pairings SET sign_count = ?, last_seen_at = ?
+                WHERE device_id = ? AND account_id = ? AND revoked = 0
+                """,
+                (receipt.sign_count, now_iso, receipt.device_id, account_id),
             )
+            if updated.rowcount != 1:
+                raise SessionAuthError("E_PASSKEY_REVOKED", "Passkey device is no longer active")
             id_row = conn.execute(
                 """
                 SELECT * FROM account_identities
@@ -3325,62 +3472,51 @@ class AccountAuthAuthority:
         session, account = self._require_valid_session(session_token)
         now_iso = _iso_z(self._now())
 
-        # Check blockers from SQLite obligations + optional external hook
-        with self._lock:
-            ob = self._conn.execute(
-                "SELECT * FROM account_obligations WHERE account_id = ?",
-                (account.account_id,),
-            ).fetchone()
-        in_flight = int(ob["in_flight_tasks"]) if ob else 0
-        pending_billing = int(ob["pending_billing_count"]) if ob else 0
-        pending_refunds = int(ob["pending_refund_count"]) if ob else 0
-
-        if self._deletion_preflight_hook is not None:
-            hook_data = self._deletion_preflight_hook(account.account_id)
-            in_flight += int(hook_data.get("in_flight_tasks", 0))
-            pending_billing += int(hook_data.get("pending_billing_count", 0))
-            pending_refunds += int(hook_data.get("pending_refund_count", 0))
-
-        blockers: list[str] = []
-        if in_flight > 0:
-            blockers.append(f"in_flight_tasks:{in_flight}")
-        if pending_billing > 0:
-            blockers.append(f"pending_billing:{pending_billing}")
-        if pending_refunds > 0:
-            blockers.append(f"pending_refunds:{pending_refunds}")
-
-        if blockers:
-            self._audit_standalone(
-                "account_delete",
-                "blocked",
-                account.account_id,
-                session.provider_id,
-                {"blockers": blockers},
-            )
-            raise AccountDeletionBlockedError(
-                "E_DELETION_BLOCKED",
-                f"Account deletion blocked by active obligations: {', '.join(blockers)}",
-                details={
-                    "account_id": account.account_id,
-                    "in_flight_tasks": in_flight,
-                    "pending_billing_count": pending_billing,
-                    "pending_refund_count": pending_refunds,
-                    "blockers": blockers,
-                },
-            )
-
+        # The external check is a snapshot. Local obligations are checked in the
+        # same transaction that revokes access.
+        hook_data = (
+            self._deletion_preflight_hook(account.account_id)
+            if self._deletion_preflight_hook is not None else {}
+        )
         disclosure = (
             "Deleting your account revokes all sessions, linked identities, and paired devices, "
             "while legally required billing and tax audit records remain retained under compliance retention."
         )
-        if not acknowledge_billing_audit_retention:
-            raise AccountDeletionConfirmationRequiredError(
-                "E_DELETION_DISCLOSURE_REQUIRED",
-                disclosure,
-                details={"disclosure": disclosure, "billing_audit_will_be_retained": True},
-            )
+        if self._vault_purge_hook is not None:
+            disclosure += " Configured vault credentials in the Mimi account scope are also purged."
 
         def _tx(conn: sqlite3.Connection) -> dict[str, Any]:
+            self._require_valid_session(session_token)
+            ob = conn.execute(
+                "SELECT * FROM account_obligations WHERE account_id = ?",
+                (account.account_id,),
+            ).fetchone()
+            counts = {
+                key: (max(0, int(ob[key])) if ob else 0) + max(0, int(hook_data.get(key, 0)))
+                for key in ("in_flight_tasks", "pending_billing_count", "pending_refund_count")
+            }
+            blockers = [
+                f"{label}:{counts[key]}"
+                for key, label in (
+                    ("in_flight_tasks", "in_flight_tasks"),
+                    ("pending_billing_count", "pending_billing"),
+                    ("pending_refund_count", "pending_refunds"),
+                )
+                if counts[key] > 0
+            ]
+            if blockers:
+                raise AccountDeletionBlockedError(
+                    "E_DELETION_BLOCKED",
+                    f"Account deletion blocked by active obligations: {', '.join(blockers)}",
+                    details={"account_id": account.account_id, **counts, "blockers": blockers},
+                )
+            if not acknowledge_billing_audit_retention:
+                raise AccountDeletionConfirmationRequiredError(
+                    "E_DELETION_DISCLOSURE_REQUIRED",
+                    disclosure,
+                    details={"disclosure": disclosure, "billing_audit_will_be_retained": True},
+                )
+
             conn.execute(
                 """
                 UPDATE mimi_accounts
@@ -3420,6 +3556,7 @@ class AccountAuthAuthority:
                 """,
                 (now_iso, account.account_id),
             )
+            self._queue_vault_purge_locked(conn, account.account_id)
             retained_count = int(
                 conn.execute(
                     "SELECT COUNT(*) FROM billing_audit_trail WHERE account_id = ?",
@@ -3447,19 +3584,17 @@ class AccountAuthAuthority:
                 "disclosure": disclosure,
             }
 
-        res = self._run_write_tx(_tx)
-        if self._passkey_rp is not None:
-            for dev_id in list(self._passkey_rp._devices):
-                dev = self._passkey_rp._devices.get(dev_id)
-                if dev and dev.principal == account.account_id:
-                    try:
-                        self._passkey_rp.revoke_device(
-                            dev_id,
-                            principal=account.account_id,
-                            profile="local",
-                            account=account.account_id,
-                            reason="account_deleted",
-                        )
-                    except Exception:
-                        pass
-        return res
+        try:
+            result = self._run_write_tx(_tx)
+        except AccountDeletionBlockedError as exc:
+            self._audit_standalone(
+                "account_delete",
+                "blocked",
+                account.account_id,
+                session.provider_id,
+                {"blockers": exc.details["blockers"]},
+            )
+            raise
+        self._revoke_cached_passkeys(account.account_id, "account_deleted")
+        self._purge_account_vault(account.account_id)
+        return result

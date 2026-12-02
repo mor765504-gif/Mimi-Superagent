@@ -20,19 +20,30 @@ Design & Security Invariants (`pleasehold`-inspired):
 """
 from __future__ import annotations
 
+import base64
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from contextlib import closing
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import hashlib
+import hmac
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
 import re
 import secrets
 import sqlite3
+import subprocess
 import threading
-import time
 from typing import Any
 from urllib.parse import urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+try:
+    from . import apple_asc_config
+except ImportError:  # Older install payloads omit the ASC helper.
+    apple_asc_config = None
 
 try:
     from adapters.github_invite.contracts import (
@@ -69,6 +80,10 @@ STATUS_REJECTED = "REJECTED"
 
 WAIT_APPLE_DEVELOPER_PROGRAM = "WAIT_APPLE_DEVELOPER_PROGRAM"
 WAIT_OAUTH_CONFIG = "WAIT_OAUTH_CONFIG"
+OAUTH_CALLBACK_PATH = "/api/features/early_access/oauth/callback"
+OAUTH_STATE_TTL = 600
+OAUTH_SESSION_TTL = 1800
+_OAUTH_NONCE_RE = re.compile(r"[A-Za-z0-9_-]{43}")
 
 ALLOWED_PLATFORMS: tuple[str, ...] = ("ios", "ipados", "macos", "self_hosted")
 VALID_STATUSES: frozenset[str] = frozenset(
@@ -289,6 +304,50 @@ def _env_truthy(name: str) -> bool:
 
 
 @dataclass(frozen=True)
+class _AscTestFlightInviter:
+    app_id: str
+    group_id: str
+    env: dict[str, str] = field(repr=False)
+
+    def _client(self) -> apple_asc_config.AscCliClient | None:
+        if apple_asc_config is None or not (self.app_id and self.group_id):
+            return None
+        try:
+            return apple_asc_config.AscCliClient(self.env, timeout=60)
+        except apple_asc_config.AscConfigurationError:
+            return None
+
+    def __call__(self, applicant: dict[str, Any]) -> Mapping[str, Any]:
+        client = self._client()
+        if client is None:
+            return {"status": "REJECTED", "reason": WAIT_APPLE_DEVELOPER_PROGRAM}
+        email = _normalize_email(applicant["testflight_email"])
+        try:
+            # Keep the explicit invitation and its receipt contract. The shared
+            # client's testflight_invite method implements tester/group addition.
+            receipt = client._run(
+                "testflight", "testers", "invite",
+                apple_asc_config._option("app", self.app_id),
+                apple_asc_config._option("email", email),
+                apple_asc_config._option("group", self.group_id),
+            )
+        except apple_asc_config.AscConfigurationError:
+            return {"status": "REJECTED", "reason": WAIT_APPLE_DEVELOPER_PROGRAM}
+        except apple_asc_config.AscCliError as exc:
+            if isinstance(exc.__context__, OSError):
+                return {"status": "REJECTED", "reason": "ASC_UNAVAILABLE"}
+            if isinstance(exc.__context__, subprocess.TimeoutExpired):
+                return {"status": "UNKNOWN", "reason": "ASC_INVITE_TIMEOUT"}
+            if str(exc).endswith(("returned invalid JSON.", "returned an invalid receipt.")):
+                return {"status": "UNKNOWN", "reason": "ASC_INVITE_RECEIPT_MISSING"}
+            return {"status": "UNKNOWN", "reason": "ASC_INVITE_FAILED"}
+        if (receipt.get("appId") != self.app_id or receipt.get("email") != email
+                or not isinstance(receipt.get("invitationId"), str) or not receipt["invitationId"]):
+            return {"status": "UNKNOWN", "reason": "ASC_INVITE_RECEIPT_MISSING"}
+        return {"status": "INVITED", "invitation_id": receipt["invitationId"]}
+
+
+@dataclass(frozen=True)
 class AppleDeveloperConfig:
     """App Store Connect / TestFlight invitation configuration.
 
@@ -297,43 +356,52 @@ class AppleDeveloperConfig:
     """
 
     program_active: bool = False
-    key_id: str = ""
-    issuer_id: str = ""
-    private_key_path: str = ""
+    key_id: str = field(default="", repr=False)
+    issuer_id: str = field(default="", repr=False)
+    private_key_path: str = field(default="", repr=False)
     testflight_group_id: str = ""
     team_id: str = ""
     asc_cli_inviter: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None
+    _asc_credentials_ready: bool = False
 
     @classmethod
     def from_env(cls) -> "AppleDeveloperConfig":
         active = _env_truthy("MIMI_APPLE_DEVELOPER_PROGRAM_ACTIVE") or _env_truthy(
             "APPLE_DEVELOPER_PROGRAM_ACTIVE"
         )
+        config = os.environ
+        app_id = (config.get("ASC_APP_ID") or config.get("APPLE_CONNECT_APP_ID") or "").strip()
+        group_id = (config.get("ASC_TESTFLIGHT_GROUP_ID") or config.get("APPLE_TESTFLIGHT_GROUP_ID") or "").strip()
+        runtime_env = {"HOME", "PATH", "TMPDIR", "XDG_CONFIG_HOME", "SSL_CERT_FILE", "SSL_CERT_DIR",
+                       "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"}
+        auth_names = apple_asc_config._AUTH_OVERRIDES if apple_asc_config is not None else ()
+        env = {
+            key: value for key, value in config.items()
+            if key.startswith("ASC_") or key in runtime_env or key in auth_names
+        }
+        env.update(ASC_STRICT_AUTH="1", ASC_NO_TELEMETRY="1")
+        inviter = _AscTestFlightInviter(app_id, group_id, env)
+        client = inviter._client() if active else None
+        credentials = client._credentials if client is not None else None
         return cls(
             program_active=active,
-            key_id=(os.environ.get("ASC_KEY_ID") or os.environ.get("APPLE_CONNECT_KEY_ID") or "").strip(),
-            issuer_id=(os.environ.get("ASC_ISSUER_ID") or os.environ.get("APPLE_CONNECT_ISSUER_ID") or "").strip(),
-            private_key_path=(os.environ.get("ASC_PRIVATE_KEY_PATH") or "").strip(),
-            testflight_group_id=(
-                os.environ.get("ASC_TESTFLIGHT_GROUP_ID")
-                or os.environ.get("APPLE_TESTFLIGHT_GROUP_ID")
-                or ""
-            ).strip(),
-            team_id=(os.environ.get("APPLE_TEAM_ID") or "").strip(),
+            key_id=credentials.key_id if credentials is not None else "",
+            issuer_id=credentials.issuer_id if credentials is not None else "",
+            private_key_path=credentials.private_key_path if credentials is not None else "",
+            testflight_group_id=group_id,
+            team_id=(config.get("APPLE_TEAM_ID") or "").strip(),
+            asc_cli_inviter=inviter,
+            _asc_credentials_ready=credentials is not None,
         )
 
-    def is_ready(self) -> tuple[bool, str | None]:
-        if not self.program_active:
+    def is_ready(self, *, recheck_credentials: bool = False) -> tuple[bool, str | None]:
+        if not (self.program_active and self.testflight_group_id and self.asc_cli_inviter):
             return False, WAIT_APPLE_DEVELOPER_PROGRAM
-        if not (self.key_id and self.issuer_id and self.testflight_group_id and self.team_id):
-            return False, WAIT_APPLE_DEVELOPER_PROGRAM
-        if self.asc_cli_inviter is not None:
-            return True, None
-        if self.private_key_path:
-            key_path = Path(self.private_key_path).expanduser()
-            if key_path.is_file():
-                return True, None
-        return False, WAIT_APPLE_DEVELOPER_PROGRAM
+        if isinstance(self.asc_cli_inviter, _AscTestFlightInviter):
+            ready = self.asc_cli_inviter._client() is not None if recheck_credentials else self._asc_credentials_ready
+        else:
+            ready = bool(self.key_id and self.issuer_id and self.team_id)
+        return (True, None) if ready else (False, WAIT_APPLE_DEVELOPER_PROGRAM)
 
 
 @dataclass(frozen=True)
@@ -341,7 +409,7 @@ class GitHubOAuthConfig:
     """GitHub OAuth application config. Never exposes secrets."""
 
     client_id: str = ""
-    client_secret: str = ""
+    client_secret: str = field(default="", repr=False)
     authorize_url: str = "https://github.com/login/oauth/authorize"
     token_url: str = "https://github.com/login/oauth/access_token"
     api_base_url: str = "https://api.github.com"
@@ -361,7 +429,9 @@ class GitHubOAuthConfig:
             return True, None
         return False, WAIT_OAUTH_CONFIG
 
-    def build_authorize_url(self, *, state: str, redirect_uri: str | None = None) -> str:
+    def build_authorize_url(
+        self, *, state: str, code_challenge: str, redirect_uri: str | None = None,
+    ) -> str:
         ok, _ = self.is_configured()
         if not ok:
             raise OAuthConfigBlockedError()
@@ -371,10 +441,30 @@ class GitHubOAuthConfig:
             "client_id": self.client_id,
             "scope": self.scope,
             "state": state.strip(),
+            "code_challenge": code_challenge,
+            "code_challenge_method": "S256",
         }
         if redirect_uri:
             params["redirect_uri"] = redirect_uri.strip()
         return f"{self.authorize_url}?{urlencode(params)}"
+
+
+class _NoOAuthRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _fetch_oauth_json(request: Request) -> Any:
+    # Never forward a client secret or bearer credential to a redirect.
+    with build_opener(_NoOAuthRedirects()).open(request, timeout=10) as response:
+        raw = response.read(256 * 1024 + 1)
+    if len(raw) > 256 * 1024:
+        raise ValueError("GitHub response exceeded size limit")
+    return json.loads(raw)
+
+
+def _nonce_digest(nonce: str) -> str:
+    return hashlib.sha256(nonce.encode("ascii")).hexdigest()
 
 
 def build_self_hosted_docs_model(*, site_base_url: str = "") -> dict[str, Any]:
@@ -389,8 +479,8 @@ def build_self_hosted_docs_model(*, site_base_url: str = "") -> dict[str, Any]:
         "commands": [
             {
                 "id": "clone_and_setup",
-                "title": "Local Source / CLI Setup",
-                "command": "python3 -m deploy.mimi_cli.install --mode self-hosted",
+                "title": "Prepare Local Setup From the Example Config",
+                "command": 'python3 -m deploy.mimi_cli install --root "$HOME/.mimi-self-hosted" --config "$PWD/deploy/mimi.example.json"',
             },
             {
                 "id": "run_ui26_host",
@@ -399,8 +489,8 @@ def build_self_hosted_docs_model(*, site_base_url: str = "") -> dict[str, Any]:
             },
             {
                 "id": "doctor_check",
-                "title": "Verify Local Environment",
-                "command": "python3 -m deploy.mimi_cli.doctor",
+                "title": "Inspect Local Backend State",
+                "command": 'python3 -m deploy.mimi_cli backend nodes --state-root "$HOME/.mimi-self-hosted"',
             },
         ],
         "supports_byok": True,
@@ -419,6 +509,7 @@ class EarlyAccessService:
         site_base_url: str | None = None,
         apple_config: AppleDeveloperConfig | None = None,
         oauth_config: GitHubOAuthConfig | None = None,
+        oauth_fetcher: Callable[[Request], Any] | None = None,
         rate_limit_window_seconds: int = DEFAULT_RATE_LIMIT_WINDOW_SECONDS,
         max_per_github_id: int = DEFAULT_MAX_APPLICATIONS_PER_GITHUB_ID,
         max_per_ip: int = DEFAULT_MAX_APPLICATIONS_PER_IP,
@@ -433,6 +524,7 @@ class EarlyAccessService:
         self.site_base_url = resolve_site_base_url(site_base_url)
         self.apple_config = apple_config if apple_config is not None else AppleDeveloperConfig.from_env()
         self.oauth_config = oauth_config if oauth_config is not None else GitHubOAuthConfig.from_env()
+        self._oauth_fetcher = oauth_fetcher if oauth_fetcher is not None else _fetch_oauth_json
         self.rate_limit_window_seconds = max(1, int(rate_limit_window_seconds))
         self.max_per_github_id = max(1, int(max_per_github_id))
         self.max_per_ip = max(1, int(max_per_ip))
@@ -501,8 +593,42 @@ class EarlyAccessService:
                         status TEXT,
                         detail_json TEXT
                     );
+
+                    CREATE TABLE IF NOT EXISTS early_access_oauth_states (
+                        state_hash TEXT PRIMARY KEY,
+                        browser_hash TEXT NOT NULL,
+                        code_verifier TEXT NOT NULL,
+                        redirect_uri TEXT,
+                        expires_at REAL NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_ea_oauth_state_expiry
+                        ON early_access_oauth_states (expires_at);
+
+                    CREATE TABLE IF NOT EXISTS early_access_oauth_sessions (
+                        session_hash TEXT PRIMARY KEY,
+                        github_id TEXT NOT NULL,
+                        github_login TEXT NOT NULL,
+                        github_created_at TEXT NOT NULL,
+                        verified_emails TEXT NOT NULL,
+                        expires_at REAL NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_ea_oauth_session_expiry
+                        ON early_access_oauth_sessions (expires_at);
+
+                    CREATE TABLE IF NOT EXISTS early_access_invite_attempts (
+                        application_id TEXT PRIMARY KEY REFERENCES early_access_applications,
+                        batch_id TEXT NOT NULL,
+                        started_at TEXT NOT NULL
+                    );
                     """
                 )
+                conn.execute("BEGIN IMMEDIATE")
+                columns = {row["name"] for row in conn.execute("PRAGMA table_info(early_access_applications)")}
+                if "identity_verified" not in columns:
+                    conn.execute(
+                        "ALTER TABLE early_access_applications ADD COLUMN identity_verified INTEGER NOT NULL DEFAULT 0"
+                    )
+                conn.execute("COMMIT")
             finally:
                 conn.close()
             try:
@@ -520,6 +646,7 @@ class EarlyAccessService:
             "account_age_days": int(row["account_age_days"]),
             "testflight_email": row["testflight_email"],
             "email_verified": bool(row["email_verified"]),
+            "identity_verified": bool(row["identity_verified"]),
             "device_model": row["device_model"],
             "os_version": row["os_version"],
             "platform": row["platform"],
@@ -642,11 +769,146 @@ class EarlyAccessService:
             "self_hosted": build_self_hosted_docs_model(site_base_url=self.site_base_url),
         }
 
-    def begin_github_oauth(self, *, redirect_uri: str | None = None) -> dict[str, Any]:
-        """Return GitHub OAuth authorize URL or fail closed with WAIT_OAUTH_CONFIG."""
-        state = secrets.token_urlsafe(24)
-        url = self.oauth_config.build_authorize_url(state=state, redirect_uri=redirect_uri)
-        return {"authorize_url": url, "state": state, "scope": self.oauth_config.scope}
+    def begin_github_oauth(self, *, redirect_uri: str | None = None) -> tuple[dict[str, Any], str]:
+        """Create a browser-bound, single-use GitHub authorization request."""
+        if not self.oauth_config.is_configured()[0]:
+            raise OAuthConfigBlockedError()
+        callback = self.site_base_url + OAUTH_CALLBACK_PATH if self.site_base_url else None
+        if redirect_uri is not None and redirect_uri != callback:
+            raise InvalidApplicationError("INVALID_OAUTH_REDIRECT", "OAuth callback URL must match server configuration")
+        state = secrets.token_urlsafe(32)
+        browser_nonce = secrets.token_urlsafe(32)
+        verifier = secrets.token_urlsafe(32)
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).decode().rstrip("=")
+        url = self.oauth_config.build_authorize_url(
+            state=state, code_challenge=challenge, redirect_uri=callback,
+        )
+        now = self._now_fn().timestamp()
+        with closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("DELETE FROM early_access_oauth_states WHERE expires_at <= ?", (now,))
+            conn.execute("DELETE FROM early_access_oauth_sessions WHERE expires_at <= ?", (now,))
+            conn.execute(
+                "INSERT INTO early_access_oauth_states VALUES (?, ?, ?, ?, ?)",
+                (_nonce_digest(state), _nonce_digest(browser_nonce), verifier, callback, now + OAUTH_STATE_TTL),
+            )
+        return {"authorize_url": url, "state": state, "scope": self.oauth_config.scope}, browser_nonce
+
+    def _github_identity(self, *, code: str, pending: sqlite3.Row) -> tuple[str, str, str, set[str]]:
+        cfg = self.oauth_config
+        form = {"client_id": cfg.client_id, "client_secret": cfg.client_secret,
+                "code": code, "code_verifier": pending["code_verifier"]}
+        if pending["redirect_uri"]:
+            form["redirect_uri"] = pending["redirect_uri"]
+        try:
+            token = self._oauth_fetcher(Request(
+                cfg.token_url, data=urlencode(form).encode("ascii"),
+                headers={"Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"},
+            ))
+            access_token = token.get("access_token") if isinstance(token, Mapping) else None
+            if not isinstance(access_token, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", access_token):
+                raise EarlyAccessError("OAUTH_EXCHANGE_FAILED", "GitHub refused the authorization code", status_code=502)
+            headers = {"Accept": "application/vnd.github+json", "Authorization": "Bearer " + access_token}
+            api_base = cfg.api_base_url.rstrip("/")
+            profile = self._oauth_fetcher(Request(api_base + "/user", headers=headers))
+            if not isinstance(profile, Mapping) or type(profile.get("id")) is not int:
+                raise ValueError("GitHub profile is missing its numeric ID")
+            github_id = _normalize_github_id(profile["id"])
+            login = _normalize_github_login(profile.get("login"))
+            created_at = _parse_utc_timestamp(profile.get("created_at")).isoformat()
+            verified_emails = set()
+            for page in range(1, 11):
+                emails = self._oauth_fetcher(Request(
+                    f"{api_base}/user/emails?per_page=100&page={page}", headers=headers,
+                ))
+                if not isinstance(emails, list):
+                    raise ValueError("GitHub email response is invalid")
+                for email in emails:
+                    if isinstance(email, Mapping) and email.get("verified") is True:
+                        verified_emails.add(_normalize_email(email.get("email")))
+                if len(emails) < 100:
+                    return github_id, login, created_at, verified_emails
+        except (OSError, HTTPException, ValueError, InvalidApplicationError):
+            raise EarlyAccessError("OAUTH_PROVIDER_ERROR", "GitHub identity verification failed", status_code=502) from None
+        raise EarlyAccessError("OAUTH_PROVIDER_ERROR", "GitHub email page limit exceeded", status_code=502)
+
+    def _sign_oauth_session(self, nonce: str) -> str:
+        message = f"mimi-early-access-session/1:{self.oauth_config.client_id}:{nonce}"
+        return hmac.new(self.oauth_config.client_secret.encode(), message.encode(), hashlib.sha256).hexdigest()
+
+    def finish_github_oauth(self, *, state: Any, code: Any, browser_nonce: Any, denied: bool = False) -> str:
+        if not self.oauth_config.is_configured()[0]:
+            raise OAuthConfigBlockedError()
+        if not all(isinstance(value, str) and _OAUTH_NONCE_RE.fullmatch(value) for value in (state, browser_nonce)):
+            raise InvalidApplicationError("INVALID_OAUTH_STATE", "OAuth state is missing or invalid")
+        with closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            pending = conn.execute(
+                """DELETE FROM early_access_oauth_states
+                   WHERE state_hash = ? AND browser_hash = ? AND expires_at > ?
+                   RETURNING code_verifier, redirect_uri""",
+                (_nonce_digest(state), _nonce_digest(browser_nonce), self._now_fn().timestamp()),
+            ).fetchone()
+        if pending is None:
+            raise InvalidApplicationError("INVALID_OAUTH_STATE", "OAuth state is invalid, expired, or already used")
+        if denied or not isinstance(code, str) or not code.strip() or len(code) > 1024:
+            raise InvalidApplicationError("OAUTH_CODE_REQUIRED", "GitHub authorization did not return a code")
+        github_id, login, created_at, verified_emails = self._github_identity(code=code, pending=pending)
+        nonce = secrets.token_urlsafe(32)
+        with closing(self._connect()) as conn:
+            conn.execute(
+                "INSERT INTO early_access_oauth_sessions VALUES (?, ?, ?, ?, ?, ?)",
+                (_nonce_digest(nonce), github_id, login, created_at, json.dumps(sorted(verified_emails)),
+                 self._now_fn().timestamp() + OAUTH_SESSION_TTL),
+            )
+        return nonce + "." + self._sign_oauth_session(nonce)
+
+    def _oauth_identity(self, token: str) -> sqlite3.Row:
+        nonce, _, signature = (token or "").partition(".")
+        if (self.oauth_config.is_configured()[0] and _OAUTH_NONCE_RE.fullmatch(nonce)
+                and re.fullmatch(r"[0-9a-f]{64}", signature)
+                and hmac.compare_digest(signature, self._sign_oauth_session(nonce))):
+            with closing(self._connect()) as conn:
+                identity = conn.execute(
+                    "SELECT * FROM early_access_oauth_sessions WHERE session_hash = ? AND expires_at > ?",
+                    (_nonce_digest(nonce), self._now_fn().timestamp()),
+                ).fetchone()
+            if identity is not None:
+                return identity
+        raise EarlyAccessError("OAUTH_SESSION_REQUIRED", "A valid GitHub OAuth session is required", status_code=401)
+
+    def apply_with_oauth(self, *, token: str, testflight_email: Any, **application: Any) -> dict[str, Any]:
+        identity = self._oauth_identity(token)
+        result = self.apply(
+            github_id=identity["github_id"], github_login=identity["github_login"],
+            github_created_at=identity["github_created_at"], testflight_email=testflight_email,
+            email_verified=_normalize_email(testflight_email) in json.loads(identity["verified_emails"]),
+            **application,
+        )
+        result["application"] = self._applicant_record(result["application"])
+        return result
+
+    @staticmethod
+    def _applicant_record(application: dict[str, Any]) -> dict[str, Any]:
+        internal_fields = {"source_ip", "reviewed_by", "review_note", "invite_batch_id", "identity_verified"}
+        return {key: value for key, value in application.items() if key not in internal_fields}
+
+    def get_applicant_status(
+        self, *, token: str, github_id: str | None = None, application_id: str | None = None,
+    ) -> dict[str, Any]:
+        identity = self._oauth_identity(token)
+        result = self.get_status()
+        application = None
+        if github_id is None or github_id == identity["github_id"]:
+            with closing(self._connect()) as conn:
+                row = conn.execute(
+                    """SELECT * FROM early_access_applications
+                       WHERE github_id = ? AND identity_verified = 1 AND (? IS NULL OR application_id = ?)""",
+                    (identity["github_id"], application_id, application_id),
+                ).fetchone()
+            if row is not None:
+                application = self._applicant_record(self._row_to_dict(row))
+        return {**result, "application": application, "found": application is not None}
 
     def apply(
         self,
@@ -663,7 +925,7 @@ class EarlyAccessService:
         source_ip: str = "127.0.0.1",
         now: datetime | None = None,
     ) -> dict[str, Any]:
-        """Submit or update a GitHub-verified early-access application.
+        """Submit or update an application with identity from a trusted server caller.
 
         Anti-abuse & fairness invariants:
         - `starred_repo` is strictly voluntary and never gates eligibility or queue status.
@@ -719,9 +981,21 @@ class EarlyAccessService:
                 ).fetchone()
 
                 if existing is not None:
+                    self._require_no_invite_attempt(conn, existing["application_id"])
                     existing_status = existing["status"]
+                    legacy_reverification = not existing["identity_verified"] and existing_status != STATUS_INVITED
                     if existing_status == STATUS_INVITED:
                         next_status = STATUS_INVITED
+                    elif legacy_reverification:
+                        # Earlier review routes accepted unverified authority. Keep
+                        # their audit history, but base eligibility on fresh facts.
+                        next_status = computed_status
+                        conn.execute(
+                            """UPDATE early_access_applications
+                               SET review_decision = NULL, reviewed_by = NULL, review_note = NULL, reviewed_at = NULL
+                               WHERE application_id = ?""",
+                            (existing["application_id"],),
+                        )
                     elif existing["review_decision"] == "approve":
                         next_status = STATUS_AUTO_APPROVED_PENDING_APPLE
                     elif existing["review_decision"] == "reject":
@@ -737,6 +1011,7 @@ class EarlyAccessService:
                             account_age_days = ?,
                             testflight_email = ?,
                             email_verified = ?,
+                            identity_verified = 1,
                             device_model = ?,
                             os_version = ?,
                             platform = ?,
@@ -788,8 +1063,8 @@ class EarlyAccessService:
                             application_id, github_id, github_login, github_created_at,
                             account_age_days, testflight_email, email_verified,
                             device_model, os_version, platform, starred_repo, status,
-                            source_ip, submission_count, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                            source_ip, submission_count, created_at, updated_at, identity_verified
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 1)
                         """,
                         (
                             app_id,
@@ -1010,6 +1285,7 @@ class EarlyAccessService:
                     ).fetchone()
                 if row is None:
                     raise ApplicationNotFoundError()
+                self._require_no_invite_attempt(conn, row["application_id"])
                 if row["status"] == STATUS_INVITED:
                     raise InvalidReviewActionError("Cannot alter review decision for an already invited application")
 
@@ -1063,6 +1339,17 @@ class EarlyAccessService:
                 conn.close()
         return self._row_to_dict(updated)
 
+    @staticmethod
+    def _require_no_invite_attempt(conn: sqlite3.Connection, application_id: str) -> None:
+        if conn.execute(
+            "SELECT 1 FROM early_access_invite_attempts WHERE application_id = ?", (application_id,),
+        ).fetchone():
+            raise EarlyAccessError(
+                "INVITE_RECONCILIATION_REQUIRED",
+                "A TestFlight invitation is in progress or awaiting reconciliation",
+                status_code=409,
+            )
+
     def invite_batch(
         self,
         *,
@@ -1079,7 +1366,7 @@ class EarlyAccessService:
         clean_actor = str(actor or "admin").strip()[:64] or "admin"
         now_iso = (now or self._now_fn()).astimezone(timezone.utc).isoformat()
 
-        apple_ready, apple_reason = self.apple_config.is_ready()
+        apple_ready, apple_reason = self.apple_config.is_ready(recheck_credentials=True)
         if not apple_ready:
             metrics = self.get_metrics()
             with self._lock:
@@ -1118,99 +1405,82 @@ class EarlyAccessService:
         invited_records: list[dict[str, Any]] = []
         failed_records: list[dict[str, Any]] = []
 
-        with self._lock:
-            conn = self._connect()
-            try:
-                candidates = conn.execute(
-                    """
-                    SELECT * FROM early_access_applications
-                    WHERE status = ?
-                    ORDER BY created_at ASC
-                    LIMIT ?
-                    """,
-                    (STATUS_AUTO_APPROVED_PENDING_APPLE, clean_limit),
-                ).fetchall()
-            finally:
-                conn.close()
+        with closing(self._connect()) as conn:
+            candidates = conn.execute(
+                """SELECT application_id FROM early_access_applications AS app
+                   WHERE status = ? AND identity_verified = 1 AND NOT EXISTS (
+                       SELECT 1 FROM early_access_invite_attempts WHERE application_id = app.application_id
+                   )
+                   ORDER BY created_at ASC LIMIT ?""",
+                (STATUS_AUTO_APPROVED_PENDING_APPLE, clean_limit),
+            ).fetchall()
 
-        for row in candidates:
-            candidate_dict = self._row_to_dict(row)
+        for candidate in candidates:
+            application_id = candidate["application_id"]
+            with closing(self._connect()) as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute(
+                    "SELECT * FROM early_access_applications WHERE application_id = ? AND status = ? AND identity_verified = 1",
+                    (application_id, STATUS_AUTO_APPROVED_PENDING_APPLE),
+                ).fetchone()
+                if row is None or not conn.execute(
+                    "INSERT OR IGNORE INTO early_access_invite_attempts VALUES (?, ?, ?)",
+                    (application_id, batch_id, now_iso),
+                ).rowcount:
+                    continue
+            # A crash or ambiguous CLI outcome leaves the claim for reconciliation.
             try:
                 outcome = inviter(
                     {
-                        "application_id": candidate_dict["application_id"],
-                        "github_id": candidate_dict["github_id"],
-                        "github_login": candidate_dict["github_login"],
-                        "testflight_email": candidate_dict["testflight_email"],
+                        "application_id": application_id,
+                        "github_id": row["github_id"],
+                        "github_login": row["github_login"],
+                        "testflight_email": row["testflight_email"],
                         "testflight_group_id": self.apple_config.testflight_group_id,
                         "team_id": self.apple_config.team_id,
                     }
                 )
-                if not isinstance(outcome, Mapping) or outcome.get("status") != "INVITED":
-                    failed_records.append(
-                        {
-                            "application_id": candidate_dict["application_id"],
-                            "github_id": candidate_dict["github_id"],
-                            "reason": str((outcome or {}).get("reason") or "INVITE_REJECTED"),
-                        }
+            except Exception:
+                outcome = {"status": "UNKNOWN", "reason": "INVITER_ERROR"}
+            if not isinstance(outcome, Mapping):
+                outcome = {"status": "UNKNOWN", "reason": "INVALID_INVITER_RESPONSE"}
+            if outcome.get("status") != "INVITED":
+                failed_status = "REJECTED" if outcome.get("status") == "REJECTED" else "UNKNOWN"
+                reason = str(outcome.get("reason") or "INVITE_FAILED")
+                with closing(self._connect()) as conn, conn:
+                    conn.execute("BEGIN IMMEDIATE")
+                    if failed_status == "REJECTED":
+                        conn.execute(
+                            "DELETE FROM early_access_invite_attempts WHERE application_id = ? AND batch_id = ?",
+                            (application_id, batch_id),
+                        )
+                    self._audit(
+                        conn, action="invite_batch_failed", actor=clean_actor, github_id=row["github_id"],
+                        status=failed_status, detail={"batch_id": batch_id, "reason": reason}, now_iso=now_iso,
                     )
-                    continue
-            except Exception as exc:
                 failed_records.append(
-                    {
-                        "application_id": candidate_dict["application_id"],
-                        "github_id": candidate_dict["github_id"],
-                        "reason": type(exc).__name__,
-                    }
+                    {"application_id": application_id, "github_id": row["github_id"],
+                     "status": failed_status, "reason": reason}
                 )
                 continue
 
-            with self._lock:
-                conn = self._connect()
-                try:
-                    conn.execute("BEGIN IMMEDIATE")
-                    conn.execute(
-                        """
-                        UPDATE early_access_applications
-                        SET status = ?,
-                            invited_at = ?,
-                            invite_batch_id = ?,
-                            updated_at = ?
-                        WHERE application_id = ? AND status = ?
-                        """,
-                        (
-                            STATUS_INVITED,
-                            now_iso,
-                            batch_id,
-                            now_iso,
-                            candidate_dict["application_id"],
-                            STATUS_AUTO_APPROVED_PENDING_APPLE,
-                        ),
-                    )
-                    updated = conn.execute(
-                        "SELECT * FROM early_access_applications WHERE application_id = ?",
-                        (candidate_dict["application_id"],),
-                    ).fetchone()
-                    self._audit(
-                        conn,
-                        action="invite_batch_sent",
-                        actor=clean_actor,
-                        github_id=candidate_dict["github_id"],
-                        status=STATUS_INVITED,
-                        detail={"batch_id": batch_id},
-                        now_iso=now_iso,
-                    )
-                    conn.execute("COMMIT")
-                    if updated is not None:
-                        invited_records.append(self._row_to_dict(updated))
-                except Exception:
-                    try:
-                        conn.execute("ROLLBACK")
-                    except sqlite3.Error:
-                        pass
-                    raise
-                finally:
-                    conn.close()
+            with closing(self._connect()) as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")
+                updated = conn.execute(
+                    """UPDATE early_access_applications SET status = ?, invited_at = ?, invite_batch_id = ?, updated_at = ?
+                       WHERE application_id = ? RETURNING *""",
+                    (STATUS_INVITED, now_iso, batch_id, now_iso, application_id),
+                ).fetchone()
+                conn.execute(
+                    "DELETE FROM early_access_invite_attempts WHERE application_id = ? AND batch_id = ?",
+                    (application_id, batch_id),
+                )
+                self._audit(
+                    conn, action="invite_batch_sent", actor=clean_actor, github_id=row["github_id"],
+                    status=STATUS_INVITED, detail={"batch_id": batch_id, "invitation_id": outcome.get("invitation_id")},
+                    now_iso=now_iso,
+                )
+                invited_records.append(self._row_to_dict(updated))
 
         return {
             "batch_id": batch_id,

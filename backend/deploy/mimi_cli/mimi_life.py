@@ -5,9 +5,11 @@ from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
+from http.client import HTTPException, HTTPSConnection
 import json
 import math
 import os
+import re
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -16,6 +18,9 @@ from typing import Any, Callable
 import urllib.parse
 import uuid
 
+from deploy.mimi_cli.capabilities import _ISO_3166_ALPHA2
+from deploy.mimi_cli.maps_routing import MapsRoutingService
+from deploy.mimi_cli.native_service_registry import NativeServiceRegistry
 from deploy.mimi_cli.payment_sandbox import (
     CrossUserPaymentIsolationError,
     MGRSE3G12Violation,
@@ -29,7 +34,10 @@ from deploy.mimi_cli.payment_sandbox import (
 
 
 LIFE_VERTICALS = ("delivery", "shopping", "ride")
-ADAPTER_VERTICALS = ("delivery", "shopping", "ride", "maps", "fallback")
+ADAPTER_VERTICALS = (*LIFE_VERTICALS, "maps", "local_life")
+DEFERRED_OFFICIAL_API_PENDING = "DEFERRED_OFFICIAL_API_PENDING"
+WAIT_PLATFORM_AUTH = "WAIT_PLATFORM_AUTH"
+WAIT_COMMERCIAL_AUTH = "WAIT_COMMERCIAL_AUTH"
 SORT_MODES = ("organic", "price_asc", "price_desc", "eta_asc", "rating_desc")
 FORBIDDEN_COMMISSION_SORT_MODES = frozenset({
     "commission",
@@ -39,7 +47,12 @@ FORBIDDEN_COMMISSION_SORT_MODES = frozenset({
     "sponsored",
     "bounty",
 })
-SOLE_MAP_ADAPTER_ID = "apple_maps"
+APPLE_MAP_ADAPTER_ID = "apple_maps"
+SHOPIFY_MCP_HOST = "mcp.shop.com"
+SHOPIFY_MCP_URL = f"https://{SHOPIFY_MCP_HOST}"
+SHOPIFY_MCP_PROTOCOL = "2026-07-28"
+SHOPIFY_ORDER_HELP_URL = "https://help.shop.app/en/shop/report-issue/getting-help-with-an-order"
+SHOPIFY_RESPONSE_MAX_BYTES = 1024 * 1024
 
 FULFILLMENT_TRANSITIONS: dict[str, dict[str, tuple[str, ...]]] = {
     "delivery": {
@@ -131,329 +144,103 @@ class OrganicSortIntegrityError(ValueError):
 
 @dataclass(frozen=True)
 class AdapterSpec:
-    """Pinned Section 1 adapter specification with honest license/verification/credential gating."""
+    """Mimi Life routing policy for a first-party service or an official candidate."""
 
     adapter_id: str
     vertical: str
     region: str
     mode: str
-    repo_candidate: str
-    license_status: str
-    verification_status: str
-    fallback_to_computer_use: bool
+    service_id: str
     credential_gate: str
     supported_verticals: tuple[str, ...] = ()
-    requires_commercial_auth: bool = True
+
+    def available_in(self, region: str, country_code: str | None) -> bool:
+        if self.region == "country_specific":
+            return country_code in _service_catalog.get_record(self.service_id)["supported_regions"]
+        return self.region == region
 
     def to_dict(
         self,
         *,
         credentials_configured: bool,
         commercial_authorized: bool,
-        base_url: str | None = None,
+        search_bound: bool,
     ) -> dict[str, Any]:
-        if self.credential_gate in ("NONE_DIRECT_URL", "NONE_LOCAL_TAKEOVER"):
-            live_ready = True
-            auth_state = "READY_DIRECT_URL" if self.credential_gate == "NONE_DIRECT_URL" else "READY_USER_TAKEOVER"
-            fallback = None
+        requires_commercial_auth = self.credential_gate == WAIT_COMMERCIAL_AUTH
+        if self.credential_gate in (DEFERRED_OFFICIAL_API_PENDING, "READY_DIRECT_URL"):
+            auth_state = self.credential_gate
+        elif requires_commercial_auth and not commercial_authorized:
+            auth_state = WAIT_COMMERCIAL_AUTH
+        elif not credentials_configured:
+            auth_state = WAIT_PLATFORM_AUTH
         else:
-            live_ready = credentials_configured and (commercial_authorized or not self.requires_commercial_auth)
-            if live_ready:
-                auth_state = "READY"
-                fallback = None
-            else:
-                auth_state = self.credential_gate
-                fallback = "computer_use" if self.fallback_to_computer_use else None
+            # Credentials and partner approval do not install an official transaction adapter.
+            auth_state = DEFERRED_OFFICIAL_API_PENDING
 
         return {
             "adapter_id": self.adapter_id,
+            "service_id": self.service_id,
             "vertical": self.vertical,
             "supported_verticals": list(self.supported_verticals or (self.vertical,)),
             "region": self.region,
             "mode": self.mode,
-            "repo_candidate": self.repo_candidate,
-            "license_status": self.license_status,
-            "verification_status": self.verification_status,
-            "fallback_to_computer_use": self.fallback_to_computer_use,
             "credential_gate": self.credential_gate,
-            "requires_commercial_auth": self.requires_commercial_auth,
+            "requires_commercial_auth": requires_commercial_auth,
             "credentials_configured": credentials_configured,
             "commercial_authorized": commercial_authorized,
-            "live_ready": live_ready,
+            "live_ready": auth_state == "READY_DIRECT_URL",
+            "search_ready": search_bound,
             "auth_state": auth_state,
-            "fallback": fallback,
-            "base_url": base_url,
+            "fallback": None,
+            "fallback_to_computer_use": False,
+            "automation_fallback_allowed": False,
         }
 
 
+_service_catalog = NativeServiceRegistry(include_incremental=True)
+
 PINNED_ADAPTERS: tuple[AdapterSpec, ...] = (
-    # Maps / Geo (sole map choice)
-    AdapterSpec(
-        adapter_id="apple_maps",
-        vertical="maps",
-        region="global",
-        mode="native_mapkit_url",
-        repo_candidate="apple/mapkit-url",
-        license_status="proprietary_platform_tos",
-        verification_status="verified_url_handoff",
-        fallback_to_computer_use=False,
-        credential_gate="NONE_DIRECT_URL",
-        supported_verticals=LIFE_VERTICALS,
-        requires_commercial_auth=False,
-    ),
-    # Domestic shopping
-    AdapterSpec(
-        adapter_id="dsh_shopping_mcp",
-        vertical="shopping",
-        region="cn_mainland",
-        mode="mcp",
-        repo_candidate="dsh-shopping-mcp",
-        license_status="oss_license_verify_required",
-        verification_status="pinned_unverified",
-        fallback_to_computer_use=True,
-        credential_gate="WAIT_PLATFORM_AUTH",
-        requires_commercial_auth=False,
-    ),
-    # International shopping / commerce
-    AdapterSpec(
-        adapter_id="shopify_shop_cli",
-        vertical="shopping",
-        region="international",
-        mode="cli",
-        repo_candidate="shopify/shop-cli",
-        license_status="mit_verify_required",
-        verification_status="pinned_unverified",
-        fallback_to_computer_use=True,
-        credential_gate="WAIT_PLATFORM_AUTH",
-        requires_commercial_auth=False,
-    ),
-    AdapterSpec(
-        adapter_id="shopify_ucp_cli",
-        vertical="shopping",
-        region="international",
-        mode="cli_ucp",
-        repo_candidate="shopify/ucp-cli",
-        license_status="apache_2_0_verify_required",
-        verification_status="pinned_unverified",
-        fallback_to_computer_use=True,
-        credential_gate="WAIT_PLATFORM_AUTH",
-        requires_commercial_auth=False,
-    ),
-    AdapterSpec(
-        adapter_id="mcp_dealfinder",
-        vertical="shopping",
-        region="international",
-        mode="mcp",
-        repo_candidate="mcp-dealfinder",
-        license_status="oss_license_verify_required",
-        verification_status="pinned_unverified",
-        fallback_to_computer_use=True,
-        credential_gate="WAIT_PLATFORM_AUTH",
-        requires_commercial_auth=False,
-    ),
-    # Wholesale
-    AdapterSpec(
-        adapter_id="1688_utp",
-        vertical="shopping",
-        region="cn_mainland",
-        mode="utp_wholesale_api",
-        repo_candidate="1688/utp-open-platform",
-        license_status="commercial_partner_license",
-        verification_status="pending_commercial_review",
-        fallback_to_computer_use=True,
-        credential_gate="WAIT_COMMERCIAL_AUTH",
-        requires_commercial_auth=True,
-    ),
-    # Regional shopping adapters
-    AdapterSpec(
-        adapter_id="shopee",
-        vertical="shopping",
-        region="regional_sea_latam",
-        mode="partner_api",
-        repo_candidate="shopee/open-platform",
-        license_status="commercial_partner_license",
-        verification_status="pending_commercial_review",
-        fallback_to_computer_use=True,
-        credential_gate="WAIT_COMMERCIAL_AUTH",
-        requires_commercial_auth=True,
-    ),
-    AdapterSpec(
-        adapter_id="lazada",
-        vertical="shopping",
-        region="regional_sea",
-        mode="partner_api",
-        repo_candidate="lazada/open-platform",
-        license_status="commercial_partner_license",
-        verification_status="pending_commercial_review",
-        fallback_to_computer_use=True,
-        credential_gate="WAIT_COMMERCIAL_AUTH",
-        requires_commercial_auth=True,
-    ),
-    AdapterSpec(
-        adapter_id="coupang",
-        vertical="shopping",
-        region="regional_kr",
-        mode="partner_api",
-        repo_candidate="coupang/wing-open-api",
-        license_status="commercial_partner_license",
-        verification_status="pending_commercial_review",
-        fallback_to_computer_use=True,
-        credential_gate="WAIT_COMMERCIAL_AUTH",
-        requires_commercial_auth=True,
-    ),
-    AdapterSpec(
-        adapter_id="temu",
-        vertical="shopping",
-        region="international",
-        mode="partner_api",
-        repo_candidate="temu/open-platform",
-        license_status="commercial_partner_license",
-        verification_status="pending_commercial_review",
-        fallback_to_computer_use=True,
-        credential_gate="WAIT_COMMERCIAL_AUTH",
-        requires_commercial_auth=True,
-    ),
-    # Domestic ride
-    AdapterSpec(
-        adapter_id="didi_official_skill",
-        vertical="ride",
-        region="cn_mainland",
-        mode="official_skill",
-        repo_candidate="didi/didi-official-skill",
-        license_status="proprietary_official_skill_tos",
-        verification_status="pending_commercial_review",
-        fallback_to_computer_use=True,
-        credential_gate="WAIT_PLATFORM_AUTH",
-        requires_commercial_auth=True,
-    ),
-    # International ride
-    AdapterSpec(
-        adapter_id="uber",
-        vertical="ride",
-        region="international",
-        mode="partner_api",
-        repo_candidate="uber/rides-api",
-        license_status="commercial_partner_license",
-        verification_status="pending_commercial_review",
-        fallback_to_computer_use=True,
-        credential_gate="WAIT_COMMERCIAL_AUTH",
-        requires_commercial_auth=True,
-    ),
-    AdapterSpec(
-        adapter_id="grab",
-        vertical="ride",
-        region="regional_sea",
-        mode="partner_api",
-        repo_candidate="grab/grab-ride-api",
-        license_status="commercial_partner_license",
-        verification_status="pending_commercial_review",
-        fallback_to_computer_use=True,
-        credential_gate="WAIT_COMMERCIAL_AUTH",
-        requires_commercial_auth=True,
-    ),
-    # Domestic delivery
-    AdapterSpec(
-        adapter_id="meituan",
-        vertical="delivery",
-        region="cn_mainland",
-        mode="partner_api",
-        repo_candidate="meituan/open-platform",
-        license_status="commercial_partner_license",
-        verification_status="pending_commercial_review",
-        fallback_to_computer_use=True,
-        credential_gate="WAIT_COMMERCIAL_AUTH",
-        requires_commercial_auth=True,
-    ),
-    AdapterSpec(
-        adapter_id="eleme",
-        vertical="delivery",
-        region="cn_mainland",
-        mode="partner_api",
-        repo_candidate="eleme/open-platform",
-        license_status="commercial_partner_license",
-        verification_status="pending_commercial_review",
-        fallback_to_computer_use=True,
-        credential_gate="WAIT_COMMERCIAL_AUTH",
-        requires_commercial_auth=True,
-    ),
-    AdapterSpec(
-        adapter_id="jd_waimai",
-        vertical="delivery",
-        region="cn_mainland",
-        mode="partner_api",
-        repo_candidate="jd/waimai-open-platform",
-        license_status="commercial_partner_license",
-        verification_status="pending_commercial_review",
-        fallback_to_computer_use=True,
-        credential_gate="WAIT_COMMERCIAL_AUTH",
-        requires_commercial_auth=True,
-    ),
-    # International delivery
-    AdapterSpec(
-        adapter_id="foodpanda",
-        vertical="delivery",
-        region="international",
-        mode="partner_api",
-        repo_candidate="foodpanda/partner-api",
-        license_status="commercial_partner_license",
-        verification_status="pending_commercial_review",
-        fallback_to_computer_use=True,
-        credential_gate="WAIT_COMMERCIAL_AUTH",
-        requires_commercial_auth=True,
-    ),
-    AdapterSpec(
-        adapter_id="grabfood",
-        vertical="delivery",
-        region="regional_sea",
-        mode="partner_api",
-        repo_candidate="grab/grabfood-partner-api",
-        license_status="commercial_partner_license",
-        verification_status="pending_commercial_review",
-        fallback_to_computer_use=True,
-        credential_gate="WAIT_COMMERCIAL_AUTH",
-        requires_commercial_auth=True,
-    ),
-    AdapterSpec(
-        adapter_id="ubereats",
-        vertical="delivery",
-        region="international",
-        mode="partner_api",
-        repo_candidate="uber/eats-api",
-        license_status="commercial_partner_license",
-        verification_status="pending_commercial_review",
-        fallback_to_computer_use=True,
-        credential_gate="WAIT_COMMERCIAL_AUTH",
-        requires_commercial_auth=True,
-    ),
-    AdapterSpec(
-        adapter_id="deliveroo",
-        vertical="delivery",
-        region="international",
-        mode="partner_api",
-        repo_candidate="deliveroo/partner-api",
-        license_status="commercial_partner_license",
-        verification_status="pending_commercial_review",
-        fallback_to_computer_use=True,
-        credential_gate="WAIT_COMMERCIAL_AUTH",
-        requires_commercial_auth=True,
-    ),
-    # Fallback for platforms lacking open consumer API
-    AdapterSpec(
-        adapter_id="computer_use",
-        vertical="fallback",
-        region="global",
-        mode="computer_use",
-        repo_candidate="mimi/egolite-computer-use",
-        license_status="internal_runtime",
-        verification_status="verified_local_runtime",
-        fallback_to_computer_use=False,
-        credential_gate="NONE_LOCAL_TAKEOVER",
-        supported_verticals=LIFE_VERTICALS,
-        requires_commercial_auth=False,
+    AdapterSpec("shopify_shop", "shopping", "overseas", "official_mcp", "shopify_shop", WAIT_PLATFORM_AUTH),
+    AdapterSpec("1688_utp", "shopping", "cn_mainland", "official_api_candidate", "alibaba_1688", WAIT_COMMERCIAL_AUTH),
+    AdapterSpec("didi_official_skill", "ride", "cn_mainland", "official_skill", "didi", WAIT_COMMERCIAL_AUTH),
+    AdapterSpec("amap_ride", "ride", "cn_mainland", "official_api_candidate", "amap", WAIT_COMMERCIAL_AUTH),
+    AdapterSpec("amap", "maps", "cn_mainland", "official_mcp", "amap", WAIT_COMMERCIAL_AUTH, LIFE_VERTICALS),
+    AdapterSpec("google_maps", "maps", "overseas", "official_url", "google_maps", "READY_DIRECT_URL", LIFE_VERTICALS),
+    AdapterSpec("apple_maps", "maps", "overseas", "official_url", "apple_maps", "READY_DIRECT_URL", LIFE_VERTICALS),
+    AdapterSpec("meituan", "local_life", "cn_mainland", "official_mcp_candidate", "meituan", WAIT_COMMERCIAL_AUTH),
+    *(
+        AdapterSpec(adapter_id, "delivery", "country_specific", "official_api_candidate",
+                    adapter_id, DEFERRED_OFFICIAL_API_PENDING)
+        for adapter_id in ("foodpanda", "grabfood", "uber_eats", "meituan_waimai", "taobao_shangou", "jd_waimai")
     ),
 )
 
 ADAPTER_REGISTRY: dict[str, AdapterSpec] = {spec.adapter_id: spec for spec in PINNED_ADAPTERS}
+
+
+def _resolve_region(
+    region: str | None = None,
+    *,
+    city: str | None = None,
+    lat: float | None = None,
+    lng: float | None = None,
+) -> tuple[str | None, str | None]:
+    supplied = str(region or "").strip()
+    alias = supplied.lower().replace("-", "_").replace(" ", "_")
+    if alias in ("cn", "chn", "china", "mainland_china", "cn_mainland", "中国", "中国大陆"):
+        return "cn_mainland", "CN"
+    if alias in ("overseas", "international", "global"):
+        return "overseas", None
+    if supplied.upper() in _ISO_3166_ALPHA2:
+        return "overseas", supplied.upper()
+    if (lat is not None or lng is not None) and not _is_finite_coord(lat, lng):
+        raise MimiLifeError("invalid_coordinates", code="INVALID_COORDINATES")
+    location = supplied or str(city or "").strip()
+    if location or _is_finite_coord(lat, lng):
+        result = MapsRoutingService.classify_destination(location, lat=lat, lng=lng)
+        if result["reason"] not in ("default_overseas", "cn_text_heuristic"):
+            return result["region"], "CN" if result["region"] == "cn_mainland" else None
+    return None, None
 
 
 @dataclass
@@ -580,7 +367,7 @@ def _default_sandbox_offers() -> list[dict[str, Any]]:
         {
             "offer_id": "offer-del-meituan-bento",
             "vertical": "delivery",
-            "adapter_id": "meituan",
+            "adapter_id": "meituan_waimai",
             "region": "cn_mainland",
             "merchant_id": "m-mt-bento",
             "merchant_name": "匠心便当 (中关村店)",
@@ -608,68 +395,9 @@ def _default_sandbox_offers() -> list[dict[str, Any]]:
             "lng": 116.3168,
         },
         {
-            "offer_id": "offer-del-eleme-bento",
-            "vertical": "delivery",
-            "adapter_id": "eleme",
-            "region": "cn_mainland",
-            "merchant_id": "m-elm-bento",
-            "merchant_name": "元气轻食沙拉 (望京店)",
-            "title": "黑椒牛排能量碗",
-            "description": "低脂健康餐配送",
-            "currency": "CNY",
-            "base_price_minor": 4600,
-            "discount_minor": 400,
-            "coupon_code": "FIT3",
-            "coupon_discount_minor": 300,
-            "delivery_or_service_fee_minor": 500,
-            "eta_minutes": 32,
-            "rating": 4.7,
-            "relevance_score": 0.90,
-            "distance_km": 2.4,
-            "commission_rate_bps": 900,
-            "specs": {
-                "cuisine": "Healthy Bowl",
-                "min_order_minor": 2500,
-                "packaging_fee_minor": 200,
-                "delivery_time_window": "30-40 min",
-            },
-            "destination_label": "北京朝阳区望京SOHO",
-            "lat": 39.9965,
-            "lng": 116.4809,
-        },
-        {
-            "offer_id": "offer-del-ubereats-ramen",
-            "vertical": "delivery",
-            "adapter_id": "ubereats",
-            "region": "international",
-            "merchant_id": "m-ue-ramen",
-            "merchant_name": "Kuro Tonkotsu Ramen",
-            "title": "Signature Tonkotsu Ramen Bowl",
-            "description": "Rich pork bone broth with chashu and ajitama egg",
-            "currency": "USD",
-            "base_price_minor": 1950,
-            "discount_minor": 200,
-            "coupon_code": "RAMEN2",
-            "coupon_discount_minor": 200,
-            "delivery_or_service_fee_minor": 299,
-            "eta_minutes": 26,
-            "rating": 4.9,
-            "relevance_score": 0.94,
-            "distance_km": 2.1,
-            "commission_rate_bps": 250,
-            "specs": {
-                "cuisine": "Japanese Ramen",
-                "min_order_minor": 1200,
-                "delivery_time_window": "20-30 min",
-            },
-            "destination_label": "San Francisco Mission St",
-            "lat": 37.7649,
-            "lng": -122.4194,
-        },
-        {
             "offer_id": "offer-shop-shopify-kbd",
             "vertical": "shopping",
-            "adapter_id": "shopify_shop_cli",
+            "adapter_id": "shopify_shop",
             "region": "international",
             "merchant_id": "m-shopify-kbd",
             "merchant_name": "KeyCraft Studio",
@@ -696,37 +424,6 @@ def _default_sandbox_offers() -> list[dict[str, Any]]:
             "destination_label": "Seattle Warehouse",
             "lat": 47.6062,
             "lng": -122.3321,
-        },
-        {
-            "offer_id": "offer-shop-dsh-earbuds",
-            "vertical": "shopping",
-            "adapter_id": "dsh_shopping_mcp",
-            "region": "cn_mainland",
-            "merchant_id": "m-dsh-audio",
-            "merchant_name": "声学优选旗舰店",
-            "title": "主动降噪无线耳机 Pro",
-            "description": "双馈主动降噪，支持空间音频",
-            "currency": "CNY",
-            "base_price_minor": 69900,
-            "discount_minor": 5000,
-            "coupon_code": "AUDIO30",
-            "coupon_discount_minor": 3000,
-            "delivery_or_service_fee_minor": 0,
-            "eta_minutes": 1440,
-            "rating": 4.8,
-            "relevance_score": 0.93,
-            "distance_km": None,
-            "commission_rate_bps": 300,
-            "specs": {
-                "sku": "DSH-ANC-PRO",
-                "brand": "SoundOpt",
-                "variant": "Matte Black",
-                "stock_qty": 50,
-                "shipping_method": "next_day_parcel",
-            },
-            "destination_label": "上海浦东新区张江",
-            "lat": 31.2047,
-            "lng": 121.6019,
         },
         {
             "offer_id": "offer-ride-didi-express",
@@ -759,37 +456,6 @@ def _default_sandbox_offers() -> list[dict[str, Any]]:
             "lat": 40.0799,
             "lng": 116.6031,
         },
-        {
-            "offer_id": "offer-ride-uber-x",
-            "vertical": "ride",
-            "adapter_id": "uber",
-            "region": "international",
-            "merchant_id": "m-uber-x",
-            "merchant_name": "UberX",
-            "title": "UberX Airport Transfer (Downtown -> SFO)",
-            "description": "Standard private ride with upfront fare estimate",
-            "currency": "USD",
-            "base_price_minor": 4800,
-            "discount_minor": 300,
-            "coupon_code": "AIRPORT5",
-            "coupon_discount_minor": 500,
-            "delivery_or_service_fee_minor": 200,
-            "eta_minutes": 5,
-            "rating": 4.85,
-            "relevance_score": 0.95,
-            "distance_km": 21.8,
-            "commission_rate_bps": 150,
-            "specs": {
-                "vehicle_type": "UberX",
-                "pickup": "San Francisco Ferry Building",
-                "dropoff": "San Francisco International Airport (SFO)",
-                "estimated_distance_km": 21.8,
-                "surge_multiplier": 1.0,
-            },
-            "destination_label": "San Francisco International Airport",
-            "lat": 37.6213,
-            "lng": -122.3790,
-        },
     ]
 
 
@@ -806,7 +472,7 @@ class MimiLifeService:
         base_url_provider: Callable[[str], str | None] | None = None,
         apple_maps_base_url: str | None = None,
         clock: Callable[[], datetime] | None = None,
-        seed_sandbox_catalog: bool = True,
+        seed_sandbox_catalog: bool = False,
         quote_ttl_seconds: int = 300,
     ) -> None:
         if state_db_path is None:
@@ -823,6 +489,7 @@ class MimiLifeService:
         self._credential_provider = credential_provider
         self._commercial_auth_provider = commercial_auth_provider
         self._base_url_provider = base_url_provider
+        self._sandbox_enabled = seed_sandbox_catalog
         self._apple_maps_base_url = (
             apple_maps_base_url
             or os.environ.get("MIMI_APPLE_MAPS_BASE_URL")
@@ -1057,8 +724,21 @@ class MimiLifeService:
         lat: float | None = None,
         lng: float | None = None,
         label: str | None = None,
+        region: str | None = None,
     ) -> dict[str, Any]:
-        """Build sole map handoff metadata exclusively using apple_maps (never Google/Tencent)."""
+        """Build a region-appropriate official map handoff."""
+        resolved, _ = _resolve_region(region, city=destination or origin, lat=lat, lng=lng)
+        if resolved != "overseas":
+            return {
+                "map_provider": "amap" if resolved == "cn_mainland" else None,
+                "sole_map_choice": False,
+                "map_url": None,
+                "auth_state": self.get_adapter_status("amap")["auth_state"] if resolved else "REGION_REQUIRED",
+                "destination": destination or label,
+                "origin": origin,
+                "lat": lat,
+                "lng": lng,
+            }
         params: dict[str, str] = {}
         clean_dest = str(destination or "").strip()
         clean_orig = str(origin or "").strip()
@@ -1076,8 +756,8 @@ class MimiLifeService:
             params["q"] = "Current Location"
         url = f"{self._apple_maps_base_url}/?{urllib.parse.urlencode(params)}"
         return {
-            "map_provider": SOLE_MAP_ADAPTER_ID,
-            "sole_map_choice": True,
+            "map_provider": APPLE_MAP_ADAPTER_ID,
+            "sole_map_choice": False,
             "map_url": url,
             "destination": clean_dest or clean_label or None,
             "origin": clean_orig or None,
@@ -1094,7 +774,7 @@ class MimiLifeService:
             val = self._base_url_provider(adapter_id)
             if isinstance(val, str) and val.strip():
                 return val.strip().rstrip("/")
-        if adapter_id == SOLE_MAP_ADAPTER_ID:
+        if adapter_id == APPLE_MAP_ADAPTER_ID:
             return self._apple_maps_base_url
         env_key = f"MIMI_LIFE_BASE_URL_{adapter_id.upper()}"
         val = os.environ.get(env_key, "").strip()
@@ -1118,33 +798,50 @@ class MimiLifeService:
             raise MimiLifeError(f"unknown_adapter:{adapter_id}", code="UNKNOWN_ADAPTER")
         creds = self._has_credentials(spec.adapter_id)
         comm = self._has_commercial_auth(spec.adapter_id)
-        base_url = self._resolve_adapter_base_url(spec.adapter_id)
-        return spec.to_dict(
-            credentials_configured=creds,
-            commercial_authorized=comm,
-            base_url=base_url,
+        shopify_bound = spec.adapter_id == "shopify_shop" and (
+            self._resolve_adapter_base_url(spec.adapter_id) == SHOPIFY_MCP_URL
         )
+        status = spec.to_dict(credentials_configured=creds, commercial_authorized=comm, search_bound=shopify_bound)
+        record = _service_catalog.get_record(spec.service_id)
+        status["name"] = record["name"]
+        status["service_id"] = record["service_id"]
+        status["supported_regions"] = record["supported_regions"]
+        if spec.vertical == "local_life":
+            status["name"] = f"{record['name']}本地生活"
+        status["base_url"] = {
+            "shopify_shop": SHOPIFY_MCP_URL if shopify_bound else None,
+            "apple_maps": self._apple_maps_base_url,
+            "google_maps": "https://www.google.com/maps",
+        }.get(spec.adapter_id)
+        return status
 
     def list_adapters(
         self,
         *,
         vertical: str | None = None,
         region: str | None = None,
+        city: str | None = None,
+        lat: float | None = None,
+        lng: float | None = None,
     ) -> dict[str, Any]:
         clean_v = str(vertical).strip().lower() if vertical else None
-        clean_r = str(region).strip().lower() if region else None
         if clean_v and clean_v not in ADAPTER_VERTICALS:
             raise MimiLifeError(f"unsupported_vertical:{clean_v}", code="INVALID_VERTICAL")
-        items: list[dict[str, Any]] = []
-        for spec in PINNED_ADAPTERS:
-            if clean_v and spec.vertical != clean_v and clean_v not in spec.supported_verticals:
-                continue
-            if clean_r and spec.region != clean_r and spec.region != "global":
-                continue
-            items.append(self.get_adapter_status(spec.adapter_id))
+        resolved, country_code = _resolve_region(region, city=city, lat=lat, lng=lng)
+        inventory = region is None and city is None and lat is None and lng is None
+        items = [
+            self.get_adapter_status(spec.adapter_id)
+            for spec in PINNED_ADAPTERS
+            if (not clean_v or spec.vertical == clean_v or clean_v in spec.supported_verticals)
+            and (inventory or (resolved and spec.available_in(resolved, country_code)))
+        ]
         return {
-            "sole_map_choice": SOLE_MAP_ADAPTER_ID,
-            "fallback_adapter": "computer_use",
+            "region": resolved,
+            "country_code": country_code,
+            "scope": "inventory" if inventory else "local",
+            "sole_map_choice": None,
+            "fallback_adapter": None,
+            "automation_fallback_allowed": False,
             "total": len(items),
             "adapters": items,
         }
@@ -1165,6 +862,10 @@ class MimiLifeService:
         adapter_id = str(offer.get("adapter_id") or "").strip()
         if adapter_id not in ADAPTER_REGISTRY:
             raise MimiLifeError(f"unknown_adapter:{adapter_id}", code="UNKNOWN_ADAPTER")
+        if not self._sandbox_enabled or catalog_mode != "sandbox_reference":
+            raise MimiLifeError("sandbox_catalog_disabled", code="SANDBOX_ONLY_MODE")
+        if ADAPTER_REGISTRY[adapter_id].vertical != vertical:
+            raise MimiLifeError("offer_vertical_does_not_match_adapter", code="INVALID_VERTICAL")
 
         offer_id = str(offer.get("offer_id") or f"offer-{uuid.uuid4().hex[:12]}").strip()
         base_price = int(offer["base_price_minor"])
@@ -1264,6 +965,7 @@ class MimiLifeService:
             lat=row["lat"],
             lng=row["lng"],
             label=row["merchant_name"],
+            region=row["region"],
         )
         total_savings = int(row["discount_minor"]) + int(row["coupon_discount_minor"])
         return {
@@ -1308,7 +1010,11 @@ class MimiLifeService:
             else:
                 with closing(self._connect()) as conn:
                     row = conn.execute(sql, (clean_id,)).fetchone()
-        return self._offer_row_to_dict(row) if row is not None else None
+        if (row is None or not self._sandbox_enabled or row["catalog_mode"] != "sandbox_reference"
+                or row["adapter_id"] not in ADAPTER_REGISTRY
+                or ADAPTER_REGISTRY[row["adapter_id"]].vertical != row["vertical"]):
+            return None
+        return self._offer_row_to_dict(row)
 
     def search_offers(
         self,
@@ -1316,6 +1022,9 @@ class MimiLifeService:
         query: str | None = None,
         vertical: str | None = None,
         region: str | None = None,
+        city: str | None = None,
+        lat: float | None = None,
+        lng: float | None = None,
         adapter_id: str | None = None,
         sort_by: str = "organic",
         max_price_minor: int | None = None,
@@ -1337,51 +1046,48 @@ class MimiLifeService:
         if clean_adapter and clean_adapter not in ADAPTER_REGISTRY:
             raise MimiLifeError(f"unknown_adapter:{clean_adapter}", code="UNKNOWN_ADAPTER")
 
-        clauses = ["availability != 'unavailable'"]
-        args: list[Any] = []
-        if clean_v:
-            clauses.append("vertical = ?")
-            args.append(clean_v)
-        if region:
-            clauses.append("region = ?")
-            args.append(str(region).strip().lower())
-        if clean_adapter:
-            clauses.append("adapter_id = ?")
-            args.append(clean_adapter)
-        if max_price_minor is not None:
-            clauses.append("final_price_minor <= ?")
-            args.append(int(max_price_minor))
-        if coupon_only:
-            clauses.append("(coupon_discount_minor > 0 OR discount_minor > 0)")
-
-        sql = f"SELECT * FROM catalog_offers WHERE {' AND '.join(clauses)}"
-        with self._lock:
-            if self.state_db_path == ":memory:":
-                rows = self._connect().execute(sql, args).fetchall()
-            else:
-                with closing(self._connect()) as conn:
-                    rows = conn.execute(sql, args).fetchall()
-
-        q_tokens = [tok for tok in str(query or "").strip().lower().split() if tok]
+        catalog = self.list_adapters(vertical=clean_v, region=region, city=city, lat=lat, lng=lng)
+        resolved = catalog["region"]
+        adapters = [
+            item for item in catalog["adapters"]
+            if resolved and (not clean_adapter or item["adapter_id"] == clean_adapter)
+        ]
+        service_adapters = [item for item in adapters if item["vertical"] in LIFE_VERTICALS]
+        if query is not None and not isinstance(query, str):
+            raise MimiLifeError("query_must_be_text", code="INVALID_QUERY")
+        query_text = (query or "").strip()
+        if contains_sensitive_payment_fields(query_text):
+            raise MimiLifeError("sensitive_payment_data_forbidden_in_search", code="SENSITIVE_PAYMENT_FIELD_FORBIDDEN")
         offers: list[dict[str, Any]] = []
-        for row in rows:
-            item = self._offer_row_to_dict(row)
-            if q_tokens:
-                haystack = " ".join([
-                    item["title"],
-                    item["description"],
-                    item["merchant_name"],
-                    item["vertical"],
-                    item["adapter_id"],
-                    json.dumps(item["specs"], ensure_ascii=False),
-                ]).lower()
-                hits = sum(1 for tok in q_tokens if tok in haystack)
-                if hits == 0:
-                    continue
-                item["_query_match_score"] = round(hits / len(q_tokens), 4)
-            else:
-                item["_query_match_score"] = 1.0
-            offers.append(item)
+        warnings: list[str] = []
+        if not resolved:
+            status = "REGION_REQUIRED"
+        elif not service_adapters:
+            status = "ADAPTER_UNAVAILABLE_IN_REGION"
+        else:
+            gates = {item["auth_state"] for item in service_adapters}
+            status = next(iter(gates)) if len(gates) == 1 else "OFFICIAL_SERVICES_GATED"
+            if clean_v == "delivery":
+                status = DEFERRED_OFFICIAL_API_PENDING
+            if any(item["search_ready"] for item in service_adapters) and query_text:
+                if not catalog["country_code"]:
+                    status = "COUNTRY_REQUIRED"
+                else:
+                    try:
+                        offers, warnings = self._search_shopify(query_text, catalog["country_code"], limit)
+                    except (OSError, HTTPException, ValueError, TypeError, KeyError, IndexError):
+                        status = "UNVERIFIED"
+                    else:
+                        status = "OK"
+            elif self._sandbox_enabled:
+                offers = self._search_sandbox_offers(query_text, service_adapters, resolved)
+                if offers:
+                    status = "SANDBOX_REFERENCE"
+
+        if max_price_minor is not None:
+            offers = [item for item in offers if item["final_price_minor"] <= int(max_price_minor)]
+        if coupon_only:
+            offers = [item for item in offers if item["discount_minor"] or item["coupon_discount_minor"]]
 
         # Organic sort key strictly excludes commission_rate_bps.
         if clean_sort == "organic":
@@ -1391,7 +1097,7 @@ class MimiLifeService:
                     -float(o["relevance_score"]),
                     int(o["final_price_minor"]),
                     int(o["eta_minutes"]) if o["eta_minutes"] is not None else 999999,
-                    -float(o["rating"]),
+                    -float(o["rating"] or 0),
                     str(o["offer_id"]),
                 )
             )
@@ -1408,7 +1114,7 @@ class MimiLifeService:
                 )
             )
         elif clean_sort == "rating_desc":
-            offers.sort(key=lambda o: (-float(o["rating"]), int(o["final_price_minor"]), str(o["offer_id"])))
+            offers.sort(key=lambda o: (-float(o["rating"] or 0), int(o["final_price_minor"]), str(o["offer_id"])))
 
         bounded = offers[: max(1, min(100, int(limit)))]
         for item in bounded:
@@ -1418,10 +1124,131 @@ class MimiLifeService:
             "sort_by": clean_sort,
             "organic_sort_guaranteed": True,
             "commission_distorted": False,
-            "sole_map_choice": SOLE_MAP_ADAPTER_ID,
+            "region": resolved,
+            "country_code": catalog["country_code"],
+            "status": status,
+            "warnings": warnings,
+            "adapters": adapters,
+            "fallback": None,
+            "automation_fallback_allowed": False,
+            "sole_map_choice": None,
             "total": len(bounded),
             "offers": bounded,
         }
+
+    @staticmethod
+    def _search_shopify(
+        query: str, country_code: str, limit: int,
+    ) -> tuple[list[dict[str, Any]], list[str]]:
+        """Call Shopify's public, stateless Shop MCP search with an explicit buyer market."""
+        tool = "search_catalog"
+        request = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": tool,
+                "arguments": {"catalog": {
+                    "query": query,
+                    "context": {"address_country": country_code},
+                    "pagination": {"limit": max(1, min(50, int(limit)))},
+                }},
+                "_meta": {
+                    "io.modelcontextprotocol/protocolVersion": SHOPIFY_MCP_PROTOCOL,
+                    "io.modelcontextprotocol/clientInfo": {"name": "Mimi Life", "version": "18"},
+                    "io.modelcontextprotocol/clientCapabilities": {},
+                },
+            },
+        }
+        # Fixed TLS host. HTTPSConnection neither follows redirects nor sends browser cookies.
+        with closing(HTTPSConnection(SHOPIFY_MCP_HOST, timeout=5)) as connection:
+            connection.request("POST", "/", body=json.dumps(request).encode("utf-8"), headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json, text/event-stream",
+                "MCP-Protocol-Version": SHOPIFY_MCP_PROTOCOL,
+                "Mcp-Method": "tools/call",
+                "Mcp-Name": tool,
+            })
+            response = connection.getresponse()
+            if response.status != 200:
+                raise ValueError("shopify_mcp_http_error")
+            raw = response.read(SHOPIFY_RESPONSE_MAX_BYTES + 1)
+        if len(raw) > SHOPIFY_RESPONSE_MAX_BYTES:
+            raise ValueError("shopify_mcp_response_too_large")
+        message = json.loads(raw)
+        if (not isinstance(message, dict) or message.get("jsonrpc") != "2.0"
+                or message.get("id") != 1 or "error" in message):
+            raise ValueError("invalid_shopify_mcp_response")
+        result = message["result"]
+        if not isinstance(result, dict) or result.get("isError"):
+            raise ValueError("shopify_mcp_tool_error")
+        document = result["structuredContent"]
+        products = document["products"]
+        if not isinstance(products, list):
+            raise ValueError("invalid_shopify_products")
+        warnings = [
+            item["content"] for item in document.get("messages", [])
+            if item["type"] == "warning" and isinstance(item["content"], str)
+        ]
+        offers = []
+        for product in products[:50]:
+            for variant in product["variants"][:1]:
+                if variant["availability"]["available"] is not True:
+                    continue
+                price = variant["price"]["amount"]
+                currency = variant["price"]["currency"]
+                offer_id, title, seller = variant["id"], product["title"], variant["seller"]["name"]
+                if (type(price) is not int or price < 0 or not isinstance(currency, str)
+                        or not re.fullmatch(r"[A-Z]{3}", currency)
+                        or not all(isinstance(value, str) and value.strip() for value in (offer_id, title, seller))):
+                    raise ValueError("invalid_shopify_offer")
+                offers.append({
+                    "offer_id": offer_id,
+                    "title": title,
+                    "merchant_name": seller,
+                    "currency": currency,
+                    "base_price_minor": price,
+                    "final_price_minor": price,
+                    "discount_minor": 0,
+                    "coupon_discount_minor": 0,
+                    "eta_minutes": None,
+                    "rating": None,
+                    "relevance_score": 0,
+                    "vertical": "shopping",
+                    "region": "overseas",
+                    "adapter_id": "shopify_shop",
+                    "catalog_mode": "official_mcp",
+                    "live_ready": False,
+                    "fallback": None,
+                    "_query_match_score": 1.0,
+                })
+        return offers, warnings
+
+    def _search_sandbox_offers(
+        self, query: str, adapters: list[dict[str, Any]], region: str,
+    ) -> list[dict[str, Any]]:
+        adapter_ids = {item["adapter_id"]: item["vertical"] for item in adapters}
+        sql = "SELECT * FROM catalog_offers WHERE catalog_mode = 'sandbox_reference' AND availability != 'unavailable'"
+        with self._lock:
+            if self.state_db_path == ":memory:":
+                rows = self._connect().execute(sql).fetchall()
+            else:
+                with closing(self._connect()) as conn:
+                    rows = conn.execute(sql).fetchall()
+        tokens = query.lower().split()
+        offers = []
+        for row in rows:
+            if adapter_ids.get(row["adapter_id"]) != row["vertical"] or _resolve_region(row["region"])[0] != region:
+                continue
+            item = self._offer_row_to_dict(row)
+            haystack = " ".join((item["title"], item["description"], item["merchant_name"],
+                                 item["vertical"], item["adapter_id"],
+                                 json.dumps(item["specs"], ensure_ascii=False))).lower()
+            hits = sum(token in haystack for token in tokens)
+            if not tokens or hits:
+                item["_query_match_score"] = hits / len(tokens) if tokens else 1.0
+                offers.append(item)
+        return offers
 
     def compare_offers(self, offer_ids: list[str]) -> dict[str, Any]:
         """Compare offers across prices, discounts, coupons, ETAs, and honest auth gates."""
@@ -1517,7 +1344,7 @@ class MimiLifeService:
         addr_id = f"addr-{uuid.uuid4().hex[:12]}"
         now_iso = self._clock().isoformat()
         full_dest = ", ".join(p for p in (clean_line1, clean_city, str(country_code or "").strip()) if p)
-        handoff = self.build_map_handoff(destination=full_dest, lat=lat, lng=lng, label=label)
+        handoff = self.build_map_handoff(destination=full_dest, lat=lat, lng=lng, label=label, region=country_code)
 
         with self._lock:
             def _write(conn: sqlite3.Connection) -> None:
@@ -1549,8 +1376,8 @@ class MimiLifeService:
                         float(lat) if lat is not None else None,
                         float(lng) if lng is not None else None,
                         1 if is_default else 0,
-                        SOLE_MAP_ADAPTER_ID,
-                        handoff["map_url"],
+                        handoff["map_provider"] or "",
+                        handoff["map_url"] or "",
                         now_iso,
                         now_iso,
                     ),
@@ -1565,8 +1392,9 @@ class MimiLifeService:
                     _write(conn)
         return self.get_address(principal=clean_p, profile=clean_prof, address_id=addr_id)  # type: ignore[return-value]
 
-    @staticmethod
-    def _address_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+    def _address_row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
+        region, _ = _resolve_region(row["country_code"], city=row["city"], lat=row["lat"], lng=row["lng"])
+        map_provider = "amap" if region == "cn_mainland" else APPLE_MAP_ADAPTER_ID if region else None
         return {
             "address_id": row["address_id"],
             "principal": row["principal"],
@@ -1582,8 +1410,8 @@ class MimiLifeService:
             "lat": row["lat"],
             "lng": row["lng"],
             "is_default": bool(row["is_default"]),
-            "map_provider": row["map_provider"],
-            "apple_maps_url": row["apple_maps_url"],
+            "map_provider": map_provider,
+            "apple_maps_url": (row["apple_maps_url"] or None) if map_provider == APPLE_MAP_ADAPTER_ID else None,
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }
@@ -1679,6 +1507,9 @@ class MimiLifeService:
         applied_coupon = cart_row["coupon_code"] if cart_row is not None else None
 
         for row in item_rows:
+            spec = ADAPTER_REGISTRY.get(row["adapter_id"])
+            if not self._sandbox_enabled or spec is None or spec.vertical != row["vertical"]:
+                continue
             qty = int(row["quantity"])
             row_currency = str(row["currency"]).upper()
             if currency is None:
@@ -1706,6 +1537,7 @@ class MimiLifeService:
                 "offer_id": row["offer_id"],
                 "vertical": row["vertical"],
                 "adapter_id": row["adapter_id"],
+                "region": row["region"],
                 "merchant_id": row["merchant_id"],
                 "merchant_name": row["merchant_name"],
                 "title": row["title"],
@@ -1880,6 +1712,8 @@ class MimiLifeService:
         payment_provider: str = "stripe",
         sandbox_mode: bool = True,
     ) -> dict[str, Any]:
+        if sandbox_mode and not self._sandbox_enabled:
+            raise MimiLifeError("sandbox_checkout_disabled", code="SANDBOX_ONLY_MODE")
         cart = self._compute_cart(principal, profile, cart_id)
         if not cart.items:
             raise MimiLifeError("cart_is_empty", code="EMPTY_CART")
@@ -1903,7 +1737,8 @@ class MimiLifeService:
         expires_at = (now + timedelta(seconds=self._quote_ttl_seconds)).isoformat()
         pay03_handoff = {
             "handoff_protocol": "PAY03",
-            "ready": sandbox_mode is True or all(g["live_ready"] for g in adapter_gates.values()),
+            "ready": sandbox_mode is True,
+            "fallback": None,
             "provider": payment_provider,
             "amount_minor": cart.total_minor,
             "currency": cart.currency or "USD",
@@ -2096,6 +1931,8 @@ class MimiLifeService:
         clean_mode = str(execution_mode or "sandbox").strip().lower()
         if clean_mode not in ("sandbox", "live"):
             raise MimiLifeError(f"invalid_execution_mode:{clean_mode}", code="INVALID_EXECUTION_MODE")
+        if clean_mode == "sandbox" and not self._sandbox_enabled:
+            raise MimiLifeError("sandbox_checkout_disabled", code="SANDBOX_ONLY_MODE")
         if payment_provider not in PAYMENT_PROVIDERS:
             raise PaymentSandboxError(f"unsupported_payment_provider:{payment_provider}", code="UNSUPPORTED_PROVIDER")
 
@@ -2153,6 +1990,7 @@ class MimiLifeService:
             lat=address["lat"] if address else None,
             lng=address["lng"] if address else None,
             label=primary["merchant_name"],
+            region=address["country_code"] if address else primary["region"],
         )
 
         order_id = f"life-{uuid.uuid4().hex[:12]}"
@@ -2160,8 +1998,8 @@ class MimiLifeService:
         platform_gate_status = adapter_status["auth_state"]
         fallback_channel = adapter_status["fallback"]
 
-        # Fail closed on live execution when platform credentials/commercial auth are missing.
-        if clean_mode == "live" and not adapter_status["live_ready"]:
+        # This leaf has no official transaction executor. Live orders cannot enter PAY03 sandbox.
+        if clean_mode == "live":
             refund = RefundStatus(
                 refund_id=f"ref-{uuid.uuid4().hex[:10]}",
                 order_id=order_id,
@@ -2206,7 +2044,7 @@ class MimiLifeService:
                 map_handoff=map_handoff,
                 pay03_handoff=pay03_handoff,
                 refund=refund,
-                initial_note=f"Live execution gated: {platform_gate_status}; fallback={fallback_channel}",
+                initial_note=f"Live execution gated: {platform_gate_status}",
                 now_iso=now_iso,
             )
             return self.get_order(order_id=order_id, principal=principal, profile=profile)  # type: ignore[return-value]
@@ -2403,9 +2241,10 @@ class MimiLifeService:
         )
         order = self._require_order_row(order_id=order_id, principal=principal, profile=profile)
 
-        # If order was already gated for missing live credentials, stay fail-closed.
-        if order["order_status"] in ("WAIT_COMMERCIAL_AUTH", "WAIT_PLATFORM_AUTH"):
+        if order["execution_mode"] != "sandbox":
             return self.get_order(order_id=order_id, principal=principal, profile=profile)  # type: ignore[return-value]
+        if not self._sandbox_enabled:
+            raise MimiLifeError("sandbox_checkout_disabled", code="SANDBOX_ONLY_MODE")
 
         payment_order_id = order["payment_order_id"]
         if not payment_order_id:
@@ -2541,6 +2380,7 @@ class MimiLifeService:
         row: sqlite3.Row,
         events: list[sqlite3.Row],
     ) -> dict[str, Any]:
+        sandbox = row["execution_mode"] == "sandbox"
         tracking_events = [
             {
                 "event_id": ev["event_id"],
@@ -2557,9 +2397,31 @@ class MimiLifeService:
                 "map_handoff": json.loads(ev["map_handoff_json"]),
                 "occurred_at": ev["occurred_at"],
             }
-            for ev in events
+            for ev in events if sandbox
         ]
+        status = row["order_status"]
+        payment_status = row["payment_status"]
         pay03 = json.loads(row["pay03_handoff_json"])
+        refund = json.loads(row["refund_status_json"])
+        if not sandbox:
+            status = self._live_order_gate(row)
+            payment_status = "UNVERIFIED" if row["payment_order_id"] else "GATED"
+            # Previous builds could store sandbox transaction data on a live row.
+            # Only show the local gate and never project those simulated effects.
+            pay03 = {
+                "handoff_protocol": "PAY03",
+                "ready": False,
+                "blocked_reason": status,
+                "fallback": None,
+                "amount_minor": int(row["total_minor"]),
+                "currency": row["currency"],
+                "sandbox_mode": False,
+                "user_takeover_required": True,
+                "model_self_approval_blocked": True,
+            }
+            refund = {"status": "UNVERIFIED" if row["payment_order_id"] else "NOT_APPLICABLE"}
+        elif "fallback" in pay03:
+            pay03["fallback"] = None
         return {
             "order_id": row["order_id"],
             "principal": row["principal"],
@@ -2567,9 +2429,11 @@ class MimiLifeService:
             "vertical": row["vertical"],
             "adapter_id": row["adapter_id"],
             "execution_mode": row["execution_mode"],
-            "status": row["order_status"],
-            "order_status": row["order_status"],
-            "fulfillment_status": row["fulfillment_status"],
+            "status": status,
+            "order_status": status,
+            "fulfillment_status": row["fulfillment_status"] if sandbox else "UNKNOWN",
+            "readback_status": "SANDBOX" if sandbox else "UNVERIFIED",
+            "automation_fallback_allowed": False,
             "tracking_kind": row["tracking_kind"],
             "currency": row["currency"],
             "subtotal_minor": int(row["subtotal_minor"]),
@@ -2579,18 +2443,18 @@ class MimiLifeService:
             "total_minor": int(row["total_minor"]),
             "items": json.loads(row["items_json"]),
             "address": json.loads(row["address_json"]) if row["address_json"] else None,
-            "payment_order_id": row["payment_order_id"],
+            "payment_order_id": row["payment_order_id"] if sandbox else None,
             "payment_provider": row["payment_provider"],
-            "payment_status": row["payment_status"],
-            "platform_gate_status": row["platform_gate_status"],
-            "fallback": row["fallback_channel"],
-            "live_executed": bool(row["live_executed"]),
-            "eta_minutes": row["eta_minutes"],
-            "map_handoff": json.loads(row["map_handoff_json"]),
+            "payment_status": payment_status,
+            "platform_gate_status": row["platform_gate_status"] if sandbox else status,
+            "fallback": None,
+            "live_executed": False,
+            "eta_minutes": row["eta_minutes"] if sandbox else None,
+            "map_handoff": json.loads(row["map_handoff_json"]) if sandbox else None,
             "pay03_handoff": pay03,
             "takeover_nonce": pay03.get("takeover_nonce"),
-            "cancellation": json.loads(row["cancellation_json"]) if row["cancellation_json"] else None,
-            "refund_status": json.loads(row["refund_status_json"]),
+            "cancellation": json.loads(row["cancellation_json"]) if sandbox and row["cancellation_json"] else None,
+            "refund_status": refund,
             "tracking_events": tracking_events,
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
@@ -2647,6 +2511,32 @@ class MimiLifeService:
     # Unified Live Fulfillment Tracking (delivery_tracking / ride_tracking)
     # ------------------------------------------------------------------
 
+    def _live_order_gate(self, row: sqlite3.Row) -> str:
+        recorded = row["platform_gate_status"]
+        if recorded in (WAIT_COMMERCIAL_AUTH, WAIT_PLATFORM_AUTH, DEFERRED_OFFICIAL_API_PENDING):
+            return recorded
+        if row["adapter_id"] in ADAPTER_REGISTRY:
+            return self.get_adapter_status(row["adapter_id"])["auth_state"]
+        return DEFERRED_OFFICIAL_API_PENDING
+
+    def get_after_sales(self, *, order_id: str, principal: str, profile: str) -> dict[str, Any]:
+        order = self.get_order(order_id=order_id, principal=principal, profile=profile)
+        if order is None:
+            raise MimiLifeError("order_not_found", code="ORDER_NOT_FOUND")
+        return {
+            "order_id": order["order_id"],
+            "adapter_id": order["adapter_id"],
+            "status": order["readback_status"],
+            "platform_gate_status": order["platform_gate_status"],
+            "cancellation": order["cancellation"],
+            "refund_status": order["refund_status"],
+            "official_support_url": SHOPIFY_ORDER_HELP_URL
+            if order["execution_mode"] == "live" and order["adapter_id"] in ("shopify_shop", "shopify_shop_cli")
+            else None,
+            "fallback": None,
+            "automation_fallback_allowed": False,
+        }
+
     def get_tracking(self, *, order_id: str, principal: str, profile: str) -> dict[str, Any]:
         order = self.get_order(order_id=order_id, principal=principal, profile=profile)
         if order is None:
@@ -2657,6 +2547,8 @@ class MimiLifeService:
             "tracking_kind": order["tracking_kind"],
             "order_status": order["order_status"],
             "fulfillment_status": order["fulfillment_status"],
+            "readback_status": order["readback_status"],
+            "fallback": None,
             "eta_minutes": order["eta_minutes"],
             "map_handoff": order["map_handoff"],
             "events": order["tracking_events"],
@@ -2680,6 +2572,8 @@ class MimiLifeService:
     ) -> dict[str, Any]:
         """Advance or transition unified fulfillment tracking state."""
         order = self._require_order_row(order_id=order_id, principal=principal, profile=profile)
+        if order["execution_mode"] != "sandbox" or not self._sandbox_enabled:
+            raise MimiLifeError("sandbox_tracking_disabled", code="SANDBOX_TRACKING_DISABLED")
         vertical = order["vertical"]
         current = order["fulfillment_status"]
 
@@ -2799,6 +2693,11 @@ class MimiLifeService:
             model_approved=model_approved,
         )
         order = self._require_order_row(order_id=order_id, principal=principal, profile=profile)
+        if order["execution_mode"] != "sandbox":
+            gate = self._live_order_gate(order)
+            raise MimiLifeError(gate, code=gate)
+        if not self._sandbox_enabled:
+            raise MimiLifeError("sandbox_cancellation_disabled", code="SANDBOX_ONLY_MODE")
         current_fulfillment = order["fulfillment_status"]
 
         if current_fulfillment == "CANCELLED":
@@ -2856,9 +2755,9 @@ class MimiLifeService:
                     refund_id=refund_id,
                     order_id=order_id,
                     status="REFUNDED",
-                    refund_amount_minor=int(refund_res.get("refunded_minor", refund_amt)),
+                    refund_amount_minor=int(refund_res["refunded_minor"]),
                     currency=order["currency"],
-                    payment_refund_ref=f"sbx-ref-{order_id}",
+                    payment_refund_ref=refund_res["order_ref"],
                     updated_at=now_iso,
                 )
                 new_pay_status = "REFUNDED" if refund_amt == total_minor else "PARTIALLY_REFUNDED"
@@ -2959,6 +2858,6 @@ __all__ = [
     "OrganicSortIntegrityError",
     "PINNED_ADAPTERS",
     "RefundStatus",
-    "SOLE_MAP_ADAPTER_ID",
+    "APPLE_MAP_ADAPTER_ID",
     "SORT_MODES",
 ]

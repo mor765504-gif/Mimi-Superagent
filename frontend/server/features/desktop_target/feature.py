@@ -19,6 +19,7 @@ class DesktopTargets:
         self.revision = 0
         self.credentials = {}
         self.window_sessions = set()
+        self.cloud_handles = {}
 
     def _identity(self, auth, sid):
         if not isinstance(sid, str) or not sid.strip():
@@ -39,6 +40,143 @@ class DesktopTargets:
                 route.get('available') is not True):
             raise ApiError(403, 'NATIVE_SESSION_REQUIRED', 'Verified active native session required')
         return fresh, (*scope(fresh), sid), route
+
+    def remote_target_for_turn(self, ref, env_id, descriptor):
+        from deploy.mimi_cli.mimi_environment import paired_remote_target
+
+        fresh = self.app.services['ui26.identity_for'](self.selector)
+        scope = tuple(ref['scope'])
+        if not fresh or fresh.get('authenticated') is not True or scope != (fresh.get('principal'), fresh.get('profile')):
+            raise PermissionError('REMOTE_ENVIRONMENT_SCOPE_DENIED')
+        sid = descriptor['effective_native_sid']
+        if not any(descriptor.get(key) in fresh.get('allowed_sessions', ())
+                   for key in ('native_sid', 'effective_native_sid')):
+            raise PermissionError('REMOTE_ENVIRONMENT_SESSION_DENIED')
+        store = self.app.services.get('environments_store')
+        if store is None:
+            raise ValueError('REMOTE_ENVIRONMENT_STORE_UNAVAILABLE')
+        return paired_remote_target(store, env_id, sid, scope=scope)
+
+    def _turn_admission(self, binding, descriptor):
+        store = self.app.services.get('environments_store')
+        if store is None:
+            return None
+        env_id = store.get_sync_state()['active_environment_id']
+        if env_id == 'local':
+            return None
+        try:
+            env, _, _, _ = self.remote_target_for_turn(binding.reference, env_id, descriptor)
+            if env.lifecycle_state not in ('ready', 'running'):
+                return {'error': 'REMOTE_ENVIRONMENT_STOPPED'}
+            return {'pin': dict(env.to_seam_dict(), provider_ref=env_id)}
+        except (RuntimeError, ValueError, PermissionError):
+            return {'error': 'REMOTE_ENVIRONMENT_UNAVAILABLE'}
+
+    def cloud_catalog_entry(self, auth, env_id):
+        from server.features.providers_env.environments_store import EnvironmentsStoreError
+
+        scope = (auth or {}).get('principal'), (auth or {}).get('profile')
+        fresh = self.app.services['ui26.identity_for'](self.selector)
+        if (not auth or auth.get('authenticated') is not True or not fresh or
+                fresh.get('authenticated') is not True or scope != (fresh.get('principal'), fresh.get('profile'))):
+            raise ApiError(403, 'DESKTOP_SCOPE_DENIED', 'Current host owner required')
+        store = self.app.services.get('environments_store')
+        if store is None:
+            raise ApiError(503, 'REMOTE_ENVIRONMENT_UNAVAILABLE', 'Environment catalog unavailable')
+        try:
+            env = store.get_environment(env_id)
+            if env.get('kind') not in ('cloud_pc', 'remote_host', 'cloud_vm') or not env.get('ssh_config'):
+                raise ApiError(404, 'REMOTE_ENVIRONMENT_UNAVAILABLE', 'Remote environment required')
+            return store, env, store._build_spec(env['ssh_config'])
+        except EnvironmentsStoreError as exc:
+            raise ApiError(exc.status, exc.code, 'Remote environment unavailable') from None
+
+    def pair_cloud_runtime(self, auth, env_id):
+        from server.features.providers_env.environments_store import EnvironmentsStoreError
+
+        store, env, spec = self.cloud_catalog_entry(auth, env_id)
+        cloud = store.cloud
+        host = cloud.installed_runtime(spec, env['install_job_id'])
+        pem = cloud.request_runtime(spec, host, {'operation': 'pair_key'})['result']
+        body = {
+            'device_public_key_pem': pem, 'device_id': f"dev-runtime-{host['job_id']}",
+            'principal': auth['principal'], 'profile': auth['profile'],
+        }
+        try:
+            paired = store.pair_cloud_pc(env_id, payload=body)
+        except EnvironmentsStoreError as exc:
+            if exc.code != 'WAIT_DEVICE_SIGNATURE':
+                raise ApiError(exc.status, exc.code, str(exc)) from None
+            challenge = exc.details
+            signature = cloud.request_runtime(spec, host, {
+                'operation': 'pair_signature', 'challenge': challenge['signing_payload_b64'],
+            })['result']
+            try:
+                paired = store.pair_cloud_pc(env_id, payload=dict(body,
+                    challenge_id=challenge['challenge']['challenge_id'], signature=signature))
+            except EnvironmentsStoreError as rejected:
+                raise ApiError(rejected.status, rejected.code, str(rejected)) from None
+        if paired.get('paired_device_id') != body['device_id']:
+            raise ApiError(409, 'REMOTE_PAIRING_UNCONFIRMED', 'Remote device pairing could not be confirmed')
+        cloud.record_runtime_pairing(spec, env['install_job_id'], body['device_id'])
+        return {'env_id': env_id, 'paired': True}
+
+    def cloud_status(self, auth, env_id):
+        store, env, spec = self.cloud_catalog_entry(auth, env_id)
+        metrics = store.cloud.probe_runtime(spec, env['install_job_id'])
+        gateway = self.app.services.get('mimi_orchestration_gateway')
+        session = gateway.policy.remote_session(auth, env_id) if gateway else None
+        started = (session or {}).get('started_at')
+        metrics['session_uptime_seconds'] = int(max(0, time.time() - started)) if started else None
+        return {'env_id': env_id, 'metrics': metrics}
+
+    def cloud_desktop(self, auth, env_id):
+        view = self.cloud_status(auth, env_id)
+        if view['metrics'].get('display_present') is False:
+            return dict(view, supported=False, reason='GUI_UNSUPPORTED_HEADLESS')
+        gateway = self.app.services.get('mimi_orchestration_gateway')
+        session = gateway.policy.remote_session(auth, env_id) if gateway else None
+        if session is None:
+            return dict(view, supported=False, reason='REMOTE_BROWSER_SESSION_UNAVAILABLE')
+        return dict(view, supported=True, transport='wpe-viewport',
+                    session_id=session['session_id'], lease_id=session['lease_id'])
+
+    def cloud_browser(self, auth, env_id, sid, lease_id, operation, body):
+        from deploy.mimi_cli.cloud_onboarding import _REMOTE_BROWSER_OPS
+        from deploy.mimi_cli.mimi_environment import paired_remote_target
+
+        if operation not in _REMOTE_BROWSER_OPS or not isinstance(body, dict):
+            raise ApiError(400, 'BROWSER_BAD_REQUEST', 'Invalid remote browser request')
+        store, _, _ = self.cloud_catalog_entry(auth, env_id)
+        gateway = self.app.services.get('mimi_orchestration_gateway')
+        authorized = gateway.policy.remote_session(auth, env_id, session_id=sid) if gateway else None
+        if not authorized or authorized['lease_id'] != lease_id:
+            raise ApiError(403, 'REMOTE_BROWSER_SESSION_DENIED', 'Remote browser session unavailable')
+        env, manager, spec, host = paired_remote_target(store, env_id, sid, scope=(auth['principal'], auth['profile']))
+        if env.lease_id != lease_id:
+            raise ApiError(409, 'REMOTE_ENVIRONMENT_CHANGED', 'Remote environment binding changed')
+        now = time.monotonic()
+        handle = body.get('handle')
+        if operation != 'open' and not isinstance(handle, str):
+            raise ApiError(400, 'BROWSER_BAD_REQUEST', 'Browser handle required')
+        with self.lock:
+            self.cloud_handles = {k: v for k, v in self.cloud_handles.items() if v > now}
+            if operation != 'open' and (lease_id, sid, handle) not in self.cloud_handles:
+                raise ApiError(410, 'BROWSER_HANDLE_EXPIRED', 'Reopen the remote viewport')
+        reply = manager.request_runtime(spec, host, dict(session_id=sid, operation=operation, body=body))
+        if reply.get('status') != 200:
+            error = (reply.get('result') or {}).get('error') or {}
+            status = reply.get('status')
+            if status not in (400, 401, 403, 409, 410, 503):
+                status = 502
+            raise ApiError(status, error.get('code', 'REMOTE_BROWSER_UNAVAILABLE'), 'Remote browser operation unavailable')
+        result = reply['result']
+        with self.lock:
+            if operation in ('open', 'renew') and isinstance(result.get('handle'), str):
+                self.cloud_handles[(lease_id, sid, result['handle'])] = time.monotonic() + 35
+            elif operation == 'disconnect':
+                self.cloud_handles.pop((lease_id, sid, handle), None)
+        return result
 
     def _target(self, identity, sid):
         policy = self.policy(identity, sid)
@@ -167,6 +305,38 @@ class DesktopTargets:
         sid = getattr(turn, 'session_id', None)
         trusted_key = (*binding.scope, sid)
         descriptor = binding.validate()
+        admission = self._turn_admission(binding, descriptor)
+        agent._mimi_remote_admission = admission
+        if admission is not None:
+            # C0 can coordinate and query the Harness. General local tools are
+            # fenced for the duration of a remote-bound turn.
+            from agent.tool_guardrails import ToolGuardrailDecision
+            from mimi_orchestration.gateway import METHODS
+            allowed = {f'mimi_{name}' for name in METHODS}
+            guardrails = agent._tool_guardrails
+            before_call = guardrails.before_call
+
+            def remote_tool_check(name, args):
+                if name not in allowed:
+                    return ToolGuardrailDecision(action='block', code='REMOTE_ENVIRONMENT_REQUIRED',
+                        message='Use managed orchestration for execution on the selected remote environment',
+                        tool_name=name)
+                return before_call(name, args)
+
+            guardrails.before_call = remote_tool_check
+            tools = getattr(agent, 'tools', None)
+            names = getattr(agent, 'valid_tool_names', None)
+            agent._mimi_window_tool_guard = None
+            agent.tools = [tool for tool in (tools or ()) if tool.get('function', {}).get('name') in allowed]
+            agent.valid_tool_names = set(names or ()) & allowed
+            try:
+                with bind_turn_gui_context(None):
+                    yield
+            finally:
+                guardrails.before_call = before_call
+                agent.tools = tools
+                agent.valid_tool_names = names
+            return
         origin_key = (*binding.scope, descriptor.get('native_sid', sid))
         fresh = self.app.services['ui26.identity_for'](self.selector)
         with self.lock:
@@ -238,6 +408,17 @@ class DesktopTargets:
 
 
 def register(app):
+    # The native gateway needs the persisted selection on its first turn,
+    # before the settings catalog has received an HTTP request after restart.
+    from pathlib import Path
+    state_root = app.services.get('v18_state_root')
+    if (state_root and (Path(state_root) / 'environments_sync.sqlite3').is_file()
+            and app.services.get('environments_store') is None):
+        from server.features.providers_env.environments_store import EnvironmentsStore
+        app.services['environments_store'] = EnvironmentsStore(
+            state_root, cloud_manager=app.services.get('cloud_onboarding'),
+            ssh_runner=app.services.get('cloud_ssh_runner'))
+
     def service():
         value = app.services.get('desktop_target')
         if not isinstance(value, DesktopTargets):
@@ -262,3 +443,92 @@ def register(app):
         check = svc.credential_check(request, body['session_id'])
         with svc.lock:
             return svc.select(request.auth, body['session_id'], body['target_id'], credential_check=check)
+
+
+    def cloud_call(request, handler):
+        from deploy.mimi_cli.cloud_onboarding import CloudOnboardingError, SSHHostKeyError
+        from deploy.mimi_cli.mimi_environment import EnvironmentErrorBase
+        from subprocess import TimeoutExpired
+        svc = service()
+        svc.credential_check(request)()
+        try:
+            return handler(svc)
+        except SSHHostKeyError as exc:
+            raise ApiError(403, exc.code, str(exc)) from None
+        except (CloudOnboardingError, EnvironmentErrorBase) as exc:
+            raise ApiError(409, exc.code, str(exc)) from None
+        except (TimeoutExpired, OSError, ValueError):
+            raise ApiError(502, 'REMOTE_ENVIRONMENT_UNAVAILABLE', 'Remote environment did not return a valid response') from None
+
+    @app.route('GET', BASE + '/cloud/<env_id>/status')
+    def cloud_status(request, env_id):
+        return cloud_call(request, lambda svc: svc.cloud_status(request.auth, env_id))
+
+    @app.route('POST', BASE + '/cloud/<env_id>/<operation>')
+    def cloud_control(request, env_id, operation):
+        if operation not in ('install', 'start', 'stop', 'pair'):
+            raise ApiError(400, 'INVALID_SERVICE_OPERATION', 'Unknown remote service operation')
+        def control(svc):
+            if operation == 'pair':
+                return svc.pair_cloud_runtime(request.auth, env_id)
+            store, env, spec = svc.cloud_catalog_entry(request.auth, env_id)
+            if operation == 'install':
+                from server.features.providers_env.environments_store import EnvironmentsStoreError
+                try:
+                    installed = store.install_cloud_pc(env_id, payload={
+                        'principal': request.auth['principal'], 'profile': request.auth['profile'],
+                    })
+                except EnvironmentsStoreError as exc:
+                    raise ApiError(exc.status, exc.code, str(exc)) from None
+                return {k: installed.get(k) for k in ('env_id', 'status', 'install_job_id')}
+            return store.cloud.control_runtime(spec, env['install_job_id'], operation)
+        return cloud_call(request, control)
+
+    @app.route('GET', BASE + '/cloud/<env_id>/viewport')
+    def cloud_desktop(request, env_id):
+        return cloud_call(request, lambda svc: svc.cloud_desktop(request.auth, env_id))
+
+    @app.route('POST', BASE + '/cloud/<env_id>/browser/<operation>')
+    def cloud_browser(request, env_id, operation):
+        data = request.json
+        if (not isinstance(data, dict) or set(data) != {'session_id', 'lease_id', 'body'}
+                or not all(isinstance(data[key], str) and data[key] for key in ('session_id', 'lease_id'))):
+            raise ApiError(400, 'BROWSER_BAD_REQUEST', 'Remote session binding required')
+        return cloud_call(request, lambda svc: svc.cloud_browser(
+            request.auth, env_id, data['session_id'], data['lease_id'], operation, data['body']))
+
+
+    @app.route('POST', BASE + '/runtime_stream')
+    def runtime_stream(request):
+        # Called on the remote Harness via its loopback owner session. Use the
+        # existing BrowserHostService and its Selkies manager for this session.
+        from server.features.browser_runtime import feature as browser_feature
+        data = request.json
+        if not isinstance(data, dict) or set(data) != {'session_id', 'operation', 'body'}:
+            raise ApiError(400, 'BROWSER_BAD_REQUEST', 'Remote stream session required')
+        sid, operation, body = data['session_id'], data['operation'], data['body']
+        if not browser_feature.text(sid) or operation not in ('open', 'frame') or not isinstance(body, dict):
+            raise ApiError(400, 'BROWSER_BAD_REQUEST', 'Invalid remote stream request')
+        svc = service()
+        svc.credential_check(request, sid)()
+        svc._identity(request.auth, sid)
+        browser = app.services.get('browser_runtime')
+        if browser is None:
+            raise ApiError(503, 'BROWSER_UNAVAILABLE', 'WPE session unavailable')
+        try:
+            if operation == 'open':
+                result = browser.call('open', {'session_id': sid}, request.auth)
+                browser.call('stream_status', {'session_id': sid}, request.auth)
+                if not browser_feature.state(result):
+                    raise ApiError(503, 'BROWSER_UNKNOWN', 'Invalid browser state')
+            else:
+                import base64
+                result = browser.call('frame', body, request.auth)
+                if not browser_feature.frame(result):
+                    raise ApiError(503, 'BROWSER_UNKNOWN', 'Invalid browser frame')
+                browser.service.streams.record_frame(sid, base64.b64decode(result['frame']['data_base64']))
+            return result
+        except ApiError:
+            raise
+        except Exception as exc:
+            browser_feature._raise_typed(exc, 'Remote browser stream unavailable')

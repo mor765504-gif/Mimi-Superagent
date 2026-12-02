@@ -816,6 +816,8 @@ class HostPolicy:
             return False
         refs = rule.get('refs')
         rule_sha = rule.get('expected_sha256') or rule.get('sha256')
+        if refs and task.get('remote_admission'):
+            return False  # Requires a remote artifact receipt.
         base_dir_raw = (
             task.get('cwd')
             or (event.get('cwd') if isinstance(event, dict) else None)
@@ -1474,6 +1476,101 @@ class HostPolicy:
             parent.session_cwd = metadata['cwd']
             return ctx, parent, settings, copy_context()
 
+    def _desktop_service(self):
+        return getattr(self.runner, '_mimi_desktop_targets', None)
+
+    def _remote_target(self, binding):
+        desktop = self._desktop_service()
+        ref = binding.get('ui26_turn_ref')
+        if desktop is None or not isinstance(ref, dict):
+            raise ValueError('WAIT_ENVIRONMENT')
+        try:
+            descriptor = _ui26_native_turn().validate_ref(self.runner, ref)
+            target = desktop.remote_target_for_turn(ref, binding['environment_ref'], descriptor)
+        except Exception as exc:
+            raise ValueError('WAIT_ENVIRONMENT:remote_authority_unavailable') from exc
+        env = target[0]
+        if any(binding.get(k) != getattr(env, k) for k in ('environment_id', 'node_id', 'lease_id')):
+            raise ValueError('WAIT_ENVIRONMENT:remote_lease_changed')
+        if env.lifecycle_state not in ('ready', 'running'):
+            raise ValueError('WAIT_ENVIRONMENT:remote_service_stopped')
+        return target
+
+    def pin_plan_environments(self, ctx, args, turn, agent):
+        """Stamp a trusted selection into the task row before the scheduler wakes."""
+        from .contracts import ContractError, stable_id
+        desktop = self._desktop_service()
+        if desktop is None or ctx.get('ui26_turn_ref') is None:
+            return args
+        store = self.runtime.store
+        key = stable_id(ctx['scope_ref'], ctx['principal_ref'], args['request_id'])
+        with store.lock:
+            old = store.get('decisions', key)
+            previous_nodes = json.loads(old['body'])['payload'].get('nodes') if old else None
+        if previous_nodes is not None:
+            # Replay the original host decision, even when the selection has moved.
+            pinned_by_key = {node['node_key']: node for node in previous_nodes}
+        else:
+            pinned_by_key = {}
+        admitted = getattr(agent, '_mimi_remote_admission', None)
+        if not isinstance(args['nodes'], (list, tuple)):
+            raise ContractError('INVALID_ARGUMENTS')
+        if admitted and admitted.get('error') and previous_nodes is None:
+            raise ContractError('WAIT_ENVIRONMENT:' + admitted['error'])
+        nodes = []
+        for node in args['nodes']:
+            if not isinstance(node, dict):
+                raise ContractError('INVALID_ARGUMENTS')
+            persisted = pinned_by_key.get(node.get('node_key'), {})
+            decision = persisted.get('remote_admission') if previous_nodes is not None else admitted
+            if not decision:
+                if {'remote_admission', 'lease_id', 'backend_kind'} & set(node):
+                    raise ContractError('ENVIRONMENT_BINDING_FORBIDDEN')
+                nodes.append(node)
+                continue
+            # Retain the caller's original input for idempotency comparisons.
+            if {'remote_admission', 'lease_id', 'backend_kind'} & set(node):
+                raise ContractError('ENVIRONMENT_BINDING_FORBIDDEN')
+            pin = decision['pin']
+            original = {key: node[key] for key in ('environment_ref', 'environment_id', 'node_id') if key in node}
+            nodes.append(dict(node, **{
+                'remote_admission': {'pin': pin, 'original': original},
+                'environment_ref': pin['provider_ref'], 'environment_id': pin['environment_id'],
+                'node_id': pin['node_id'], 'lease_id': pin['lease_id'],
+            }))
+        return dict(args, nodes=nodes)
+
+    def remote_session(self, auth, env_id, *, session_id=None):
+        """Find the latest launch whose pinned turn and pairing still belong to this owner."""
+        if self.runtime is None:
+            return None
+        store = self.runtime.store
+        with store.lock:
+            tasks = [task for task in store.all('tasks') if task.get('environment_ref') == env_id
+                     and task.get('remote_admission') and task.get('current_attempt')]
+        for task in sorted(tasks, key=lambda row: row.get('created', 0), reverse=True):
+            with store.lock:
+                attempt = store.get('attempts', task['current_attempt']) or {}
+            binding = attempt.get('execution_binding') or {}
+            ref = binding.get('ui26_turn_ref') or {}
+            allowed = auth.get('allowed_sessions', ())
+            if ref.get('scope') != [auth.get('principal'), auth.get('profile')]:
+                continue
+            try:
+                descriptor = _ui26_native_turn().validate_ref(self.runner, ref)
+                if not any(descriptor.get(key) in allowed for key in ('native_sid', 'effective_native_sid')):
+                    continue
+                self._remote_target(binding)
+            except Exception:
+                continue
+            bridge = getattr(self.runner, '_mimi_cloud_bridge', None)
+            if bridge is not None:
+                sid, _ = bridge.location(task['current_attempt'])
+                if sid and (session_id is None or sid == session_id):
+                    return {'session_id': sid, 'lease_id': binding['lease_id'],
+                            'started_at': bridge.started_at(task['current_attempt'])}
+        return None
+
     def _resolve_common(self, task):
         bound = self.parents.get((task.get('principal_ref'), task.get('scope_ref')))
         if bound is None:
@@ -1484,6 +1581,21 @@ class HostPolicy:
         rule = settings.get('execution_profiles', {}).get(task.get('execution_profile_ref'))
         if not isinstance(rule, dict) or rule.get('source_profile') != _profile_name(turn.source):
             return None, 'WAIT_CAPABILITY'
+        if task.get('remote_admission') or task.get('backend_kind') == 'cloud_harness':
+            if rule.get('executor_ref') is not None:
+                return None, 'WAIT_CAPABILITY'
+            try:
+                env, _, _, _ = self._remote_target(task)
+            except (ValueError, RuntimeError, PermissionError):
+                return None, 'WAIT_ENVIRONMENT'
+            capacities = settings.get('resource_capacities', {})
+            if not capacities or any(type(v) is not int or v < 1 for v in capacities.values()):
+                return None, 'WAIT_RESOURCE'
+            return (turn, parent, settings, context, rule, capacities, env.workspace_root,
+                    dict(backend_kind='cloud_harness', environment_id=env.environment_id,
+                         node_id=env.node_id, lease_id=env.lease_id)), None
+        if str(task.get('environment_id', '')).startswith(('env:remote_host:', 'env:cloud_vm:')):
+            return None, 'WAIT_ENVIRONMENT'
         env = settings.get('environments', {}).get(task.get('environment_ref'))
         cwd = getattr(parent, 'session_cwd', None) or (None if task.get('ui26_turn_ref') is not None else os.getcwd())
         if not isinstance(env, dict) or not cwd or not env.get('cwd'):
@@ -1501,6 +1613,8 @@ class HostPolicy:
         if reason:
             return None, reason
         turn, parent, settings, context, rule, capacities, cwd, env_meta = resolved
+        if env_meta.get('backend_kind') == 'cloud_harness':
+            return None, 'WAIT_ENVIRONMENT'
         # An external profile is never a fallback to native model execution.
         if rule.get('executor_ref') is not None:
             return None, 'WAIT_CAPABILITY'
@@ -1651,6 +1765,11 @@ class HostPolicy:
         common, reason = self._resolve_common(task)
         if reason:
             return {'status': reason}
+        if common[7].get('backend_kind') == 'cloud_harness':
+            turn = common[0]
+            return dict(common[7], ui26_turn_ref=task.get('ui26_turn_ref'),
+                        resource_capacities=dict(common[5]), native_session_key=turn.session_key,
+                        native_profile_ref=_profile_name(turn.source))
         if common[4].get('executor_ref') is not None:
             return self._external_binding(task, common)
         resolved, reason = self._resolve(task)
@@ -1698,6 +1817,151 @@ class HostPolicy:
                     ui26_turn_ref=ref, ui26_runner=self.runner)
 
 
+class CloudHarnessBridge:
+    """Runs one remote Harness turn per durable NativeExecutor reservation."""
+
+    def __init__(self, policy):
+        self.policy = policy
+        self.instance_id = uuid.uuid4().hex
+        self.jobs = {}
+
+    def attach(self, executor):
+        self.executor = executor
+
+    def capabilities(self, binding=None):
+        return dict(kind='agent_task', backend_kind='cloud_harness', live_input=False,
+                    resume=False, native_session_id=True, cancel_receipt=True)
+
+    def preflight(self, binding):
+        if binding.get('context_refs') or (binding.get('recovery_context') or {}).get('inputs'):
+            return {'status': 'WAIT_CAPABILITY', 'waiting_reason': 'remote_context_transfer_required'}
+        try:
+            self.policy._remote_target(binding)
+        except (ValueError, PermissionError, RuntimeError):
+            return {'status': 'WAIT_CAPABILITY', 'waiting_reason': 'remote_environment_unavailable'}
+        return None
+
+    def start(self, attempt_id, basis, binding, native_ref):
+        job = asyncio.create_task(self._submit(attempt_id, basis, binding))
+        self.jobs[attempt_id] = job
+        job.add_done_callback(lambda _: self.jobs.pop(attempt_id, None))
+
+    def location(self, attempt_id):
+        for event in self.executor.read_events(attempt_id):
+            if event['kind'] == 'execution_started' and event.get('remote_run_id'):
+                return event['remote_session_id'], event['remote_run_id']
+        return None, None
+
+    def started_at(self, attempt_id):
+        return next((event.get('occurred_at') for event in self.executor.read_events(attempt_id)
+                     if event['kind'] == 'execution_started'), None)
+
+    async def _request(self, binding, payload, receive, *, timeout):
+        _, manager, spec, host = self.policy._remote_target(binding)
+        argv = await asyncio.to_thread(manager.runtime_request_argv, spec, host)
+        data = json.dumps(payload, ensure_ascii=False).encode()
+        if len(data) > 1024 * 1024:
+            raise ValueError('remote_request_too_large')
+        async with asyncio.timeout(timeout):
+            process = await asyncio.create_subprocess_exec(
+                *argv, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL, limit=1024 * 1024,
+            )
+            try:
+                process.stdin.write(data)
+                await process.stdin.drain()
+                process.stdin.close()
+                async for line in process.stdout:
+                    receive(json.loads(line))
+                if await process.wait() != 0:
+                    raise RuntimeError('remote_transport_failed')
+            finally:
+                if process.returncode is None:
+                    try:
+                        process.kill()
+                    except ProcessLookupError:
+                        pass
+                    await process.wait()
+
+    async def _submit(self, attempt_id, basis, binding):
+        def receive(row):
+            event = row.get('event') or {}
+            if event.get('type') == 'turn.started' and row.get('run_id') and row.get('session_id'):
+                self.executor.bind_session(attempt_id, row['session_id'])
+                self.executor.event(attempt_id, 'execution_started', dict(
+                    basis=basis, environment_id=binding['environment_id'], node_id=binding['node_id'],
+                    remote_session_id=row['session_id'], remote_run_id=row['run_id'], occurred_at=time.time()))
+                if self.executor._row(attempt_id)['stop_id']:
+                    asyncio.create_task(self.stop_remote(attempt_id))
+            result = row.get('result')
+            if result:
+                self._finish(attempt_id, basis, result)
+
+        try:
+            await self._request(binding, {'operation': 'submit', 'goal': binding['goal']}, receive, timeout=3600)
+        except (ValueError, OSError, RuntimeError, PermissionError, TimeoutError):
+            self.executor.event(attempt_id, 'execution_error', {
+                'error_class': 'REMOTE_TRANSPORT_UNKNOWN', 'retry_state': 'RECONCILING'})
+        if self.executor._row(attempt_id)['phase'] in ('BOUND', 'RUNNING'):
+            self.executor.event(attempt_id, 'execution_error', {
+                'error_class': 'REMOTE_OUTCOME_UNKNOWN', 'retry_state': 'RECONCILING'})
+
+    def _finish(self, attempt_id, basis, result):
+        status = result.get('status')
+        sid, rid = self.location(attempt_id)
+        if rid is None or (result.get('session_id'), result.get('run_id')) != (sid, rid):
+            return
+        if status not in ('completed', 'failed', 'cancelled', 'interrupted'):
+            return
+        receipt_id = f'remote:{rid}:result'
+        summary = result.get('plain_text')
+        self.executor.event(attempt_id, 'execution_finished', dict(
+            basis=basis, receipt_id=receipt_id, result_ref=receipt_id,
+            receipt={'results': [{'status': status, 'summary': summary if isinstance(summary, str) else ''}],
+                     'remote_session_id': sid, 'remote_run_id': rid}))
+        # The remote turn's terminal state confirms the turn ended. Separate
+        # background processes or descendant tools have no quiet receipt here.
+        self.executor.event(attempt_id, 'execution_quiet', {
+            'reason': 'remote_harness_turn_terminal', 'remote_run_id': rid})
+
+    async def reconcile(self, attempt_id, row):
+        if row['phase'] == 'TERMINAL' or attempt_id in self.jobs:
+            return
+        sid, rid = self.location(attempt_id)
+        if rid is None:
+            return
+        try:
+            await self._request(row['content']['execution_binding'],
+                {'operation': 'read', 'session_id': sid, 'run_id': rid},
+                lambda response: self._finish(attempt_id, row['content']['basis'], response['result']),
+                timeout=30)
+        except (ValueError, OSError, RuntimeError, PermissionError, TimeoutError):
+            return
+
+    def stop(self, attempt_id):
+        # NativeExecutor already wrote the stop request. A local SSH process
+        # ending is insufficient to claim the remote turn stopped.
+        return False
+
+    async def stop_remote(self, attempt_id):
+        row = self.executor._row(attempt_id)
+        sid, rid = self.location(attempt_id)
+        if not row or not row['stop_id'] or rid is None:
+            return False
+        results = []
+        try:
+            await self._request(row['content']['execution_binding'],
+                {'operation': 'stop', 'session_id': sid, 'run_id': rid, 'stop_id': row['stop_id']},
+                lambda reply: results.append(reply['result']), timeout=20)
+        except (ValueError, OSError, RuntimeError, PermissionError, TimeoutError):
+            return False
+        return bool(results and results[0].get('status') in ('stopping', 'cancelled', 'stopped', 'completed'))
+
+    def snapshot(self, attempt_id):
+        sid, rid = self.location(attempt_id)
+        return {'known': rid is not None, 'session_id': sid, 'run_id': rid}
+
+
 class GatewayService:
     def __init__(self, runtime, policy, loop, *, accepting=True):
         self.runtime, self.policy, self.loop = runtime, policy, loop
@@ -1730,6 +1994,10 @@ class GatewayService:
             return {**snap, 'tasks': snap['task_tree'], 'count': len(snap['task_tree'])}
         from .contracts import ContractError
         try:
+            if method == 'submit_plan':
+                pin = getattr(self.policy, 'pin_plan_environments', None)
+                if pin is not None:
+                    args = pin(ctx, args, turn, agent)
             res = getattr(self.runtime, method)(ctx, **args)
             if method != 'status' and isinstance(res, dict) and 'wake_owner_state' not in res:
                 res = dict(res, wake_owner_state=owner_state)
@@ -1922,7 +2190,25 @@ async def start_gateway(runner):
             oar_adapter.workdir_leases = workdir_leases
             oar_adapter.mcp_bridge = mcp_bridge
     runner._mimi_inference_ports = catalog.inference_ports(policy.authorize_inference) if catalog else {}
-    runtime.adapter = ExecutorRouter(store, adapter, process_adapter, oar_adapter)
+    cloud = getattr(runner, '_mimi_cloud_bridge', None)
+    if cloud is None:
+        cloud = runner._mimi_cloud_bridge = CloudHarnessBridge(policy)
+
+    class CloudExecutor(NativeExecutor):
+        async def request_stop(self, attempt_id, native_ref, stop_id):
+            outcome = await super().request_stop(attempt_id, native_ref, stop_id)
+            if outcome.get('error') == 'stop_unconfirmed' and await self.bridge.stop_remote(attempt_id):
+                return {'status': 'STOP_REQUESTED', 'native_ref': native_ref}
+            return outcome
+
+    class CloudRouter(ExecutorRouter):
+        def _backend(self, binding):
+            if (binding or {}).get('backend_kind') == 'cloud_harness':
+                return cloud_executor
+            return super()._backend(binding)
+
+    cloud_executor = CloudExecutor(host_db._conn, cloud, runtime.record_native_event, lock=host_db._lock)
+    runtime.adapter = CloudRouter(store, adapter, process_adapter, oar_adapter)
     policy.runtime = runtime
     _install_collab_store_observer(store, policy)
     await policy.restore_accepted(store)

@@ -8,6 +8,8 @@ import {trackedBeam} from '../web/shared/ui/motion.js';
 import workshopRedo from '../web/features/workshop_redo/feature.js';
 import {createController} from '../web/features/workshop_hold_stop/feature.js';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+import { computeLayerPalette, OPTICAL_LAYER_SPECS } from '../web/shared/optical/motion-v4.js';
 
 import {
   beam,
@@ -499,10 +501,13 @@ try:
 finally:
     cleanup(); run(rt.close()); loop.call_soon_threadsafe(loop.stop); thread.join(5); loop.close(); conn.close(); core.close()
 `;
-  const result = spawnSync(path.join(os.homedir(), 'Dev/vnext18-runtime/venv/bin/python'),
+  const runtimePython = path.join(os.homedir(), 'Dev/vnext18-runtime/venv/bin/python');
+  const python = process.env.PYTHON || (fs.existsSync(runtimePython) ? runtimePython : 'python3');
+  const result = spawnSync(python,
     ['-B', '-c', script, temp], {cwd:REPO_ROOT, encoding:'utf8', timeout:30000,
       env:{...process.env, TMPDIR:temp, PYTHONDONTWRITEBYTECODE:'1'}});
-  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr || result.stdout || `Python exited with ${result.signal}`);
   return JSON.parse(result.stdout);
 }
 
@@ -849,43 +854,61 @@ test('9b. trackedBeam onPaint handles non-Array HTMLCollection packet children',
 });
 
 // Opt in with V18_REAL_BEAM_BROWSER=1. Isolated Chrome profile + file source
-// over CDP pipe only: this is real layout/rAF regression, not native business replay.
-test('10. real Chromium: replacement endpoints retain visible, moving SVG over multiple frames',
-  {skip:process.env.V18_REAL_BEAM_BROWSER !== '1', timeout:20000}, async t => {
+// over loopback CDP only: this is real layout/rAF regression, not native business replay.
+test('10. real Chromium: V4.1 beam and activity motion across four theme combinations',
+  {skip:process.env.V18_REAL_BEAM_BROWSER !== '1', timeout:60000}, async t => {
   const temp=fs.mkdtempSync(path.join(os.tmpdir(),'v18-real-beam-'));
   t.after(()=>fs.rmSync(temp,{recursive:true,force:true}));
   const chrome=spawn(process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     ['--headless=new','--no-first-run','--no-default-browser-check','--disable-background-networking',
       '--disable-component-update','--disable-sync','--disable-extensions',
+      '--disable-features=MediaRouter,OptimizationHints','--password-store=basic','--use-mock-keychain',
       '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
-      '--allow-file-access-from-files','--remote-debugging-pipe',`--user-data-dir=${temp}/profile`,'about:blank'],
-    {stdio:['ignore','ignore','pipe','pipe','pipe'],env:{...process.env,TMPDIR:temp}});
-  let stderr='';chrome.stderr.on('data',chunk=>stderr+=chunk);chrome.on('error',error=>stderr+=error.message);
+      '--allow-file-access-from-files','--remote-debugging-port=0',`--user-data-dir=${temp}/profile`,'about:blank'],
+    {stdio:['ignore','ignore','pipe']});
+  let stderr='';
+  let launchError;
+  chrome.stderr.on('data',chunk=>stderr+=chunk);
+  chrome.on('error',error=>{launchError=error;});
+  let socket;
   t.after(()=>{
-    chrome.kill();chrome.stdio[3].destroy();chrome.stdio[4].destroy();chrome.stderr.destroy();chrome.unref();
+    socket?.close();chrome.kill();chrome.stderr.destroy();chrome.unref();
   });
-  let seq=0,buffer='';const pending=new Map();
-  chrome.stdio[4].on('data',chunk=>{
-    buffer+=chunk;
-    let end;
-    while((end=buffer.indexOf('\0'))>=0){
-      const raw=buffer.slice(0,end);buffer=buffer.slice(end+1);if(!raw)continue;
-      const message=JSON.parse(raw),waiter=pending.get(message.id);
-      if(waiter){pending.delete(message.id);message.error?waiter.reject(Error(JSON.stringify(message.error))):waiter.resolve(message.result);}
-    }
+  const portFile = path.join(temp, 'profile', 'DevToolsActivePort');
+  for (let attempt = 0; !fs.existsSync(portFile) && attempt < 400; attempt += 1) {
+    if (launchError || chrome.exitCode !== null) break;
+    await delay(50);
+  }
+  assert.ifError(launchError);
+  assert.ok(fs.existsSync(portFile), `Chrome CDP did not start: ${stderr}`);
+  const [port] = fs.readFileSync(portFile, 'utf8').split('\n');
+  const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  socket = new WebSocket(pages.find(page => page.type === 'page').webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    socket.addEventListener('open', resolve, {once:true});
+    socket.addEventListener('error', reject, {once:true});
   });
-  chrome.on('exit',(code,signal)=>{for(const waiter of pending.values())waiter.reject(Error('Chrome exited: '+JSON.stringify({code,signal,stderr})));pending.clear();});
-  const cdp=(method,params={},sessionId)=>new Promise((resolve,reject)=>{
+  let seq=0;
+  const pending=new Map();
+  socket.addEventListener('message', event => {
+    const message=JSON.parse(event.data),waiter=pending.get(message.id);
+    if(waiter){pending.delete(message.id);message.error?waiter.reject(Error(JSON.stringify(message.error))):waiter.resolve(message.result);}
+  });
+  socket.addEventListener('close', () => {
+    for (const waiter of pending.values()) waiter.reject(Error('Chrome CDP closed: '+stderr));
+    pending.clear();
+  });
+  const cdp=(method,params={})=>new Promise((resolve,reject)=>{
     const id=++seq;
-    const timer=setTimeout(()=>{pending.delete(id);reject(Error('CDP timeout: '+method+'; '+stderr));},5000);
+    const timer=setTimeout(()=>{pending.delete(id);reject(Error('CDP timeout: '+method+'; '+stderr));},15000);
     pending.set(id,{resolve:value=>{clearTimeout(timer);resolve(value);},reject:error=>{clearTimeout(timer);reject(error);}});
-    chrome.stdio[3].write(JSON.stringify({id,method,params,...(sessionId?{sessionId}:{})})+'\0');
+    socket.send(JSON.stringify({id,method,params}));
   });
   const origin=pathToFileURL(FRONTEND_DIR).href;
-  const target=await cdp('Target.createTarget',{url:'about:blank'});
-  const {sessionId}=await cdp('Target.attachToTarget',{targetId:target.targetId,flatten:true});
-  await cdp('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false},sessionId);
-  await cdp('Page.navigate',{url:origin+'/web/shared/ui/motion.js'},sessionId);
+  const themeMatrix = ['mist-blue', 'quiet-violet'].flatMap(theme => ['light', 'dark'].map(appearance => [theme, appearance]));
+  await cdp('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
+  await cdp('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion', value:'no-preference'}]});
+  await cdp('Page.navigate',{url:origin+'/web/shared/ui/motion.js'});
   // Runtime.evaluate below imports the fixed candidate's actual ES modules.
   const result=await cdp('Runtime.evaluate',{awaitPromise:true,returnByValue:true,expression:`(async()=>{
     const {trackedBeam}=await import('${origin}/web/shared/ui/motion.js');
@@ -893,14 +916,15 @@ test('10. real Chromium: replacement endpoints retain visible, moving SVG over m
     const style=document.createElement('link');style.rel='stylesheet';style.href='${origin}/web/shared/workshop/lanes.css';document.head.append(style);
     await new Promise((resolve,reject)=>{style.onload=resolve;style.onerror=reject;});
     const frame=()=>new Promise(requestAnimationFrame), results=[];
-    for(const theme of ['mist-blue','quiet-violet']){
+    for(const [theme, appearance] of ${JSON.stringify(themeMatrix)}){
       document.documentElement.dataset.colorTheme=theme;
+      document.documentElement.dataset.theme=appearance;
       document.documentElement.dataset.presentationMode='normal';
       const host=document.createElement('div');document.body.append(host);
       const render=x=>{host.innerHTML='<i style="position:fixed;left:40px;top:200px;width:8px;height:8px"></i><i style="position:fixed;left:'+x+'px;top:100px;width:8px;height:8px"></i>';};
       render(500);let painted=0;
       const abort=new AbortController();
-      trackedBeam(document,()=>[...host.children],{signal:abort.signal,onPaint:()=>painted++});
+      trackedBeam(document,()=>[...host.children],{durationMs:2400,signal:abort.signal,onPaint:()=>painted++});
       const svg=document.querySelector('.beam-svg'), old=[...host.children];render(520);
       const samples=[];
       for(let i=0;i<12;i++){
@@ -910,7 +934,9 @@ test('10. real Chromium: replacement endpoints retain visible, moving SVG over m
         samples.push({connected:svg.isConnected,width:box.width,height:box.height,d,
           opacity:Number(getComputedStyle(svg).opacity),color:getComputedStyle(bodyNode).fill});
       }
-      results.push({theme,detached:old.every(node=>!node.isConnected&&node.getBoundingClientRect().width===0),painted,samples});
+      const stops = [...svg.querySelectorAll('linearGradient')][2].querySelectorAll('stop');
+      results.push({theme, appearance, stopColors:[...stops].map(stop=>stop.getAttribute('stop-color')),
+        detached:old.every(node=>!node.isConnected&&node.getBoundingClientRect().width===0),painted,samples});
       abort.abort();host.remove();
       if(getActiveBeamCount()!==0)throw Error('flight leaked');
     }
@@ -946,19 +972,94 @@ test('10. real Chromium: replacement endpoints retain visible, moving SVG over m
       host.remove();
     }
     return {results,clipping};
-  })()`},sessionId);
+  })()`});
   assert.equal(result.exceptionDetails,undefined,JSON.stringify(result.exceptionDetails));
+  assert.equal(result.result.value.results.length,4);
   for(const item of result.result.value.results){
     assert.equal(item.detached,true);assert.equal(item.painted,1);
     assert.equal(item.samples.length,12);
-    assert.ok(item.samples.every(sample=>sample.connected&&sample.width>0&&sample.height>0));
+    assert.ok(item.samples.every(sample=>sample.connected&&sample.width>0&&sample.height>0),
+      `${item.theme} ${item.appearance} frames: ${JSON.stringify(item.samples.map(({connected,width,height})=>({connected,width,height})))}`);
     const visible=item.samples.filter(sample=>sample.opacity>0&&sample.d.endsWith(' Z'));
     assert.ok(visible.length>=8,JSON.stringify(item));
     assert.ok(new Set(visible.map(sample=>sample.d)).size>=8);
+    const palette = computeLayerPalette(OPTICAL_LAYER_SPECS[2], item.theme, item.appearance === 'dark');
+    assert.deepEqual(item.stopColors, palette.stopColors, `${item.theme} ${item.appearance} gradient`);
     console.log(JSON.stringify({boundary:'REAL_CHROMIUM_LAYOUT_SYNTHETIC_ENDPOINTS',theme:item.theme,
-      connectedFrames:item.samples.length,visibleFrames:visible.length,movingPaths:new Set(visible.map(sample=>sample.d)).size,
+      appearance:item.appearance,connectedFrames:item.samples.length,visibleFrames:visible.length,movingPaths:new Set(visible.map(sample=>sample.d)).size,
       color:visible[0].color}));
   }
   assert.equal(result.result.value.clipping.length,2);
   console.log(JSON.stringify({boundary:'REAL_CHROMIUM_SYNTHETIC_CLIPPING',checks:result.result.value.clipping}));
+
+  const activityStyles = await cdp('Runtime.evaluate', {awaitPromise:true, expression:`Promise.all(
+    ['web/styles/base.css', 'web/shared/activity/activity.css', 'web/styles/mimi-rebuild.css'].map(path =>
+      new Promise((resolve, reject) => {
+        const link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = '${origin}/' + path;
+        link.onload = () => resolve();
+        link.onerror = () => reject(Error('Could not load ' + path));
+        document.head.append(link);
+      }))
+  )`});
+  assert.equal(activityStyles.exceptionDetails, undefined, JSON.stringify(activityStyles.exceptionDetails));
+
+  for (const motion of ['no-preference', 'reduce']) {
+    await cdp('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion', value:motion}]});
+    const activity = await cdp('Runtime.evaluate', {awaitPromise:true, returnByValue:true, expression:`(async () => {
+      const {renderActivity} = await import('${origin}/web/shared/activity/index.js');
+      const {trackedBeam} = await import('${origin}/web/shared/ui/motion.js');
+      const {getActiveBeamCount} = await import('${origin}/web/shared/workshop/beam.js');
+      const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const host = document.createElement('div');
+      document.body.append(host);
+      const results = [];
+      for (const [theme, appearance] of ${JSON.stringify(themeMatrix)}) {
+        Object.assign(document.documentElement.dataset, {colorTheme:theme, theme:appearance});
+        const activities = ['reasoning', 'tool'].map(type => renderActivity({
+          activity_id:type, type, status:'running', title:type === 'tool' ? 'Search' : 'Thinking',
+        }, host, {locale:'en'}));
+        const cards = activities.map(({element}) => {
+          const title = getComputedStyle(element.querySelector('.act-title'));
+          const status = element.querySelector('.act-status-pill');
+          const spinner = element.querySelector('.act-spinner-dot, .act-spinner-rotor');
+          return {
+            shimmer:title.animationName, textColor:title.color, textFill:title.webkitTextFillColor,
+            spinner:getComputedStyle(spinner).animationName, statusColor:getComputedStyle(status).color,
+            statusText:status.textContent.trim(), border:getComputedStyle(element).borderTopColor,
+          };
+        });
+        results.push({theme, appearance, cards});
+        if (reduced) {
+          let painted = false;
+          const stop = trackedBeam(document, () => activities.map(item => item.element), {
+            onPaint:() => { painted = true; },
+          });
+          await new Promise(requestAnimationFrame);
+          if (painted || getActiveBeamCount() || document.querySelector('.beam-svg')) {
+            stop();
+            throw Error('Reduced-motion beam appeared: ' + theme + ' ' + appearance);
+          }
+        }
+        for (const item of activities) item.destroy();
+      }
+      host.remove();
+      return {reduced, results};
+    })()`});
+    assert.equal(activity.exceptionDetails, undefined, JSON.stringify(activity.exceptionDetails));
+    const {reduced, results} = activity.result.value;
+    assert.equal(reduced, motion === 'reduce');
+    assert.equal(results.length, 4);
+    assert.equal(new Set(results.map(item => item.cards[0].statusColor)).size, 4);
+    assert.equal(new Set(results.map(item => item.cards[0].border)).size, 4);
+    for (const {cards} of results) {
+      assert.deepEqual(cards.map(card => card.shimmer), Array(2).fill(reduced ? 'none' : 'act-shimmer-sweep'));
+      assert.deepEqual(cards.map(card => card.spinner), reduced ? ['none', 'none'] : ['act-dot-fade', 'act-spin']);
+      assert.ok(cards.every(card => card.statusText && card.statusColor === cards[0].statusColor));
+      if (reduced) {
+        assert.ok(cards.every(card => card.textColor !== 'rgba(0, 0, 0, 0)' && card.textFill === card.textColor));
+      }
+    }
+  }
 });

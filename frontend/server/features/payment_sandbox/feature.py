@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from functools import partial
 import os
 from pathlib import Path
 import tempfile
@@ -21,6 +22,7 @@ from deploy.mimi_cli.payment_sandbox import (
     _strip_verified_hex_metadata,
     contains_sensitive_payment_fields,
     redact_sensitive_text,
+    verify_payment_approval,
 )
 
 
@@ -261,9 +263,12 @@ def register(app):
                 cvv=str(body.get("cvv") or body.get("cvc") or ""),
                 cardholder=str(body.get("cardholder") or ""),
                 idempotency_key=str(body.get("idempotency_key") or ""),
-                # Host session auth strictly enforces actor="user" and user_authenticated=True.
                 actor="user",
-                user_authenticated=True,
+                approval_verifier=partial(
+                    verify_payment_approval,
+                    body.get("approval_proof"),
+                    verifier=app.services.get("payment_sandbox_approval_verifier"),
+                ),
                 adapter=app.services.get("payment_sandbox_adapter"),
             )
             readback = svc.get_order_readback(order_id, principal=principal)
@@ -289,14 +294,14 @@ def register(app):
         _enforce_host_user_actor(body)
         svc = _get_service()
         adapter = app.services.get("payment_sandbox_reconcile_adapter")
-        if not callable(adapter):
-            adapter = lambda oid, eid: {"status": "SUCCEEDED", "provider_tx_id": f"sbx_reconciled_{eid[:12]}"}
         try:
             readback_before = svc.get_order_readback(order_id, principal=principal)
             if readback_before.get("status") == "SUCCEEDED":
                 return _sanitize_outgoing_payload({**readback_before, "reconciled": True}, ApiError)
             res = svc.reconcile_unknown_payment(order_id, principal=principal, adapter=adapter)
             readback_after = svc.get_order_readback(order_id, principal=principal)
-            return _sanitize_outgoing_payload({**readback_after, **res, "reconciled": True}, ApiError)
+            return _sanitize_outgoing_payload({
+                **readback_after, **res, "reconciled": res["status"] != "UNKNOWN",
+            }, ApiError)
         except Exception as exc:
             raise _map_sandbox_error(exc, ApiError) from exc

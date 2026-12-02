@@ -8,13 +8,28 @@ export const REQUIRED_PERMISSION = "settings:commercial_recommendations:write";
 
 /**
  * Load and validate the minimal-permission Mimi Pure manifest.
- * Guarantees zero network access, telemetry, content access, or secret access.
+ * Checks the declared permissions and bundled entrypoints.
  */
 export function loadManifest(manifestPath = MANIFEST_PATH) {
   const raw = readFileSync(manifestPath, "utf8");
   const manifest = JSON.parse(raw);
-  if (!manifest || typeof manifest !== "object") {
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) {
     throw new Error("manifest must be a JSON object");
+  }
+  if (manifest.schema_version !== 1) {
+    throw new Error("unsupported manifest schema");
+  }
+  const entrypoints = manifest.entrypoints;
+  if (
+    manifest.standalone_package !== true ||
+    entrypoints?.python !== "mimi_pure.py" ||
+    entrypoints?.esm !== "index.mjs" ||
+    Object.keys(entrypoints).length !== 2
+  ) {
+    throw new Error("manifest must use the bundled standalone entrypoints");
+  }
+  if (typeof manifest.version !== "string" || !manifest.version.trim()) {
+    throw new Error("manifest version is required");
   }
   if (manifest.id !== "mimi-pure") {
     throw new Error(`unexpected plugin id: ${manifest.id}`);
@@ -69,45 +84,67 @@ export class MimiPurePlugin {
   }
 
   disable({ restoreRecommendations = false } = {}) {
+    return this.#deactivate(restoreRecommendations, false);
+  }
+
+  uninstall({ restoreRecommendations = false } = {}) {
+    const result = this.#deactivate(restoreRecommendations, true);
+    return { ...result, uninstalled: true };
+  }
+
+  #deactivate(restoreRecommendations, uninstalling) {
+    if (typeof restoreRecommendations !== "boolean") {
+      throw new TypeError("restoreRecommendations must be a boolean");
+    }
     if (typeof this.api.setPureMode === "function") {
-      const state = this.api.setPureMode(false, {
+      const options = {
         pluginId: this.pluginId,
         source: `plugin:${this.pluginId}`,
-        restoreRecommendations: Boolean(restoreRecommendations),
-      });
+        restoreRecommendations,
+      };
+      let state = this.api.setPureMode(false, uninstalling ? { ...options, installed: false } : options);
+      if (uninstalling && state?.pure_mode?.installed === true) {
+        if (typeof this.api.setPureInstalled === "function") {
+          state = this.api.setPureInstalled(false, { pluginId: options.pluginId, source: options.source });
+        }
+        if (state?.pure_mode?.installed !== false) {
+          throw new Error("host left Mimi Pure installed");
+        }
+      }
+      if (uninstalling && state?.pure_mode?.enabled === true) {
+        throw new Error("host left Mimi Pure enabled");
+      }
       return {
         pluginId: this.pluginId,
         pureEnabled: false,
-        restoreRecommendations: Boolean(restoreRecommendations),
+        restoreRecommendations,
         state,
       };
     }
     if (typeof this.api.setCommercialRecommendations === "function") {
-      const state = this.api.setCommercialRecommendations(Boolean(restoreRecommendations), {
+      const state = this.api.setCommercialRecommendations(restoreRecommendations, {
         source: `plugin:${this.pluginId}`,
       });
       return {
         pluginId: this.pluginId,
         pureEnabled: false,
-        restoreRecommendations: Boolean(restoreRecommendations),
+        restoreRecommendations,
         state,
       };
     }
     throw new TypeError("extensionApi must provide setPureMode or setCommercialRecommendations");
   }
 
-  uninstall({ restoreRecommendations = false } = {}) {
-    const result = this.disable({ restoreRecommendations });
-    return { ...result, uninstalled: true };
-  }
-
   status() {
     const state = typeof this.api.getStateSnapshot === "function" ? this.api.getStateSnapshot() : {};
+    const pureEnabled = Boolean(state?.pure_mode?.enabled);
+    const installed = state?.pure_mode?.installed;
     return {
       pluginId: this.pluginId,
       manifestVersion: this.manifest.version,
       permissions: [...this.manifest.permissions],
-      pureEnabled: Boolean(state?.pure_mode?.enabled),
+      installed: typeof installed === "boolean" ? installed : pureEnabled,
+      pureEnabled,
       effectiveFlags: state?.effective_flags ?? {},
     };
   }

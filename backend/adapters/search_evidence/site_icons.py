@@ -16,8 +16,10 @@ from urllib.parse import urljoin, urlsplit
 import base64
 import hashlib
 import ipaddress
+import math
 import os
 import re
+import stat
 import tempfile
 import time
 
@@ -29,6 +31,8 @@ MAX_HTML = 512 * 1024
 MAX_ICON = 256 * 1024
 MAX_PNG = 32 * 1024
 MAX_CANDIDATES = 3
+ICON_SIZE = (64, 64)
+RASTER_FORMATS = ('ICO', 'PNG', 'JPEG', 'WEBP', 'GIF')
 POSITIVE_TTL_SECONDS = 86400
 NEGATIVE_TTL_SECONDS = 900
 _SHA256_HEX_RE = re.compile(r'^[a-f0-9]{64}$')
@@ -135,26 +139,32 @@ def normalized_png(raw):
         return None
     try:
         from PIL import Image
-        with Image.open(BytesIO(raw)) as im:
-            if im.format not in {'ICO', 'PNG', 'JPEG', 'WEBP', 'GIF'}:
-                return None
+    except ImportError:
+        return None
+    try:
+        with Image.open(BytesIO(raw), formats=RASTER_FORMATS) as im:
             if not (0 < im.width <= 1024 and 0 < im.height <= 1024):
                 return None
             im.seek(0)
             image = im.convert('RGBA')
-            image.thumbnail((64, 64), Image.Resampling.LANCZOS)
-            clean = Image.new('RGBA', image.size)
-            clean.paste(image)
+            image.thumbnail(ICON_SIZE, Image.Resampling.LANCZOS)
+            clean = Image.new('RGBA', ICON_SIZE)
+            clean.paste(image, ((ICON_SIZE[0] - image.width) // 2, (ICON_SIZE[1] - image.height) // 2))
             output = BytesIO()
             clean.save(output, format='PNG')
             png = output.getvalue()
         return png if 0 < len(png) <= MAX_PNG else None
-    except (ImportError, OSError, ValueError, SyntaxError):
+    except (Image.DecompressionBombError, OSError, ValueError, SyntaxError):
         return None
 
 
 def _host_sha256(host: str) -> str:
     return hashlib.sha256(host.encode('ascii')).hexdigest()
+
+
+def _entry_is_fresh(entry, now):
+    expiry = entry.get('expires_at') if isinstance(entry, dict) else None
+    return type(expiry) in (float, int) and math.isfinite(expiry) and expiry > now
 
 
 def _atomic_write_bytes(dest: Path, data: bytes, mode: int = 0o600) -> None:
@@ -259,33 +269,50 @@ class PublicSiteIconResolver:
 
     def _read_disk_cache(self, host: str):
         """Return `(value_dict_or_None, cache_hit_bool)` from persistent `cache_dir`."""
-        if self.cache_dir is None:
-            return None, False
         digest = _host_sha256(host)
-        now_wall = float(self.wall_clock())
         with self.lock:
-            index = self._load_index()
-            entry = index['entries'].get(digest)
-            if not isinstance(entry, dict):
+            entry = self._load_index()['entries'].get(digest)
+            if not _entry_is_fresh(entry, self.wall_clock()):
                 return None, False
-            if float(entry.get('expires_at', 0)) <= now_wall:
-                return None, False
-            status = entry.get('status')
-            if status == 'miss':
+            if entry.get('status') == 'miss':
                 return None, True
-            if status == 'ok':
-                png_path = self.cache_dir / f'{digest}.png'
-                if png_path.is_symlink() or not png_path.is_file():
-                    return None, False
-                if self.cache_url_prefix is not None:
-                    return self._format_icon_payload(host, None, digest=digest), True
-                try:
-                    raw = png_path.read_bytes()
-                    if 0 < len(raw) <= MAX_PNG:
-                        return self._format_icon_payload(host, raw, digest=digest), True
-                except OSError:
-                    return None, False
+            if entry.get('status') == 'ok':
+                png = self._read_png_file(digest)
+                if png is not None:
+                    return self._format_icon_payload(host, png, digest=digest), True
         return None, False
+
+    def _read_png_file(self, digest: str) -> bytes | None:
+        try:
+            from PIL import Image
+        except ImportError:
+            return None
+        try:
+            fd = os.open(self.cache_dir / f'{digest}.png', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, 'rb') as fh:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= MAX_PNG:
+                    return None
+                raw = fh.read(MAX_PNG + 1)
+            if len(raw) != info.st_size:
+                return None
+            with Image.open(BytesIO(raw), formats=('PNG',)) as image:
+                if image.size != ICON_SIZE or image.mode != 'RGBA':
+                    return None
+                image.verify()
+            return raw
+        except (Image.DecompressionBombError, OSError, ValueError, SyntaxError):
+            return None
+
+    def read_cached_png(self, digest: str) -> bytes | None:
+        """Read only an unexpired indexed PNG from the private cache."""
+        if self.cache_dir is None or not _SHA256_HEX_RE.fullmatch(digest):
+            return None
+        with self.lock:
+            entry = self._load_index()['entries'].get(digest)
+            if _entry_is_fresh(entry, self.wall_clock()) and entry.get('status') == 'ok':
+                return self._read_png_file(digest)
+        return None
 
     def _write_disk_cache(self, host: str, origin: str, png: bytes | None) -> dict | None:
         if self.cache_dir is None:
@@ -301,7 +328,7 @@ class PublicSiteIconResolver:
             index = self._load_index()
             entries = index['entries']
             # Prune expired entries first
-            expired = [k for k, v in list(entries.items()) if not isinstance(v, dict) or float(v.get('expires_at', 0)) <= now_wall]
+            expired = [key for key, entry in entries.items() if not _entry_is_fresh(entry, now_wall)]
             for k in expired:
                 entries.pop(k, None)
                 if _SHA256_HEX_RE.fullmatch(k):
@@ -448,22 +475,19 @@ class PublicSiteIconResolver:
                 if disk_hit:
                     if not check_allowed() or (cancel_event is not None and cancel_event.is_set()):
                         return None
-                    with self.lock:
-                        self.cache[key] = (self.clock() + (POSITIVE_TTL_SECONDS if disk_val else NEGATIVE_TTL_SECONDS), disk_val)
-                        self.cache.move_to_end(key)
-                        while len(self.cache) > self.capacity:
-                            self.cache.popitem(last=False)
                     return dict(disk_val) if disk_val is not None else None
 
             value = retrieve_fn()
             if not check_allowed() or (cancel_event is not None and cancel_event.is_set()):
                 return None
             value = self._persist_value_to_disk(origin, value)
-            with self.lock:
-                self.cache[key] = (self.clock() + (POSITIVE_TTL_SECONDS if value else NEGATIVE_TTL_SECONDS), value)
-                self.cache.move_to_end(key)
-                while len(self.cache) > self.capacity:
-                    self.cache.popitem(last=False)
+            # Persistent entries already carry an expiry and may be evicted by another scope.
+            if self.cache_dir is None:
+                with self.lock:
+                    self.cache[key] = (self.clock() + (POSITIVE_TTL_SECONDS if value else NEGATIVE_TTL_SECONDS), value)
+                    self.cache.move_to_end(key)
+                    while len(self.cache) > self.capacity:
+                        self.cache.popitem(last=False)
             return dict(value) if value is not None else None
         finally:
             with self.lock:

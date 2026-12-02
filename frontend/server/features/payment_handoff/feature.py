@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from functools import partial
 import os
 from pathlib import Path
 import tempfile
@@ -25,6 +26,7 @@ from deploy.mimi_cli.payment_sandbox import (
     _strip_verified_hex_metadata,
     contains_sensitive_payment_fields,
     redact_sensitive_text,
+    verify_payment_approval,
 )
 
 
@@ -179,6 +181,13 @@ def register(app):
             app.services["payment_handoff"] = svc
             return svc
 
+    def _approval_verifier(body: Mapping[str, Any]):
+        return partial(
+            verify_payment_approval,
+            body.get("approval_proof"),
+            verifier=app.services.get("payment_handoff_approval_verifier"),
+        )
+
     def _create_session_handler(request, *, default_kind: str = "payment"):
         principal = _authenticate(request)
         body = _require_json_object(request, ApiError)
@@ -237,7 +246,7 @@ def register(app):
                 handoff_id,
                 principal=principal,
                 actor=str(body.get("actor") or "user"),
-                user_authenticated=True,
+                approval_verifier=_approval_verifier(body),
                 extra_flags=body,
             )
             return _sanitize_outgoing_payload(res, ApiError)
@@ -327,13 +336,32 @@ def register(app):
                 principal=principal,
                 paired_device_id=str(body.get("paired_device_id") or ""),
                 actor=str(body.get("actor") or "user"),
-                user_authenticated=True,
+                approval_verifier=_approval_verifier(body),
                 connection_state=str(body.get("connection_state") or "reconnected"),
-                manual_takeover_completed=bool(body.get("manual_takeover_completed", True)),
+                manual_takeover_completed=body.get("manual_takeover_completed", True) is True,
             )
             return _sanitize_outgoing_payload(res, ApiError)
         except Exception as exc:
             raise _map_handoff_error(exc, ApiError) from exc
+
+    def _cancel_handler(request):
+        principal = _authenticate(request)
+        body = _require_json_object(request, ApiError)
+        handoff_id = _resolve_handoff_id(request, body, ApiError)
+        try:
+            res = _get_service().cancel_handoff(
+                handoff_id, principal=principal, reason=str(body.get("reason") or "USER_CANCELLED"),
+            )
+            return _sanitize_outgoing_payload(res, ApiError)
+        except Exception as exc:
+            raise _map_handoff_error(exc, ApiError) from exc
+
+    @app.route("GET", "/api/features/payment_handoff/devices")
+    @app.route("POST", "/api/features/payment_handoff/devices")
+    def _devices_handler(request):
+        principal = _authenticate(request)
+        devices = _get_service().list_paired_devices(principal=principal)
+        return _sanitize_outgoing_payload({"devices": devices, "count": len(devices)}, ApiError)
 
     def _detect_redirect_handler(request):
         _authenticate(request)
@@ -374,4 +402,6 @@ def register(app):
         app.route("POST", f"{prefix}/sessions/<handoff_id>/fallback")(_fallback_handler)
         app.route("POST", f"{prefix}/reconnect")(_reconnect_handler)
         app.route("POST", f"{prefix}/sessions/<handoff_id>/reconnect")(_reconnect_handler)
+        app.route("POST", f"{prefix}/cancel")(_cancel_handler)
+        app.route("POST", f"{prefix}/sessions/<handoff_id>/cancel")(_cancel_handler)
         app.route("POST", f"{prefix}/detect_redirect")(_detect_redirect_handler)

@@ -1,11 +1,15 @@
 """mount-v1 JSON endpoints; app.services contains trusted real host instances."""
+import base64
+
 from server.shared.materials import call_materials, MaterialAdapterError
 from server.features.attachments.workspace_preview import (
+    DEFAULT_MAX_RAW_BYTES,
     handle_workspace_list,
     handle_workspace_meta,
     handle_workspace_raw,
     handle_workspace_read,
     handle_workspace_stat,
+    inspect_preview_archive,
 )
 
 PREFIX = '/api/features/attachments'
@@ -55,6 +59,28 @@ def _classify_domain_fault(exc):
     return 503, code
 
 
+def _preview_original(result):
+    ref = result['material_ref']
+    if result['bytes'] > DEFAULT_MAX_RAW_BYTES:
+        return {**result, 'preview_error': 'too-large'}
+    encoded = result['content_base64']
+    if len(encoded) > 4 * ((DEFAULT_MAX_RAW_BYTES + 2) // 3):
+        raise MaterialAdapterError(409, 'original_integrity_failed')
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except ValueError as exc:
+        raise MaterialAdapterError(409, 'original_integrity_failed') from exc
+    if len(data) != result['bytes']:
+        raise MaterialAdapterError(409, 'original_integrity_failed')
+    try:
+        inspect_preview_archive(data, ref['original_name'], ref['mime'])
+    except MaterialAdapterError as exc:
+        # The authorized original remains downloadable, including when its
+        # contents fall outside the preview policy.
+        return {**result, 'preview_error': exc.code}
+    return {**result, 'preview_error': None}
+
+
 def register(app):
     def handler(operation, *, query=False, links=False):
         def handle(request):
@@ -69,7 +95,13 @@ def register(app):
                     raise MaterialAdapterError(400,'object_required')
                 if not links and operation == 'upload':
                     payload = _normalize_upload_payload(payload)
-                return call_materials(app,request,operation,payload,links=links)
+                preview = False
+                if not links and operation == 'original' and 'preview' in payload:
+                    if payload.pop('preview') != '1':
+                        raise MaterialAdapterError(400, 'invalid_preview')
+                    preview = True
+                result = call_materials(app,request,operation,payload,links=links)
+                return _preview_original(result) if preview else result
             except MaterialAdapterError as exc:
                 return exc.status, {'error':{'code':exc.code,'message':str(exc)}}
             except Exception as exc:

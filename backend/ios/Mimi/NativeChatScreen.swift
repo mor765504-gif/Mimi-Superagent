@@ -1,6 +1,7 @@
 import SwiftUI
 #if canImport(UIKit)
 import UIKit
+import SFSafeSymbols
 #elseif canImport(AppKit)
 import AppKit
 #endif
@@ -138,8 +139,16 @@ struct NativeChatScreen: View {
                 }
                 Section("工作区与设备") {
                     Button("连接工作区") { leaveSettings(for: .connection) }
-                    Button("会话详情与工坊") { leaveSettings(for: .workspace) }
-                    Button("选择执行设备") { leaveSettings(for: .device) }
+                    Button("会话卡片与工坊") { leaveSettings(for: .workspace) }
+                    Button {
+                        leaveSettings(for: .device)
+                    } label: {
+                        #if os(iOS)
+                        Label("选择执行设备", systemSymbol: AppleDevicePresentation.symbol)
+                        #else
+                        Text("选择执行设备")
+                        #endif
+                    }
                 }
             }
             .navigationTitle("设置与更多")

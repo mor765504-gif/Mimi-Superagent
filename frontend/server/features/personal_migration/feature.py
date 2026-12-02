@@ -2,14 +2,15 @@
 
 Enforces:
 - Fail-closed host authentication (`401 AUTHENTICATION_REQUIRED`).
-- Host-bounded `allowed_roots` validation when `app.services['migration_allowed_roots']` is set.
+- Host-authorized local roots, optionally scoped by principal and profile.
 - Exclusive delegation to `adapters.personal_migration` + `app.services['plugin_gateway']` (W01).
 - Sanitized error mapping with zero raw secret or stack-trace leakage.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 from adapters.personal_migration import (
@@ -35,18 +36,10 @@ from adapters.personal_migration import (
     validate_path_within_roots,
 )
 from adapters.personal_migration.models import utc_now_iso
+from adapters.personal_migration.scanner import safe_read_bytes_readonly
 from adapters.plugin_gateway.contracts import PluginContractError
 
-
-def _import_server_primitives():
-    try:
-        from server.app import Request, Response
-        from server.shared.transport import ApiError
-        return Request, Response, ApiError
-    except ImportError:
-        from frontend.server.app import Request, Response
-        from frontend.server.shared.transport import ApiError
-        return Request, Response, ApiError
+from ...shared.transport import ApiError
 
 
 _CONTRACT_ERROR_HTTP_STATUS = {
@@ -84,6 +77,7 @@ _MIGRATION_ERROR_HTTP_STATUS = {
     "E_DEADLINE": 422,
     "E_FILE_TOO_LARGE": 422,
     "E_GATEWAY_REQUIRED": 503,
+    "E_DESTINATION_UNAVAILABLE": 503,
     "E_BAD_MANIFEST": 400,
 }
 
@@ -99,7 +93,7 @@ def _first_query(query: Mapping[str, Any] | None, key: str, default: str | None 
     return str(val)
 
 
-def _require_json_object(request, ApiError) -> dict[str, Any]:
+def _require_json_object(request) -> dict[str, Any]:
     body = request.json
     if body is None:
         return {}
@@ -110,7 +104,7 @@ def _require_json_object(request, ApiError) -> dict[str, Any]:
 
 def register(app):
     """Register `/api/features/migration/{scan,plan,apply,rollback,status}` routes on UI26 `App`."""
-    _Request, _Response, ApiError = _import_server_primitives()
+    manager_lock = Lock()
 
     verifier = app.services.get("migration_auth") or app.services.get("plugins_auth")
     if verifier is not None and app.auth_provider is None:
@@ -134,33 +128,30 @@ def register(app):
         return gateway
 
     def _get_manager():
-        mgr = app.services.get("personal_migration")
-        if mgr is None:
-            mgr = PersonalMigrationManager(gateway=app.services.get("plugin_gateway"))
-            app.services["personal_migration"] = mgr
-        return mgr
+        with manager_lock:
+            mgr = app.services.get("personal_migration")
+            if mgr is None:
+                mgr = PersonalMigrationManager(gateway=app.services.get("plugin_gateway"))
+                app.services["personal_migration"] = mgr
+            return mgr
 
-    def _resolve_scan_roots(requested_roots: Any) -> list[str | Path]:
+    def _resolve_scan_roots(identity, requested_roots: Any) -> list[Path]:
         host_ceiling = app.services.get("migration_allowed_roots")
-        if host_ceiling is not None:
-            ceiling_paths = canonicalize_allowed_roots(host_ceiling)
-            if not requested_roots:
-                return [str(p) for p in ceiling_paths]
-            if not isinstance(requested_roots, Sequence) or isinstance(requested_roots, (str, bytes)):
-                raise PersonalMigrationError("E_BAD_MANIFEST", "allowed_roots must be an array of paths")
-            validated: list[str] = []
-            for raw in requested_roots:
-                real_p, _ = validate_path_within_roots(Path(str(raw)).expanduser(), ceiling_paths)
-                validated.append(str(real_p))
-            return validated
-
-        if not isinstance(requested_roots, Sequence) or isinstance(requested_roots, (str, bytes)) or not requested_roots:
-            raise PersonalMigrationError(
-                "E_BAD_MANIFEST",
-                "Explicit allowed_roots array is required when host migration_allowed_roots is not pre-configured",
-                path="$.allowed_roots",
-            )
-        return list(requested_roots)
+        if isinstance(host_ceiling, Mapping):
+            host_ceiling = host_ceiling.get((identity["principal"], identity["profile"]))
+        elif host_ceiling is None:
+            workspace = app.services.get("workspace_roots")
+            sessions = identity.get("allowed_sessions")
+            if callable(workspace) and isinstance(sessions, list):
+                host_ceiling = [root for sid in sessions if (root := workspace(identity, sid))]
+        if not host_ceiling:
+            raise PersonalMigrationError("E_GRANT_DENIED", "The host has not authorized local import roots")
+        ceiling_paths = canonicalize_allowed_roots(host_ceiling)
+        if requested_roots is None or requested_roots == []:
+            return list(ceiling_paths)
+        if not isinstance(requested_roots, list) or not all(isinstance(root, str) for root in requested_roots):
+            raise PersonalMigrationError("E_BAD_MANIFEST", "allowed_roots must be an array of paths")
+        return [validate_path_within_roots(Path(root).expanduser(), ceiling_paths)[0] for root in requested_roots]
 
     def _dispatch(request, fn):
         identity = _authenticate(request)
@@ -176,16 +167,16 @@ def register(app):
         except PluginContractError as exc:
             status = _CONTRACT_ERROR_HTTP_STATUS.get(exc.code, 400)
             raise ApiError(status, exc.code, exc.message, exc.to_dict()) from None
-        except ValueError as exc:
-            raise ApiError(400, "E_BAD_MANIFEST", str(exc)) from None
+        except (TypeError, ValueError):
+            raise ApiError(400, "E_BAD_MANIFEST", "Invalid migration input") from None
         except Exception:
             raise ApiError(503, "PERSONAL_MIGRATION_FAILED", "Personal migration operation failed") from None
 
     @app.route("POST", "/api/features/migration/scan")
     def migration_scan(request):
         def _run(identity):
-            body = _require_json_object(request, ApiError)
-            roots = _resolve_scan_roots(body.get("allowed_roots"))
+            body = _require_json_object(request)
+            roots = _resolve_scan_roots(identity, body.get("allowed_roots"))
             source_type = body.get("source_type")
             scope = str(body.get("default_scope") or "user")
             account = str(body.get("default_account") or identity.get("account") or identity["profile"])
@@ -244,7 +235,7 @@ def register(app):
     @app.route("POST", "/api/features/migration/parse-import")
     def migration_parse_import(request):
         def _run(identity):
-            body = _require_json_object(request, ApiError)
+            body = _require_json_object(request)
             source_type = str(body.get("source_type") or "auto").strip().lower()
             scope = str(body.get("default_scope") or "user")
             account = str(body.get("default_account") or identity.get("account") or identity["profile"])
@@ -253,11 +244,14 @@ def register(app):
             locator = str(body.get("filename") or f"{source_type}-import")
 
             if payload is None and body.get("source_path"):
-                roots = _resolve_scan_roots(body.get("allowed_roots"))
-                canon_roots = canonicalize_allowed_roots(roots)
-                text, _, loc = safe_read_text_readonly(str(body["source_path"]), canon_roots, max_bytes=4 * 1024 * 1024)
-                payload = text
-                locator = loc
+                roots = _resolve_scan_roots(identity, body.get("allowed_roots"))
+                path = Path(body["source_path"]).expanduser()
+                if path.suffix.lower() == ".zip" and source_type in ("auto", "chatgpt", "claude", "gemini"):
+                    payload, locator = safe_read_bytes_readonly(path, roots, max_bytes=64 * 1024 * 1024)
+                elif path.suffix.lower() not in (".json", ".html", ".htm", ".md", ".txt"):
+                    raise PersonalMigrationError("E_UNSUPPORTED", "Unsupported local import document")
+                else:
+                    payload, _, locator = safe_read_text_readonly(path, roots, max_bytes=4 * 1024 * 1024)
 
             if payload is None:
                 raise PersonalMigrationError("E_BAD_MANIFEST", "Provide payload or source_path to parse")
@@ -273,7 +267,7 @@ def register(app):
                 ]
             elif source_type == "grok-bot":
                 from adapters.personal_migration.hermes_importers import _memory_item, _safe_mcp_item, _skill_item, extract_markdown_entries
-                from adapters.personal_migration.models import build_migrated_plugin_id, scrub_inline_secrets, slugify_plugin_segment
+                from adapters.personal_migration.models import slugify_plugin_segment
                 text_in = payload if isinstance(payload, str) else __import__("json").dumps(payload)
                 bots, _ = parse_grok_bot_export(text_in)
                 items = []
@@ -319,17 +313,17 @@ def register(app):
     @app.route("POST", "/api/features/migration/sync")
     def migration_sync(request):
         def _run(identity):
-            body = _require_json_object(request, ApiError)
+            body = _require_json_object(request)
             mgr = _get_manager()
             gateway = _get_gateway(required=False)
             agent = normalize_hermes_source(str(body.get("source_type") or ""))
-            roots = _resolve_scan_roots(body.get("allowed_roots"))
-            source_path = str(body.get("source_path") or roots[0])
-            dry_run = bool(body.get("dry_run", True))
+            roots = _resolve_scan_roots(identity, body.get("allowed_roots"))
+            source_path = validate_path_within_roots(body.get("source_path") or roots[0], roots)[0]
+            dry_run = body.get("dry_run") is not False
 
             cur_digest = compute_source_digest(agent, source_path, roots)
             prev = mgr.get_sync_manifest(identity).get(agent) or {}
-            changed = prev.get("digest") != cur_digest
+            changed = prev.get("digest") != cur_digest or prev.get("source_root") != str(source_path)
             if not changed:
                 return {
                     "contract_version": "v17m-personal-migration/1",
@@ -339,13 +333,15 @@ def register(app):
                     "previous_digest": prev.get("digest"),
                 }
 
-            items, _ = scan_hermes_agent_source(
+            items, scanned_digest = scan_hermes_agent_source(
                 agent,
                 source_path,
                 allowed_roots=roots,
                 scope=str(body.get("default_scope") or "user"),
                 account=str(body.get("default_account") or identity.get("account") or identity["profile"]),
             )
+            if scanned_digest != cur_digest:
+                raise PersonalMigrationError("E_PLAN_CONFLICT", "Source changed during migration scan")
             sorted_items = tuple(sorted(items, key=lambda it: (it.source_client, it.scope, it.kind, it.name, it.item_id)))
             cov = compute_coverage_summary(sorted_items)
             scan_digest = canonical_json_sha256({"sync": agent, "digest": cur_digest, "items": [i.to_dict() for i in sorted_items]})
@@ -384,9 +380,9 @@ def register(app):
                 identity,
                 plan,
                 idempotency_key=body.get("idempotency_key"),
-                install_approved=bool(body.get("install_approved", True)),
-                grant_approved=bool(body.get("grant_approved", False)),
-                enable_approved=bool(body.get("enable_approved", False)),
+                install_approved=body.get("install_approved") is True,
+                grant_approved=body.get("grant_approved") is True,
+                enable_approved=body.get("enable_approved") is True,
                 manager=mgr,
                 destination_services={"app_services": app.services, "mimi_memory": app.services.get("mimi_memory")},
             )
@@ -412,19 +408,19 @@ def register(app):
     @app.route("POST", "/api/features/migration/plan")
     def migration_plan(request):
         def _run(identity):
-            body = _require_json_object(request, ApiError)
+            body = _require_json_object(request)
             mgr = _get_manager()
             gateway = _get_gateway(required=False)
 
             raw_scan = body.get("scan_report")
             if isinstance(raw_scan, Mapping):
-                scan_source: Any = raw_scan
+                scan_source = mgr.resolve_submitted_scan(identity, raw_scan)
             else:
                 scan_obj = mgr.get_scan(identity, body.get("scan_id"))
                 if scan_obj is None:
                     raise PersonalMigrationError(
                         "E_SCAN_NOT_FOUND",
-                        "No scan report found; run /api/features/migration/scan first or supply scan_report",
+                        "No scan report found for the current identity",
                     )
                 scan_source = scan_obj
 
@@ -454,35 +450,31 @@ def register(app):
     @app.route("POST", "/api/features/migration/apply")
     def migration_apply(request):
         def _run(identity):
-            body = _require_json_object(request, ApiError)
+            body = _require_json_object(request)
             gateway = _get_gateway(required=True)
             mgr = _get_manager()
 
             raw_plan = body.get("plan")
-            if isinstance(raw_plan, Mapping):
-                plan_source: Any = raw_plan
-            else:
-                plan_obj = mgr.get_plan(identity, body.get("plan_id"))
-                if plan_obj is None:
-                    raise PersonalMigrationError(
-                        "E_PLAN_NOT_FOUND",
-                        "No migration plan found; run /api/features/migration/plan first or supply plan",
-                    )
-                plan_source = plan_obj
+            plan_id = body.get("plan_id") or (raw_plan.get("plan_id") if isinstance(raw_plan, Mapping) else None)
+            plan_source = mgr.get_plan(identity, plan_id) if plan_id else None
+            if plan_source is None:
+                raise PersonalMigrationError("E_PLAN_NOT_FOUND", "No migration plan found for the current identity")
+            if raw_plan is not None and raw_plan != plan_source.to_dict():
+                raise PersonalMigrationError("E_PLAN_CONFLICT", "Submitted plan differs from the server plan")
 
             receipt = apply_migration(
                 gateway,
                 identity,
                 plan_source,
                 idempotency_key=body.get("idempotency_key"),
-                install_approved=bool(body.get("install_approved", False)),
-                grant_approved=bool(body.get("grant_approved", False)),
-                enable_approved=bool(body.get("enable_approved", False)),
-                run_probe=bool(body.get("run_probe", False)),
+                install_approved=body.get("install_approved") is True,
+                grant_approved=body.get("grant_approved") is True,
+                enable_approved=body.get("enable_approved") is True,
+                run_probe=body.get("run_probe") is True,
                 credential_refs=body.get("credential_refs") if isinstance(body.get("credential_refs"), Mapping) else None,
-                activate_routines=bool(body.get("activate_routines", False)),
+                activate_routines=body.get("activate_routines") is True,
                 source_quiesced_routines=body.get("source_quiesced_routines") or (),
-                rollback_on_failure=bool(body.get("rollback_on_failure", True)),
+                rollback_on_failure=True,
                 manager=mgr,
                 destination_services={"app_services": app.services, "mimi_memory": app.services.get("mimi_memory")},
             )
@@ -493,7 +485,7 @@ def register(app):
     @app.route("POST", "/api/features/migration/rollback")
     def migration_rollback(request):
         def _run(identity):
-            body = _require_json_object(request, ApiError)
+            body = _require_json_object(request)
             gateway = _get_gateway(required=True)
             mgr = _get_manager()
 
@@ -510,6 +502,8 @@ def register(app):
                 manager=mgr,
                 destination_services={"app_services": app.services, "mimi_memory": app.services.get("mimi_memory")},
             )
+            if rb.errors:
+                raise ApiError(409, "E_ROLLBACK_FAILED", "Migration rollback is incomplete", rb.to_dict())
             return rb.to_dict()
 
         return _dispatch(request, _run)

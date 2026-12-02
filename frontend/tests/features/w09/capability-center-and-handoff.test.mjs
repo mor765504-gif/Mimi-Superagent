@@ -164,10 +164,9 @@ test('W09 SEAM-04 Capability Center lifecycle: zero startup fetches, on-demand o
     center.open('cn');
     await new Promise(r => setImmediate(r));
     const requests = httpCalls.map(call => call.path);
-    assert.deepEqual(requests.filter(path => path.startsWith('/api/features/capabilities/')), [
-      '/api/features/capabilities/catalog?preset=cn',
-    ]);
-    assert.equal(requests.every(path => path === '/api/features/capabilities/catalog?preset=cn' || path.startsWith('/api/features/plugins/')), true);
+    const catalogPath = '/api/features/capabilities/catalog?preset=cn&region=CN&q=&include_unavailable=0';
+    assert.deepEqual(requests.filter(path => path.startsWith('/api/features/capabilities/')), [catalogPath]);
+    assert.equal(requests.every(path => path === catalogPath || path.startsWith('/api/features/plugins/')), true);
     assert.equal(center.snapshot().entries.find(e => e.id === 'wecom').availability, 'READY');
     assert.equal(center.snapshot().entries.find(e => e.id === 'tencent_docs').availability, 'UNVERIFIED');
 
@@ -185,6 +184,73 @@ test('W09 SEAM-04 Capability Center lifecycle: zero startup fetches, on-demand o
     await center.toggleProviderEnabled('tencent_docs');
     assert.deepEqual(center.snapshot().disabled, ['tencent_docs']);
     assert.equal(center.snapshot().entries.find(e => e.id === 'tencent_docs').availability, 'READY');
+  } finally {
+    center.dispose();
+  }
+});
+
+test('Capability Center searches one regional catalog and opens a write-only credential form', async () => {
+  const { root, doc, listeners } = createMinimalModalDom();
+  doc.documentElement.lang = 'en';
+  const requests = [];
+  const connected = {
+    id: 'example-keyed', name: 'Keyed service', auth_mode: 'api_key', state: 'WAIT_AUTH',
+    mcp: { connectable: true, bound: false, state: 'WAIT_AUTH' },
+  };
+  const center = mountCapabilityCenter({
+    root,
+    http: async path => {
+      if (!path.startsWith('/api/features/capabilities/catalog')) return { plugins: [] };
+      const params = new URL(path, 'http://localhost').searchParams;
+      requests.push(Object.fromEntries(params));
+      return {
+        region: params.get('region'), custom_mcp_available: true,
+        entries: [
+          connected,
+          ...(params.get('include_unavailable') === '1' ? [
+            { id: 'elsewhere', name: 'Elsewhere', region_available: false, state: 'UNAVAILABLE' },
+          ] : []),
+        ],
+      };
+    },
+  });
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  try {
+    center.open();
+    await tick();
+    const dialog = doc.body.children[0];
+    assert.match(dialog.innerHTML, /Show unavailable in my region/);
+    for (const region of ['CN', 'HK', 'US', 'KR', 'SG', 'GLOBAL']) {
+      assert.match(dialog.innerHTML, new RegExp(`value="${region}"`));
+    }
+    assert.doesNotMatch(dialog.innerHTML, /data-cap-preset/);
+    assert.deepEqual(center.snapshot().entries.map(entry => entry.id), ['example-keyed']);
+
+    listeners.get('change')({ target: {
+      value: 'HK', matches: selector => selector === '[data-capability-region]',
+    } });
+    await tick();
+    assert.equal(requests.at(-1).region, 'HK');
+    listeners.get('change')({ target: {
+      checked: true, matches: selector => selector === '[data-capability-show-unavailable]',
+    } });
+    await tick();
+    assert.equal(requests.at(-1).include_unavailable, '1');
+    assert.match(dialog.innerHTML, /Unavailable in this region/);
+
+    listeners.get('submit')({ preventDefault() {}, target: {
+      elements: { q: { value: 'Keyed service' } },
+      matches: selector => selector === '[data-cap-search-form]',
+    } });
+    await tick();
+    assert.equal(requests.at(-1).q, 'Keyed service');
+
+    listeners.get('click')({ target: {
+      closest: selector => selector === '[data-cap-mcp-open]' ? { dataset: { capMcpOpen: connected.id } } : null,
+    } });
+    assert.match(dialog.innerHTML, /name="api_key" type="password" autocomplete="off"/);
+    assert.doesNotMatch(dialog.innerHTML, /name="api_key"[^>]*value=/);
+    assert.match(dialog.innerHTML, /data-cap-mcp-oauth disabled hidden/);
   } finally {
     center.dispose();
   }

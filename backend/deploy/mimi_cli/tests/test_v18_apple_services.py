@@ -8,6 +8,7 @@ import tempfile
 import threading
 from typing import Any
 import unittest
+from unittest.mock import patch
 import urllib.error
 import urllib.request
 
@@ -15,14 +16,13 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 import jwt
 
+from deploy.mimi_cli import apple_asc_config
 from deploy.mimi_cli.apple_services import (
     APPLE_ECOSYSTEM_CAPABILITIES,
     AppleEcosystemService,
-    CANCELLED_DUPLICATE_MAP_PROCUREMENT,
+    CONFIGURED_READY,
     DEFERRED_OPTIONAL,
-    DUPLICATE_MAP_PROCUREMENTS,
     NATIVE_READY,
-    SOLE_FIRST_VERSION_MAP_PROVIDER,
     USER_CONSENT_REQUIRED,
     WAIT_APPLE_DEVELOPER_PROGRAM,
     build_live_activity_payload,
@@ -30,8 +30,11 @@ from deploy.mimi_cli.apple_services import (
     normalize_apple_maps_route,
     normalize_weatherkit_response,
 )
+from deploy.mimi_cli.early_access import AppleDeveloperConfig
+from deploy.mimi_cli.maps_routing import MapsRoutingService, WAIT_WEATHER_CREDENTIALS
 from frontend.server.app import App, create_server
 from frontend.server.features.apple_services.feature import register as register_apple_services
+from frontend.server.features.maps.feature import register as register_maps
 
 
 def _generate_ephemeral_ec_p256_pair() -> tuple[str, Any]:
@@ -72,7 +75,7 @@ class AppleServicesUnitTests(unittest.TestCase):
         self._env_backup = {
             k: os.environ.pop(k, None)
             for k in list(os.environ.keys())
-            if k.startswith("APPLE_")
+            if k.startswith(("APPLE_", "AMAP_", "GOOGLE_", "TENCENT_", "CAIYUN_"))
         }
         self.addCleanup(self._restore_env)
 
@@ -81,22 +84,19 @@ class AppleServicesUnitTests(unittest.TestCase):
             if v is not None:
                 os.environ[k] = v
 
-    def test_sole_map_selection_and_complete_section3_capability_matrix(self):
+    def test_regional_map_selection_and_complete_section3_capability_matrix(self):
         svc = AppleEcosystemService(state_db_path=self.db_path)
         matrix = svc.get_capability_matrix(principal="alice", profile="default")
 
-        self.assertEqual(matrix["sole_first_version_map_provider"], SOLE_FIRST_VERSION_MAP_PROVIDER)
-        self.assertEqual(SOLE_FIRST_VERSION_MAP_PROVIDER, "apple_maps")
-        providers = matrix["map_selection"]["providers"]
-        self.assertTrue(providers["apple_maps"]["active"])
-        self.assertEqual(providers["apple_maps"]["status"], "SELECTED_SOLE_PROVIDER")
-        for dup in DUPLICATE_MAP_PROCUREMENTS:
-            self.assertFalse(providers[dup]["active"])
-            self.assertEqual(providers[dup]["status"], CANCELLED_DUPLICATE_MAP_PROCUREMENT)
-        self.assertEqual(
-            set(DUPLICATE_MAP_PROCUREMENTS),
-            {"google_maps", "tencent_maps", "custom_map_database"},
-        )
+        selection = matrix["map_selection"]
+        self.assertEqual(selection["regional_providers"], {
+            "cn_mainland": "tencent_maps", "overseas": "google_maps",
+        })
+        self.assertEqual(selection["native_preview_provider"], "apple_maps")
+        self.assertEqual(selection["native_preview_platforms"], ["ios", "macos"])
+        for provider in ("tencent_maps", "google_maps", "apple_maps"):
+            self.assertTrue(selection["providers"][provider]["active"])
+        self.assertEqual(selection["providers"]["amap"]["status"], "WAIT_COMMERCIAL")
 
         caps = matrix["capabilities"]
         self.assertEqual(len(caps), len(APPLE_ECOSYSTEM_CAPABILITIES))
@@ -141,6 +141,79 @@ class AppleServicesUnitTests(unittest.TestCase):
             self.assertEqual(caps[cap_id]["status"], DEFERRED_OPTIONAL)
             self.assertFalse(caps[cap_id]["replaces_core_memory_models"])
             self.assertFalse(caps[cap_id]["gates_launch"])
+
+    def test_asc_capabilities_share_early_access_credential_resolution(self):
+        key_path = Path(self.tmp.name) / "AuthKey_FIXTURE.p8"
+        key_path.write_text("fixture key data", encoding="utf-8")
+        common = {
+            "APPLE_TEAM_ID": "fixture-team",
+            "MIMI_APPLE_DEVELOPER_PROGRAM_ACTIVE": "1",
+            "ASC_APP_ID": "123456",
+            "ASC_TESTFLIGHT_GROUP_ID": "fixture-group",
+        }
+        for prefix, key_id_suffix in (
+            ("ASC", "KEY_ID"),
+            ("APP_STORE_CONNECT", "API_KEY_ID"),
+            ("APPLE_APP_STORE_CONNECT", "KEY_ID"),
+            ("APPLE_CONNECT", "KEY_ID"),
+        ):
+            env = {
+                **common,
+                f"{prefix}_{key_id_suffix}": "fixture-key",
+                f"{prefix}_ISSUER_ID": "fixture-issuer",
+                f"{prefix}_PRIVATE_KEY_PATH": str(key_path),
+            }
+            for mode, ready in ((0o600, True), (0o644, False)):
+                key_path.chmod(mode)
+                with (
+                    self.subTest(prefix=prefix, mode=mode),
+                    patch.dict(os.environ, env, clear=True),
+                    patch.object(apple_asc_config.shutil, "which", return_value="/fixture/asc"),
+                    patch.object(apple_asc_config, "_keychain_credentials", return_value=None),
+                    patch.object(apple_asc_config, "resolve_asc_credentials",
+                                 wraps=apple_asc_config.resolve_asc_credentials) as resolve,
+                ):
+                    early_access = AppleDeveloperConfig.from_env()
+                    service = AppleEcosystemService(state_db_path=self.db_path)
+                    matrix = service.get_capability_matrix()
+                    self.assertEqual(resolve.call_count, 2)
+                    self.assertEqual(
+                        early_access.is_ready(), (True, None) if ready else (False, WAIT_APPLE_DEVELOPER_PROGRAM),
+                    )
+                    for cap_id in ("xcode_cloud", "testflight"):
+                        capability = matrix["capabilities"][cap_id]
+                        self.assertEqual(
+                            capability["status"], CONFIGURED_READY if ready else WAIT_APPLE_DEVELOPER_PROGRAM,
+                        )
+                        self.assertEqual(bool(capability["missing_credentials"]), not ready)
+                    self.assertEqual(matrix["capabilities"]["mapkit_js"]["status"], WAIT_APPLE_DEVELOPER_PROGRAM)
+                    self.assertEqual(matrix["capabilities"]["weatherkit"]["status"], WAIT_APPLE_DEVELOPER_PROGRAM)
+
+    def test_asc_capabilities_preserve_explicit_and_provider_credentials(self):
+        pem, _ = _generate_ephemeral_ec_p256_pair()
+        provided = {
+            "APPLE_APP_STORE_CONNECT_KEY_ID": "provider-key",
+            "APPLE_APP_STORE_CONNECT_ISSUER_ID": "provider-issuer",
+            "APPLE_APP_STORE_CONNECT_PRIVATE_KEY": pem,
+        }
+        with patch.dict(os.environ, {"PATH": ""}, clear=True):
+            svc = AppleEcosystemService(state_db_path=self.db_path, credential_provider=provided.get)
+            testflight = svc.get_capability_matrix()["capabilities"]["testflight"]
+            self.assertEqual(testflight["status"], WAIT_APPLE_DEVELOPER_PROGRAM)
+            self.assertEqual(testflight["missing_credentials"], ["APPLE_TEAM_ID"])
+
+            for extra, expected in (
+                ({}, CONFIGURED_READY),
+                ({"APPLE_APP_STORE_CONNECT_PRIVATE_KEY": ""}, WAIT_APPLE_DEVELOPER_PROGRAM),
+            ):
+                with self.subTest(expected=expected):
+                    svc = AppleEcosystemService(
+                        state_db_path=self.db_path,
+                        credentials={"APPLE_TEAM_ID": "explicit-team", **extra},
+                        credential_provider=provided.get,
+                    )
+                    testflight = svc.get_capability_matrix()["capabilities"]["testflight"]
+                    self.assertEqual(testflight["status"], expected)
 
     def test_mapkit_js_token_fails_closed_without_credentials_and_signs_es256_when_configured(self):
         svc_missing = AppleEcosystemService(state_db_path=self.db_path)
@@ -314,7 +387,7 @@ class AppleServicesUnitTests(unittest.TestCase):
                 self.assertEqual(decoded["iss"], "TEAMMAPS1")
                 return 200, {"accessToken": "maps-access-tok-1", "expiresInSeconds": 1800}
             self.assertEqual(token, "maps-access-tok-1")
-            if "/v1/search" in url:
+            if any(endpoint in url for endpoint in ("/v1/search", "/v1/geocode", "/v1/reverseGeocode")):
                 return 200, {
                     "results": [
                         {
@@ -357,6 +430,21 @@ class AppleServicesUnitTests(unittest.TestCase):
         self.assertTrue(r_res["ok"])
         self.assertEqual(r_res["route"]["distance_m"], 3200)
         self.assertEqual(r_res["route"]["use_case"], "tasks")
+
+        router = MapsRoutingService(state_db_path=self.db_path.with_name("maps.sqlite3"), apple_service=svc_ok)
+        for key, destination, endpoint in (
+            ("forward", "Cupertino Depot", "/v1/geocode?q="),
+            ("reverse", "", "/v1/reverseGeocode?loc="),
+        ):
+            with self.subTest(endpoint=endpoint):
+                result = router.query(
+                    principal="alice", profile="default", session_id="s", message_id=None, request_key=key,
+                    query_type="geocode", preferred_provider="apple_maps", client_platform="macos",
+                    destination=destination, lat=37.323, lng=-122.032,
+                )
+                self.assertIn(endpoint, seen_urls[-1])
+                self.assertEqual(result["items"][0]["name"], "Cupertino Depot")
+                self.assertEqual(result["native_preview_provider"], "apple_maps")
         self.assertTrue(all(u.startswith("https://maps-proxy.internal.test/") for u in seen_urls))
 
     def test_weatherkit_fail_closed_and_normalization(self):
@@ -366,7 +454,7 @@ class AppleServicesUnitTests(unittest.TestCase):
         svc_missing = AppleEcosystemService(state_db_path=self.db_path, http_client=fail_if_called)
         res_wait = svc_missing.get_weather(lat=37.7749, lng=-122.4194, use_case="chat")
         self.assertFalse(res_wait["ok"])
-        self.assertEqual(res_wait["status"], WAIT_APPLE_DEVELOPER_PROGRAM)
+        self.assertEqual(res_wait["status"], WAIT_WEATHER_CREDENTIALS)
         self.assertEqual(
             res_wait["missing_credentials"],
             [
@@ -560,7 +648,6 @@ class AppleServicesUnitTests(unittest.TestCase):
             "AppleAppIntentsHook",
             "AppleConsentGuard",
             "WAIT_APPLE_DEVELOPER_PROGRAM",
-            "CANCELLED_DUPLICATE_MAP_PROCUREMENT",
         ):
             self.assertIn(expected_symbol, source)
 
@@ -573,7 +660,7 @@ class AppleServicesFeatureHTTPTests(unittest.TestCase):
         self._env_backup = {
             k: os.environ.pop(k, None)
             for k in list(os.environ.keys())
-            if k.startswith("APPLE_")
+            if k.startswith(("APPLE_", "AMAP_", "GOOGLE_", "TENCENT_", "CAIYUN_"))
         }
         self.addCleanup(self._restore_env)
 
@@ -582,10 +669,15 @@ class AppleServicesFeatureHTTPTests(unittest.TestCase):
             if v is not None:
                 os.environ[k] = v
 
-    def _start_server(self, *, fixture: bool = False, apple_service: AppleEcosystemService | None = None):
+    def _start_server(
+        self, *, fixture: bool = False, apple_service: AppleEcosystemService | None = None,
+        maps_router: MapsRoutingService | None = None,
+    ):
         services: dict[str, Any] = {"v18_state_root": str(self.state_root)}
         if apple_service is not None:
             services["apple_services"] = apple_service
+        if maps_router is not None:
+            services["maps_router"] = maps_router
         app = App(fixture=fixture, services=services)
         if not fixture:
             app.set_auth_provider(
@@ -601,6 +693,7 @@ class AppleServicesFeatureHTTPTests(unittest.TestCase):
                 )
             )
         register_apple_services(app)
+        register_maps(app)
         server = create_server(app, port=0)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -669,7 +762,7 @@ class AppleServicesFeatureHTTPTests(unittest.TestCase):
         # 1. /matrix
         code, matrix = _http_json(f"{base}/api/features/apple_services/matrix", headers=hdrs)
         self.assertEqual(code, 200)
-        self.assertEqual(matrix["sole_first_version_map_provider"], "apple_maps")
+        self.assertEqual(matrix["map_selection"]["native_preview_provider"], "apple_maps")
         self.assertEqual(matrix["capabilities"]["apns"]["status"], WAIT_APPLE_DEVELOPER_PROGRAM)
 
         # 2. /mapkit/token (GET & POST)
@@ -783,7 +876,73 @@ class AppleServicesFeatureHTTPTests(unittest.TestCase):
         )
         self.assertEqual(code_bad, 400)
 
-    def test_unconfigured_http_routes_fail_closed_with_wait_apple_developer_program(self):
+    def test_weather_endpoints_share_weatherkit_precedence_and_fallbacks(self):
+        priv_pem, _ = _generate_ephemeral_ec_p256_pair()
+        called = []
+        tencent_online = True
+        weatherkit_online = True
+
+        def upstream(method, url, headers=None, body=None, timeout=10.0):
+            if url.startswith("https://weatherkit.apple.com/"):
+                called.append("weatherkit")
+                return (200, {"currentWeather": {"temperature": 12.5}}) if weatherkit_online else (401, {})
+            if url.startswith("https://apis.map.qq.com/ws/weather/v1/"):
+                called.append("tencent")
+                self.assertIn("location=39.9%2C116.4", url)
+                if tencent_online:
+                    return {"status": 0, "result": {"realtime": [{
+                        "update_time": "2026-12-03 09:00",
+                        "infos": {"temperature": "-2", "weather": "晴"},
+                    }]}}
+                return 503, {}
+            self.assertTrue(url.startswith("https://api.caiyunapp.com/v2.6/caiyun-test/116.4,39.9/realtime"))
+            called.append("caiyun")
+            return {"status": "ok", "result": {"realtime": {"temperature": -3, "skycon": "CLOUDY"}}}
+
+        apple = AppleEcosystemService(
+            state_db_path=self.state_root / "apple.sqlite3",
+            credentials={
+                "APPLE_TEAM_ID": "TEAM",
+                "APPLE_WEATHERKIT_KEY_ID": "KEY",
+                "APPLE_WEATHERKIT_SERVICE_ID": "com.example.weather",
+                "APPLE_WEATHERKIT_PRIVATE_KEY": priv_pem,
+            },
+            http_client=upstream,
+        )
+        keys = {"TENCENT_WEATHER_API_KEY": "tencent-test", "CAIYUN_WEATHER_TOKEN": "caiyun-test"}
+        router = MapsRoutingService(state_db_path=self.state_root / "maps.sqlite3", credential_provider=keys.get,
+                                    http_client=upstream)
+        base = self._start_server(fixture=True, apple_service=apple, maps_router=router)
+        coords = {"lat": 39.9, "lng": 116.4}
+        code, from_maps = _http_json(f"{base}/api/features/maps/query", method="POST", body={
+            **coords, "request_key": "weatherkit", "query_type": "weather_now",
+        })
+        self.assertEqual(code, 200)
+        self.assertEqual(from_maps["weather"]["provider"], "weatherkit")
+        self.assertEqual(from_maps["weather"]["current"]["temperature_c"], 12.5)
+        self.assertEqual(called, ["weatherkit"])
+
+        weatherkit_online = False
+        code, from_apple = _http_json(f"{base}/api/features/apple_services/weather", method="POST", body={
+            **coords, "data_sets": ["currentWeather"],
+        })
+        self.assertEqual(code, 200)
+        self.assertEqual(from_apple["provider"], "tencent_maps")
+        self.assertEqual(from_apple["current"]["temperature_c"], -2)
+        self.assertEqual(called, ["weatherkit", "weatherkit", "tencent"])
+
+        tencent_online = False
+        code, result = _http_json(f"{base}/api/features/maps/query", method="POST", body={
+            **coords, "request_key": "caiyun", "query_type": "weather_now",
+        })
+        self.assertEqual(code, 200)
+        self.assertEqual(result["weather"]["provider"], "caiyun")
+        self.assertEqual(result["weather"]["current"]["condition_code"], "CLOUDY")
+        self.assertEqual(result["weather"]["hourly"], [])
+        self.assertEqual(called[-3:], ["weatherkit", "tencent", "caiyun"])
+        self.assertNotIn(keys["CAIYUN_WEATHER_TOKEN"], json.dumps(result))
+
+    def test_unconfigured_http_routes_fail_closed(self):
         base = self._start_server(fixture=True)
         code, tok = _http_json(f"{base}/api/features/apple_services/mapkit/token")
         self.assertEqual(code, 200)
@@ -815,7 +974,7 @@ class AppleServicesFeatureHTTPTests(unittest.TestCase):
         )
         self.assertEqual(code, 200)
         self.assertFalse(w_res["ok"])
-        self.assertEqual(w_res["status"], WAIT_APPLE_DEVELOPER_PROGRAM)
+        self.assertEqual(w_res["status"], WAIT_WEATHER_CREDENTIALS)
 
 
 if __name__ == "__main__":

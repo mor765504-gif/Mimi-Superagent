@@ -12,6 +12,110 @@ import threading
 import tempfile
 import time
 import uuid
+from urllib.parse import urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+
+class _NoMerchantRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class MerchantOrderReadbackVerifier:
+    """Read a structured order result from a host-configured merchant API.
+
+    payment_handoff_readback maps merchant origins to {endpoint, token_env}.
+    The HTTPS endpoint is queried with order_id and returns merchant_origin,
+    order_id, verified, merchant_status and (for payments) amount_minor/currency.
+    """
+
+    def __init__(self, merchants):
+        self._merchants = dict(merchants) if isinstance(merchants, dict) else {}
+
+    def __call__(self, session):
+        from deploy.mimi_cli.payment_handoff import MerchantReadbackError, normalize_origin
+
+        def unverified():
+            return MerchantReadbackError('Merchant order status could not be verified', code='UNVERIFIED')
+
+        try:
+            merchant = self._merchants[session.merchant_origin]
+            endpoint = merchant['endpoint']
+            parts = urlsplit(endpoint)
+            if (parts.scheme != 'https' or parts.username or parts.password or parts.query or parts.fragment
+                    or normalize_origin(endpoint, allow_loopback_http=False) != session.merchant_origin):
+                raise unverified()
+            headers = {'Accept': 'application/json'}
+            token_env = merchant.get('token_env')
+            if token_env is not None:
+                token = os.environ.get(token_env)
+                if not token:
+                    raise unverified()
+                headers['Authorization'] = f'Bearer {token}'
+            query = urlencode({'order_id': session.order_id})
+            request = Request(f'{endpoint}?{query}', headers=headers, method='GET')
+            with build_opener(_NoMerchantRedirect()).open(request, timeout=5) as response:
+                if response.status != 200 or response.headers.get_content_type() != 'application/json':
+                    raise unverified()
+                raw = response.read(32769)
+            if len(raw) > 32768:
+                raise unverified()
+            result = json.loads(raw)
+            if (not isinstance(result, dict) or result.get('verified') is not True
+                    or result.get('order_id') != session.order_id
+                    or result.get('merchant_origin') != session.merchant_origin):
+                raise unverified()
+            status = result.get('merchant_status')
+            if session.handoff_kind == 'payment':
+                if (status not in ('PAID', 'CONFIRMED', 'SUCCEEDED', 'FAILED', 'DECLINED', 'CANCELLED')
+                        or type(result.get('amount_minor')) is not int
+                        or result['amount_minor'] != session.amount_minor
+                        or result.get('currency') != session.currency):
+                    raise unverified()
+            elif session.handoff_kind != 'auth' or status not in ('AUTH_VERIFIED', 'AUTH_FAILED'):
+                raise unverified()
+        except MerchantReadbackError:
+            raise
+        except Exception:
+            # Downstream errors can contain a private endpoint, token or order ID.
+            raise unverified() from None
+        receipt = dict(verified=True, merchant_status=status, merchant_origin=session.merchant_origin,
+                       order_id=session.order_id)
+        if session.handoff_kind == 'payment':
+            receipt.update(amount_minor=session.amount_minor, currency=session.currency)
+        return receipt
+
+
+def _register_payment_handoff_cancel(app):
+    # The shared PAY03 feature on this branch has no cancellation HTTP route.
+    from server.features.payment_handoff.feature import (
+        _map_handoff_error, _require_json_object, _resolve_handoff_id, _sanitize_outgoing_payload,
+    )
+    from server.shared.transport import ApiError
+
+    def cancel(request):
+        auth = request.auth
+        principal = auth.get('principal') if isinstance(auth, dict) else None
+        if not isinstance(principal, str) or not principal.strip() or auth.get('authenticated') is not True:
+            raise ApiError(401, 'AUTH_REQUIRED', 'Trusted host identity is required')
+        body = _require_json_object(request, ApiError)
+        if set(body) - {'actor', 'handoff_id'} or body.get('actor', 'user') != 'user':
+            raise ApiError(403, 'MGRS_E3_G12_USER_TAKEOVER_REQUIRED', 'User takeover is required')
+        handoff_id = _resolve_handoff_id(request, body, ApiError)
+        service = app.services.get('payment_handoff')
+        if service is None:
+            raise ApiError(404, 'HANDOFF_NOT_FOUND', 'Handoff session not found')
+        try:
+            row = service.cancel_handoff(handoff_id, principal=principal.strip())
+            return _sanitize_outgoing_payload(row, ApiError)
+        except Exception as exc:
+            raise _map_handoff_error(exc, ApiError) from exc
+
+    for feature in ('payment_handoff', 'auth_handoff'):
+        for suffix in ('cancel', 'sessions/<handoff_id>/cancel'):
+            path = f'/api/features/{feature}/{suffix}'
+            if not any(method == 'POST' and route == path for method, route, _, _ in app.routes):
+                app.route('POST', path)(cancel)
 
 
 def genui_flags(config):
@@ -545,6 +649,8 @@ class ProductRuntime:
             options['services']['privacy_controller'] = self.privacy_controller
             options['services']['maps_router'] = self.maps_router
             options['services']['payment_sandbox'] = self.payment_sandbox
+            options['services']['payment_handoff_readback_verifier'] = MerchantOrderReadbackVerifier(
+                config.get('payment_handoff_readback'))
             app, self.ui_cleanup = build(self.core.services, self.frontend, root, config=cfg,
                 application_options=options, application_options_factory=personal_options, current_identity=live_identity)
             if getattr(self.kernel, 'runner', None) is not None:
@@ -559,7 +665,10 @@ class ProductRuntime:
             if self.ui_cleanup is not None:
                 _v18_prior_cleanup = self.ui_cleanup
                 def _cleanup_v18_stores():
-                    for _svc_name in ('providers_store', 'environments_store', 'account_auth', 'ota_client', 'maps_router', 'payment_sandbox'):
+                    for _svc_name in (
+                        'providers_store', 'environments_store', 'account_auth', 'ota_client', 'maps_router',
+                        'payment_sandbox', 'mimi_life', 'payment_handoff', 'apple_services', 'affiliate', 'early_access',
+                    ):
                         _svc_obj = app.services.get(_svc_name)
                         _closer = getattr(_svc_obj, 'close', None)
                         if callable(_closer):
@@ -569,6 +678,7 @@ class ProductRuntime:
                                 pass
                     _v18_prior_cleanup()
                 self.ui_cleanup = _cleanup_v18_stores
+            _register_payment_handoff_cancel(app)
             if app.services.get('approval') is not None and getattr(self.plugin_gateway, 'revocation_fence', None) is not None:
                 app.services['approval'].revocation_fence = self.plugin_gateway.revocation_fence
             self.genui_repository = app.services['gu_renderer']
@@ -937,6 +1047,7 @@ class ProductRuntime:
                 if len(receipt_log) > 256:
                     del receipt_log[:-256]
             app.services.setdefault('mimi_ui.emit', _emit_browser_ui)
+            browser.service.payment_handoff_event_sink = app.services['mimi_ui.emit']
             native_browser = mount_native_browser(app, self.kernel, selector='live-owner')
             self.native_browser_bridge = native_browser
             browser_cleanup = self.ui_cleanup

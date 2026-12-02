@@ -1,17 +1,22 @@
 """Real HTTP server + MGRS path validation + symlink-escape tests for workspace preview."""
 from __future__ import annotations
 
+import base64
+import hashlib
 import io
 import json
 import os
 from pathlib import Path
+import stat
 import sys
 import tarfile
 import tempfile
 import threading
 import unittest
 from urllib.error import HTTPError
+from urllib.parse import urlencode
 from urllib.request import Request as UrlRequest, urlopen
+from unittest.mock import patch
 import zipfile
 
 FRONTEND_DIR = Path(__file__).resolve().parents[4]
@@ -20,6 +25,8 @@ if str(FRONTEND_DIR) not in sys.path:
 
 from server.app import App, create_server
 from server.features.attachments.feature import register as register_attachments
+from server.features.attachments import workspace_preview
+from server.shared.materials import MaterialAdapterError
 
 
 def _make_zip_bytes(files: dict[str, bytes]) -> bytes:
@@ -151,9 +158,9 @@ class WorkspacePreviewServerTests(unittest.TestCase):
         req = UrlRequest(f'http://127.0.0.1:{self.port}{path}', headers=headers, method='GET')
         try:
             with urlopen(req, timeout=5) as resp:
-                return resp.status, dict(resp.headers), resp.read()
+                return resp.status, {key.lower(): value for key, value in resp.headers.items()}, resp.read()
         except HTTPError as err:
-            return err.code, dict(err.headers), err.read()
+            return err.code, {key.lower(): value for key, value in err.headers.items()}, err.read()
 
     def test_list_stat_read_raw_and_meta_real_files(self):
         st, _, raw = self._get('/api/features/attachments/workspace/list?session_id=sess-a')
@@ -178,8 +185,8 @@ class WorkspacePreviewServerTests(unittest.TestCase):
         st, hdrs, raw_bytes = self._get('/api/features/attachments/workspace/raw?session_id=sess-a&path=data.csv')
         self.assertEqual(st, 200)
         self.assertEqual(raw_bytes.decode('utf-8'), 'id,code\n1,0042\n')
-        self.assertTrue(hdrs.get('X-Mimi-Resource-Version'))
-        self.assertTrue(hdrs.get('X-Mimi-Resource-SHA256'))
+        self.assertTrue(hdrs.get('x-mimi-resource-version'))
+        self.assertTrue(hdrs.get('x-mimi-resource-sha256'))
 
         st, _, raw_meta = self._get('/api/features/attachments/workspace/meta?session_id=sess-a&path=bundle.tar.gz')
         self.assertEqual(st, 200)
@@ -226,6 +233,188 @@ class WorkspacePreviewServerTests(unittest.TestCase):
             st, _, body = self._get(f'/api/features/attachments/workspace/read?session_id=sess-a&path={secret_file}')
             self.assertEqual(st, 403)
             self.assertEqual(json.loads(body)['error']['code'], 'sensitive_file_forbidden')
+
+
+    def _workspace(self, operation, path, **kwargs):
+        return self._get('/api/features/attachments/workspace/' + operation + '?' + urlencode({
+            'session_id': 'sess-a', 'path': path, **kwargs,
+        }))
+
+    def test_regular_formats_preserve_bytes_and_active_markup_is_download_only(self):
+        formats = {
+            'sample.pdf': ('application/pdf', b'%PDF-1.4\n%%EOF'),
+            'sample.html': ('text/html', b'<!doctype html><h1>HTML</h1>'),
+            'sample.xhtml': ('application/xhtml+xml', b'<html xmlns="http://www.w3.org/1999/xhtml"/>'),
+            'sample.svg': ('image/svg+xml', b'<svg xmlns="http://www.w3.org/2000/svg"/>'),
+            'sample.png': ('image/png', base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aH9sAAAAASUVORK5CYII=')),
+            'sample.wav': ('audio/wav', b'RIFF\x24\0\0\0WAVEfmt '),
+            'sample.mp4': ('video/mp4', b'\0\0\0\x18ftypmp42'),
+            'sample.json': ('application/json', b'{"sample":true}'),
+            'sample.yaml': ('application/yaml', b'sample: true'),
+            'sample.py': ('text/x-python', b'print("sample")'),
+            'sample.md': ('text/markdown', b'# Sample'),
+            'sample.csv': ('text/csv', b'code,name\n0001,item'),
+            'sample.xlsx': (
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                _make_zip_bytes({'xl/worksheets/sheet1.xml': b'<worksheet/>'}),
+            ),
+            'sample.pptx': (
+                'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+                _make_zip_bytes({'ppt/slides/slide1.xml': b'<p:sld xmlns:p="urn:example"/>'}),
+            ),
+        }
+        for name, (mime, data) in formats.items():
+            with self.subTest(name=name):
+                (self.ws_a / name).write_bytes(data)
+                status, headers, raw = self._workspace('raw', name)
+                self.assertEqual(status, 200)
+                self.assertEqual(headers['content-type'], mime)
+                self.assertEqual(headers['x-content-type-options'], 'nosniff')
+                self.assertEqual(headers['cache-control'], 'no-store')
+                self.assertEqual(headers['referrer-policy'], 'no-referrer')
+                self.assertEqual(headers['x-mimi-resource-sha256'], hashlib.sha256(data).hexdigest())
+                self.assertEqual(raw, data)
+                if name.endswith(('.html', '.xhtml', '.svg')):
+                    self.assertTrue(headers['content-disposition'].startswith('attachment;'))
+                    self.assertIn('sandbox;', headers['content-security-policy'])
+                    self.assertIn("default-src 'none'", headers['content-security-policy'])
+                elif name.endswith(('.pdf', '.png', '.wav', '.mp4')):
+                    self.assertTrue(headers['content-disposition'].startswith('inline;'))
+
+    def test_workspace_rejects_all_symlinks_and_special_files(self):
+        (self.ws_a / 'inside.txt').symlink_to('notes.md')
+        (self.ws_a / 'inside-dir').symlink_to('src', target_is_directory=True)
+        os.mkfifo(self.ws_a / 'pipe')
+        status, _, body = self._workspace('list', '.')
+        self.assertEqual(status, 200)
+        self.assertFalse({'inside.txt', 'inside-dir', 'pipe'} & {entry['name'] for entry in json.loads(body)['entries']})
+        for operation in ('stat', 'read', 'raw', 'meta'):
+            for name in ('inside.txt', 'inside-dir/main.py', 'escape_dir/secret.txt'):
+                with self.subTest(operation=operation, name=name):
+                    status, _, body = self._workspace(operation, name)
+                    self.assertEqual(status, 403)
+                    self.assertEqual(json.loads(body)['error']['code'], 'symlink_escape_forbidden')
+            self.assertEqual(self._workspace(operation, 'pipe')[0], 400)
+        alias = self.root / 'alias'
+        alias.symlink_to(self.ws_a, target_is_directory=True)
+        self.app.services['workspace_roots'][('owner-a', 'default', 'sess-a')] = alias
+        self.assertEqual(self._workspace('read', 'notes.md')[0], 403)
+
+    def test_workspace_uses_descriptor_chain_and_caps_live_reads(self):
+        real_open = os.open
+        calls = []
+
+        def record(name, flags, *args, **kwargs):
+            calls.append((name, flags, kwargs.get('dir_fd')))
+            return real_open(name, flags, *args, **kwargs)
+
+        with patch.object(workspace_preview.os, 'open', side_effect=record):
+            self.assertEqual(self._workspace('read', 'src/main.py')[0], 200)
+        self.assertEqual([call[0] for call in calls[-2:]], ['src', 'main.py'])
+        for _, flags, parent in calls[1:]:
+            self.assertTrue(flags & os.O_NOFOLLOW)
+            self.assertIsNotNone(parent)
+
+        file = self.ws_a / 'growing.txt'
+        file.write_bytes(b'1234')
+        with file.open('rb') as stream:
+            before = os.fstat(stream.fileno())
+            file.write_bytes(b'12345678')
+            with self.assertRaises(MaterialAdapterError) as fault:
+                workspace_preview._read_file(stream.fileno(), before, 4)
+        self.assertEqual(fault.exception.status, 413)
+
+    def test_archive_policy_rejects_unsafe_members_and_expansion(self):
+        linked_zip = io.BytesIO()
+        with zipfile.ZipFile(linked_zip, 'w') as archive:
+            link = zipfile.ZipInfo('link')
+            link.create_system = 3
+            link.external_attr = (stat.S_IFLNK | 0o777) << 16
+            archive.writestr(link, b'plain.txt')
+
+        linked_tar = io.BytesIO()
+        with tarfile.open(fileobj=linked_tar, mode='w') as archive:
+            link = tarfile.TarInfo('link')
+            link.type = tarfile.LNKTYPE
+            link.linkname = 'plain.txt'
+            archive.addfile(link)
+
+        samples = {
+            'unsafe.zip': (_make_zip_bytes({'../entry.txt': b'entry'}), 422, 'unsafe_archive_member'),
+            'unsigned-path.zip': (_make_zip_bytes({'C:/entry.txt': b'entry'}), 422, 'unsafe_archive_member'),
+            'linked.zip': (linked_zip.getvalue(), 422, 'unsafe_archive_member'),
+            'linked.tar': (linked_tar.getvalue(), 422, 'unsafe_archive_member'),
+            'unsafe.tgz': (_make_targz_bytes({'../entry.txt': b'entry'}), 422, 'unsafe_archive_member'),
+            'oversize.zip': (_make_zip_bytes({'entry.txt': b'0' * 512}), 413, 'archive_preview_limit'),
+            'oversize.tar.gz': (_make_targz_bytes({'entry.txt': b'0' * 512}), 413, 'archive_preview_limit'),
+            'broken.zip': (b'not a ZIP', 422, 'invalid_preview_archive'),
+        }
+        for name, (data, expected, code) in samples.items():
+            (self.ws_a / name).write_bytes(data)
+            with patch.object(workspace_preview, 'MAX_ARCHIVE_MEMBER_BYTES', 128), self.subTest(name=name):
+                for operation in ('raw', 'meta'):
+                    status, _, body = self._workspace(operation, name)
+                    self.assertEqual(status, expected)
+                    self.assertEqual(json.loads(body)['error']['code'], code)
+                status, hdr, raw = self._workspace('raw', name, download='1')
+                self.assertEqual(status, 200)
+                self.assertEqual(raw, data)
+                self.assertTrue(hdr['content-disposition'].startswith('attachment;'))
+        with patch.object(workspace_preview, 'MAX_ARCHIVE_EXPANDED_BYTES', 1024):
+            self.assertEqual(self._workspace('raw', 'bundle.tar.gz')[0], 413)
+
+    def test_archive_budget_checks_total_count_and_actual_deflate_bytes(self):
+        data = _make_zip_bytes({'one.txt': b'a' * 12, 'two.txt': b'b' * 12})
+        (self.ws_a / 'count.zip').write_bytes(data)
+        with patch.object(workspace_preview, 'MAX_ARCHIVE_ENTRIES', 1):
+            self.assertEqual(self._workspace('raw', 'count.zip')[0], 413)
+        with patch.object(workspace_preview, 'MAX_ARCHIVE_EXPANDED_BYTES', 23):
+            self.assertEqual(self._workspace('raw', 'count.zip')[0], 413)
+
+        undersized = bytearray(data)
+        central_record = undersized.index(b'PK\x01\x02')
+        undersized[central_record + 24:central_record + 28] = (11).to_bytes(4, 'little')
+        (self.ws_a / 'size.zip').write_bytes(undersized)
+        status, _, body = self._workspace('raw', 'size.zip')
+        self.assertEqual(status, 413)
+        self.assertEqual(json.loads(body)['error']['code'], 'archive_preview_limit')
+
+    def test_container_metadata_and_attachment_preview_use_same_archive_policy(self):
+        invalid_book = _make_zip_bytes({
+            'META-INF/container.xml': b'<container><rootfile full-path="../content.opf"/></container>',
+        })
+        (self.ws_a / 'invalid.epub').write_bytes(invalid_book)
+        (self.ws_a / 'doctype.docx').write_bytes(_make_zip_bytes({
+            'word/document.xml': b'<!DOCTYPE document><document/>',
+        }))
+        self.assertEqual(self._workspace('raw', 'invalid.epub')[0], 422)
+        self.assertEqual(self._workspace('meta', 'doctype.docx')[0], 422)
+        valid_book = _make_epub_bytes()
+
+        class Materials:
+            def call(self, operation, payload, auth):
+                if operation != 'original' or set(payload) != {'session_id', 'request_key'}:
+                    raise AssertionError('Unexpected host call')
+                data = valid_book if payload['request_key'] == 'valid-book' else invalid_book
+                return {
+                    'material_ref': {'original_name': 'book.epub', 'mime': 'application/epub+zip'},
+                    'content_base64': base64.b64encode(data).decode(), 'bytes': len(data),
+                }
+
+        self.app.services['attachments'] = Materials()
+        original_url = '/api/features/attachments/original?session_id=sess-a&request_key=book'
+        status, _, original = self._get(original_url)
+        self.assertEqual(status, 200)
+        status, _, checked = self._get(original_url + '&preview=1')
+        self.assertEqual(status, 200)
+        checked = json.loads(checked)
+        self.assertEqual(checked.pop('preview_error'), 'unsafe_archive_member')
+        self.assertEqual(checked, json.loads(original))
+        self.assertEqual(self._get(original_url + '&preview=0')[0], 400)
+        self.assertEqual(self._get(original_url + '&preview=1', auth='owner-b')[0], 403)
+        status, _, checked = self._get(original_url.replace('key=book', 'key=valid-book') + '&preview=1')
+        self.assertEqual(status, 200)
+        self.assertIsNone(json.loads(checked)['preview_error'])
 
 
 if __name__ == '__main__':

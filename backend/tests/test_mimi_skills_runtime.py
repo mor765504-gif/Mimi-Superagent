@@ -163,6 +163,7 @@ def test_product_start_passes_factory_to_its_core_constructor(tmp_path, trusted_
     """Real pre-listener startup; stop at the Core construction seam, no sockets."""
     from deploy.mimi_cli.mimi_product_runtime import ProductRuntime
     from deploy.mimi_cli.native_prepare import COMMIT
+    from deploy.mimi_cli.tests.test_iphone_window_turn_scope import write_owned_kernel
     import assisthub_core.server as server
     tmp_path.chmod(0o700)
     # Match mimi_harness.setup's completed-state contract before real Onboarding.
@@ -170,7 +171,10 @@ def test_product_start_passes_factory_to_its_core_constructor(tmp_path, trusted_
     setup.write_text(json.dumps(dict(version=1, kernel_commit=COMMIT,
                                      frontend_root=str(tmp_path))) + '\n')
     setup.chmod(0o600)
-    (tmp_path / 'kernel').mkdir(); (tmp_path / 'kernel/run_agent.py').write_text('# fixture marker')
+    with monkeypatch.context() as fixture:
+        fixture.chdir(BACKEND)
+        kernel = write_owned_kernel(tmp_path)
+    (kernel / 'run_agent.py').touch()
     (tmp_path / 'native-tools').mkdir(); (tmp_path / 'native-tools/native-prepared.json').write_text('{}')
     auth = tmp_path / 'authority'; auth.mkdir(mode=0o700)
     for name in ('native-bearer', 'issuer.key', 'local-password'):

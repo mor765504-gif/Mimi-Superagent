@@ -7,12 +7,15 @@ import { brandForWebsite, safeSiteFavicon, websiteHostname } from './site-identi
 const FALLBACK_GLOBE_SRC = '/web/assets/icons/system/globe.svg';
 const MAX_BATCH = 16;
 const MAX_CLIENT_CACHE = 512;
+const RESOLVED_TTL_MS = 60 * 60 * 1000;
+const FAILED_TTL_MS = 60 * 1000;
 
-const hostCache = new Map(); // host -> { status: 'resolved'|'failed', favicon_host?, cached_favicon_url? }
+const hostCache = new Map(); // host -> { status, expiresAt, favicon_host?, cached_favicon_url? }
 const inflightHosts = new Map(); // host -> { source_url, source_ref, targets: Set<{ element, doc, root }> }
 let flushScheduled = false;
 let activeFetchFn = null;
 let activeSessionId = null;
+let cacheGeneration = 0;
 
 function canRunNetworkFetch(fetchFn) {
   if (typeof fetchFn === 'function') return true;
@@ -29,7 +32,7 @@ function resolveFetchFn(fetchFn) {
 export function getCachedSiteFavicon(host) {
   const cleanHost = websiteHostname(host, { domainOnly: true });
   if (!cleanHost) return null;
-  const entry = hostCache.get(cleanHost);
+  const entry = getFreshEntry(cleanHost);
   if (!entry || entry.status !== 'resolved') return null;
   const safe = safeSiteFavicon(entry.cached_favicon_url, cleanHost, entry.favicon_host);
   if (!safe) return null;
@@ -37,6 +40,7 @@ export function getCachedSiteFavicon(host) {
 }
 
 export function resetSiteFaviconClientCache() {
+  cacheGeneration += 1;
   hostCache.clear();
   inflightHosts.clear();
   flushScheduled = false;
@@ -44,12 +48,25 @@ export function resetSiteFaviconClientCache() {
   activeSessionId = null;
 }
 
+function getFreshEntry(host) {
+  const entry = hostCache.get(host);
+  if (entry && entry.expiresAt > Date.now()) return entry;
+  hostCache.delete(host);
+  return null;
+}
+
 function setCachedEntry(host, value) {
+  hostCache.delete(host);
   if (hostCache.size >= MAX_CLIENT_CACHE) {
     const oldest = hostCache.keys().next().value;
     if (oldest !== undefined) hostCache.delete(oldest);
   }
-  hostCache.set(host, value);
+  const ttl = value.status === 'resolved' ? RESOLVED_TTL_MS : FAILED_TTL_MS;
+  hostCache.set(host, { ...value, expiresAt: Date.now() + ttl });
+}
+
+function invalidateImage(host, src) {
+  if (hostCache.get(host)?.cached_favicon_url === src) hostCache.delete(host);
 }
 
 export function applyFaviconToElement(target, host, resolved) {
@@ -73,9 +90,7 @@ export function applyFaviconToElement(target, host, resolved) {
       target.append(img);
     }
     if (!img) return false;
-    const prevSrc = img.getAttribute?.('src');
-    if (prevSrc === safe) return true;
-    img.setAttribute?.('src', safe);
+    if (img.getAttribute?.('src') !== safe) img.setAttribute?.('src', safe);
     img.setAttribute?.('data-icon-id', host);
     img.setAttribute?.('data-icon-source', 'cached_favicon');
     img.setAttribute?.('data-brand-hit', 'true');
@@ -87,12 +102,16 @@ export function applyFaviconToElement(target, host, resolved) {
       target.setAttribute?.('data-brand-color', 'true');
       target.setAttribute?.('data-cwr-bitmap-src', safe);
       target.setAttribute?.('data-cwr-loaded', 'true');
+      target.removeAttribute?.('data-cwr-decode-failed');
       target.removeAttribute?.('data-icon-monochrome');
     }
     if (typeof img.addEventListener === 'function' && img.dataset?.siteFaviconFallbackBound !== 'true') {
       if (img.dataset) img.dataset.siteFaviconFallbackBound = 'true';
       img.addEventListener('error', () => {
-        if (img.getAttribute?.('src') !== FALLBACK_GLOBE_SRC) {
+        const failedSrc = img.getAttribute?.('src');
+        const failedHost = img.getAttribute?.('data-icon-id');
+        if (img.getAttribute?.('data-icon-source') === 'cached_favicon' && failedSrc !== FALLBACK_GLOBE_SRC) {
+          invalidateImage(failedHost, failedSrc);
           img.setAttribute('src', FALLBACK_GLOBE_SRC);
           img.setAttribute('data-icon-source', 'system_fallback');
           img.setAttribute('data-brand-hit', 'false');
@@ -100,7 +119,7 @@ export function applyFaviconToElement(target, host, resolved) {
           img.setAttribute('data-brand-color', 'false');
           img.setAttribute('data-icon-monochrome', 'true');
         }
-      }, { once: true });
+      });
     }
     return true;
   };
@@ -112,14 +131,18 @@ export function applyFaviconToElement(target, host, resolved) {
   if (isSlot && typeof view?.Image === 'function') {
     try {
       const pre = new view.Image();
+      const decodeFailed = () => {
+        invalidateImage(host, safe);
+        target.setAttribute?.('data-cwr-decode-failed', 'true');
+      };
       pre.onload = () => {
         if (typeof pre.decode === 'function') {
-          pre.decode().then(() => { commitIntoSlot(); }, () => { target.setAttribute?.('data-cwr-decode-failed', 'true'); });
+          pre.decode().then(() => { commitIntoSlot(); }, decodeFailed);
         } else {
           commitIntoSlot();
         }
       };
-      pre.onerror = () => { target.setAttribute?.('data-cwr-decode-failed', 'true'); };
+      pre.onerror = decodeFailed;
       pre.src = safe;
       return true;
     } catch {
@@ -152,6 +175,7 @@ function applyResolvedToWaitingTargets(host, resolved, targets) {
 async function flushBatch() {
   flushScheduled = false;
   if (inflightHosts.size === 0) return;
+  const generation = cacheGeneration;
 
   const batchEntries = [...inflightHosts.entries()].slice(0, MAX_BATCH);
   for (const [host] of batchEntries) {
@@ -181,11 +205,13 @@ async function flushBatch() {
         ...(activeSessionId ? { session_id: activeSessionId } : {}),
       }),
     });
+    if (generation !== cacheGeneration) return;
     if (!resp || !resp.ok) {
       for (const [host] of batchEntries) setCachedEntry(host, { status: 'failed' });
       return;
     }
     const data = await resp.json().catch(() => null);
+    if (generation !== cacheGeneration) return;
     const outItems = Array.isArray(data?.items) ? data.items : [];
     for (let i = 0; i < batchEntries.length; i += 1) {
       const [host, rec] = batchEntries[i];
@@ -202,6 +228,7 @@ async function flushBatch() {
       }
     }
   } catch {
+    if (generation !== cacheGeneration) return;
     for (const [host] of batchEntries) {
       setCachedEntry(host, { status: 'failed' });
     }
@@ -225,7 +252,7 @@ export function enqueueSiteFaviconResolution(items, { doc, root, fetchFn, sessio
     const existingSafe = safeSiteFavicon(raw.cached_favicon_url, host, raw.favicon_host);
     if (existingSafe) continue;
 
-    const cached = hostCache.get(host);
+    const cached = getFreshEntry(host);
     if (cached?.status === 'resolved') {
       if (raw.element) applyFaviconToElement(raw.element, host, cached);
       else applyResolvedToWaitingTargets(host, cached, [{ doc, root }]);

@@ -4,6 +4,9 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val paymentAppLinkHost = providers.gradleProperty("mimiPaymentAppLinkHost")
+    .orElse("payment-handoff.invalid")
+
 android {
     namespace = "com.mimi.android.agent"
     compileSdk = 35
@@ -15,6 +18,8 @@ android {
         targetSdk = 35
         versionCode = 1800
         versionName = "1.8.0-experimental"
+        manifestPlaceholders["paymentAppLinkHost"] = paymentAppLinkHost.get()
+        resValue("string", "payment_app_link_host", paymentAppLinkHost.get())
     }
 
     buildTypes {

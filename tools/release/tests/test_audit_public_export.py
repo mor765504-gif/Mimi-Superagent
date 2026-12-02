@@ -35,6 +35,13 @@ def _make_clean_export_tree(tmp_path: Path, *, include_android: bool = True) -> 
         export_dir / "ios",
         ignore=shutil.ignore_patterns("build", "*.ipa"),
     )
+    shutil.copytree(
+        REPO_ROOT / "plugins" / "mimi-pure",
+        export_dir / "plugins" / "mimi-pure",
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+    )
+    payment_assets = Path("frontend/web/assets/icons/payment")
+    shutil.copytree(REPO_ROOT / payment_assets, export_dir / payment_assets)
     if include_android:
         shutil.copytree(
             REPO_ROOT / "android",
@@ -106,12 +113,65 @@ def test_detects_unverified_experimental_flag_defaulted_on(tmp_path: Path) -> No
     assert any(f.code == "EXPERIMENTAL_ANDROID_DEFAULT_ON" for f in report.findings)
 
 
+def test_detects_exported_contacts_keys_and_tokens_without_echoing_values(tmp_path: Path) -> None:
+    export_dir = _make_clean_export_tree(tmp_path, include_android=False)
+    email = "fixture.person+invite@private.local"
+    token = "R5nd0mFixtureCredential_ABC123"
+    (export_dir / f"{email}.txt").touch()
+    (export_dir / "AuthKey.DEMO.P8.backup").write_bytes(b"\x00dummy key artifact")
+    (export_dir / "large.txt").write_text(("x" * 1024 + "\n") * 2048 + f"{email}\n", encoding="utf-8")
+    (export_dir / "settings.json").write_text(json.dumps({
+        "path": "/Users/测试/State",
+        "clientSecret": token,
+        "email": email.replace("@", "%40"),
+    }, ensure_ascii=False), encoding="utf-16")
+    (export_dir / "auth.txt").write_text(
+        f"Authorization: Bearer {token}\nACCESS_TOKEN={token}\n"
+        r"file:\/\/\/Users\/local-fixture\/Desktop" "\n",
+        encoding="utf-8",
+    )
+    (export_dir / "example.txt").write_text(
+        "user@sub.example.com\nuser@mimi.example\nuser@example.com.local\n", encoding="utf-8",
+    )
+
+    report = audit_export_tree(export_dir)
+    findings = {(finding.code, finding.path) for finding in report.findings}
+    assert ("FORBIDDEN_ARTIFACT_EXTENSION", "AuthKey.DEMO.P8.backup") in findings
+    assert ("PRIVATE_EMAIL_ADDRESS", "[redacted export path]") in findings
+    assert ("PRIVATE_EMAIL_ADDRESS", "large.txt:2049") in findings
+    assert ("PRIVATE_EMAIL_ADDRESS", "settings.json:1") in findings
+    assert ("PRIVATE_EMAIL_ADDRESS", "example.txt:3") in findings
+    assert not any(path in {"example.txt:1", "example.txt:2"} for _, path in findings)
+    assert ("PRIVATE_MACOS_HOME_PATH", "settings.json:1") in findings
+    assert ("PRIVATE_MACOS_HOME_PATH", "auth.txt:3") in findings
+    assert ("HARDCODED_SECRET_ASSIGNMENT", "settings.json:1") in findings
+    assert ("HARDCODED_SECRET_ASSIGNMENT", "auth.txt:2") in findings
+    assert ("BEARER_TOKEN", "auth.txt:1") in findings
+    serialized = json.dumps(report.to_dict())
+    assert email not in serialized
+    assert token not in serialized
+    assert report.checks["no_secrets_or_tokens"] == "FAIL"
+    assert report.passed is False
+
+
+def test_rejects_symlink_to_file_outside_export(tmp_path: Path) -> None:
+    export_dir = _make_clean_export_tree(tmp_path, include_android=False)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("fixture@private.local", encoding="utf-8")
+    (export_dir / "symlink.txt").symlink_to(outside)
+    report = audit_export_tree(export_dir)
+    assert [(f.code, f.path) for f in report.findings] == [("FORBIDDEN_SYMLINK", "symlink.txt")]
+    assert report.checks["no_private_history_or_artifacts"] == "FAIL"
+
+
 def test_detects_missing_mika_attribution_and_missing_trilingual_readme(tmp_path: Path) -> None:
     export_dir = _make_clean_export_tree(tmp_path, include_android=True)
     # Strip Mika pinned SHA from THIRD_PARTY_NOTICES.md and remove Traditional Chinese README.
     notices = (export_dir / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
     (export_dir / "THIRD_PARTY_NOTICES.md").write_text(
-        notices.replace(PINNED_MIKA_COMMIT, "UNPINNED"),
+        notices.replace(PINNED_MIKA_COMMIT, "UNPINNED")
+        .replace("Apache License, Version 2.0](https://github.com/wangzan101/Mika", "MIT](https://github.com/wangzan101/Mika")
+        + f"\n## Unrelated attribution\n{PINNED_MIKA_COMMIT}\nApache License, Version 2.0\n",
         encoding="utf-8",
     )
     (export_dir / "README.zh-TW.md").unlink()
@@ -120,4 +180,5 @@ def test_detects_missing_mika_attribution_and_missing_trilingual_readme(tmp_path
     codes = {f.code for f in report.findings}
     assert report.passed is False
     assert "MISSING_MIKA_ATTRIBUTION" in codes
+    assert sum(f.code == "MISSING_MIKA_ATTRIBUTION" for f in report.findings) == 2
     assert "MISSING_TRILINGUAL_README" in codes

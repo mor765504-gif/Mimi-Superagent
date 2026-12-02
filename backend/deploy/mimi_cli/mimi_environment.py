@@ -33,15 +33,20 @@ from typing import Any, Mapping, Sequence
 
 SEAM_CONTRACT_VERSION = "vnext17-seam4/1"
 
-VALID_KINDS = frozenset({"host", "vm", "sandbox"})
-VALID_PROVIDERS = frozenset({"macos-host", "lima", "colima", "docker", "mts1"})
+REMOTE_KINDS = frozenset({"remote_host", "cloud_vm"})
+ISOLATED_KINDS = frozenset({"vm", "sandbox"}) | REMOTE_KINDS
+VALID_KINDS = frozenset({"host"}) | ISOLATED_KINDS
 PROVIDER_ALLOWED_KINDS: Mapping[str, frozenset[str]] = {
     "macos-host": frozenset({"host"}),
     "lima": frozenset({"vm"}),
     "colima": frozenset({"vm"}),
     "docker": frozenset({"sandbox"}),
     "mts1": frozenset({"sandbox"}),
+    "byo_ssh": frozenset({"remote_host"}),
+    "tencent_cloud": frozenset({"cloud_vm"}),
+    "other_cloud": frozenset({"cloud_vm"}),
 }
+VALID_PROVIDERS = frozenset(PROVIDER_ALLOWED_KINDS)
 MTS1_MAX_CAPABILITIES = frozenset({"shell", "files"})
 
 VALID_OS = frozenset({"darwin", "linux"})
@@ -77,7 +82,7 @@ VALID_LIFECYCLE_TRANSITIONS: Mapping[str, frozenset[str]] = {
     "destroyed": frozenset(),
 }
 
-_ENV_ID_RE = re.compile(r"^env:(host|vm|sandbox):[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$")
+_ENV_ID_RE = re.compile(r"^env:(host|vm|sandbox|remote_host|cloud_vm):[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$")
 _NODE_ID_RE = re.compile(r"^node:(?:local|[a-zA-Z0-9][a-zA-Z0-9._-]{0,95})$")
 _SAFE_SLUG_RE = re.compile(r"[^a-zA-Z0-9._-]+")
 
@@ -170,7 +175,7 @@ def audit_environment_isolation(
 
     no_host_home_mount = True
     sensitive_home_tokens = ("/.ssh", "/.codex", "/.aws", "/.hermes", "/.mimi", "/.gnupg", "/library/keychains")
-    if kind in ("vm", "sandbox"):
+    if kind in ISOLATED_KINDS:
         for raw_m in observed_mounts:
             m_str = str(raw_m).strip()
             if not m_str:
@@ -354,6 +359,8 @@ class EnvironmentBinding:
             )
         if not isinstance(self.node_id, str) or not _NODE_ID_RE.match(self.node_id):
             raise ValueError(f"Invalid node_id: {self.node_id!r}")
+        if self.kind in REMOTE_KINDS and self.node_id == "node:local":
+            raise ValueError("Remote environments require a non-local node_id")
         if not isinstance(self.session_id, str) or not self.session_id.strip():
             raise ValueError("session_id must be a non-empty string")
         if not isinstance(self.lease_id, str) or not self.lease_id.strip():
@@ -952,7 +959,7 @@ class EnvironmentRegistry:
             return None
         current = self._bindings.get(current_id)
         if not allow_switch:
-            if current is not None and current.kind in ("vm", "sandbox") and target.kind == "host":
+            if current is not None and current.kind in ISOLATED_KINDS and target.kind == "host":
                 raise SilentHostFallbackError(
                     f"Silent fallback from {current.kind} environment {current_id!r} "
                     f"to host environment {environment_id!r} is forbidden for scope {scope_id!r}",
@@ -1039,7 +1046,7 @@ class EnvironmentRegistry:
                 )
             binding = self._require(selected_id)
 
-            if allow_host_fallback and binding.kind in ("vm", "sandbox"):
+            if allow_host_fallback and binding.kind in ISOLATED_KINDS:
                 raise SilentHostFallbackError(
                     f"Silent host fallback requested for {cap!r} on {binding.kind} "
                     f"environment {binding.environment_id!r} (scope {scope_id!r}); forbidden",
@@ -1053,7 +1060,7 @@ class EnvironmentRegistry:
                     (attempted is not None and attempted.kind == "host")
                     or environment_id.startswith("env:host:")
                 )
-                if binding.kind in ("vm", "sandbox") and is_host_attempt:
+                if binding.kind in ISOLATED_KINDS and is_host_attempt:
                     raise SilentHostFallbackError(
                         f"Refused silent host fallback for {cap!r}: scope {scope_id!r} is bound "
                         f"to {binding.environment_id!r}, cannot execute on {environment_id!r}",
@@ -1357,3 +1364,39 @@ class EnvironmentRegistry:
             binding.updated_at = time.time()
             self._persist()
             return self._clone(binding)
+
+
+def paired_remote_target(store, env_id: str, session_id: str, *, scope: tuple[str, str]):
+    """Project a catalog entry and its verified installation into the Seam-4 identity.
+
+    The returned transport stays host-side. Only the environment/node/lease IDs
+    are persisted with a task. Re-reading the same lease detects re-pairing,
+    reinstallation, and endpoint changes without consulting the UI selection.
+    """
+    env = store.get_environment(env_id)
+    if env["kind"] not in ("cloud_pc", "remote_host", "cloud_vm") or not env.get("ssh_config"):
+        raise EnvironmentNotFoundError("Remote environment unavailable", environment_id=env_id)
+    spec = store._build_spec(env["ssh_config"])
+    manager = store.cloud
+    host = manager.installed_runtime(spec, env.get("install_job_id"))
+    device = manager._attestation.get_device(env.get("paired_device_id")) if env.get("paired_device_id") else None
+    if (device is None or device.revoked or (device.principal, device.profile) != scope
+            or (device.device_id != host.get("paired_device_id")
+                and not (device.last_verified_at and device.workspace_id == f"ws-{env_id}"))):
+        raise LeaseConflictError("Remote environment needs a current device pairing", environment_id=env_id)
+    provider = host.get("provider", "byo_ssh")
+    kind = "remote_host" if provider == "byo_ssh" else "cloud_vm"
+    node_key = hashlib.sha256(host["host_key"].encode()).hexdigest()[:24]
+    lease_key = hashlib.sha256(json.dumps([
+        env_id, provider, host["job_id"], host["runtime_dir"], sorted(host["ssh_fingerprints"]),
+        device.device_id, device.epoch, device.key_fingerprint_sha256,
+    ]).encode()).hexdigest()
+    workspace = host["runtime_dir"] + "/state/workspace"
+    binding = EnvironmentBinding(
+        environment_id=make_environment_id(kind, env_id), node_id=f"node:ssh-{node_key}",
+        session_id=session_id, lease_id=f"lease:{lease_key}",
+        kind=kind, provider=provider, os=host["remote_os"], arch=host["remote_arch"],
+        capabilities=("shell", "files"), lifecycle_state=host["status"],
+        workspace_root=workspace, handoff_dir=workspace + "/downloads", provider_ref=env_id,
+    )
+    return binding, manager, spec, host

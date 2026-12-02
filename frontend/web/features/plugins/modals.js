@@ -409,3 +409,53 @@ export function renderPluginModalHTML(modal, say) {
   if (!card) return '';
   return `<div class="plg-modal-backdrop" data-plugin-modal-backdrop>${card}</div>`;
 }
+
+export function renderMcpConnectionForm(item, say, callbackUrl) {
+  const custom = !item;
+  const mode = item?.auth_mode || 'public_unauthenticated';
+  const oauth = mode === 'oauth';
+  const apiKey = mode === 'api_key';
+  return `<form class="plg-modal-card" data-cap-mcp-form role="group" aria-labelledby="cap-mcp-title" autocomplete="off">
+    <h3 id="cap-mcp-title">${esc(item?.name || say('添加 MCP 服务器', 'Add MCP server'))}</h3>
+    ${custom ? `<label class="plg-field">${esc(say('名称', 'Name'))}<input name="name" maxlength="120" required></label>
+      <label class="plg-field">${esc(say('传输方式', 'Transport'))}
+        <select name="transport" data-cap-mcp-transport>
+          <option value="streamable_http">Streamable HTTP</option>
+          <option value="stdio">stdio</option>
+        </select>
+      </label>
+      <div data-cap-mcp-url><label class="plg-field">${esc(say('服务器地址', 'Server URL'))}<input name="url" type="url" required></label></div>
+      <div data-cap-mcp-command hidden><label class="plg-field">${esc(say('命令（JSON 参数数组）', 'Command (JSON argument array)'))}
+        <textarea name="command" disabled rows="2" placeholder='["/path/to/server","--stdio"]'></textarea>
+      </label></div>
+      <div data-cap-mcp-auth><label class="plg-field">${esc(say('授权方式', 'Authorization'))}
+        <select name="auth_mode" data-cap-mcp-auth-mode>
+          <option value="public_unauthenticated">${esc(say('无需授权', 'Anonymous'))}</option>
+          <option value="api_key">API key (Bearer)</option>
+          <option value="oauth">OAuth + PKCE</option>
+        </select>
+      </label></div>` : ''}
+    <fieldset data-cap-mcp-key ${apiKey ? '' : 'disabled hidden'}>
+      <label class="plg-field">API key (Bearer)
+        <input name="api_key" type="password" autocomplete="off" spellcheck="false" maxlength="8192" required>
+      </label>
+    </fieldset>
+    <fieldset data-cap-mcp-oauth ${oauth ? '' : 'disabled hidden'}>
+      <p>${esc(say('使用预先注册的公开 OAuth 客户端。回调地址如下。', 'Use a pre-registered public OAuth client with this callback URL.'))}
+        <code>${esc(callbackUrl)}</code>
+      </p>
+      <label class="plg-field">${esc(say('客户端 ID', 'Client ID'))}<input name="client_id" maxlength="512" required></label>
+      <label class="plg-field">${esc(say('授权端点', 'Authorization endpoint'))}<input name="authorization_endpoint" type="url" required></label>
+      <label class="plg-field">${esc(say('令牌端点', 'Token endpoint'))}<input name="token_endpoint" type="url" required></label>
+      <label class="plg-field">${esc(say('权限范围（以空格分隔）', 'Scopes (space-separated)'))}<input name="scopes" maxlength="2048"></label>
+    </fieldset>
+    <label><input type="checkbox" name="approved" required>
+      ${esc(say('我信任此服务器，并允许 Mimi 使用其发现的工具。stdio 将在本机运行命令。',
+        'I trust this server and allow Mimi to use its discovered tools. Stdio runs the command on this host.'))}
+    </label>
+    <div class="cap-card-actions">
+      <button type="button" data-cap-mcp-cancel>${esc(say('取消', 'Cancel'))}</button>
+      <button type="submit" class="primary">${esc(say('连接', 'Connect'))}</button>
+    </div>
+  </form>`;
+}

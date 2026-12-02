@@ -470,7 +470,15 @@ class MacOSDesktopClosureMACDTests(unittest.TestCase):
                             "backstage_visible": False,
                             "persistent_floating_main_panels": 1,
                         },
-                    }
+                    },
+                    "sidebar_header_resize_audit": {
+                        "ok": True,
+                        "jump_1025_to_1024": {"ok": True},
+                        "brand_header_1024_light": {"ok": True},
+                        "brand_header_1024_dark": {"ok": True},
+                        "brand_header_760_drawer": {"ok": True},
+                    },
+                    "sidebar_toggle_mimi_and_workshop": {"ok": True},
                 },
                 ROOT,
             )

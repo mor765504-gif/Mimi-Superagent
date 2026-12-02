@@ -265,7 +265,17 @@ def plan_migration(
         chosen_ids = tuple(ordered_sel)
 
     resolutions_map = {str(k): str(v) for k, v in (resolutions or {}).items()}
+    if known_plugin_origins is None and gateway is not None:
+        from .applier import _manager_for_gateway
+
+        known_plugin_origins = _manager_for_gateway(gateway, None).get_plugin_origins(identity)
+    origins_lookup = dict(known_plugin_origins or {})
     existing_plugins = _inspect_existing_gateway_plugins(gateway, identity)
+    existing_plugins = {
+        pid: info for pid, info in existing_plugins.items()
+        if not pid.startswith("mig.") or pid in origins_lookup
+    }
+    owner_segment = canonical_json_sha256(identity_key)[7:23]
 
     # Index existing gateway plugins by plugin_id and by logical `(identity_key, scope, kind:name)` if tagged
     existing_by_slot: dict[tuple[str, str], tuple[str, dict[str, Any]]] = {}
@@ -282,7 +292,7 @@ def plan_migration(
     selected_routine_items: list[MigrationItem] = []
 
     # Track planned slots within this selection: `(identity_key, scope, logical_slot)` -> primary item info
-    planned_slots: dict[tuple[str, str, str], tuple[MigrationItem, str, str]] = {}
+    planned_slots: dict[tuple[str, str, str], tuple[MigrationItem, str, str | None]] = {}
 
     for item_id in chosen_ids:
         item = items_by_id[item_id]
@@ -356,14 +366,13 @@ def plan_migration(
                 item.kind,
                 f"{item.name}-{item.source_client}-{eff_account}",
             )
+        route = resolve_destination_route(item.kind, item.sanitized_config)
+        if route != "capability_center":
+            target_pid = None
+        elif target_pid.startswith("mig."):
+            target_pid = f"mig.{owner_segment}.{target_pid[4:]}"
 
         # 1. Check against already-installed plugins in W01 UnifiedPluginGateway
-        origins_lookup = dict(known_plugin_origins or {})
-        if not origins_lookup and gateway is not None:
-            from .applier import _manager_for_gateway
-
-            origins_lookup = _manager_for_gateway(gateway, None).get_plugin_origins(identity)
-
         matched_origin_pid = None
         if target_pid in existing_plugins and target_pid in origins_lookup:
             matched_origin_pid = target_pid
@@ -450,7 +459,7 @@ def plan_migration(
                     conflict_kind="existing_connection_conflict",
                     item_id=item.item_id,
                     conflicting_with=f"gateway:{target_pid}",
-                    target_plugin_id=target_pid,
+                    target_plugin_id=target_pid or "",
                     scope=item.scope,
                     account=eff_account,
                     message=(
@@ -751,11 +760,13 @@ def plan_migration(
         else f"mig-plan-{plan_digest[7:31]}"
     )
 
+    created_at = utc_now_iso()
+    plan_instance = canonical_json_sha256([plan_digest, eff_idem_key, created_at])
     return MigrationPlan(
-        plan_id=f"plan-{plan_digest[7:19]}",
+        plan_id=f"plan-{plan_instance[7:19]}",
         plan_digest=plan_digest,
         idempotency_key=eff_idem_key,
-        created_at=utc_now_iso(),
+        created_at=created_at,
         identity=norm_identity,
         scan_id=report.scan_id,
         scan_digest=report.scan_digest,

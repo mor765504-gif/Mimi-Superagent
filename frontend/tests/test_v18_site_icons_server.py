@@ -21,8 +21,9 @@ for p in (str(REPO_ROOT), str(REPO_ROOT / 'core'), str(FRONTEND_DIR)):
         sys.path.insert(0, p)
 
 from adapters.search_evidence.ref_binding import RefScope, ScopedRefRegistry
-from adapters.search_evidence.site_icons import PublicSiteIconResolver
+from adapters.search_evidence.site_icons import POSITIVE_TTL_SECONDS, PublicSiteIconResolver
 from server.app import App, Request, create_server
+from server.features.site_icons.feature import register
 from server.shared.transport import ApiError
 
 
@@ -43,6 +44,7 @@ class SiteIconsServerTests(unittest.TestCase):
         self.allowed_origins = {'https://docs.python.org'}
         self.raw_png = _png_bytes()
         self.fetch_calls = []
+        self.now = 100.0
 
         self.resolver = PublicSiteIconResolver(
             registry=self.registry,
@@ -50,6 +52,7 @@ class SiteIconsServerTests(unittest.TestCase):
             current_public_authority=lambda scope, origin: origin in self.allowed_origins,
             cache_dir=self.cache_dir,
             cache_url_prefix='/cache/site-icons',
+            wall_clock=lambda: self.now,
         )
 
         def fake_fetch(url, origin, *, deadline, maximum, cancel_event):
@@ -66,7 +69,6 @@ class SiteIconsServerTests(unittest.TestCase):
             root=FRONTEND_DIR,
             fixture=False,
             services={
-                'v18_state_root': self.root,
                 'site_icons': self.resolver,
             },
         )
@@ -77,7 +79,8 @@ class SiteIconsServerTests(unittest.TestCase):
                 else {'authenticated': False}
             )
         )
-        self.app.register_features()
+        # Exercise the real transport and favicon routes with an isolated feature mount.
+        register(self.app)
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
@@ -172,12 +175,11 @@ class SiteIconsServerTests(unittest.TestCase):
                 self.assertEqual(img_resp.status, 200)
                 self.assertEqual(img_resp.headers.get('Content-Type'), 'image/png')
                 self.assertEqual(img_resp.headers.get('X-Content-Type-Options'), 'nosniff')
-                self.assertEqual(img_resp.headers.get('Cache-Control'), 'private, max-age=3600')
+                self.assertEqual(img_resp.headers.get('Cache-Control'), 'private, no-cache')
                 img_bytes = img_resp.read()
             with Image.open(BytesIO(img_bytes)) as im:
                 self.assertEqual(im.format, 'PNG')
-                self.assertLessEqual(im.width, 64)
-                self.assertLessEqual(im.height, 64)
+                self.assertEqual(im.size, (64, 64))
 
             # Unauthenticated HTTP GET /cache/site-icons/<hash>.png -> 401
             self.authed['value'] = False
@@ -188,6 +190,50 @@ class SiteIconsServerTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
             thread.join(timeout=2)
+
+    def test_svg_and_stale_or_invalid_cached_files_are_never_served(self):
+        def resolve():
+            status, body = self.app.handle(Request(
+                'POST', '/api/features/site_icons/resolve', {}, {},
+                json={'items': [{'source_url': 'https://docs.python.org/3/'}]},
+            ))
+            self.assertEqual(status, 200)
+            return body['items'][0]
+
+        def assert_absent(path):
+            with self.assertRaises(ApiError) as err:
+                self.app.handle(Request('GET', path, {}, {}))
+            self.assertEqual(err.exception.status, 404)
+
+        digest = hashlib.sha256(b'docs.python.org').hexdigest()
+        path = f'/cache/site-icons/{digest}.png'
+        file = self.cache_dir / f'{digest}.png'
+        result = resolve()
+        self.assertEqual(result['cached_favicon_url'], path)
+        self.assertEqual(resolve(), result)
+        self.assertEqual(len(self.fetch_calls), 2)
+
+        svg = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+        file.write_bytes(svg)
+        assert_absent(path)
+        file.unlink()
+        other = self.cache_dir / 'other.png'
+        other.write_bytes(_png_bytes((64, 64)))
+        file.symlink_to(other)
+        assert_absent(path)
+        self.assertEqual(resolve(), result)
+        self.assertFalse(file.is_symlink())
+        self.assertEqual(len(self.fetch_calls), 4)
+
+        self.now += POSITIVE_TTL_SECONDS
+        assert_absent(path)
+        self.raw_png = svg
+        self.assertEqual(resolve()['source'], 'system_fallback')
+        self.assertFalse(file.exists())
+        assert_absent(path)
+        self.assertEqual(resolve()['source'], 'system_fallback')
+        self.assertEqual(len(self.fetch_calls), 7)
+        self.assertTrue(other.exists())
 
 
 if __name__ == '__main__':

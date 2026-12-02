@@ -548,6 +548,35 @@ def _verify_meta_binding(
             )
 
 
+def _check_metadata_rollback(
+    role: str,
+    received: Mapping[str, Any],
+    trusted: Optional[Mapping[str, Any]],
+    parent: Optional[Mapping[str, Any]] = None,
+) -> None:
+    version = received["version"]
+    previous = trusted["signed"] if trusted is not None else None
+    floor = previous["version"] if previous is not None else 0
+    if parent is not None:
+        # A verified parent's version binding remains a floor if saving the
+        # next role was interrupted.
+        floor = max(floor, parent["signed"]["meta"][f"{role}.json"]["version"])
+    if version < floor:
+        raise TufRollbackError(
+            f"{role}_rollback_detected",
+            f"trusted {role} floor v{floor} > received v{version}",
+        )
+    if (
+        previous is not None
+        and version == previous["version"]
+        and canonical_json(received) != canonical_json(previous)
+    ):
+        raise TufRollbackError(
+            f"{role}_version_reused",
+            f"signed {role} content changed at version {version}",
+        )
+
+
 def verify_tuf_workflow(
     trusted_state: VerifiedTufState,
     *,
@@ -571,33 +600,19 @@ def verify_tuf_workflow(
     # Verify trusted root is still internally valid
     verify_signatures(active_root, "root", active_root["signed"])
 
-    rotated = False
     for rot_bytes in root_rotations:
         active_root = verify_root_rotation(active_root, rot_bytes)
-        rotated = True
 
     root_signed = active_root["signed"]
     check_not_expired(root_signed, now=current_time)
-
-    # TUF spec 5.3.10: if root rotated and keys for timestamp/snapshot may have changed,
-    # timestamp & snapshot version monotonicity resets only if root explicitly rotated,
-    # otherwise enforce strictly >= trusted version. Wait: to prevent rollback even across
-    # non-rotated keys, enforce >= trusted version unless a fresh key rotation explicitly happened.
-    # For maximum anti-rollback safety, keep monotonicity unless version >= 1 on first fetch.
 
     # 2. Timestamp
     ts_meta = parse_metadata_bytes(timestamp_bytes)
     verify_signatures(ts_meta, "timestamp", root_signed)
     ts_signed = ts_meta["signed"]
-    ts_ver = _validate_positive_int(ts_signed.get("version"), "timestamp.version")
+    _validate_positive_int(ts_signed.get("version"), "timestamp.version")
     check_not_expired(ts_signed, now=current_time)
-    if not rotated and trusted_state.timestamp is not None:
-        prev_ts_ver = trusted_state.timestamp["signed"]["version"]
-        if ts_ver < prev_ts_ver:
-            raise TufRollbackError(
-                "timestamp_rollback_detected",
-                f"trusted timestamp v{prev_ts_ver} > received v{ts_ver}",
-            )
+    _check_metadata_rollback("timestamp", ts_signed, trusted_state.timestamp)
     ts_meta_map = ts_signed.get("meta")
     if not isinstance(ts_meta_map, Mapping) or "snapshot.json" not in ts_meta_map:
         raise TufFormatError("invalid_timestamp", "timestamp missing meta['snapshot.json']")
@@ -609,16 +624,9 @@ def verify_tuf_workflow(
     snap_meta = parse_metadata_bytes(snapshot_bytes)
     verify_signatures(snap_meta, "snapshot", root_signed)
     snap_signed = snap_meta["signed"]
-    snap_ver = _validate_positive_int(snap_signed.get("version"), "snapshot.version")
     _verify_meta_binding(snap_expected, snapshot_bytes, snap_meta, "snapshot")
     check_not_expired(snap_signed, now=current_time)
-    if not rotated and trusted_state.snapshot is not None:
-        prev_snap_ver = trusted_state.snapshot["signed"]["version"]
-        if snap_ver < prev_snap_ver:
-            raise TufRollbackError(
-                "snapshot_rollback_detected",
-                f"trusted snapshot v{prev_snap_ver} > received v{snap_ver}",
-            )
+    _check_metadata_rollback("snapshot", snap_signed, trusted_state.snapshot, trusted_state.timestamp)
     snap_meta_map = snap_signed.get("meta")
     if not isinstance(snap_meta_map, Mapping) or "targets.json" not in snap_meta_map:
         raise TufFormatError("invalid_snapshot", "snapshot missing meta['targets.json']")
@@ -630,16 +638,9 @@ def verify_tuf_workflow(
     targets_meta = parse_metadata_bytes(targets_bytes)
     verify_signatures(targets_meta, "targets", root_signed)
     targets_signed = targets_meta["signed"]
-    targets_ver = _validate_positive_int(targets_signed.get("version"), "targets.version")
     _verify_meta_binding(targets_expected, targets_bytes, targets_meta, "targets")
     check_not_expired(targets_signed, now=current_time)
-    if not rotated and trusted_state.targets is not None:
-        prev_targets_ver = trusted_state.targets["signed"]["version"]
-        if targets_ver < prev_targets_ver:
-            raise TufRollbackError(
-                "targets_rollback_detected",
-                f"trusted targets v{prev_targets_ver} > received v{targets_ver}",
-            )
+    _check_metadata_rollback("targets", targets_signed, trusted_state.targets, trusted_state.snapshot)
     targets_dict = targets_signed.get("targets")
     if not isinstance(targets_dict, Mapping):
         raise TufFormatError("invalid_targets", "targets.signed.targets must be dict")

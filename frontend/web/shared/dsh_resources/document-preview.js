@@ -556,33 +556,38 @@ export function extractPdfTextPages(bytes) {
   return pages;
 }
 
-/* ---------- HTML Sanitized Static & Isolated Interactive ---------- */
+/* ---------- Static HTML and SVG previews ---------- */
+
+const STATIC_PREVIEW_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:";
+
+function stripActivePreviewMarkup(markup) {
+  // Cleanup is for display. The iframe sandbox and CSP enforce the security boundary.
+  return String(markup || '')
+    .replace(/<script(?=[\t\n\f\r />])(?:[^"'<>]|"[^"]*"|'[^']*')*?(?:\/>|>[\s\S]*?(?:<\/script\s*>|$))/gi, '')
+    .replace(/<meta(?=[\t\n\f\r />])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi, '')
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+}
+
+function staticPreviewDocument(body, bodyStyle = '') {
+  return (
+    `<!doctype html><html><head><meta charset="utf-8">` +
+    `<meta http-equiv="Content-Security-Policy" content="${STATIC_PREVIEW_CSP}">` +
+    `<meta name="referrer" content="no-referrer"></head><body${bodyStyle}>${body}</body></html>`
+  );
+}
 
 export function buildStaticHtmlSrcdoc(rawHtml) {
-  const cleaned = String(rawHtml || '')
-    .replace(/<script\b[\s\S]*?<\/script>/gi, '')
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/<meta\b[^>]*http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>/gi, '');
-  return (
-    `<!doctype html><html><head><meta charset="utf-8">` +
-    `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">` +
-    `</head><body>${cleaned}</body></html>`
-  );
+  return staticPreviewDocument(stripActivePreviewMarkup(rawHtml));
 }
 
-export function buildIsolatedInteractiveHtmlSrcdoc(rawHtml) {
-  const cleaned = String(rawHtml || '').replace(/<meta\b[^>]*http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>/gi, '');
-  return (
-    `<!doctype html><html><head><meta charset="utf-8">` +
-    `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:">` +
-    `</head><body>${cleaned}</body></html>`
-  );
-}
+// Keep the existing import usable by artifact consumers with the static policy.
+export const buildIsolatedInteractiveHtmlSrcdoc = buildStaticHtmlSrcdoc;
 
-function sanitizeSvgMarkup(rawSvg) {
-  return String(rawSvg || '')
-    .replace(/<script\b[\s\S]*?<\/script>/gi, '')
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+function staticPreviewFrame(name, srcdoc, svg = false) {
+  const presentation = svg
+    ? ' style="display:block;width:100%;height:60vh;border:0;pointer-events:none" tabindex="-1"'
+    : ' class="gu-art-html-frame" data-dsh-html-frame';
+  return `<iframe${presentation} title="${e(name)}" sandbox="" referrerpolicy="no-referrer" srcdoc="${e(srcdoc)}"></iframe>`;
 }
 
 function formatSize(bytes) {
@@ -617,6 +622,36 @@ export async function renderDocumentPreview(input = {}) {
     registerDispose(() => URL.revokeObjectURL(objUrl));
     return objUrl;
   };
+
+  // Check active document formats before other extension-based handlers.
+  if (compoundExt === 'html' || compoundExt === 'htm' || mime === 'text/html' || mime === 'application/xhtml+xml') {
+    const rawHtml = text ?? (bytes ? decodeTextBytes(bytes) : '');
+    const mode = viewMode === 'source' ? 'source' : 'static';
+    const bodyHtml = mode === 'source'
+      ? `<div class="dsh-code-viewport" data-dsh-scrollport>${highlightCodeLines(rawHtml, 'html', { wrap, targetLine })}</div>`
+      : staticPreviewFrame(name, buildStaticHtmlSrcdoc(rawHtml));
+    return result('html', bodyHtml, { modes: ['static', 'source'], activeMode: mode, supportsWrap: mode === 'source' });
+  }
+
+  if (compoundExt === 'svg' || mime === 'image/svg+xml') {
+    const rawSvg = text ?? (bytes ? decodeTextBytes(bytes) : '');
+    const mode = viewMode === 'source' ? 'source' : 'rendered';
+    let bodyHtml = '';
+    if (mode === 'source') {
+      bodyHtml = `<div class="dsh-code-viewport" data-dsh-scrollport>${highlightCodeLines(rawSvg, 'xml', { wrap, targetLine })}</div>`;
+    } else if (rawSvg) {
+      // Image mode also disables SVG scripts and external resource loads.
+      const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(stripActivePreviewMarkup(rawSvg).toWellFormed())}`;
+      const svgImage = `<img src="${e(dataUrl)}" alt="${e(name)}" style="display:block;max-width:100%;max-height:100vh">`;
+      const srcdoc = staticPreviewDocument(svgImage, ' style="margin:0"');
+      bodyHtml =
+        `<div class="dsh-zoom-toolbar"><button type="button" class="dsh-btn-sm" data-dsh-zoom-delta="-25">−</button><span data-dsh-zoom-label>${zoom}%</span><button type="button" class="dsh-btn-sm" data-dsh-zoom-delta="25">+</button></div>` +
+        `<div class="dsh-image-scrollport" data-document-zoom-scrollport><div data-dsh-pan-img style="transform:scale(${(zoom / 100).toFixed(2)});transform-origin:top left">${staticPreviewFrame(name, srcdoc, true)}</div></div>`;
+    } else {
+      bodyHtml = `<div class="dsh-empty-state"><p>${e(tr(doc, 'SVG 内容不可用。', 'SVG content unavailable.'))}</p></div>`;
+    }
+    return result('svg', bodyHtml, { modes: ['rendered', 'source'], activeMode: mode, zoom });
+  }
 
   // 1. Unviewable binary container check (executables/disk images)
   if (unviewableBinaryPath(name) && !bytes && !input.url && !input.meta) {
@@ -656,10 +691,9 @@ export async function renderDocumentPreview(input = {}) {
       `Excel 预览限制：上限 ${Math.round(DSH_EXCEL_LIMITS.maxBytes / 1048576)} MiB / ${DSH_EXCEL_LIMITS.maxCells.toLocaleString()} 单元格；显示已保存公式结果，不重新计算；不支持图表、图片/形状、条件格式与编辑。`,
       `Excel preview limits: up to ${Math.round(DSH_EXCEL_LIMITS.maxBytes / 1048576)} MiB / ${DSH_EXCEL_LIMITS.maxCells.toLocaleString()} cells. Displays saved formula results without recalculation; charts, shapes, conditional formatting, and editing are unsupported.`,
     );
-    let parsed = input.meta?.excel || null;
-    if (!parsed && bytes && compoundExt === 'xlsx') {
-      parsed = await inspectXlsxBytes(bytes, DSH_EXCEL_LIMITS);
-    }
+    const parsed = bytes && compoundExt === 'xlsx'
+      ? await inspectXlsxBytes(bytes, DSH_EXCEL_LIMITS).catch(() => null)
+      : input.meta?.excel || null;
     if (parsed?.error === 'tooLarge') {
       return result('excel', `<div class="dsh-notice is-warn" role="alert">${e(tr(doc, '此表格超过预览大小限制。', 'This workbook exceeds the preview size limit.'))}</div><p class="dsh-meta-note">${e(limitsNote)}</p>`);
     }
@@ -712,12 +746,12 @@ export async function renderDocumentPreview(input = {}) {
     );
     let previewBody = '';
     if (compoundExt === 'docx' && bytes) {
-      const docx = await inspectDocxBytes(bytes);
+      const docx = await inspectDocxBytes(bytes).catch(() => null);
       if (docx?.paragraphs?.length) {
         previewBody = `<div class="dsh-office-doc">${docx.paragraphs.map((p) => `<p>${e(p)}</p>`).join('')}</div>`;
       }
     } else if (compoundExt === 'pptx' && bytes) {
-      const pptx = await inspectPptxBytes(bytes);
+      const pptx = await inspectPptxBytes(bytes).catch(() => null);
       if (pptx?.slides?.length) {
         previewBody = `<div class="dsh-office-slides">${pptx.slides
           .map((s, idx) => `<section class="dsh-slide-card"><h5>Slide ${idx + 1}</h5>${s.lines.map((l) => `<p>${e(l)}</p>`).join('')}</section>`)
@@ -790,44 +824,7 @@ export async function renderDocumentPreview(input = {}) {
     });
   }
 
-  // 7. HTML (Sandboxed Static + Isolated Interactive + Source)
-  if (compoundExt === 'html' || compoundExt === 'htm' || mime === 'text/html' || mime === 'application/xhtml+xml') {
-    const rawHtml = text ?? (bytes ? decodeTextBytes(bytes) : '');
-    const mode = viewMode || 'static';
-    let bodyHtml = '';
-    if (mode === 'source') {
-      bodyHtml = `<div class="dsh-code-viewport" data-dsh-scrollport>${highlightCodeLines(rawHtml, 'html', { wrap, targetLine })}</div>`;
-    } else if (mode === 'interactive') {
-      const srcdoc = buildIsolatedInteractiveHtmlSrcdoc(rawHtml);
-      bodyHtml = `<iframe class="gu-art-html-frame" data-dsh-html-frame title="${e(name)}" sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${e(srcdoc)}"></iframe>`;
-    } else {
-      const srcdoc = buildStaticHtmlSrcdoc(rawHtml);
-      bodyHtml = `<iframe class="gu-art-html-frame" data-dsh-html-frame title="${e(name)}" sandbox="" referrerpolicy="no-referrer" srcdoc="${e(srcdoc)}"></iframe>`;
-    }
-    return result('html', bodyHtml, {
-      modes: ['static', 'interactive', 'source'],
-      activeMode: mode,
-      supportsWrap: mode === 'source',
-    });
-  }
-
-  // 8. SVG / Image (zoom & pan)
-  if (compoundExt === 'svg' || mime === 'image/svg+xml') {
-    const rawSvg = text ?? (bytes ? decodeTextBytes(bytes) : '');
-    const mode = viewMode || 'rendered';
-    let bodyHtml = '';
-    if (mode === 'source') {
-      bodyHtml = `<div class="dsh-code-viewport" data-dsh-scrollport>${highlightCodeLines(rawSvg, 'xml', { wrap, targetLine })}</div>`;
-    } else {
-      const safeSvg = sanitizeSvgMarkup(rawSvg);
-      const svgSrc = input.url || `data:image/svg+xml;charset=utf-8,${encodeURIComponent(safeSvg)}`;
-      bodyHtml =
-        `<div class="dsh-zoom-toolbar"><button type="button" class="dsh-btn-sm" data-dsh-zoom-delta="-25">−</button><span data-dsh-zoom-label>${zoom}%</span><button type="button" class="dsh-btn-sm" data-dsh-zoom-delta="25">+</button></div>` +
-        `<div class="dsh-image-scrollport" data-document-zoom-scrollport><img class="dsh-preview-img" data-dsh-pan-img src="${e(svgSrc)}" alt="${e(name)}" style="transform:scale(${(zoom / 100).toFixed(2)});transform-origin:top left"></div>`;
-    }
-    return result('svg', bodyHtml, { modes: ['rendered', 'source'], activeMode: mode, zoom });
-  }
-
+  // 8. Raster images (zoom & pan)
   if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif'].includes(compoundExt) || mime.startsWith('image/')) {
     const imgUrl = makeObjectUrl('image/png');
     const bodyHtml = imgUrl
@@ -864,15 +861,16 @@ export async function renderDocumentPreview(input = {}) {
 
   // 10. Archive TOC (ZIP / TAR / TAR.GZ / TGZ)
   if (['zip', 'tar', 'tar.gz', 'tgz', 'jar'].includes(compoundExt) || mime === 'application/zip' || mime === 'application/x-tar') {
-    let entries = input.meta?.archiveEntries || null;
-    if (!entries && bytes) {
+    // Metadata alone omits link types and can contain only part of the directory.
+    let entries = null;
+    if (bytes) {
       if (compoundExt === 'zip' || compoundExt === 'jar' || mime === 'application/zip') {
         entries = parseZipEntries(bytes);
-      } else if (compoundExt === 'tar') {
-        entries = parseTarEntries(bytes);
       } else if (compoundExt === 'tar.gz' || compoundExt === 'tgz') {
         const tarBytes = await gunzipBytes(bytes).catch(() => null);
         if (tarBytes) entries = parseTarEntries(tarBytes);
+      } else {
+        entries = parseTarEntries(bytes);
       }
     }
     const bodyHtml = entries && entries.length
@@ -885,7 +883,7 @@ export async function renderDocumentPreview(input = {}) {
 
   // 11. EPUB
   if (compoundExt === 'epub' || mime === 'application/epub+zip') {
-    const epub = input.meta?.epub || (bytes ? await inspectEpubBytes(bytes) : null);
+    const epub = bytes ? await inspectEpubBytes(bytes).catch(() => null) : null;
     const bodyHtml = epub
       ? `<div class="dsh-epub-card">` +
         `<h4>${e(epub.title || name)}</h4>` +

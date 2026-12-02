@@ -18,7 +18,10 @@ import urllib.request
 import uuid
 
 
-PROVENANCES = ("official_mcp", "official_sdk", "community_mcp", "excluded")
+PROVENANCES = ("official_mcp", "official_sdk", "community_mcp", "unverified_candidate", "excluded")
+INCREMENTAL_RECORD_ORIGIN = "v18_incremental_20261203"
+_PAYMENT_BOUNDARY = "isolated_payment_gateway"
+_DELIVERY_BOUNDARY = "deferred_investigation"
 TIERS = ("A", "B", "C", "D", "E", "EXCLUDED")
 DISPOSITION_CATEGORIES = (
     "APPLICABLE_LOCAL_OR_ANONYMOUS",
@@ -287,6 +290,41 @@ VERTICAL_ACTION_CONTRACTS: dict[str, dict[str, Any]] = {
             "search_poi": {"risk_tier": "E0", "auth_required": True, "required": ("keywords",), "optional": ("city", "limit")},
             "route_plan": {"risk_tier": "E0", "auth_required": True, "required": ("origin", "destination"), "optional": ("mode",)},
             "weather_now": {"risk_tier": "E0", "auth_required": True, "required": ("city",), "optional": ()},
+            "ride_hailing_partner": {
+                "risk_tier": "E2", "auth_required": True, "commercial_terms_required": True,
+                "required": ("origin", "destination"), "optional": ("ride_type",),
+            },
+        },
+        "unsupported_actions": (),
+    },
+    "didi": {
+        "provenance": "official_mcp",
+        "is_official": True,
+        "auth_required": True,
+        "manual_fallback_url": "https://mcp.didichuxing.com/",
+        "actions": {
+            "estimate": {
+                "risk_tier": "E0", "auth_required": True, "access_tier": "beta",
+                "execution_mode": "read_only",
+                "required": ("origin", "destination"), "optional": ("ride_type",),
+            },
+            "official_deep_link": {
+                "risk_tier": "E0", "auth_required": True, "access_tier": "beta",
+                "execution_mode": "user_handoff",
+                "required": ("origin", "destination"), "optional": ("ride_type",),
+            },
+            "ride_dispatch": {
+                "risk_tier": "E2", "auth_required": True, "access_tier": "pro",
+                "required": ("origin", "destination", "estimate_id"), "optional": ("ride_type",),
+            },
+            "ride_cancel": {
+                "risk_tier": "E2", "auth_required": True, "access_tier": "pro",
+                "required": ("order_id",), "optional": ("reason",),
+            },
+            "driver_contact": {
+                "risk_tier": "E2", "auth_required": True, "access_tier": "pro",
+                "required": ("order_id",), "optional": (),
+            },
         },
         "unsupported_actions": (),
     },
@@ -357,6 +395,9 @@ def compute_service_availability(record: dict[str, Any], state: OrthogonalState)
         return "EXCLUDED"
     if not state.enabled:
         return "DISABLED"
+    if (record.get("execution_boundary", "standard_mcp") != "standard_mcp"
+            or record.get("provenance") == "unverified_candidate"):
+        return "UNVERIFIED"
     if state.probe_state != "PROBED_OK" or state.readback_state != "READBACK_OK":
         return "UNVERIFIED"
     if record.get("provenance") == "official_mcp" and not state.official_mcp_verified:
@@ -522,7 +563,7 @@ class ExecutionResult:
 
 
 class NativeServiceRegistry:
-    """Canonical NS01-NS02 registry indexing all 277 records with orthogonal state & MGRS G09."""
+    """Canonical NS01-NS02 registry with orthogonal state and MGRS G09."""
 
     def __init__(
         self,
@@ -532,6 +573,7 @@ class NativeServiceRegistry:
         clock: Callable[[], datetime] | None = None,
         host_authority_adapter: Any | None = None,
         host_ref: str | None = None,
+        include_incremental: bool = False,
     ):
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self.grants = grant_manager or GrantManager(clock=self._clock)
@@ -544,9 +586,15 @@ class NativeServiceRegistry:
         self._authority_adapter: Any | None = None
         self._authority_host_ref: str | None = None
 
-        for raw in CANDIDATE_SERVICE_RECORDS:
-            rec = dict(raw)
+        # The default preserves the original audit cohort. The capability facade opts into the full catalog.
+        records = CANDIDATE_SERVICE_RECORDS
+        if include_incremental:
+            records += INCREMENTAL_SERVICE_RECORDS
+        for raw in records:
+            rec = _project_service_record(raw)
             sid = rec["service_id"]
+            if sid in self._records:
+                raise ValueError(f"duplicate_service_id:{sid}")
             self._records[sid] = rec
             self._name_index[rec["name"]] = sid
             is_excluded = rec["role"] in EXCLUDED_ROLES or rec["provenance"] == "excluded"
@@ -558,6 +606,11 @@ class NativeServiceRegistry:
                 official_mcp_verified=False,
                 enabled=not is_excluded,
             )
+        for sid, rec in self._records.items():
+            for alias in rec["aliases"]:
+                if alias in self._records or alias in self._name_index:
+                    raise ValueError(f"duplicate_service_alias:{alias}")
+                self._name_index[alias] = sid
         if host_authority_adapter is not None:
             self.bridge_authority_adapter(host_authority_adapter, host_ref=host_ref)
         self._bound_mcp_configs: dict[str, Any] = {}
@@ -730,12 +783,15 @@ class NativeServiceRegistry:
     def get_record(self, service_id_or_name: str) -> dict[str, Any]:
         sid = self.resolve_service_id(service_id_or_name)
         rec = dict(self._records[sid])
+        for field in ("aliases", "supported_regions", "blocked_regions", "account_eligibility"):
+            rec[field] = list(rec[field])
         state = self._states[sid]
         rec["states"] = state.to_dict()
         rec["availability"] = compute_service_availability(rec, state)
         rec["is_official"] = rec["provenance"] in ("official_mcp", "official_sdk")
         rec["channel_only"] = rec["role"] == "channel_only"
         rec["excluded"] = rec["role"] in EXCLUDED_ROLES
+        rec["disposition"], rec["reason"] = self._classify_disposition(rec)
         return rec
 
     def list_records(
@@ -819,7 +875,10 @@ class NativeServiceRegistry:
                     raise ValueError(f"invalid_readback_state:{readback_state}")
                 st.readback_state = readback_state
             if official_mcp_verified is not None:
-                st.official_mcp_verified = bool(official_mcp_verified)
+                st.official_mcp_verified = bool(
+                    official_mcp_verified and rec["provenance"] == "official_mcp"
+                    and rec["execution_boundary"] == "standard_mcp"
+                )
             if enabled is not None:
                 st.enabled = bool(enabled)
         return self.get_record(sid)
@@ -870,6 +929,13 @@ class NativeServiceRegistry:
                 "tools": [],
                 "reason": rec["scope_notes"],
             }
+        if rec["execution_boundary"] != "standard_mcp":
+            return {
+                **self.get_record(sid),
+                "grant_required_for_execution": True,
+                "tools": [],
+                "unsupported_actions": [],
+            }
         contract = VERTICAL_ACTION_CONTRACTS.get(sid)
         with self._lock:
             st = self._states[sid]
@@ -883,6 +949,11 @@ class NativeServiceRegistry:
                     "auth_required": spec["auth_required"],
                     "required_params": list(spec["required"]),
                     "optional_params": list(spec["optional"]),
+                    **{
+                        key: spec[key]
+                        for key in ("access_tier", "execution_mode", "commercial_terms_required")
+                        if key in spec
+                    },
                 })
         return {
             "service_id": sid,
@@ -917,6 +988,7 @@ class NativeServiceRegistry:
             raise ChannelHistoryAccessDenied(f"channel_only_not_executable_as_service:{sid}")
         if rec["role"] in EXCLUDED_ROLES or rec["provenance"] == "excluded":
             raise ServiceExcludedError(f"hard_excluded_service:{sid}:{rec['role']}")
+        self._require_standard_execution(rec)
 
         contract = VERTICAL_ACTION_CONTRACTS.get(sid)
         if contract is None:
@@ -1065,14 +1137,21 @@ class NativeServiceRegistry:
             url=normalized["url"],
         )
 
+    @staticmethod
+    def _require_standard_execution(rec: dict[str, Any]) -> None:
+        boundary = rec["execution_boundary"]
+        if boundary != "standard_mcp":
+            raise UnsupportedServiceActionError(f"execution_boundary:{rec['service_id']}:{boundary}")
+
     def bind_mcp_server(self, service_id_or_name: str, mcp_config: Any) -> dict[str, Any]:
-        """Bind a standard MCP server config to any non-excluded 277-catalog service without vertical boilerplate."""
+        """Bind a standard MCP server config without vertical boilerplate."""
         sid = self.resolve_service_id(service_id_or_name)
         rec = self._records[sid]
         if rec["role"] == "channel_only":
             raise ChannelHistoryAccessDenied(f"channel_only_not_bindable_as_mcp:{sid}")
         if rec["role"] in EXCLUDED_ROLES or rec["provenance"] == "excluded":
             raise ServiceExcludedError(f"hard_excluded_service:{sid}:{rec['role']}")
+        self._require_standard_execution(rec)
         with self._lock:
             self._bound_mcp_configs[sid] = mcp_config
         return {
@@ -1099,6 +1178,7 @@ class NativeServiceRegistry:
         if rec["role"] in EXCLUDED_ROLES or rec["provenance"] == "excluded":
             raise ServiceExcludedError(f"hard_excluded_service:{sid}:{rec['role']}")
 
+        self._require_standard_execution(rec)
         raw_verdict = verifier(sid, action, adapter_result)
         if isinstance(raw_verdict, bool):
             verified = raw_verdict
@@ -1159,6 +1239,7 @@ class NativeServiceRegistry:
             raise ChannelHistoryAccessDenied(f"channel_only_not_executable_as_service:{sid}")
         if rec["role"] in EXCLUDED_ROLES or rec["provenance"] == "excluded":
             raise ServiceExcludedError(f"hard_excluded_service:{sid}:{rec['role']}")
+        self._require_standard_execution(rec)
 
         # MGRS G09 grant check bound to (principal, service_id, tool_name)
         with self._lock:
@@ -1311,6 +1392,10 @@ class NativeServiceRegistry:
             return "CHANNEL_ONLY", "interactive_channel_only_no_service_execution"
         if role in EXCLUDED_ROLES or rec.get("provenance") == "excluded":
             return "HARD_EXCLUDED", f"hard_excluded:{role}"
+        if rec["execution_boundary"] == _DELIVERY_BOUNDARY:
+            return "INVESTIGATION_PENDING", "food_delivery_integration_under_investigation"
+        if rec["execution_boundary"] == _PAYMENT_BOUNDARY:
+            return "INVESTIGATION_PENDING", "isolated_payment_gateway_integration_required"
         if rec.get("tier") == "E":
             return "INVESTIGATION_PENDING", "tier_e_investigation_or_partnership_pending"
         contract = VERTICAL_ACTION_CONTRACTS.get(sid)
@@ -1347,21 +1432,17 @@ class NativeServiceRegistry:
     ) -> dict[str, Any]:
         """Build a full provenance/entry/scope disposition entry for one candidate."""
         disp, reason = self._classify_disposition(rec)
-        official_entry = rec.get("doc_url") or md_doc_url or None
+        doc_url = rec.get("doc_url") or md_doc_url or None
         scope_notes = rec.get("scope_notes") or ""
         return {
-            "service_id": rec["service_id"],
-            "name": rec["name"],
-            "tier": rec["tier"],
-            "role": rec["role"],
-            "provenance": rec["provenance"],
+            **rec,
             "is_official": rec["provenance"] in ("official_mcp", "official_sdk"),
-            "auth_mode": rec["auth_mode"],
             "auth_spec": rec.get("auth_spec") or "",
             "category": rec.get("category") or "",
             "preset": rec.get("preset") or "",
-            "doc_url": official_entry,
-            "official_entry": official_entry,
+            "doc_url": doc_url,
+            # The legacy entry field also carries attributed community endpoints.
+            "official_entry": None if rec["provenance"] == "unverified_candidate" else doc_url,
             "scope": scope_notes,
             "scope_notes": scope_notes,
             "disposition": disp,
@@ -1393,7 +1474,10 @@ class NativeServiceRegistry:
                 name = row["name"]
                 seen_names.add(name)
                 sid = self._name_index.get(name)
-                if sid is None:
+                if sid is None or name != self._records[sid]["name"]:
+                    omitted.append(name)
+                    continue
+                if self._records[sid]["record_origin"] == INCREMENTAL_RECORD_ORIGIN:
                     omitted.append(name)
                     continue
                 entry = self._build_disposition_entry(
@@ -1410,7 +1494,7 @@ class NativeServiceRegistry:
                     omitted.append(rec["name"])
         else:
             for rec in CANDIDATE_SERVICE_RECORDS:
-                entry = self._build_disposition_entry(rec, section=rec["tier"])
+                entry = self._build_disposition_entry(self._records[rec["service_id"]], section=rec["tier"])
                 records_out.append(entry)
                 counts[entry["disposition"]] += 1
                 provenance_counts[entry["provenance"]] = provenance_counts.get(entry["provenance"], 0) + 1
@@ -1963,6 +2047,213 @@ CANDIDATE_SERVICE_RECORDS = (
     {'service_id': 'momo', 'name': '陌陌', 'tier': 'EXCLUDED', 'role': 'private_social_excluded', 'provenance': 'excluded', 'category': '不操控私人社交平台', 'preset': 'cn', 'auth_mode': 'excluded', 'auth_spec': 'excluded', 'scope_notes': '不操控私人社交平台', 'doc_url': None},
     {'service_id': 'xueqiu', 'name': '雪球', 'tier': 'EXCLUDED', 'role': 'financial_public_info_deferred', 'provenance': 'excluded', 'category': '仅公开资讯候选，暂缓', 'preset': 'cn', 'auth_mode': 'excluded', 'auth_spec': 'excluded', 'scope_notes': '仅公开资讯候选，暂缓', 'doc_url': None},
 )
+
+
+def _incremental_service(
+    service_id: str,
+    name: str,
+    official_owner: str,
+    category: str,
+    doc_url: str,
+    scope_notes: str,
+    *,
+    preset: str = "global",
+    tier: str = "E",
+    provenance: str = "unverified_candidate",
+    auth_mode: str = "manual",
+    auth_spec: str = "Partner access under investigation",
+    **metadata: Any,
+) -> dict[str, Any]:
+    return {
+        "service_id": service_id, "name": name, "official_owner": official_owner,
+        "category": category, "doc_url": doc_url, "scope_notes": scope_notes,
+        "tier": tier, "provenance": provenance, "preset": preset, "role": "native_service",
+        "auth_mode": auth_mode, "auth_spec": auth_spec,
+        "record_origin": INCREMENTAL_RECORD_ORIGIN,
+        **metadata,
+    }
+
+
+INCREMENTAL_SERVICE_RECORDS = (
+    _incremental_service(
+        "apple_maps", "Apple Maps", "Apple", "地图",
+        "https://developer.apple.com/documentation/applemapsserverapi",
+        "MapKit and Maps Server API for places and routes. Coverage varies by feature and market.",
+        tier="C", provenance="official_sdk", auth_mode="developer_token",
+        auth_spec="Maps token for MapKit JS and Maps Server API",
+        supported_regions=("GLOBAL",), account_eligibility=("apple_developer",),
+        commercial_terms_url="https://developer.apple.com/support/terms/apple-developer-program-license-agreement/",
+    ),
+    _incremental_service(
+        "weatherkit", "WeatherKit", "Apple", "天气",
+        "https://developer.apple.com/weatherkit/",
+        "WeatherKit framework and REST API. Forecast and alert availability varies by location.",
+        tier="C", provenance="official_sdk", auth_mode="developer_token",
+        auth_spec="Apple Developer Program membership and WeatherKit capability enabled",
+        supported_regions=("GLOBAL",), account_eligibility=("apple_developer_program_member",),
+        commercial_terms_url="https://developer.apple.com/support/terms/apple-developer-program-license-agreement/",
+    ),
+    _incremental_service(
+        "visa_vic", "Visa Intelligent Commerce", "Visa", "支付",
+        "https://developer.visa.com/docs/visa-intelligent-commerce",
+        "Official VIC APIs. Market and eligible card coverage are subject to Visa onboarding. HK and KR are pilot markets.",
+        tier="C", provenance="official_sdk", auth_mode="partner_onboarding",
+        auth_spec="Visa developer account for sandbox, Visa approval and certification for production",
+        supported_regions=("HK", "KR"), account_eligibility=("visa_developer", "approved_visa_participant"),
+        commercial_approval_required=True, execution_boundary=_PAYMENT_BOUNDARY,
+    ),
+    _incremental_service(
+        "visa_agent_mcp", "Visa Agent MCP", "Visa", "支付",
+        "https://developer.visa.com/mcp-docs",
+        "Official product-specific runtime MCP. Entitlements and market coverage vary by product and environment.",
+        tier="B", provenance="official_mcp", auth_mode="partner_onboarding",
+        auth_spec="Visa Developer project with product-specific access and production certification where applicable",
+        account_eligibility=("visa_developer", "approved_visa_participant"),
+        commercial_approval_required=True, execution_boundary=_PAYMENT_BOUNDARY,
+    ),
+    _incremental_service(
+        "visa_developer_mcp", "Visa Developer MCP", "Visa", "支付开发文档",
+        "https://developer.visa.com/resources/mcp-get-started",
+        "Read-only discovery of public developer documentation and API schemas.",
+        tier="A", provenance="official_mcp", auth_mode="public_unauthenticated",
+        auth_spec="Public developer documentation", account_eligibility=("public",),
+        supported_regions=("GLOBAL",), commercial_approval_required=False, execution_boundary=_PAYMENT_BOUNDARY,
+    ),
+    _incremental_service(
+        "mastercard_agent_pay", "Mastercard Agent Pay", "Mastercard", "支付",
+        "https://www.mastercard.com/global/en/business/artificial-intelligence/mastercard-agent-pay.html",
+        "Official agentic payments product. Integration and market eligibility require Mastercard confirmation.",
+        auth_mode="partner_onboarding", auth_spec="Mastercard partner onboarding and Know Your Agent registration",
+        account_eligibility=("approved_mastercard_participant",),
+        commercial_approval_required=True, execution_boundary=_PAYMENT_BOUNDARY,
+    ),
+    _incremental_service(
+        "mastercard_agent_connect", "Mastercard Agent Connect", "Mastercard", "支付",
+        "https://www.mastercard.com/global/en/business/artificial-intelligence/mastercard-agent-connect.html",
+        "Agentic commerce network for merchant discovery and checkout. Country-level access is pending investigation.",
+        account_eligibility=("approved_mastercard_participant",),
+        commercial_approval_required=True, execution_boundary=_PAYMENT_BOUNDARY,
+    ),
+    _incremental_service(
+        "mastercard_ap4m", "Mastercard Agent Pay for Machines", "Mastercard", "支付",
+        "https://www.mastercard.com/global/en/business/payments/consumer-payments/next-gen-payments/digital-asset-solutions/cloudflare-connect-2026.html",
+        "Early-access machine payments candidate. Enabled markets and participant scope require confirmation.",
+        account_eligibility=("approved_early_access_participant",),
+        commercial_approval_required=True, execution_boundary=_PAYMENT_BOUNDARY,
+    ),
+    _incremental_service(
+        "mastercard_developers_mcp", "Mastercard Developers MCP", "Mastercard", "支付开发文档",
+        "https://github.com/Mastercard/developers-agent-toolkit",
+        "Read-only developer documentation and API discovery. MIT applies to the published toolkit source.",
+        tier="A", provenance="official_mcp", auth_mode="public_unauthenticated",
+        auth_spec="Public developer documentation", account_eligibility=("public",),
+        supported_regions=("GLOBAL",), license_spdx="MIT", commercial_approval_required=False,
+        execution_boundary=_PAYMENT_BOUNDARY,
+    ),
+    _incremental_service(
+        "tencent_cloud_compute", "Tencent Cloud Compute", "Tencent Cloud", "云计算",
+        "https://www.tencentcloud.com/document/product/213",
+        "Official Cloud Virtual Machine (CVM) APIs and SDKs. Available zones depend on the account and product.",
+        tier="C", provenance="official_sdk", auth_mode="api_key", auth_spec="Tencent Cloud account and CAM permissions",
+        supported_regions=("CN", "HK", "SG", "KR", "US"), account_eligibility=("tencent_cloud_account",),
+    ),
+    _incremental_service(
+        "foodpanda", "foodpanda", "foodpanda", "外卖",
+        "https://www.foodpanda.com/vendor-privacy-policy/",
+        "Vendor onboarding evidence. Consumer ordering integration is under investigation.",
+        supported_regions=("BD", "HK", "KH", "LA", "MM", "MY", "PH", "PK", "SG", "TW"),
+        blocked_regions=("CN",), account_eligibility=("merchant_partner",),
+        commercial_approval_required=True, execution_boundary=_DELIVERY_BOUNDARY,
+    ),
+    _incremental_service(
+        "grabfood", "GrabFood", "Grab", "外卖",
+        "https://www.grab.com/sg/food/",
+        "Consumer delivery and merchant onboarding. Third-party consumer ordering is under investigation.",
+        supported_regions=("ID", "KH", "MM", "MY", "PH", "SG", "TH", "VN"),
+        blocked_regions=("CN",), account_eligibility=("merchant_partner",),
+        commercial_approval_required=True, execution_boundary=_DELIVERY_BOUNDARY,
+    ),
+    _incremental_service(
+        "taobao_shangou", "淘宝闪购", "Alibaba Group", "外卖",
+        "https://home.alibabagroup.com/en-US/about-alibaba-businesses-1894256634985709568",
+        "Taobao Instant Commerce product. Third-party consumer ordering and partner access are under investigation.",
+        preset="cn", supported_regions=("CN",), execution_boundary=_DELIVERY_BOUNDARY,
+    ),
+    _incremental_service(
+        "jd_waimai", "京东外卖", "JD.com", "外卖",
+        "https://ir.jd.com/node/12441",
+        "JD Food Delivery product. Third-party consumer ordering and partner access are under investigation.",
+        preset="cn", supported_regions=("CN",), execution_boundary=_DELIVERY_BOUNDARY,
+    ),
+)
+
+
+_BASE_SERVICE_METADATA: dict[str, dict[str, Any]] = {
+    "didi": {
+        "official_owner": "DiDi", "supported_regions": ("CN",),
+        "account_eligibility": ("beta_user", "pro_developer", "pro_plus_enterprise"),
+    },
+    "amap": {
+        "official_owner": "AMap", "supported_regions": ("CN",),
+        "account_eligibility": ("developer", "ride_hailing_partner"),
+        "commercial_approval_required": True,
+        "commercial_terms_url": "https://developer.amap.com/pages/terms/",
+    },
+    "tencent_maps": {"official_owner": "Tencent", "supported_regions": ("CN",), "account_eligibility": ("developer",)},
+    "google_maps": {
+        "official_owner": "Google", "supported_regions": ("GLOBAL",), "blocked_regions": ("CN",),
+        "account_eligibility": ("google_cloud_project",),
+    },
+    "meituan": {
+        "official_owner": "Meituan", "supported_regions": ("CN",),
+        "account_eligibility": ("merchant_partner",), "commercial_approval_required": True,
+    },
+    "svc_58c2261e": {
+        "official_owner": "Meituan", "aliases": ("meituan_waimai",), "supported_regions": ("CN",),
+        "account_eligibility": ("merchant_partner",), "commercial_approval_required": True,
+        "commercial_terms_url": "https://developer.meituan.com/isv/waimai?location=foodManagement",
+        "execution_boundary": _DELIVERY_BOUNDARY,
+    },
+    "uber_eats": {
+        "official_owner": "Uber", "blocked_regions": ("CN", "HK", "KR"),
+        # Markets listed by https://www.ubereats.com/location.
+        "supported_regions": (
+            "AR", "AU", "BE", "CA", "CH", "CL", "CR", "DE", "DK", "DO", "EC", "ES", "FI", "FR", "GB", "GT",
+            "IE", "IT", "JP", "KE", "LK", "LU", "MX", "NL", "NO", "NZ", "PA", "PL", "PT", "SE", "SV", "TR",
+            "TW", "US", "ZA",
+        ),
+        "execution_boundary": _DELIVERY_BOUNDARY,
+    },
+}
+
+_ATTRIBUTION_BY_PROVENANCE = {
+    "official_mcp": "official_first_party",
+    "official_sdk": "official_sdk_wrapped",
+    "community_mcp": "community_unofficial",
+    "unverified_candidate": "unverified_candidate",
+    "excluded": "excluded",
+}
+
+
+def _project_service_record(raw: dict[str, Any]) -> dict[str, Any]:
+    rec = {
+        "record_origin": "v18_base_277",
+        "aliases": (),
+        "official_owner": None,
+        "license_spdx": None,
+        "commercial_terms_url": None,
+        "commercial_approval_required": None,
+        "supported_regions": (),
+        "blocked_regions": (),
+        "account_eligibility": (),
+        "execution_boundary": "standard_mcp",
+        **raw,
+        **_BASE_SERVICE_METADATA.get(raw["service_id"], {}),
+    }
+    if rec["tier"] == "E" and rec["provenance"] in ("official_mcp", "official_sdk"):
+        rec["provenance"] = "unverified_candidate"
+    rec["attribution_tier"] = _ATTRIBUTION_BY_PROVENANCE[rec["provenance"]]
+    return rec
 
 
 def bridge_authority_adapter(

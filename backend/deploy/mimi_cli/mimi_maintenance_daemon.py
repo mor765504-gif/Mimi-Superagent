@@ -10,12 +10,14 @@ Integrates with existing RoutineFeatures / Store / T0UnifiedController contracts
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
+import tempfile
 import time
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
@@ -170,7 +172,7 @@ class DefectRecord:
     rounds: int = 0
     last_evidence_hash: str = ''
     last_cycle_id: str | None = None
-    status: str = 'OPEN'  # OPEN | DISPATCHED | BLOCKED | RESOLVED
+    status: str = 'OPEN'  # OPEN | TRIAGE_UNKNOWN | DISPATCHED | BLOCK_PENDING | BLOCKED | RESOLVED
     task_id: str | None = None
     last_observed_at: float = 0.0
     blocked_reason: str | None = None
@@ -910,6 +912,18 @@ def query_authorized_historical_evidence(
     return res
 
 
+@dataclass(frozen=True)
+class _StoreMaintenanceDispatch:
+    dispatch: Callable[[MaintenanceSignal, str, dict[str, Any]], str]
+    recover: Callable[[str], tuple[str, str] | None]
+    store: Any
+    repo_id: str
+    checkpoint: Path
+
+    def __call__(self, signal: MaintenanceSignal, fp: str, triage: dict[str, Any]) -> str:
+        return self.dispatch(signal, fp, triage)
+
+
 class MaintenanceDaemon:
     """Deterministic 7x24 maintenance evaluator wired to existing control/routine ports.
 
@@ -942,6 +956,7 @@ class MaintenanceDaemon:
                     raise ValueError(f'invalid cadence for {k!r}')
                 self.cadence_seconds[k] = int(v)
         self._dispatch_fn = dispatch_fn
+        self._store_dispatch = dispatch_fn if isinstance(dispatch_fn, _StoreMaintenanceDispatch) else None
         self._llm_triage_fn = llm_triage_fn
         self._on_block_fn = on_block_fn
         self._defects: dict[str, DefectRecord] = {}
@@ -960,9 +975,44 @@ class MaintenanceDaemon:
                     status='DISPATCHED',
                     task_id=task_id,
                 )
+        if self._store_dispatch is not None:
+            try:
+                data = json.loads(self._store_dispatch.checkpoint.read_text(encoding='utf-8'))
+            except FileNotFoundError:
+                pass
+            else:
+                self._cycle_seq = data['cycle_seq']
+                self._last_trigger_run = data['last_trigger_run']
+                self._defects.update((fp, DefectRecord(**record)) for fp, record in data['defects'].items())
+            self.hydrate_from_store(self._store_dispatch.store, self._store_dispatch.repo_id)
+
+    def _save_checkpoint(self) -> None:
+        if self._store_dispatch is None:
+            return
+        path = self._store_dispatch.checkpoint
+        temporary_path = None
+        try:
+            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as tmp:
+                temporary_path = Path(tmp.name)
+                json.dump({
+                    'cycle_seq': self._cycle_seq,
+                    'last_trigger_run': self._last_trigger_run,
+                    'defects': {fp: rec.to_dict() for fp, rec in self._defects.items()},
+                }, tmp, allow_nan=False)
+                tmp.flush()
+                os.fsync(tmp.fileno())
+            os.replace(temporary_path, path)
+            directory_fd = os.open(path.parent, os.O_RDONLY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+        finally:
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)
 
     def hydrate_from_store(self, store: Any, repo_id: str) -> int:
-        """Seed deduplication index from open tasks in the existing single Store."""
+        """Reconcile the maintenance projection with durable tasks in the Store."""
         snap = store.snapshot(repo_id)
         hydrated = 0
         for task in snap.tasks:
@@ -971,17 +1021,26 @@ class MaintenanceDaemon:
             for ref in task.spec.decision_refs:
                 if isinstance(ref, str) and ref.startswith('maint-fp:'):
                     fp = ref.split(':', 1)[1]
-                    if fp and fp not in self._defects:
+                    if not fp:
+                        continue
+                    existing = self._defects.get(fp)
+                    if existing is not None:
+                        existing.task_id = task.spec.task_id
+                        if task.state == 'BLOCKED':
+                            existing.status = 'BLOCKED'
+                        elif existing.status in ('OPEN', 'TRIAGE_UNKNOWN') and task.state != 'PLANNED':
+                            existing.status = 'DISPATCHED'
+                    else:
                         self._defects[fp] = DefectRecord(
                             fingerprint=fp,
                             lane=task.spec.lane,
                             component=task.spec.goal[:64],
                             defect_code=fp[:12],
                             rounds=1,
-                            status='BLOCKED' if task.state == 'BLOCKED' else 'DISPATCHED',
+                            status={'BLOCKED': 'BLOCKED', 'PLANNED': 'OPEN'}.get(task.state, 'DISPATCHED'),
                             task_id=task.spec.task_id,
                         )
-                        hydrated += 1
+                    hydrated += 1
         return hydrated
 
     def due_triggers(self, *, now: float | None = None) -> list[str]:
@@ -997,7 +1056,9 @@ class MaintenanceDaemon:
     def record_trigger_run(self, trigger_kind: str, *, now: float | None = None) -> None:
         if trigger_kind not in TRIGGER_KINDS:
             raise ValueError(f'unsupported trigger_kind: {trigger_kind!r}')
-        self._last_trigger_run[trigger_kind] = self.clock.timestamp() if now is None else float(now)
+        ts = self.clock.timestamp() if now is None else float(now)
+        previous = self._last_trigger_run.get(trigger_kind, ts)
+        self._last_trigger_run[trigger_kind] = max(ts, previous)
 
     def next_due_timestamp(self, trigger_kind: str) -> float:
         """Return the next UTC timestamp when `trigger_kind` is scheduled to run."""
@@ -1039,11 +1100,19 @@ class MaintenanceDaemon:
     ) -> dict[str, Any]:
         """Evaluate one maintenance signal deterministically with idle zero-token guard."""
         self.record_trigger_run(signal.trigger_kind, now=signal.observed_at)
+        if cycle_id is None:
+            self._cycle_seq += 1
+            cycle_id = f'cycle-{self._cycle_seq}'
+        result = self._evaluate_signal(signal, cycle_id)
+        self._save_checkpoint()
+        return result
+
+    def _evaluate_signal(self, signal: MaintenanceSignal, eff_cycle: str) -> dict[str, Any]:
         fp = compute_defect_fingerprint(signal)
 
         if signal.ok:
             existing = self._defects.get(fp)
-            if existing is not None and existing.status not in ('BLOCKED', 'RESOLVED'):
+            if existing is not None and existing.status == 'DISPATCHED':
                 existing.status = 'RESOLVED'
                 existing.last_observed_at = signal.observed_at
             return {
@@ -1057,10 +1126,30 @@ class MaintenanceDaemon:
             }
 
         ev_hash = compute_evidence_hash(signal)
-        eff_cycle = cycle_id or f'cycle-{self._cycle_seq + 1}'
         rec = self._defects.get(fp)
 
+        if self._store_dispatch is not None and (rec is None or rec.status in ('OPEN', 'TRIAGE_UNKNOWN', 'RESOLVED')):
+            recovered = self._store_dispatch.recover(fp)
+            if recovered is not None:
+                if rec is None:
+                    rec = DefectRecord(fp, signal.lane, signal.component, signal.defect_code or signal.summary,
+                                       rounds=1, last_evidence_hash=ev_hash, last_cycle_id=eff_cycle)
+                    self._defects[fp] = rec
+                rec.task_id, rec.status = recovered
+
         if rec is not None:
+            if rec.status == 'TRIAGE_UNKNOWN':
+                return {
+                    'action': 'TRIAGE_RECONCILIATION_REQUIRED',
+                    'fingerprint': fp,
+                    'lane': rec.lane,
+                    'rounds': rec.rounds,
+                    'task_id': rec.task_id,
+                    'invoked_llm': False,
+                    'tokens_used': 0,
+                    'dispatched': False,
+                    'status': 'TRIAGE_UNKNOWN',
+                }
             if rec.status == 'BLOCKED':
                 rec.last_observed_at = signal.observed_at
                 return {
@@ -1075,9 +1164,11 @@ class MaintenanceDaemon:
                     'status': 'BLOCKED',
                     'reason': rec.blocked_reason or 'circuit_breaker_open',
                 }
+            if rec.status == 'BLOCK_PENDING':
+                return self._finish_block(rec)
 
             # Duplicate observation inside the exact same cycle: deduplicate without advancing rounds.
-            if rec.last_cycle_id == eff_cycle:
+            if rec.last_cycle_id == eff_cycle and rec.status != 'OPEN':
                 rec.last_observed_at = signal.observed_at
                 return {
                     'action': 'DEDUPLICATED',
@@ -1096,28 +1187,20 @@ class MaintenanceDaemon:
             same_cause_no_new_evidence = (
                 bool(rec.last_evidence_hash) and ev_hash == rec.last_evidence_hash
             ) or (not rec.last_evidence_hash and rec.rounds >= 1)
-            rec.rounds += 1
-            rec.last_cycle_id = eff_cycle
-            rec.last_observed_at = signal.observed_at
-            if same_cause_no_new_evidence and rec.rounds >= self.max_same_cause_rounds:
-                rec.status = 'BLOCKED'
-                rec.blocked_reason = 'two_rounds_same_cause_no_new_evidence'
-                if self._on_block_fn is not None:
-                    self._on_block_fn(rec)
-                return {
-                    'action': 'CIRCUIT_BREAKER_BLOCKED',
-                    'fingerprint': fp,
-                    'lane': rec.lane,
-                    'rounds': rec.rounds,
-                    'task_id': rec.task_id,
-                    'invoked_llm': False,
-                    'tokens_used': 0,
-                    'dispatched': False,
-                    'status': 'BLOCKED',
-                    'reason': rec.blocked_reason,
-                }
+            new_cycle = rec.last_cycle_id != eff_cycle and rec.status != 'OPEN'
+            if new_cycle and same_cause_no_new_evidence and rec.rounds + 1 >= self.max_same_cause_rounds:
+                rec = replace(
+                    rec, status='BLOCK_PENDING', rounds=rec.rounds + 1, last_cycle_id=eff_cycle,
+                    last_observed_at=signal.observed_at, blocked_reason='two_rounds_same_cause_no_new_evidence',
+                )
+                self._defects[fp] = rec
+                self._save_checkpoint()
+                return self._finish_block(rec)
 
             # New evidence arrived, but a task is already open -> deduplicate onto existing task.
+            rec.rounds += int(new_cycle)
+            rec.last_cycle_id = eff_cycle
+            rec.last_observed_at = signal.observed_at
             rec.last_evidence_hash = ev_hash
             if rec.status == 'DISPATCHED' and rec.task_id is not None:
                 return {
@@ -1155,6 +1238,12 @@ class MaintenanceDaemon:
         invoked_llm = False
         tokens_used = 0
         triage_result: dict[str, Any] = {'kb_context': kb_ctx}
+        if self._store_dispatch is not None:
+            # A provider response can be lost before registration. Fence that
+            # call before sending, and adopt any durable Store task on restart.
+            if self._llm_triage_fn is not None:
+                rec.status = 'TRIAGE_UNKNOWN'
+            self._save_checkpoint()
         if self._llm_triage_fn is not None:
             triage_out = self._llm_triage_fn(signal, kb_ctx) or {}
             invoked_llm = True
@@ -1178,6 +1267,24 @@ class MaintenanceDaemon:
             'tokens_used': tokens_used,
             'dispatched': True,
             'status': 'DISPATCHED',
+        }
+
+    def _finish_block(self, rec: DefectRecord) -> dict[str, Any]:
+        blocked = replace(rec, status='BLOCKED')
+        if self._on_block_fn is not None:
+            self._on_block_fn(blocked)
+        self._defects[rec.fingerprint] = blocked
+        return {
+            'action': 'CIRCUIT_BREAKER_BLOCKED',
+            'fingerprint': rec.fingerprint,
+            'lane': rec.lane,
+            'rounds': rec.rounds,
+            'task_id': rec.task_id,
+            'invoked_llm': False,
+            'tokens_used': 0,
+            'dispatched': False,
+            'status': 'BLOCKED',
+            'reason': rec.blocked_reason,
         }
 
     def run_cycle(
@@ -1220,7 +1327,7 @@ class MaintenanceDaemon:
         blocked_count = sum(1 for r in results if r['action'] in ('CIRCUIT_BREAKER_BLOCKED', 'SKIPPED_BLOCKED'))
         tokens_used = sum(int(r['tokens_used']) for r in results)
         invoked_llm = any(r['invoked_llm'] for r in results)
-        status = 'ACTIVE' if (dispatched_count or blocked_count or dedup_count) else 'IDLE'
+        status = 'ACTIVE' if any(r['status'] != 'IDLE' for r in results) else 'IDLE'
         return {
             'cycle_id': eff_cycle,
             'status': status,
@@ -1711,11 +1818,7 @@ def make_store_maintenance_callbacks(
     )
     from engineering.parallel_control.authority import Grant
 
-    def _dispatch(signal: MaintenanceSignal, fp: str, triage: dict[str, Any]) -> str:
-        task_id = f'MAINT-{fp[:12]}'
-        snap = store.snapshot(repo_id)
-        if any(t.spec.task_id == task_id for t in snap.tasks):
-            return task_id
+    def _bind_grant(task_id: str) -> str:
         auth_ref = f'maint:{task_id}'
         authority.bind_grant(Grant(
             grant_ref=auth_ref,
@@ -1724,6 +1827,39 @@ def make_store_maintenance_callbacks(
             actions=('register_task', 'transition'),
             task_ids=(task_id,),
         ))
+        return auth_ref
+
+    def _recover(fp: str) -> tuple[str, str] | None:
+        task_id = f'MAINT-{fp[:12]}'
+        snap = store.snapshot(repo_id)
+        task = next((t for t in snap.tasks if t.spec.task_id == task_id), None)
+        if task is None:
+            return None
+        if f'maint-fp:{fp}' not in task.spec.decision_refs:
+            raise RuntimeError('maintenance_task_fingerprint_conflict')
+        if task.state != 'PLANNED':
+            return task_id, 'BLOCKED' if task.state == 'BLOCKED' else 'DISPATCHED'
+        _bind_grant(task_id)
+        result = store.dispatch(
+            ControlRequest(
+                request_id=f'maint-ready-{fp[:16]}',
+                expected_revision=snap.revision,
+                action='transition',
+                payload=Transition(entity_kind='task', entity_id=task_id, state='READY'),
+            ),
+            authority.issue_context(controller_principal),
+        )
+        if result.status != 'ok':
+            raise RuntimeError(f'maintenance_ready_rejected: {result.status} ({result.reason})')
+        return task_id, 'DISPATCHED'
+
+    def _dispatch(signal: MaintenanceSignal, fp: str, triage: dict[str, Any]) -> str:
+        recovered = _recover(fp)
+        if recovered is not None:
+            return recovered[0]
+        task_id = f'MAINT-{fp[:12]}'
+        snap = store.snapshot(repo_id)
+        auth_ref = _bind_grant(task_id)
 
         kb_ctx = _extract_kb_context_from_triage(triage)
         llm_triage = triage.get('llm_triage') if isinstance(triage, Mapping) and isinstance(triage.get('llm_triage'), Mapping) else {}
@@ -1794,18 +1930,8 @@ def make_store_maintenance_callbacks(
         )
         if res.status != 'ok':
             raise RuntimeError(f'maintenance_register_rejected: {res.status} ({res.reason})')
-        snap2 = store.snapshot(repo_id)
-        res2 = store.dispatch(
-            ControlRequest(
-                request_id=f'maint-ready-{fp[:16]}',
-                expected_revision=snap2.revision,
-                action='transition',
-                payload=Transition(entity_kind='task', entity_id=task_id, state='READY'),
-            ),
-            ctx,
-        )
-        if res2.status != 'ok':
-            raise RuntimeError(f'maintenance_ready_rejected: {res2.status} ({res2.reason})')
+        if _recover(fp) is None:
+            raise RuntimeError('maintenance_registered_task_missing')
         return task_id
 
     def _on_block(rec: DefectRecord) -> None:
@@ -1828,4 +1954,7 @@ def make_store_maintenance_callbacks(
         if res.status != 'ok':
             raise RuntimeError(f'maintenance_block_rejected: {res.status} ({res.reason})')
 
-    return _dispatch, _on_block
+    # Keep only the daemon's observations and intent in the host checkpoint.
+    # The existing Store stays authoritative for task creation and transitions.
+    checkpoint = store.root / f'maintenance-{_sha256_text(repo_id)}.json'
+    return _StoreMaintenanceDispatch(_dispatch, _recover, store, repo_id, checkpoint), _on_block

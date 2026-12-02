@@ -9,6 +9,9 @@ import threading
 from typing import Any
 
 from deploy.mimi_cli.mimi_life import (
+    DEFERRED_OFFICIAL_API_PENDING,
+    WAIT_COMMERCIAL_AUTH,
+    WAIT_PLATFORM_AUTH,
     CrossUserLifeIsolationError,
     MimiLifeError,
     MimiLifeService,
@@ -141,7 +144,13 @@ def _map_life_error(exc: Exception, ApiError) -> Exception:
     if isinstance(exc, MimiLifeError):
         if exc.code in ("ORDER_NOT_FOUND", "OFFER_NOT_FOUND", "ADDRESS_NOT_FOUND", "UNKNOWN_ADAPTER"):
             return ApiError(404, exc.code, redact_sensitive_text(str(exc)))
+        if exc.code == "SANDBOX_ONLY_MODE":
+            return ApiError(403, exc.code, "Sandbox mode requires an explicit host fixture")
         if exc.code in (
+            DEFERRED_OFFICIAL_API_PENDING,
+            WAIT_COMMERCIAL_AUTH,
+            WAIT_PLATFORM_AUTH,
+            "SANDBOX_TRACKING_DISABLED",
             "CANNOT_CANCEL_COMPLETED_ORDER",
             "CANNOT_CANCEL_IN_FLIGHT_ORDER",
             "PAYMENT_REQUIRED_FOR_FULFILLMENT",
@@ -212,51 +221,55 @@ def register(app):
             state_root = _infer_state_root(app)
             existing_sbx = app.services.get("payment_sandbox")
             payment_sandbox = existing_sbx if isinstance(existing_sbx, PaymentSandboxService) else None
-            if state_root is not None:
-                svc = MimiLifeService(
-                    state_db_path=state_root / "mimi_life.sqlite3",
-                    payment_sandbox=payment_sandbox,
-                )
-            else:
-                svc = MimiLifeService(
-                    state_db_path=":memory:",
-                    payment_sandbox=payment_sandbox,
-                )
+            svc = MimiLifeService(
+                state_db_path=state_root / "mimi_life.sqlite3" if state_root is not None else ":memory:",
+                payment_sandbox=payment_sandbox,
+                seed_sandbox_catalog=app.fixture,
+            )
             app.services["mimi_life"] = svc
             app.services.setdefault("payment_sandbox", svc.payment_sandbox)
             return svc
 
+    def _preferred_region(principal: str, profile: str) -> str | None:
+        lookup = app.services.get("mimi_life_region_provider")
+        return lookup(principal, profile) if callable(lookup) else None
+
     @app.route("GET", "/api/features/mimi_life/adapters")
     def list_life_adapters(request):
-        _authenticate(request)
+        principal, profile = _authenticate(request)
         svc = _get_service()
         try:
-            return svc.list_adapters(
-                vertical=_query_param(request, "vertical"),
-                region=_query_param(request, "region"),
-            )
+            region = _query_param(request, "region") or _preferred_region(principal, profile)
+            return svc.list_adapters(vertical=_query_param(request, "vertical"), region=region)
         except Exception as exc:
             raise _map_life_error(exc, ApiError) from exc
 
     @app.route("POST", "/api/features/mimi_life/search")
     def search_life_offers(request):
-        _authenticate(request)
+        principal, profile = _authenticate(request)
         body = _require_json_object(request, ApiError)
         svc = _get_service()
         try:
             action = str(body.get("action") or "search").strip().lower()
             if action == "compare" or ("offer_ids" in body and "query" not in body):
                 return svc.compare_offers(body.get("offer_ids") or [])
-            return svc.search_offers(
+            region = body.get("region") or body.get("country_code")
+            if not region and not any(body.get(key) is not None for key in ("city", "lat", "lng")):
+                region = _preferred_region(principal, profile)
+            result = svc.search_offers(
                 query=body.get("query"),
                 vertical=body.get("vertical"),
-                region=body.get("region"),
+                region=region,
+                city=body.get("city"),
+                lat=body.get("lat"),
+                lng=body.get("lng"),
                 adapter_id=body.get("adapter_id"),
                 sort_by=str(body.get("sort_by") or "organic"),
                 max_price_minor=body.get("max_price_minor"),
                 coupon_only=bool(body.get("coupon_only", False)),
                 limit=int(body.get("limit", 20)),
             )
+            return _sanitize_outgoing_payload(result, ApiError)
         except Exception as exc:
             raise _map_life_error(exc, ApiError) from exc
 
@@ -346,7 +359,7 @@ def register(app):
                     cart_id=cart_id,
                     address_id=body.get("address_id"),
                     payment_provider=str(body.get("payment_provider") or "stripe"),
-                    sandbox_mode=bool(body.get("sandbox_mode", True)),
+                    sandbox_mode=bool(body.get("sandbox_mode", app.fixture)),
                 )
             if action == "get":
                 return svc.get_cart(principal=principal, profile=profile, cart_id=cart_id)
@@ -395,7 +408,7 @@ def register(app):
                     quantity=int(body.get("quantity", 1)),
                     address_id=body.get("address_id"),
                     payment_provider=str(body.get("payment_provider") or "stripe"),
-                    execution_mode=str(body.get("execution_mode") or "sandbox"),
+                    execution_mode=str(body.get("execution_mode") or ("sandbox" if app.fixture else "live")),
                     claimed_total_minor=body.get("claimed_total_minor"),
                     actor="user",
                     user_authenticated=True,
@@ -430,7 +443,19 @@ def register(app):
         if not order_id:
             raise ApiError(400, "INVALID_ORDER_ID", "order_id is required")
         try:
-            return _get_service().get_tracking(order_id=order_id, principal=principal, profile=profile)
+            tracking = _get_service().get_tracking(order_id=order_id, principal=principal, profile=profile)
+            return _sanitize_outgoing_payload(tracking, ApiError)
+        except Exception as exc:
+            raise _map_life_error(exc, ApiError) from exc
+
+    @app.route("GET", "/api/features/mimi_life/orders/<order_id>/after-sales")
+    @app.route("GET", "/api/features/mimi_life/orders/<order_id>/refund")
+    def get_life_order_after_sales(request):
+        principal, profile = _authenticate(request)
+        order_id = str((request.params or {}).get("order_id") or "").strip()
+        try:
+            status = _get_service().get_after_sales(order_id=order_id, principal=principal, profile=profile)
+            return _sanitize_outgoing_payload(status, ApiError)
         except Exception as exc:
             raise _map_life_error(exc, ApiError) from exc
 

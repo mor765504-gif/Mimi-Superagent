@@ -14,19 +14,21 @@ VNext17 Seam-4 / VNext18 WPE extensions:
 from __future__ import annotations
 
 import asyncio
+import errno
 import fcntl
 import hashlib
 import json
 import os
 import secrets
 import signal
+import stat
 import subprocess
 import threading
 import time
 from copy import deepcopy
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from typing import Any, Callable, Protocol
+from typing import Any, Callable, Iterator, Protocol
 
 
 class CredentialRefProvider(Protocol):
@@ -116,21 +118,93 @@ def _verify_pid_matches_user_data_dir(pid: int, user_data_dir: Path) -> bool:
         return False
 
 
-def _write(path: Path, value: dict) -> None:
-    tmp = path.with_suffix('.tmp')
-    with open(tmp, 'w', encoding='utf-8') as out:
-        json.dump(value, out, sort_keys=True)
-        out.flush()
-        os.fsync(out.fileno())
-    os.replace(tmp, path)
-    fd = os.open(path.parent, os.O_RDONLY)
+def _profile_root(root: str | Path) -> Path:
+    # Honor OS aliases above the configured root while checking the root itself.
+    path = Path(os.path.abspath(root))
+    return path.parent.resolve() / path.name
+
+
+def _open_private_directory(
+    name: str | Path, parent_fd: int | None = None, *, create: bool = True,
+) -> int:
+    if create:
+        try:
+            os.mkdir(name, mode=0o700, dir_fd=parent_fd)
+        except FileExistsError:
+            pass
     try:
-        os.fsync(fd)
-    finally:
+        fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+    except OSError as exc:
+        if exc.errno in (errno.ENOTDIR, errno.ELOOP):
+            raise ProfileError('unsafe profile directory') from None
+        raise
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != os.geteuid():
+            raise ProfileError('profile directory belongs to another OS user')
+        if stat.S_IMODE(info.st_mode) != 0o700:
+            os.fchmod(fd, 0o700)
+        return fd
+    except BaseException:
         os.close(fd)
+        raise
 
 
-def _write_at(directory_fd, value):
+@contextmanager
+def _profile_directory(root: Path, *components: str, create: bool = True) -> Iterator[int]:
+    if create:
+        root.parent.mkdir(parents=True, exist_ok=True)
+    with ExitStack() as stack:
+        fd = _open_private_directory(root, create=create)
+        stack.callback(os.close, fd)
+        for component in components:
+            fd = _open_private_directory(component, fd, create=create)
+            stack.callback(os.close, fd)
+        yield fd
+
+
+def _check_directory_binding(path: Path, directory_fd: int) -> None:
+    try:
+        current = path.stat(follow_symlinks=False)
+    except OSError:
+        raise ProfileError('profile directory changed') from None
+    if not os.path.samestat(current, os.fstat(directory_fd)):
+        raise ProfileError('profile directory changed')
+
+
+def _private_file(directory_fd: int, name: str, flags: int) -> int:
+    try:
+        fd = os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=directory_fd)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ProfileError('unsafe profile file') from None
+        raise
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1:
+            raise ProfileError('unsafe profile file')
+        if stat.S_IMODE(info.st_mode) != 0o600:
+            os.fchmod(fd, 0o600)
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _lock_profile(directory_fd, *, create=True):
+    flags = os.O_RDWR | (os.O_CREAT if create else 0)
+    lock = os.fdopen(_private_file(directory_fd, '.lock', flags), 'r+b')
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BaseException as exc:
+        lock.close()
+        if isinstance(exc, BlockingIOError):
+            raise ProfileError('profile busy') from None
+        raise
+    return lock
+
+
+def _write(directory_fd: int, value: dict[str, Any]) -> None:
     """Write the state inside the pinned directory, never a replaced path."""
     temporary = '.profile-state.' + secrets.token_hex(16) + '.tmp'
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
@@ -151,13 +225,16 @@ def _write_at(directory_fd, value):
         os.close(fd)
 
 
-def _read_at(directory_fd):
+def _read_at(directory_fd: int):
     try:
-        fd = os.open('.profile-state.json', os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory_fd)
+        fd = _private_file(directory_fd, '.profile-state.json', os.O_RDONLY)
     except FileNotFoundError:
         return _MISSING_STATE
     with os.fdopen(fd, 'r', encoding='utf-8') as source:
-        return json.load(source)
+        state = json.load(source)
+    if not isinstance(state, dict):
+        raise ProfileError('invalid profile state')
+    return state
 
 
 class _PendingOpenRecovery:
@@ -170,7 +247,7 @@ class _PendingOpenRecovery:
         self._state = 'unknown'
 
     def _mark_unknown(self):
-        _write_at(self._directory_fd, {'identity': self._identity, 'status': 'starting',
+        _write(self._directory_fd, {'identity': self._identity, 'status': 'starting',
                                       'instance': self._ref['runtime_instance']})
 
     def _release(self):
@@ -207,62 +284,56 @@ class _PendingOpenRecovery:
 
 class ProfileManager:
     def __init__(self, root: Path, credentials: CredentialRefProvider, engine: ProfileEngine):
-        self.root = Path(root).resolve()
+        self.root = _profile_root(root)
         self.credentials, self.engine = credentials, engine
 
     def open(self, profile_ref: str, identity: str, credential_ref: str) -> 'ProfileLease':
         # The lock is keyed only by profile, never by identity or runtime instance.
         key, owner = _key(profile_ref), _key(identity)
-        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         directory = self.root / key
-        directory.mkdir(mode=0o700, exist_ok=True)
-        lock = open(directory / '.lock', 'a+b')
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            lock.close()
-            raise ProfileError('profile busy') from None
-        try:
-            state_path = directory / '.profile-state.json'
-            if state_path.exists():
-                state = json.loads(state_path.read_text(encoding='utf-8'))
-                if state.get('identity') != owner:
-                    raise ProfileError('profile belongs to another identity')
-                if state.get('status') not in ('closed', 'starting', 'active'):
-                    raise ProfileError('invalid profile state')
-                if state['status'] != 'closed':
-                    # A starting marker without an instance cannot be safely recovered.
-                    if not state.get('instance'):
-                        raise ProfileError('unresolved interrupted start')
-                    try:
-                        self.engine.recover(state['instance'])
-                    except Exception:
-                        raise ProfileError('recovery failed') from None
-                    _write(state_path, {'identity': owner, 'status': 'closed'})
-            else:
-                _write(state_path, {'identity': owner, 'status': 'closed'})
+        with _profile_directory(self.root, key) as directory_fd:
+            lock = _lock_profile(directory_fd)
             try:
-                handle = self.credentials.resolve(credential_ref, identity)
-            except Exception:
-                raise ProfileError('credential reference unavailable') from None
-            _write(state_path, {'identity': owner, 'status': 'starting'})
-            try:
-                instance = self.engine.start(directory, handle)
-            except Exception:
-                # An uncertain start must not be retried as if no process exists.
-                raise ProfileError('start outcome unknown') from None
-            if not isinstance(instance, str) or not instance:
-                raise ProfileError('invalid instance reference')
-            _write(state_path, {'identity': owner, 'status': 'active', 'instance': instance})
-            return ProfileLease(lock, state_path, owner, instance, self.engine)
-        except BaseException:
-            lock.close()
-            raise
+                state = _read_at(directory_fd)
+                if state is not _MISSING_STATE:
+                    if state.get('identity') != owner:
+                        raise ProfileError('profile belongs to another identity')
+                    if state.get('status') not in ('closed', 'starting', 'active'):
+                        raise ProfileError('invalid profile state')
+                    if state['status'] != 'closed':
+                        # A starting marker without an instance cannot be safely recovered.
+                        if not state.get('instance'):
+                            raise ProfileError('unresolved interrupted start')
+                        try:
+                            self.engine.recover(state['instance'])
+                        except Exception:
+                            raise ProfileError('recovery failed') from None
+                        _write(directory_fd, {'identity': owner, 'status': 'closed'})
+                else:
+                    _write(directory_fd, {'identity': owner, 'status': 'closed'})
+                try:
+                    handle = self.credentials.resolve(credential_ref, identity)
+                except Exception:
+                    raise ProfileError('credential reference unavailable') from None
+                _check_directory_binding(directory, directory_fd)
+                _write(directory_fd, {'identity': owner, 'status': 'starting'})
+                try:
+                    instance = self.engine.start(directory, handle)
+                except Exception:
+                    # An uncertain start must not be retried as if no process exists.
+                    raise ProfileError('start outcome unknown') from None
+                if not isinstance(instance, str) or not instance:
+                    raise ProfileError('invalid instance reference')
+                _write(directory_fd, {'identity': owner, 'status': 'active', 'instance': instance})
+                return ProfileLease(lock, os.dup(directory_fd), owner, instance, self.engine)
+            except BaseException:
+                lock.close()
+                raise
 
 
 class ProfileLease:
-    def __init__(self, lock, path, identity, instance, engine):
-        self._lock, self._path, self._identity = lock, path, identity
+    def __init__(self, lock, directory_fd, identity, instance, engine):
+        self._lock, self._directory_fd, self._identity = lock, directory_fd, identity
         self.instance, self._engine = instance, engine
 
     def close(self):
@@ -273,9 +344,10 @@ class ProfileLease:
                 self._engine.stop(self.instance)
             except Exception:
                 raise ProfileError('stop failed; recovery required') from None
-            _write(self._path, {'identity': self._identity, 'status': 'closed'})
+            _write(self._directory_fd, {'identity': self._identity, 'status': 'closed'})
         finally:
             self._lock.close()
+            os.close(self._directory_fd)
             self._lock = None
 
     def __enter__(self):
@@ -297,7 +369,7 @@ class AsyncProfileManager:
     """
     def __init__(self, root, credentials, launch, recover, bound_session,
                  authority, validate_request, validate_result, open_context=None):
-        self.root = Path(root).resolve()
+        self.root = _profile_root(root)
         self.credentials, self.launch, self.recover = credentials, launch, recover
         self.bound_session, self.authority = bound_session, authority
         self.validate_request, self.validate_result = validate_request, validate_result
@@ -327,18 +399,13 @@ class AsyncProfileManager:
                 _OPENING_PROFILES.discard(slot)
 
     async def _open_locked(self, ref, actor, credential_ref, request, key, owner, slot):
-        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         directory = self.root / key
-        directory.mkdir(mode=0o700, exist_ok=True)
-        lock = open(directory / '.lock', 'a+b')
-        directory_fd = None
+        lock = None
         known_engine = None
+        with _profile_directory(self.root, key) as fd:
+            directory_fd = os.dup(fd)
         try:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise ProfileError('profile busy') from None
-            directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            lock = _lock_profile(directory_fd)
             lock_stat = os.fstat(lock.fileno())
             entry_stat = os.stat('.lock', dir_fd=directory_fd, follow_symlinks=False)
             if (lock_stat.st_dev, lock_stat.st_ino) != (entry_stat.st_dev, entry_stat.st_ino):
@@ -373,9 +440,9 @@ class AsyncProfileManager:
                                 raise ProfileError('recovered instance cannot be relaunched')
                             if guard is not None:
                                 guard.check()
-                            _write_at(directory_fd, {'identity': owner, 'status': 'closed'})
+                            _write(directory_fd, {'identity': owner, 'status': 'closed'})
                     else:
-                        _write_at(directory_fd, {'identity': owner, 'status': 'closed'})
+                        _write(directory_fd, {'identity': owner, 'status': 'closed'})
                     try:
                         handle = self.credentials.resolve(credential_ref, ref['identity'])
                     except Exception:
@@ -383,7 +450,8 @@ class AsyncProfileManager:
                     instance = ref['runtime_instance']
                     if guard is not None:
                         guard.check()
-                    _write_at(directory_fd, {'identity': owner, 'status': 'starting', 'instance': instance})
+                    _check_directory_binding(directory, directory_fd)
+                    _write(directory_fd, {'identity': owner, 'status': 'starting', 'instance': instance})
                     try:
                         if guard is not None:
                             guard.check()
@@ -396,7 +464,7 @@ class AsyncProfileManager:
                         raise ProfileError('start outcome unknown')
                     if guard is not None:
                         guard.check()
-                    _write_at(directory_fd, {'identity': owner, 'status': 'active', 'instance': instance})
+                    _write(directory_fd, {'identity': owner, 'status': 'active', 'instance': instance})
                     return engine
 
                 result, engine = await self.authority.execute(deepcopy(request), start)
@@ -407,11 +475,13 @@ class AsyncProfileManager:
                     raise ProfileError('session launch unavailable')
                 bound = self.bound_session(engine, self.authority, ref,
                                            self.validate_request, self.validate_result)
-                lease = AsyncProfileLease(lock, path, owner, bound, ref['runtime_instance'])
+            lease = AsyncProfileLease(lock, directory_fd, path, owner, bound, ref['runtime_instance'])
+            directory_fd = None  # ownership transferred to lease
             return lease
         except BaseException as failure:
             if known_engine is None:
-                lock.close()
+                if lock is not None:
+                    lock.close()
                 raise
             pending = _PendingOpenRecovery(self, key, slot, lock, directory_fd, owner, ref, known_engine)
             with _PROFILE_MUTEX:
@@ -454,8 +524,9 @@ class AsyncProfileManager:
 
 
 class AsyncProfileLease:
-    def __init__(self, lock, path, identity, bound, instance):
+    def __init__(self, lock, directory_fd, path, identity, bound, instance):
         self._lock, self._path, self._identity, self._bound = lock, path, identity, bound
+        self._directory_fd = directory_fd
         self._instance = instance
         self._close_lock = asyncio.Lock()
         self._uncertain = False
@@ -490,9 +561,10 @@ class AsyncProfileLease:
                 if result['outcome'] == 'unknown':
                     self._uncertain = True
                 elif result['outcome'] == 'success':
-                    _write(self._path, {'identity': self._identity, 'status': 'closed',
+                    _write(self._directory_fd, {'identity': self._identity, 'status': 'closed',
                                         'instance': self._instance})
                     self._lock.close()
+                    os.close(self._directory_fd)
                     self._lock = None
                 return result
             except BaseException:
@@ -513,7 +585,9 @@ class AsyncProfileLease:
                 raise ProfileError('profile lease closed')
             if not self._uncertain:
                 raise ProfileError('profile outcome is not unknown')
-            state = json.loads(self._path.read_text(encoding='utf-8'))
+            state = _read_at(self._directory_fd)
+            if state is _MISSING_STATE:
+                raise ProfileError('profile recovery state mismatch')
             if (state.get('identity') != self._identity or
                     state.get('instance') != self._instance or
                     state.get('status') not in ('starting', 'active', 'closed')):
@@ -522,9 +596,10 @@ class AsyncProfileLease:
                 raise ProfileError('recovery outcome unknown')
             # A failed close-state commit may already have replaced the file.
             # Re-establish the recovery marker before giving up the lock.
-            _write(self._path, {'identity': self._identity, 'status': 'active',
+            _write(self._directory_fd, {'identity': self._identity, 'status': 'active',
                                 'instance': self._instance})
             self._lock.close()
+            os.close(self._directory_fd)
             self._lock = None
 
 
@@ -542,7 +617,7 @@ class IsolatedProfileLease:
         session_id: str,
         profile_dir: Path,
         user_data_dir: Path,
-        state_path: Path,
+        directory_fd: int,
         lock_file,
         instance_id: str,
     ):
@@ -551,7 +626,7 @@ class IsolatedProfileLease:
         self.session_id = session_id
         self.profile_dir = profile_dir
         self.user_data_dir = user_data_dir
-        self._state_path = state_path
+        self._directory_fd = directory_fd
         self._lock = lock_file
         self.instance_id = instance_id
         self._browser_pid: int | None = None
@@ -563,7 +638,7 @@ class IsolatedProfileLease:
             if self._closed or self._lock is None:
                 return
             self._browser_pid = pid if isinstance(pid, int) and pid > 0 else None
-            _write(self._state_path, {
+            _write(self._directory_fd, {
                 'environment_id': self.environment_id,
                 'session_id': self.session_id,
                 'instance_id': self.instance_id,
@@ -586,7 +661,7 @@ class IsolatedProfileLease:
                 return
             self._closed = True
             try:
-                _write(self._state_path, {
+                _write(self._directory_fd, {
                     'environment_id': self.environment_id,
                     'session_id': self.session_id,
                     'instance_id': self.instance_id,
@@ -604,6 +679,7 @@ class IsolatedProfileLease:
                         pass
                     self._lock.close()
                     self._lock = None
+                os.close(self._directory_fd)
                 with _ENV_LEASE_MUTEX:
                     if _ENV_ACTIVE_LEASES.get(self._slot) is self:
                         _ENV_ACTIVE_LEASES.pop(self._slot, None)
@@ -627,7 +703,7 @@ class EnvironmentProfileStore:
     """
 
     def __init__(self, root: str | Path):
-        self.root = Path(root).resolve()
+        self.root = _profile_root(root)
 
     def profile_dir_for(self, environment_id: str, session_id: str) -> Path:
         env_hash = _key(environment_id)[:24]
@@ -645,29 +721,29 @@ class EnvironmentProfileStore:
     ) -> IsolatedProfileLease:
         profile_dir = self.profile_dir_for(environment_id, session_id)
         user_data_dir = profile_dir / 'user_data'
-        slot = str(profile_dir.resolve())
-        with _ENV_LEASE_MUTEX:
+        slot = str(profile_dir)
+        with _ENV_LEASE_MUTEX, ExitStack() as stack:
             if slot in _ENV_ACTIVE_LEASES:
                 raise ProfileError('profile busy')
-            profile_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-            user_data_dir.mkdir(mode=0o700, exist_ok=True)
-            lock_file = open(profile_dir / '.lock', 'a+b')
+            directory_fd = stack.enter_context(_profile_directory(
+                self.root, *profile_dir.relative_to(self.root).parts,
+            ))
+            lock = _lock_profile(directory_fd)
             try:
-                fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                lock_file.close()
-                raise ProfileError('profile busy') from None
-
-            state_path = profile_dir / '.profile-state.json'
-            try:
-                if state_path.exists():
-                    prev = json.loads(state_path.read_text(encoding='utf-8'))
-                    if prev.get('environment_id') not in (None, environment_id) or prev.get('session_id') not in (None, session_id):
+                user_data_fd = _open_private_directory('user_data', directory_fd)
+                stack.callback(os.close, user_data_fd)
+                prev = _read_at(directory_fd)
+                if prev is not _MISSING_STATE:
+                    if (prev.get('environment_id') not in (None, environment_id)
+                            or prev.get('session_id') not in (None, session_id)):
                         raise ProfileError('profile scope mismatch')
                     if prev.get('status') in ('active', 'dirty'):
-                        self._reap_locked_entry(profile_dir, user_data_dir, prev, recover_dirty=recover_dirty)
+                        self._reap_locked_entry(
+                            profile_dir, user_data_dir, user_data_fd, prev, recover_dirty=recover_dirty,
+                        )
+                _check_directory_binding(user_data_dir, user_data_fd)
                 inst = instance_id or ('inst_' + secrets.token_hex(8))
-                _write(state_path, {
+                _write(directory_fd, {
                     'environment_id': environment_id,
                     'session_id': session_id,
                     'instance_id': inst,
@@ -684,41 +760,32 @@ class EnvironmentProfileStore:
                     session_id=session_id,
                     profile_dir=profile_dir,
                     user_data_dir=user_data_dir,
-                    state_path=state_path,
-                    lock_file=lock_file,
+                    directory_fd=os.dup(directory_fd),
+                    lock_file=lock,
                     instance_id=inst,
                 )
                 _ENV_ACTIVE_LEASES[slot] = lease
                 return lease
             except BaseException:
-                try:
-                    fcntl.flock(lock_file, fcntl.LOCK_UN)
-                except OSError:
-                    pass
-                lock_file.close()
+                lock.close()
                 raise
 
     @staticmethod
-    def _cleanup_stale_browser_locks(user_data_dir: Path) -> list[str]:
+    def _cleanup_stale_browser_locks(user_data_fd: int) -> list[str]:
         removed = []
-        for marker in (
-            'wpe-profile.lock',
-            'WebKitWebsiteData.lock',
-            'MiniBrowser.lock',
-        ):
-            target = user_data_dir / marker
-            if target.exists() or target.is_symlink():
-                try:
-                    target.unlink()
-                    removed.append(marker)
-                except OSError:
-                    pass
+        for marker in ('wpe-profile.lock', 'WebKitWebsiteData.lock', 'MiniBrowser.lock'):
+            try:
+                os.unlink(marker, dir_fd=user_data_fd)
+                removed.append(marker)
+            except OSError:
+                pass
         return removed
 
     def _reap_locked_entry(
         self,
         profile_dir: Path,
         user_data_dir: Path,
+        user_data_fd: int,
         state: dict[str, Any],
         *,
         recover_dirty: Callable[[dict[str, Any]], None] | None = None,
@@ -734,7 +801,7 @@ class EnvironmentProfileStore:
                     pass
         if callable(recover_dirty):
             recover_dirty(deepcopy(state))
-        removed_markers = self._cleanup_stale_browser_locks(user_data_dir)
+        removed_markers = self._cleanup_stale_browser_locks(user_data_fd)
         return {
             'profile_dir': str(profile_dir),
             'environment_id': state.get('environment_id'),
@@ -743,40 +810,60 @@ class EnvironmentProfileStore:
             'removed_markers': removed_markers,
         }
 
+    def _stored_profiles(self) -> Iterator[tuple[Path, int]]:
+        """Walk only directories opened beneath the configured root."""
+        try:
+            with _profile_directory(self.root, 'envs', create=False) as envs_fd:
+                for env_hash in sorted(os.listdir(envs_fd)):
+                    try:
+                        with _profile_directory(self.root, 'envs', env_hash, 'sessions',
+                                                create=False) as sessions_fd:
+                            for session_hash in sorted(os.listdir(sessions_fd)):
+                                try:
+                                    fd = _open_private_directory(session_hash, sessions_fd, create=False)
+                                except (FileNotFoundError, ProfileError):
+                                    continue
+                                profile_dir = self.root / 'envs' / env_hash / 'sessions' / session_hash
+                                try:
+                                    yield profile_dir, fd
+                                finally:
+                                    os.close(fd)
+                    except (FileNotFoundError, ProfileError):
+                        continue
+        except (FileNotFoundError, ProfileError):
+            return
+
     def reap_stale_profiles(self) -> list[dict[str, Any]]:
         """Scan profile directories and safely reap only unlocked, dead-owner/dirty entries."""
         reaped: list[dict[str, Any]] = []
-        envs_dir = self.root / 'envs'
-        if not envs_dir.is_dir():
-            return reaped
-        for state_path in sorted(envs_dir.glob('*/sessions/*/.profile-state.json')):
-            profile_dir = state_path.parent
-            slot = str(profile_dir.resolve())
+        for profile_dir, directory_fd in self._stored_profiles():
             with _ENV_LEASE_MUTEX:
-                if slot in _ENV_ACTIVE_LEASES:
+                if str(profile_dir) in _ENV_ACTIVE_LEASES:
                     continue
-            lock_path = profile_dir / '.lock'
-            if not lock_path.exists():
-                continue
-            lock_file = open(lock_path, 'a+b')
             try:
+                lock = _lock_profile(directory_fd, create=False)
+            except (FileNotFoundError, ProfileError):
+                continue
+            with lock:
                 try:
-                    fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    # Actively held by another live process — do not touch.
+                    state = _read_at(directory_fd)
+                except (OSError, ValueError, ProfileError):
                     continue
-                try:
-                    state = json.loads(state_path.read_text(encoding='utf-8'))
-                except (OSError, ValueError):
-                    continue
-                if state.get('status') not in ('active', 'dirty'):
+                if state is _MISSING_STATE or state.get('status') not in ('active', 'dirty'):
                     continue
                 owner_pid = state.get('owner_pid')
                 if state.get('status') == 'active' and isinstance(owner_pid, int) and owner_pid != os.getpid() and _pid_alive(owner_pid):
                     continue
                 user_data_dir = profile_dir / 'user_data'
-                report = self._reap_locked_entry(profile_dir, user_data_dir, state)
-                _write(state_path, {
+                try:
+                    user_data_fd = _open_private_directory('user_data', directory_fd, create=False)
+                except (FileNotFoundError, ProfileError):
+                    continue
+                try:
+                    report = self._reap_locked_entry(profile_dir, user_data_dir, user_data_fd, state)
+                finally:
+                    os.close(user_data_fd)
+                _write(directory_fd, {
                     'environment_id': state.get('environment_id'),
                     'session_id': state.get('session_id'),
                     'instance_id': state.get('instance_id'),
@@ -788,27 +875,19 @@ class EnvironmentProfileStore:
                     'updated_at': time.time(),
                 })
                 reaped.append(report)
-            finally:
-                try:
-                    fcntl.flock(lock_file, fcntl.LOCK_UN)
-                except OSError:
-                    pass
-                lock_file.close()
         return reaped
 
     def list_profiles(self) -> list[dict[str, Any]]:
         entries: list[dict[str, Any]] = []
-        envs_dir = self.root / 'envs'
-        if not envs_dir.is_dir():
-            return entries
-        for state_path in sorted(envs_dir.glob('*/sessions/*/.profile-state.json')):
+        for profile_dir, directory_fd in self._stored_profiles():
             try:
-                state = json.loads(state_path.read_text(encoding='utf-8'))
-            except (OSError, ValueError):
+                state = _read_at(directory_fd)
+            except (OSError, ValueError, ProfileError):
                 continue
-            slot = str(state_path.parent.resolve())
+            if state is _MISSING_STATE:
+                continue
             with _ENV_LEASE_MUTEX:
-                active_in_proc = slot in _ENV_ACTIVE_LEASES
+                active_in_proc = str(profile_dir) in _ENV_ACTIVE_LEASES
             entries.append({
                 'environment_id': state.get('environment_id'),
                 'session_id': state.get('session_id'),
