@@ -349,11 +349,28 @@ def evaluate_geometry_and_reference(
     if isinstance(collapse_check, Mapping) and collapse_check.get("ok") is not True:
         violations.append(f"INDEPENDENT_COLLAPSE_RESIZED_OPPOSITE_PANE:{collapse_check}")
 
+    resize_audit = telemetry.get("sidebar_header_resize_audit")
+    if not isinstance(resize_audit, Mapping):
+        violations.append("MISSING_SIDEBAR_HEADER_RESIZE_AUDIT")
+    else:
+        if resize_audit.get("ok") is not True:
+            violations.append(f"SIDEBAR_HEADER_RESIZE_AUDIT_FAILED:{resize_audit.get('jump_1025_to_1024')}")
+        for k in ("brand_header_1024_light", "brand_header_1024_dark", "brand_header_760_drawer"):
+            item = resize_audit.get(k)
+            if not isinstance(item, Mapping) or item.get("ok") is not True:
+                violations.append(f"SIDEBAR_HEADER_{k.upper()}_FAILED")
+
+    toggle_dual = telemetry.get("sidebar_toggle_mimi_and_workshop")
+    if not isinstance(toggle_dual, Mapping) or toggle_dual.get("ok") is not True:
+        violations.append(f"SIDEBAR_TOGGLE_MIMI_AND_WORKSHOP_FAILED:{toggle_dual}")
+
     return {
         "ok": len(violations) == 0,
         "reference": ref_info,
         "scenarios": scenarios_out,
         "independent_collapse_check": collapse_check if isinstance(collapse_check, Mapping) else None,
+        "sidebar_header_resize_audit": resize_audit if isinstance(resize_audit, Mapping) else None,
+        "sidebar_toggle_mimi_and_workshop": toggle_dual if isinstance(toggle_dual, Mapping) else None,
         "violations": violations,
     }
 
@@ -1215,6 +1232,22 @@ def run_desktop_acceptance(
     geom_eval = evaluate_geometry_and_reference(telemetry, repo_root)
     artifact_hashes = _hash_all_artifacts(output_dir, telemetry)
 
+    required_artifacts = [
+        "shots/narrow_1024_768.png",
+        "shots/narrow_1024_768_dark.png",
+        "shots/compact_760_700.png",
+        "shots/sidebar_toggle_mimi_collapsed.png",
+        "shots/sidebar_toggle_workshop_collapsed.png",
+        "recordings/resize_wide_to_narrow_1024.mov",
+    ]
+    missing_required_artifacts = [rel for rel in required_artifacts if rel not in artifact_hashes]
+    if missing_required_artifacts:
+        geom_eval["violations"].extend([f"MISSING_REQUIRED_ARTIFACT:{rel}" for rel in missing_required_artifacts])
+        geom_eval["ok"] = False
+    geom_eval["required_sidebar_acceptance_artifacts"] = {
+        rel: (rel in artifact_hashes) for rel in required_artifacts
+    }
+
     unfrozen_keys = [k for k, v in (desktop_contract.get("unfrozen") or {}).items() if v is None]
     unfrozen_candidates = {
         k: {
@@ -1259,6 +1292,9 @@ def run_desktop_acceptance(
         "confirmed_32_audit": telemetry.get("confirmed_32_audit") or {},
         "macd_evidence": telemetry.get("macd_evidence") or {},
         "workshop_entry_parity": telemetry.get("workshop_entry_parity") or {},
+        "sidebar_header_resize_audit": telemetry.get("sidebar_header_resize_audit") or {},
+        "sidebar_toggle_mimi_and_workshop": telemetry.get("sidebar_toggle_mimi_and_workshop") or {},
+        "recordings": telemetry.get("recordings") or [],
         "artifact_sha256": artifact_hashes,
     }
 

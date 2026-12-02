@@ -5564,7 +5564,149 @@ summary:focus-visible,
 :root[data-workspace="workshop"] .app > .roster .brand,
 :root[data-mimi-workspace="workshop"] .app > .roster .brand,
 :root[data-mimi-workspace="unified"] .app > .roster .brand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 6px;
   padding: 4px 6px;
+  min-width: 0;
+}
+
+:root[data-workspace="workshop"] .app.no-roster > .roster,
+:root[data-mimi-workspace="workshop"] .app.no-roster > .roster,
+:root[data-mimi-workspace="unified"] .app.no-roster > .roster {
+  visibility: hidden;
+  overflow: hidden;
+  padding: 0;
+  width: 0;
+  min-width: 0;
+  pointer-events: none;
+}
+
+:root[data-workspace="workshop"] .app > .roster .brand-left,
+:root[data-mimi-workspace="workshop"] .app > .roster .brand-left,
+:root[data-mimi-workspace="unified"] .app > .roster .brand-left {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  min-width: max-content;
+}
+
+:root[data-workspace="workshop"] .app > .roster .brand .me-brand,
+:root[data-mimi-workspace="workshop"] .app > .roster .brand .me-brand,
+:root[data-mimi-workspace="unified"] .app > .roster .brand .me-brand {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: max-content;
+  height: 32px;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+:root[data-workspace="workshop"] .app > .roster .brand .me-brand b,
+:root[data-mimi-workspace="workshop"] .app > .roster .brand .me-brand b,
+:root[data-mimi-workspace="unified"] .app > .roster .brand .me-brand b {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+:root[data-workspace="workshop"] .app > .roster .brand > span,
+:root[data-mimi-workspace="workshop"] .app > .roster .brand > span,
+:root[data-mimi-workspace="unified"] .app > .roster .brand > span,
+:root[data-workspace="workshop"] .app > .roster .brand > .brand-actions,
+:root[data-mimi-workspace="workshop"] .app > .roster .brand > .brand-actions,
+:root[data-mimi-workspace="unified"] .app > .roster .brand > .brand-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: auto;
+}
+
+:root[data-workspace="workshop"] .app > .roster .brand .ghost,
+:root[data-mimi-workspace="workshop"] .app > .roster .brand .ghost,
+:root[data-mimi-workspace="unified"] .app > .roster .brand .ghost {
+  flex: 0 0 auto;
+  width: 28px;
+  min-width: 28px;
+  max-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  max-height: 28px;
+  padding: 0;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+.brand [data-brand-overflow="true"],
+.brand .brand-more-btn[hidden] {
+  display: none !important;
+}
+
+:root[data-workspace="workshop"] .app.no-roster > .sheet > .head .show-roster,
+:root[data-mimi-workspace="workshop"] .app.no-roster > .sheet > .head .show-roster,
+:root[data-mimi-workspace="unified"] .app.no-roster > .sheet > .head .show-roster {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border-radius: 8px;
+  flex: 0 0 auto;
+}
+
+@media (pointer: fine) {
+  .brand {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: nowrap;
+    gap: 6px;
+    min-width: 0;
+  }
+  .brand-left,
+  .me-brand {
+    flex: 0 0 auto;
+    min-width: max-content;
+    white-space: nowrap;
+  }
+  .me-brand b {
+    font-size: 17px;
+    white-space: nowrap;
+  }
+  .brand > span,
+  .brand > .brand-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+    flex: 0 1 auto;
+    min-width: 0;
+    margin-left: auto;
+  }
+  .brand .ghost {
+    flex: 0 0 auto;
+    width: 28px;
+    min-width: 28px;
+    max-width: 28px;
+    height: 28px;
+    min-height: 28px;
+    max-height: 28px;
+    padding: 0;
+    box-sizing: border-box;
+  }
 }
 
 :root[data-workspace="workshop"] .roster-foot,
@@ -6013,6 +6155,26 @@ summary:focus-visible,
   }
 }
 
+@media (min-width: 761px) and (max-width: 899px) {
+  :root[data-workspace="workshop"] .app > .sheet > .head .solo.l,
+  :root[data-mimi-workspace="workshop"] .app > .sheet > .head .solo.l,
+  :root[data-mimi-workspace="unified"] .app > .sheet > .head .solo.l {
+    display: inline-flex;
+    position: static;
+    width: 28px;
+    min-width: 28px;
+    height: 28px;
+    min-height: 28px;
+    padding: 0;
+    border-radius: 8px;
+    align-items: center;
+    justify-content: center;
+    box-shadow: none;
+    background: transparent;
+    flex: 0 0 auto;
+  }
+}
+
 @media (max-width: 899px) {
   :root[data-workspace="workshop"] .app,
   :root[data-mimi-workspace="workshop"] .app,
@@ -6030,6 +6192,20 @@ summary:focus-visible,
   :root[data-mimi-workspace="workshop"] .app:not(.drawer) > .roster,
   :root[data-mimi-workspace="unified"] .app:not(.drawer) > .roster {
     display: none;
+  }
+  :root[data-workspace="workshop"] .app.drawer > .roster,
+  :root[data-mimi-workspace="workshop"] .app.drawer > .roster,
+  :root[data-mimi-workspace="unified"] .app.drawer > .roster {
+    display: flex;
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    z-index: 45;
+    width: min(264px, 84vw);
+    background: var(--page);
+    padding: 38px 10px 12px 10px;
+    box-shadow: var(--shadow-3);
   }
 }
 

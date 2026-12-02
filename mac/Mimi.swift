@@ -1795,7 +1795,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         ]
     }
 
-    private func makePixelBuffer(from cgImage: CGImage, width: Int, height: Int, pool: CVPixelBufferPool?) -> CVPixelBuffer? {
+    private func makePixelBuffer(
+        from cgImage: CGImage,
+        width: Int,
+        height: Int,
+        pool: CVPixelBufferPool?,
+        preserveAspectTopLeft: Bool = false
+    ) -> CVPixelBuffer? {
         var pb: CVPixelBuffer?
         let status: CVReturn
         if let pool = pool {
@@ -1821,11 +1827,26 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             space: colorSpace,
             bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue
         ) else { return nil }
-        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        if preserveAspectTopLeft {
+            ctx.setFillColor(red: 0.11, green: 0.12, blue: 0.15, alpha: 1.0)
+            ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            let drawW = min(width, cgImage.width)
+            let drawH = min(height, cgImage.height)
+            let drawY = max(0, height - drawH)
+            ctx.draw(cgImage, in: CGRect(x: 0, y: drawY, width: drawW, height: drawH))
+        } else {
+            ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
         return buffer
     }
 
-    private func writeMovFromPNGs(pngURLs: [URL], outputURL: URL, fps: Int32 = 6) -> Bool {
+    private func writeMovFromPNGs(
+        pngURLs: [URL],
+        outputURL: URL,
+        fps: Int32 = 6,
+        preserveAspectTopLeft: Bool = false,
+        repeatPerKeyframe: Int = 2
+    ) -> Bool {
         var cgFrames: [CGImage] = []
         for url in pngURLs {
             if let nsImg = NSImage(contentsOf: url),
@@ -1834,8 +1855,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             }
         }
         guard let first = cgFrames.first else { return false }
-        let width = max(2, (first.width / 2) * 2)
-        let height = max(2, (first.height / 2) * 2)
+        let maxW = preserveAspectTopLeft ? (cgFrames.map { $0.width }.max() ?? first.width) : first.width
+        let maxH = preserveAspectTopLeft ? (cgFrames.map { $0.height }.max() ?? first.height) : first.height
+        let width = max(2, (maxW / 2) * 2)
+        let height = max(2, (maxH / 2) * 2)
 
         try? FileManager.default.createDirectory(at: outputURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: outputURL)
@@ -1859,18 +1882,18 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         guard writer.startWriting() else { return false }
         writer.startSession(atSourceTime: .zero)
 
-        let repeatPerKeyframe = 2
+        let repeatCount = max(1, repeatPerKeyframe)
         let frameDuration = CMTime(value: 1, timescale: fps)
         var frameIdx: Int64 = 0
 
         for cg in cgFrames {
-            for _ in 0..<repeatPerKeyframe {
+            for _ in 0..<repeatCount {
                 let waitDeadline = Date().addingTimeInterval(5.0)
                 while !input.isReadyForMoreMediaData && Date() < waitDeadline {
                     Thread.sleep(forTimeInterval: 0.01)
                 }
                 guard input.isReadyForMoreMediaData,
-                      let pb = makePixelBuffer(from: cg, width: width, height: height, pool: adaptor.pixelBufferPool) else {
+                      let pb = makePixelBuffer(from: cg, width: width, height: height, pool: adaptor.pixelBufferPool, preserveAspectTopLeft: preserveAspectTopLeft) else {
                     writer.cancelWriting()
                     return false
                 }
@@ -1891,6 +1914,152 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         return writer.status == .completed && size > 0
     }
 
+
+    private func measureBrandHeaderInWebView(_ targetWeb: WKWebView, completion: @escaping ([String: Any]) -> Void) {
+        let js = """
+        (() => {
+          const doc = document;
+          const vw = doc.defaultView?.innerWidth || 0;
+          const vh = doc.defaultView?.innerHeight || 0;
+          const roster = doc.getElementById('roster');
+          const brand = doc.querySelector('.brand');
+          const pbtn = doc.getElementById('pbtn');
+          const pbtnRect = pbtn ? pbtn.getBoundingClientRect() : null;
+          const toObj = (r) => r ? ({
+            x: Math.round(r.x * 100) / 100,
+            y: Math.round(r.y * 100) / 100,
+            width: Math.round(r.width * 100) / 100,
+            height: Math.round(r.height * 100) / 100,
+            right: Math.round(r.right * 100) / 100,
+            bottom: Math.round(r.bottom * 100) / 100
+          }) : null;
+          if (!roster || !brand) {
+            return {
+              viewport_width: vw, viewport_height: vh,
+              sidebar_visible: false, sidebar_width: 0,
+              wordmark_text: '', wordmark_truncated: false,
+              button_overlap_count: 0, overlap_wordmark_toggle: false,
+              button_spacing_spread_px: 0, roster_toggle_click_size_ok: false,
+              controls_distinct: true, ok: true
+            };
+          }
+          const rosterCS = doc.defaultView.getComputedStyle(roster);
+          const rosterRect = roster.getBoundingClientRect();
+          const appEl = doc.getElementById('app');
+          const sidebarVisible = rosterCS.display !== 'none'
+            && rosterCS.visibility !== 'hidden'
+            && rosterRect.width >= 20
+            && !appEl?.classList?.contains('no-roster');
+
+          const meBrand = brand.querySelector('.me-brand') || brand.querySelector('b');
+          const wordB = brand.querySelector('.me-brand b') || brand.querySelector(':scope > b') || meBrand;
+          const meRect = meBrand ? meBrand.getBoundingClientRect() : null;
+          const bRect = wordB ? wordB.getBoundingClientRect() : null;
+          const wordmarkRect = bRect && meRect ? {
+            x: Math.min(meRect.x, bRect.x),
+            y: Math.min(meRect.y, bRect.y),
+            width: Math.max(meRect.right, bRect.right) - Math.min(meRect.x, bRect.x),
+            height: Math.max(meRect.bottom, bRect.bottom) - Math.min(meRect.y, bRect.y),
+            right: Math.max(meRect.right, bRect.right),
+            bottom: Math.max(meRect.bottom, bRect.bottom)
+          } : toObj(bRect || meRect);
+          const wordmarkTruncated = Boolean(
+            (wordB && wordB.scrollWidth > wordB.clientWidth + 1)
+            || (meBrand && meBrand.scrollWidth > meBrand.clientWidth + 1)
+            || (bRect && meRect && bRect.width > meRect.width + 1)
+          );
+
+          const rawButtons = [...brand.querySelectorAll('span button, .brand-actions button')];
+          const visButtons = rawButtons.filter((btn) => {
+            if (btn.hidden || btn.getAttribute('data-brand-overflow') === 'true') return false;
+            const cs = doc.defaultView.getComputedStyle(btn);
+            const r = btn.getBoundingClientRect();
+            return cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+          }).map((btn) => {
+            const r = btn.getBoundingClientRect();
+            return {
+              act: btn.dataset.act || '',
+              id: btn.dataset.id || '',
+              x: Math.round(r.x * 100) / 100,
+              y: Math.round(r.y * 100) / 100,
+              width: Math.round(r.width * 100) / 100,
+              height: Math.round(r.height * 100) / 100,
+              right: Math.round(r.right * 100) / 100,
+              bottom: Math.round(r.bottom * 100) / 100
+            };
+          });
+          visButtons.sort((a, b) => a.x - b.x);
+          const toggleEl = brand.querySelector('[data-act="roster-toggle"]');
+          const toggleObj = visButtons.find((b) => b.act === 'roster-toggle') || (toggleEl ? toObj(toggleEl.getBoundingClientRect()) : null);
+          const moreBtn = brand.querySelector('.brand-more-btn');
+          const overflowVisible = Boolean(moreBtn && !moreBtn.hidden && visButtons.some((b) => b.act === 'brand-more'));
+          const foldedActions = String(moreBtn?.dataset?.folded || '').split(',').filter(Boolean);
+
+          const wordmarkToToggleGap = (wordmarkRect && toggleObj)
+            ? Math.round((toggleObj.x - wordmarkRect.right) * 100) / 100
+            : null;
+          const overlapWordmarkToggle = Boolean(wordmarkRect && toggleObj && sidebarVisible && (wordmarkRect.right > toggleObj.x + 0.5));
+          let buttonOverlapCount = 0;
+          const buttonGaps = [];
+          for (let i = 1; i < visButtons.length; i++) {
+            const gap = Math.round((visButtons[i].x - visButtons[i - 1].right) * 100) / 100;
+            buttonGaps.push(gap);
+            if (gap < -0.5) buttonOverlapCount += 1;
+          }
+          const spacingSpread = buttonGaps.length > 1
+            ? Math.round((Math.max(...buttonGaps) - Math.min(...buttonGaps)) * 100) / 100
+            : 0;
+          const toggleSizeOk = Boolean(toggleObj && toggleObj.width >= 27.5 && toggleObj.height >= 27.5);
+          const controlsDistinct = Boolean(!toggleEl || !pbtn || (toggleEl !== pbtn && !toggleEl.contains(pbtn) && !pbtn.contains(toggleEl)));
+
+          const ok = sidebarVisible
+            ? (!wordmarkTruncated
+              && !overlapWordmarkToggle
+              && wordmarkToToggleGap !== null
+              && wordmarkToToggleGap >= 4.0
+              && buttonOverlapCount === 0
+              && spacingSpread <= 2.0
+              && toggleSizeOk
+              && controlsDistinct)
+            : controlsDistinct;
+
+          return {
+            viewport_width: vw,
+            viewport_height: vh,
+            theme: doc.documentElement.dataset.theme || 'light',
+            sidebar_visible: sidebarVisible,
+            sidebar_width: Math.round(rosterRect.width * 100) / 100,
+            wordmark_text: (wordB?.textContent || '').trim(),
+            wordmark_font_size: wordB ? doc.defaultView.getComputedStyle(wordB).fontSize : '',
+            wordmark_rect: wordmarkRect ? {
+              x: Math.round(wordmarkRect.x * 100) / 100,
+              y: Math.round(wordmarkRect.y * 100) / 100,
+              width: Math.round(wordmarkRect.width * 100) / 100,
+              height: Math.round(wordmarkRect.height * 100) / 100,
+              right: Math.round(wordmarkRect.right * 100) / 100,
+              bottom: Math.round(wordmarkRect.bottom * 100) / 100
+            } : null,
+            wordmark_truncated: wordmarkTruncated,
+            roster_toggle_rect: toggleObj,
+            pbtn_rect: toObj(pbtnRect),
+            controls_distinct: controlsDistinct,
+            buttons: visButtons,
+            wordmark_to_toggle_gap_px: wordmarkToToggleGap,
+            overlap_wordmark_toggle: overlapWordmarkToggle,
+            button_overlap_count: buttonOverlapCount,
+            button_gaps_px: buttonGaps,
+            button_spacing_spread_px: spacingSpread,
+            roster_toggle_click_size_ok: toggleSizeOk,
+            overflow_more_visible: overflowVisible,
+            folded_actions: foldedActions,
+            ok
+          };
+        })()
+        """
+        targetWeb.evaluateJavaScript(js) { val, _ in
+            completion((val as? [String: Any]) ?? ["ok": false, "error": "js_eval_failed"])
+        }
+    }
 
     private func snapshotGeometry(label: String, in targetWeb: WKWebView? = nil, completion: @escaping ([String: Any]) -> Void) {
         let win = (targetWeb === workshopWindowController?.webView ? workshopWindowController?.window : window) ?? window!
@@ -2153,6 +2322,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         var beamKeyframes: [String] = []
         var appearanceVariants: [String: [String: Any]] = [:]
         var recordingMeta: [String: Any]? = nil
+        var resizeRecordingMeta: [String: Any]? = nil
+        var sidebarHeaderResizeAudit: [String: Any] = [:]
+        var sidebarToggleMimiAndWorkshop: [String: Any] = [:]
         var workshopEntryParity: [String: Any] = [:]
 
         func recordCap(_ id: String, window targetWin: NSWindow, subdir: String = "shots") {
@@ -2256,8 +2428,17 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                                     "capture_method": c["capture_method"] ?? ""
                                 ]
                             }
-                            telemetry["recordings"] = recordingMeta.map { [$0] } ?? []
+                            var allRecordings: [[String: Any]] = []
+                            if let rec = recordingMeta { allRecordings.append(rec) }
+                            if let rRec = resizeRecordingMeta { allRecordings.append(rRec) }
+                            telemetry["recordings"] = allRecordings
                             telemetry["appearance_variants"] = appearanceVariants
+                            if !sidebarHeaderResizeAudit.isEmpty {
+                                telemetry["sidebar_header_resize_audit"] = sidebarHeaderResizeAudit
+                            }
+                            if !sidebarToggleMimiAndWorkshop.isEmpty {
+                                telemetry["sidebar_toggle_mimi_and_workshop"] = sidebarToggleMimiAndWorkshop
+                            }
                             telemetry["workshop_window_bounds"] = self.rectDict(self.workshopWindowController?.window?.frame ?? .zero)
                             telemetry["bridge_checks"] = [
                                 "main_dataset_mimiWorkspace": mainWorkspaceAttr ?? "",
@@ -2407,21 +2588,270 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                                                 }
 
                                                 after(1.6) {
-                                                    self.applyTheme(brand: .mistBlue, mode: .light, dispatchToJS: true)
-                                                    self.window.setContentSize(NSSize(width: 1024, height: 768))
-                                                    after(0.25) {
-                                                        self.snapshotGeometry(label: "narrow_1024x768") { gNarrow in
-                                                            geometryList.append(gNarrow)
-                                                            recordCap("narrow_1024_768", window: self.window)
-                                                            self.window.setContentSize(NSSize(width: 760, height: 700))
-                                                            self.dispatchToWeb(action: "toggle_sidebar", payload: [:])
-                                                            after(0.25) {
-                                                                self.snapshotGeometry(label: "compact_760x700_sidebar_collapsed") { gCompact in
-                                                                    geometryList.append(gCompact)
-                                                                    recordCap("compact_760_700", window: self.window)
-                                                                    self.dispatchToWeb(action: "toggle_sidebar", payload: [:])
-                                                                    self.window.setContentSize(NSSize(width: 1440, height: 900))
-                                                                    self.openWorkshopWindow()
+                                                    func runSidebarHeaderAndToggleChecks(_ afterChecks: @escaping () -> Void) {
+                                                        // Criterion 3: Narrow 1024x768 Light AND Dark screenshots + DOM brand measurements
+                                                        self.applyTheme(brand: .mistBlue, mode: .light, dispatchToJS: true)
+                                                        self.window.setContentSize(NSSize(width: 1024, height: 768))
+                                                        after(0.28) {
+                                                            self.snapshotGeometry(label: "narrow_1024x768") { gNarrow in
+                                                                geometryList.append(gNarrow)
+                                                                recordCap("narrow_1024_768", window: self.window)
+                                                                self.measureBrandHeaderInWebView(self.web) { brand1024Light in
+                                                                    self.applyTheme(brand: .mistBlue, mode: .dark, dispatchToJS: true)
+                                                                    after(0.28) {
+                                                                        recordCap("narrow_1024_768_dark", window: self.window)
+                                                                        self.measureBrandHeaderInWebView(self.web) { brand1024Dark in
+                                                                            self.applyTheme(brand: .mistBlue, mode: .light, dispatchToJS: true)
+
+                                                                            // Criterion 1: Continuous wide-to-narrow resize sweep across 1024px -> .mov
+                                                                            let sweepSizes: [(Int, Int)] = [
+                                                                                (1440, 860), (1400, 850), (1360, 840), (1320, 830), (1280, 820),
+                                                                                (1240, 810), (1200, 800), (1160, 795), (1120, 790), (1080, 780),
+                                                                                (1056, 776), (1040, 772), (1028, 770), (1025, 768), (1024, 768),
+                                                                                (1020, 768), (1008, 768), (990, 768), (960, 760), (930, 750),
+                                                                                (900, 740), (860, 730), (820, 720), (790, 710), (760, 700)
+                                                                            ]
+                                                                            let tmpResizeDir = outDir.appendingPathComponent("tmp_resize", isDirectory: true)
+                                                                            try? FileManager.default.removeItem(at: tmpResizeDir)
+                                                                            var sweepSamples: [[String: Any]] = []
+                                                                            var sweepFrameURLs: [URL] = []
+                                                                            var sweepKeyframes: [String] = []
+                                                                            let keyWidths: Set<Int> = [1440, 1025, 1024, 900]
+
+                                                                            func stepResize(_ idx: Int) {
+                                                                                if idx >= sweepSizes.count {
+                                                                                    let movRel = "recordings/resize_wide_to_narrow_1024.mov"
+                                                                                    let movURL = outDir.appendingPathComponent(movRel)
+                                                                                    let sem = DispatchSemaphore(value: 0)
+                                                                                    var resizeMovOK = false
+                                                                                    DispatchQueue.global(qos: .userInitiated).async {
+                                                                                        resizeMovOK = self.writeMovFromPNGs(
+                                                                                            pngURLs: sweepFrameURLs,
+                                                                                            outputURL: movURL,
+                                                                                            fps: 8,
+                                                                                            preserveAspectTopLeft: true,
+                                                                                            repeatPerKeyframe: 1
+                                                                                        )
+                                                                                        sem.signal()
+                                                                                    }
+                                                                                    _ = sem.wait(timeout: .now() + 25)
+                                                                                    try? FileManager.default.removeItem(at: tmpResizeDir)
+                                                                                    if resizeMovOK {
+                                                                                        let movBytes = ((try? FileManager.default.attributesOfItem(atPath: movURL.path)[.size]) as? NSNumber)?.intValue ?? 0
+                                                                                        resizeRecordingMeta = [
+                                                                                            "id": "resize_wide_to_narrow_1024",
+                                                                                            "path": movRel,
+                                                                                            "rel_path": movRel,
+                                                                                            "bytes": movBytes,
+                                                                                            "codec": "h264",
+                                                                                            "frame_count": sweepFrameURLs.count,
+                                                                                            "keyframes": sweepKeyframes,
+                                                                                            "continuous_resize_sweep": true
+                                                                                        ]
+                                                                                    }
+
+                                                                                    // Compute 1025 -> 1024 stability check
+                                                                                    let s1025 = sweepSamples.first { ($0["viewport_width"] as? Int) == 1025 }
+                                                                                    let s1024 = sweepSamples.first { ($0["viewport_width"] as? Int) == 1024 }
+                                                                                    var jumpCheck: [String: Any] = ["ok": false]
+                                                                                    if let a = s1025, let b = s1024,
+                                                                                       let aw = a["wordmark_rect"] as? [String: Any],
+                                                                                       let bw = b["wordmark_rect"] as? [String: Any],
+                                                                                       let at = a["roster_toggle_rect"] as? [String: Any],
+                                                                                       let bt = b["roster_toggle_rect"] as? [String: Any] {
+                                                                                        let wxDelta = abs(((aw["x"] as? Double) ?? 0) - ((bw["x"] as? Double) ?? 0))
+                                                                                        let wwDelta = abs(((aw["width"] as? Double) ?? 0) - ((bw["width"] as? Double) ?? 0))
+                                                                                        let txDelta = abs(((at["x"] as? Double) ?? 0) - ((bt["x"] as? Double) ?? 0))
+                                                                                        let twDelta = abs(((at["width"] as? Double) ?? 0) - ((bt["width"] as? Double) ?? 0))
+                                                                                        let thDelta = abs(((at["height"] as? Double) ?? 0) - ((bt["height"] as? Double) ?? 0))
+                                                                                        let jOk = wxDelta <= 2.0 && wwDelta <= 2.0 && txDelta <= 2.0 && twDelta <= 1.0 && thDelta <= 1.0
+                                                                                        jumpCheck = [
+                                                                                            "ok": jOk,
+                                                                                            "wordmark_x_delta_px": round(wxDelta * 100) / 100,
+                                                                                            "wordmark_width_delta_px": round(wwDelta * 100) / 100,
+                                                                                            "toggle_x_delta_px": round(txDelta * 100) / 100,
+                                                                                            "toggle_width_delta_px": round(twDelta * 100) / 100,
+                                                                                            "toggle_height_delta_px": round(thDelta * 100) / 100
+                                                                                        ]
+                                                                                    }
+
+                                                                                    // Compact 760x700 drawer check + compact screenshot
+                                                                                    self.window.setContentSize(NSSize(width: 760, height: 700))
+                                                                                    self.web.evaluateJavaScript("document.getElementById('app')?.classList?.add('drawer');") { _, _ in
+                                                                                        after(0.2) {
+                                                                                            self.measureBrandHeaderInWebView(self.web) { brand760Drawer in
+                                                                                                self.web.evaluateJavaScript("document.getElementById('app')?.classList?.remove('drawer');")
+                                                                                                self.dispatchToWeb(action: "toggle_sidebar", payload: [:])
+                                                                                                after(0.25) {
+                                                                                                    self.snapshotGeometry(label: "compact_760x700_sidebar_collapsed") { gCompact in
+                                                                                                        geometryList.append(gCompact)
+                                                                                                        recordCap("compact_760_700", window: self.window)
+                                                                                                        self.dispatchToWeb(action: "toggle_sidebar", payload: [:])
+
+                                                                                                        // Criterion 2: Click real [data-act="roster-toggle"] in BOTH 秘秘 (mimi) and 工坊 (c0)
+                                                                                                        self.window.setContentSize(NSSize(width: 1440, height: 900))
+                                                                                                        self.window.center()
+                                                                                                        after(0.25) {
+                                                                                                            func checkSidebarClickInView(_ targetView: String, shotId: String, done: @escaping ([String: Any]) -> Void) {
+                                                                                                                self.web.evaluateJavaScript("document.querySelector('[data-act=\"view\"][data-id=\"\(targetView)\"]')?.click?.();") { _, _ in
+                                                                                                                    waitForJS(self.web, "window.ui26?.ctx?.prototype?.get?.('view') === '\(targetView)'") { viewReady in
+                                                                                                                        after(0.22) {
+                                                                                                                            let prepJS = """
+                                                                                                                            (() => {
+                                                                                                                              const app = document.getElementById('app');
+                                                                                                                              app?.classList?.remove('no-roster', 'no-panel');
+                                                                                                                              return {
+                                                                                                                                r: document.querySelector('#roster')?.getBoundingClientRect()?.width || 0,
+                                                                                                                                p: document.querySelector('#panel')?.getBoundingClientRect()?.width || 0,
+                                                                                                                                toggleExists: Boolean(document.querySelector('.brand [data-act="roster-toggle"]')),
+                                                                                                                                pbtnSeparate: document.querySelector('.brand [data-act="roster-toggle"]') !== document.getElementById('pbtn')
+                                                                                                                              };
+                                                                                                                            })()
+                                                                                                                            """
+                                                                                                                            self.web.evaluateJavaScript(prepJS) { beforeVal, _ in
+                                                                                                                                let bv = (beforeVal as? [String: Any]) ?? [:]
+                                                                                                                                let baseR = (bv["r"] as? Double) ?? 0.0
+                                                                                                                                let baseP = (bv["p"] as? Double) ?? 0.0
+                                                                                                                                let toggleExists = (bv["toggleExists"] as? Bool) ?? false
+                                                                                                                                let pbtnSeparate = (bv["pbtnSeparate"] as? Bool) ?? false
+                                                                                                                                self.web.evaluateJavaScript("document.querySelector('.brand [data-act=\"roster-toggle\"]')?.click?.();") { _, _ in
+                                                                                                                                    after(0.24) {
+                                                                                                                                        recordCap(shotId, window: self.window)
+                                                                                                                                        let afterJS = """
+                                                                                                                                        (() => {
+                                                                                                                                          const app = document.getElementById('app');
+                                                                                                                                          return {
+                                                                                                                                            r: document.querySelector('#roster')?.getBoundingClientRect()?.width || 0,
+                                                                                                                                            p: document.querySelector('#panel')?.getBoundingClientRect()?.width || 0,
+                                                                                                                                            noRoster: Boolean(app?.classList?.contains('no-roster')),
+                                                                                                                                            noPanel: Boolean(app?.classList?.contains('no-panel'))
+                                                                                                                                          };
+                                                                                                                                        })()
+                                                                                                                                        """
+                                                                                                                                        self.web.evaluateJavaScript(afterJS) { afterVal, _ in
+                                                                                                                                            let av = (afterVal as? [String: Any]) ?? [:]
+                                                                                                                                            let colR = (av["r"] as? Double) ?? -1.0
+                                                                                                                                            let colP = (av["p"] as? Double) ?? -1.0
+                                                                                                                                            let noRoster = (av["noRoster"] as? Bool) ?? false
+                                                                                                                                            let noPanel = (av["noPanel"] as? Bool) ?? true
+                                                                                                                                            let pDelta = abs(colP - baseP)
+                                                                                                                                            self.web.evaluateJavaScript("document.querySelector('.head .show-roster')?.click?.();") { _, _ in
+                                                                                                                                                after(0.22) {
+                                                                                                                                                    self.web.evaluateJavaScript(afterJS) { restVal, _ in
+                                                                                                                                                        let rv = (restVal as? [String: Any]) ?? [:]
+                                                                                                                                                        let restR = (rv["r"] as? Double) ?? 0.0
+                                                                                                                                                        let restP = (rv["p"] as? Double) ?? 0.0
+                                                                                                                                                        let restNoRoster = (rv["noRoster"] as? Bool) ?? true
+                                                                                                                                                        let pass = viewReady
+                                                                                                                                                            && toggleExists
+                                                                                                                                                            && pbtnSeparate
+                                                                                                                                                            && baseR >= 180.0
+                                                                                                                                                            && colR < 1.0
+                                                                                                                                                            && noRoster
+                                                                                                                                                            && !noPanel
+                                                                                                                                                            && pDelta <= 1.0
+                                                                                                                                                            && abs(restR - baseR) <= 2.0
+                                                                                                                                                            && abs(restP - baseP) <= 1.0
+                                                                                                                                                            && !restNoRoster
+                                                                                                                                                        done([
+                                                                                                                                                            "ok": pass,
+                                                                                                                                                            "view": targetView,
+                                                                                                                                                            "baseline_roster_pt": baseR,
+                                                                                                                                                            "baseline_panel_pt": baseP,
+                                                                                                                                                            "collapsed_roster_pt": colR,
+                                                                                                                                                            "collapsed_panel_pt": colP,
+                                                                                                                                                            "panel_delta_pt": round(pDelta * 100) / 100,
+                                                                                                                                                            "no_roster_when_collapsed": noRoster,
+                                                                                                                                                            "no_panel_when_collapsed": noPanel,
+                                                                                                                                                            "restored_roster_pt": restR,
+                                                                                                                                                            "restored_panel_pt": restP,
+                                                                                                                                                            "pbtn_separate": pbtnSeparate,
+                                                                                                                                                            "screenshot": "shots/\(shotId).png"
+                                                                                                                                                        ])
+                                                                                                                                                    }
+                                                                                                                                                }
+                                                                                                                                            }
+                                                                                                                                        }
+                                                                                                                                    }
+                                                                                                                                }
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+
+                                                                                                            checkSidebarClickInView("mimi", shotId: "sidebar_toggle_mimi_collapsed") { mimiRes in
+                                                                                                                checkSidebarClickInView("c0", shotId: "sidebar_toggle_workshop_collapsed") { c0Res in
+                                                                                                                    let allSweepOK = sweepSamples.allSatisfy { ($0["ok"] as? Bool) == true }
+                                                                                                                    let l1024OK = (brand1024Light["ok"] as? Bool) == true
+                                                                                                                    let d1024OK = (brand1024Dark["ok"] as? Bool) == true
+                                                                                                                    let dr760OK = (brand760Drawer["ok"] as? Bool) == true
+                                                                                                                    let jOK = (jumpCheck["ok"] as? Bool) == true
+                                                                                                                    sidebarHeaderResizeAudit = [
+                                                                                                                        "ok": allSweepOK && l1024OK && d1024OK && dr760OK && jOK && resizeMovOK,
+                                                                                                                        "sweep_step_count": sweepSamples.count,
+                                                                                                                        "all_sweep_steps_ok": allSweepOK,
+                                                                                                                        "jump_1025_to_1024": jumpCheck,
+                                                                                                                        "brand_header_1024_light": brand1024Light,
+                                                                                                                        "brand_header_1024_dark": brand1024Dark,
+                                                                                                                        "brand_header_760_drawer": brand760Drawer,
+                                                                                                                        "sweep_samples": sweepSamples,
+                                                                                                                        "resize_recording_ok": resizeMovOK,
+                                                                                                                        "resize_recording_path": resizeMovOK ? "recordings/resize_wide_to_narrow_1024.mov" : ""
+                                                                                                                    ]
+                                                                                                                    let mOk = (mimiRes["ok"] as? Bool) == true
+                                                                                                                    let wOk = (c0Res["ok"] as? Bool) == true
+                                                                                                                    sidebarToggleMimiAndWorkshop = [
+                                                                                                                        "ok": mOk && wOk,
+                                                                                                                        "mimi": mimiRes,
+                                                                                                                        "workshop_c0": c0Res
+                                                                                                                    ]
+                                                                                                                    afterChecks()
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                    return
+                                                                                }
+
+                                                                                let (w, h) = sweepSizes[idx]
+                                                                                self.window.setContentSize(NSSize(width: CGFloat(w), height: CGFloat(h)))
+                                                                                after(0.09) {
+                                                                                    let frameId = String(format: "resize_%02d_%04d", idx, w)
+                                                                                    let capItem = self.captureWindowImage(window: self.window, scenario: frameId, outputDir: outDir, enabled: captureScreens, subdir: "tmp_resize")
+                                                                                    if (capItem["captured"] as? Bool) == true, let p = capItem["path"] as? String {
+                                                                                        let frameURL = URL(fileURLWithPath: p)
+                                                                                        sweepFrameURLs.append(frameURL)
+                                                                                        if keyWidths.contains(w) {
+                                                                                            let kfId = "resize_kf_\(w)"
+                                                                                            let kfRel = "shots/\(kfId).png"
+                                                                                            let kfURL = outDir.appendingPathComponent(kfRel)
+                                                                                            try? FileManager.default.removeItem(at: kfURL)
+                                                                                            try? FileManager.default.copyItem(at: frameURL, to: kfURL)
+                                                                                            sweepKeyframes.append(kfRel)
+                                                                                        }
+                                                                                    }
+                                                                                    self.measureBrandHeaderInWebView(self.web) { sample in
+                                                                                        sweepSamples.append(sample)
+                                                                                        stepResize(idx + 1)
+                                                                                    }
+                                                                                }
+                                                                            }
+
+                                                                            stepResize(0)
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+
+                                                    runSidebarHeaderAndToggleChecks {
+                                                        self.openWorkshopWindow()
                                                                     let wsWin = self.workshopWindowController?.window
                                                                     let wsWeb = self.workshopWindowController?.webView
                                                                     waitForJS(wsWeb, #"Boolean(window.ui26?.ready && document.querySelector('#p-body .lane[data-task-id="ws-task-1"]'))"#) { _ in
@@ -2560,8 +2990,6 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                                                             }
                                                         }
                                                     }
-                                                }
-                                            }
                                         }
                                     }
                                 }
@@ -2570,7 +2998,6 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                     }
                 }
             }
-        }
 
         onAcceptancePageLoaded = { startAcceptanceSchedule() }
         after(12.0) { startAcceptanceSchedule() }
