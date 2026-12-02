@@ -308,8 +308,9 @@ export function mountPointerOverlay({
     const staticOnly = reduced();
     if (staticOnly) clickAt = -Infinity;
     const moving = !staticOnly && now - moveAt < IDLE_MS && sampleCount > 1;
-    const age = now - clickAt;
-    const clicking = age >= 0 && age < CLICK_MS;
+    const rawAge = now - clickAt;
+    const clicking = Number.isFinite(clickAt) && rawAge > -50 && rawAge < CLICK_MS;
+    const age = Math.max(0, rawAge);
     pulse = clicking ? Math.sin(Math.PI * age / CLICK_MS) ** 2 : 0;
 
     if (dirty || moving !== lastMoving || pulse !== lastPaintPulse) {
@@ -435,8 +436,8 @@ export function mountPointerOverlay({
 
     const scopeChange = handle !== lastHandle || generation !== lastGeneration;
     const windowChange = scopeChange || nextWindow !== lastWindow;
-    const sceneChange = windowChange || nextScene !== lastScene;
-    if (sceneChange || preview) clear('paused', false);
+    const prevScene = windowChange ? -1 : lastScene;
+    if (windowChange || preview) clear('paused', false);
     if (scopeChange) {
       lastSeq = -1;
       clickActions.clear();
@@ -469,8 +470,11 @@ export function mountPointerOverlay({
     let batchLatest = -Infinity;
     if (batch) {
       for (const event of events) {
-        if (event?.source_kind === OBSERVED && event.owner === 'agent' && event.connected === true &&
-            event.scene_generation === nextScene && event.window_generation === nextWindow &&
+        const eventOwner = event?.owner ?? nextOwner;
+        const eventConnected = event?.connected ?? connected;
+        if (event?.source_kind === OBSERVED && eventOwner === 'agent' && eventConnected === true &&
+            event.window_generation === nextWindow &&
+            event.scene_generation >= prevScene && event.scene_generation <= nextScene &&
             Number.isFinite(event.monotonic_ms)) batchLatest = Math.max(batchLatest, event.monotonic_ms);
       }
     }
@@ -483,14 +487,17 @@ export function mountPointerOverlay({
       }
       const seq = batch ? event.seq : payload.event_seq;
       if (!Number.isSafeInteger(seq) || seq < 0 || seq <= lastSeq) continue;
-      if (batch && (event.scene_generation !== nextScene || event.window_generation !== nextWindow)) continue;
+      if (batch && (event.window_generation !== nextWindow ||
+          event.scene_generation < prevScene || event.scene_generation > nextScene)) continue;
       if (batch && event.source_kind === INTERPOLATED) {
         ignoredInterpolation++;
         continue;
       }
-      if (batch && (event.connected !== true || event.owner !== 'agent') || PAUSED_STATES.has(event.state)) {
+      const eventOwner = event.owner ?? nextOwner;
+      const eventConnected = event.connected ?? connected;
+      if (batch && (eventConnected !== true || eventOwner !== 'agent') || PAUSED_STATES.has(event.state)) {
         lastSeq = seq;
-        clear(event.connected === false || event.state === 'disconnected' ? 'disconnected' : 'paused', false);
+        clear(eventConnected === false || event.state === 'disconnected' ? 'disconnected' : 'paused', false);
         continue;
       }
       if (batch && event.source_kind !== OBSERVED) continue;

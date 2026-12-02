@@ -2175,14 +2175,16 @@ def _probe_rc03_live_lima_readback(
     ws_sha = ws_res.stdout.strip().splitlines()[0].strip() if ws_res.returncode == 0 and ws_res.stdout.strip() else ""
     virtiofs_rw_ok = ws_sha == mutated_expected_sha
 
+    configured_mounts = lima_cfg.get("mounts") or []
+    zero_mount_hardened = (not configured_mounts) and (not virtiofs_mounts) and no_host_sensitive
+    mount_isolation_ok = (workspace_mount_present and virtiofs_rw_ok) if configured_mounts else zero_mount_hardened
     passed = (
         info_res.returncode == 0
         and bool(lima_cfg.get("ok"))
-        and workspace_mount_present
+        and mount_isolation_ok
         and no_host_sensitive
         and state_changed
         and readback_matched
-        and virtiofs_rw_ok
         and cleaned_up
     )
     return {
@@ -2197,6 +2199,7 @@ def _probe_rc03_live_lima_readback(
         "mount_count": len(mount_lines),
         "virtiofs_mounts": virtiofs_mounts,
         "workspace_mount_present": workspace_mount_present,
+        "zero_mount_hardened": zero_mount_hardened,
         "host_sensitive_mounts": sensitive_mounts,
         "no_host_home_ssh_codex_mounted": no_host_sensitive,
         "lima_config_audit": lima_cfg,

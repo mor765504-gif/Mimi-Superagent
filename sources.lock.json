@@ -22,7 +22,7 @@
   },
   "release_mapping": {
     "repository": "mor765504-gif/assisthub",
-    "source_commit": "d93bbdff2bdcc0b0609e331d43dc1adbd9c24129",
+    "source_commit": "f975b610285b93eca16b1f1040cc9f85fe785792",
     "layout": "paired",
     "visibility": "private",
     "path_mapping": {
@@ -34,8 +34,8 @@
     "scope": "private rebuild, tests, deploy, migrate and maintenance source; unrelated consolidated projects excluded",
     "integration_baseline": "5d06e86955171b6d4254a4aa046f183281f73ace",
     "production": "UNVERIFIED; source mapping is not deployment",
-    "previous_source_commit": "ffb4b45cdc2dd191f1bd6f93053f0ff8331e0851",
-    "promotion": "exact accepted paired delta from assisthub VNext18 ffb4b45cd to d93bbdff2 (v18/plan-int; 12 exclusions, 6 documentation overlays & independent release assets preserved)",
+    "previous_source_commit": "d93bbdff2bdcc0b0609e331d43dc1adbd9c24129",
+    "promotion": "exact accepted paired delta from assisthub VNext18 d93bbdff2 to f975b6102 (v18/plan-int; 12 exclusions, 6 documentation overlays & independent release assets preserved)",
     "scope_policy": "docs/SOURCE-PROMOTION.md",
     "excluded_source_paths": [
       "docs/reports/2026-11-11-audit/repository-index.json",

@@ -24,6 +24,7 @@ import {
   WAITING_USER_CONFIRMATION,
   mountPointerOverlay,
 } from '../web/shared/browser_runtime/pointer-beam.js';
+import { validPointerBatch } from '../web/shared/browser_runtime/port.js';
 import {
   beam,
   getActiveBeamCount,
@@ -402,6 +403,7 @@ test('3. pointer-beam.js supports browser-pointer-batch/1 & browser-pointer/1, z
   assert.equal(env.pendingRafs(), 0);
 
   // Confirmed click tightens by 0.18 over 170ms (scale=0.82 at 85ms, 1.0 at 170ms) with 0 extra rings
+  // Even if first rAF vsync timestamp trails performance.now() by a few ms, click pulse must NOT cancel.
   ov.ingestEvents({
     version: 'browser-pointer-batch/1',
     handle: 'h-b1',
@@ -416,7 +418,9 @@ test('3. pointer-beam.js supports browser-pointer-batch/1 & browser-pointer/1, z
       { seq: 5, monotonic_ms: 1060, source_kind: 'observed_execution', owner: 'agent', connected: true, scene_generation: 1, window_generation: 1, x: 140, y: 150, state: 'click', action_id: 'clk-1', confirmed: true },
     ],
   });
-  env.stepRaf(85);
+  env.stepRaf(-4);
+  assert.equal(env.pendingRafs(), 1, 'rAF must stay scheduled when first vsync ts precedes performance.now()');
+  env.stepRaf(89);
   diag = ov.getDiagnostics();
   assert.ok(Math.abs(diag.scale - 0.82) < 1e-6, `Expected 0.82 scale at 85ms peak, got ${diag.scale}`);
   assert.equal(diag.hasClickRing, false);
@@ -468,6 +472,77 @@ test('3. pointer-beam.js supports browser-pointer-batch/1 & browser-pointer/1, z
   });
   assert.equal(ov.getDiagnostics().visible, false);
   assert.equal(env.pendingRafs(), 0);
+
+  // Strict production wire schema: validPointerBatch events inherit owner/connected from batch envelope
+  const wireBatch = {
+    version: 'browser-pointer-batch/1',
+    handle: 'h-wire-1',
+    generation: 2,
+    scene_generation: 1,
+    window_generation: 1,
+    owner: 'agent',
+    connected: true,
+    mode: 'normal',
+    viewport: { width: 620, height: 300 },
+    guest_cursor_suppressed: true,
+    event_seq: 2,
+    timestamp_ms: 1700000002010,
+    monotonic_ms: 2010,
+    dropped_move_count: 0,
+    pointer: { x: 240, y: 160, state: 'move', button_down: false, drag_origin: null, action_id: 'w-2', confirmed: true },
+    events: [
+      { seq: 1, monotonic_ms: 2000, timestamp_ms: 1700000002000, scene_generation: 1, window_generation: 1, source_kind: 'observed_execution', x: 180, y: 160, state: 'move', button_down: false, drag_origin: null, action_id: 'w-1', confirmed: true },
+      { seq: 2, monotonic_ms: 2010, timestamp_ms: 1700000002010, scene_generation: 1, window_generation: 1, source_kind: 'observed_execution', x: 240, y: 160, state: 'move', button_down: false, drag_origin: null, action_id: 'w-2', confirmed: true },
+    ],
+  };
+  assert.equal(validPointerBatch(wireBatch), true, 'Expected strict production batch to satisfy validPointerBatch');
+  ov.ingestEvents(wireBatch);
+  const wireDiag = ov.getDiagnostics();
+  assert.equal(wireDiag.visible, true, 'Expected overlay visible for strict wire browser-pointer-batch/1');
+  assert.deepEqual(wireDiag.guestPos, { x: 240, y: 160 });
+  assert.ok(wireDiag.q > 0.2, `Expected motion expansion for strict wire batch, got q=${wireDiag.q}`);
+
+  // Monotonic scene_generation advance on same window preserves motion velocity & click pulse
+  const nextSceneMove = {
+    ...wireBatch,
+    scene_generation: 3,
+    event_seq: 3,
+    timestamp_ms: 1700000002020,
+    monotonic_ms: 2020,
+    pointer: { x: 320, y: 160, state: 'move', button_down: false, drag_origin: null, action_id: 'w-3', confirmed: true },
+    events: [
+      { seq: 3, monotonic_ms: 2020, timestamp_ms: 1700000002020, scene_generation: 3, window_generation: 1, source_kind: 'observed_execution', x: 320, y: 160, state: 'move', button_down: false, drag_origin: null, action_id: 'w-3', confirmed: true },
+    ],
+  };
+  ov.ingestEvents(nextSceneMove);
+  assert.ok(ov.getDiagnostics().q > 0.3, 'Monotonic scene_generation advance on same window must preserve sweep velocity');
+  const clickWithObserveBump = {
+    ...wireBatch,
+    scene_generation: 5,
+    event_seq: 4,
+    timestamp_ms: 1700000002030,
+    monotonic_ms: 2030,
+    pointer: { x: 320, y: 160, state: 'click', button_down: false, drag_origin: null, action_id: 'w-ck', confirmed: true },
+    events: [
+      { seq: 4, monotonic_ms: 2030, timestamp_ms: 1700000002030, scene_generation: 4, window_generation: 1, source_kind: 'observed_execution', x: 320, y: 160, state: 'click', button_down: false, drag_origin: null, action_id: 'w-ck', confirmed: true },
+    ],
+  };
+  ov.ingestEvents(clickWithObserveBump);
+  assert.equal(ov.getDiagnostics().hasClickPulse, true, 'Confirmed click must not be dropped when observe advances scene_generation');
+  // Window navigation clears history immediately so zero stale trail crosses pages
+  ov.ingestEvents({
+    ...wireBatch,
+    scene_generation: 6,
+    window_generation: 2,
+    event_seq: 5,
+    timestamp_ms: 1700000002040,
+    monotonic_ms: 2040,
+    pointer: { x: 100, y: 100, state: 'move', button_down: false, drag_origin: null, action_id: 'w-nav', confirmed: true },
+    events: [
+      { seq: 5, monotonic_ms: 2040, timestamp_ms: 1700000002040, scene_generation: 6, window_generation: 2, source_kind: 'observed_execution', x: 100, y: 100, state: 'move', button_down: false, drag_origin: null, action_id: 'w-nav', confirmed: true },
+    ],
+  });
+  assert.equal(ov.getDiagnostics().observedHistorySamples, 1, 'window_generation advance must reset prior page trail');
   ov.destroy();
 });
 

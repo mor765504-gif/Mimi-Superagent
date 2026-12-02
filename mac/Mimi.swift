@@ -4265,27 +4265,272 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             let cleanup: (() -> Void)?
         }
 
-        let steps: [R2SceneStep] = [
+        var activeSheetAlert: NSAlert? = nil
+
+        func makeThemeWorkshopStep(_ id: String, brand: MimiBrand, mode: MimiAppearanceMode) -> R2SceneStep {
             R2SceneStep(
-                id: "01_workshop_blue_light",
+                id: id,
                 setup: { done in
-                    setMainThreePane(brand: .mistBlue, mode: .light, showBackstage: true)
+                    setMainThreePane(brand: brand, mode: mode, showBackstage: true)
                     self.web.evaluateJavaScript(dismissIntroJS + " window.ui26?.ctx?.route?.('chat:open', {id: \(jsLit(sampleSessionId)), view: 'mimi'});")
                     waitForJS(self.web, "Boolean(document.querySelector('#thread .mine'))") {
-                        after(0.3) { done() }
+                        self.web.evaluateJavaScript("{ const sc=document.getElementById('scroll'); if(sc) sc.scrollTop=0; document.activeElement?.blur?.(); }")
+                        after(0.45) { done() }
+                    }
+                },
+                target: { (self.window, self.web) },
+                cleanup: nil
+            )
+        }
+
+        let steps: [R2SceneStep] = [
+            makeThemeWorkshopStep("01_workshop_blue_light", brand: .mistBlue, mode: .light),
+            makeThemeWorkshopStep("02_workshop_blue_dark", brand: .mistBlue, mode: .dark),
+            makeThemeWorkshopStep("03_workshop_violet_light", brand: .quietViolet, mode: .light),
+            makeThemeWorkshopStep("04_workshop_violet_dark", brand: .quietViolet, mode: .dark),
+            R2SceneStep(
+                id: "05_welcome",
+                setup: { done in
+                    setMainThreePane(brand: .mistBlue, mode: .light, showBackstage: false)
+                    if !emptySessionId.isEmpty {
+                        self.web.evaluateJavaScript(dismissIntroJS + " window.ui26?.ctx?.route?.('chat:open', {id: \(jsLit(emptySessionId)), view: 'mimi'});")
+                    } else {
+                        self.dispatchToWeb(action: "new_chat", payload: [:])
+                    }
+                    waitForJS(self.web, "Boolean(document.querySelector('#thread .hero')) && document.querySelectorAll('#thread .bub, #thread .approval-card').length === 0") {
+                        self.web.evaluateJavaScript("document.activeElement?.blur?.();")
+                        after(0.45) { done() }
                     }
                 },
                 target: { (self.window, self.web) },
                 cleanup: nil
             ),
             R2SceneStep(
-                id: "02_workshop_blue_dark",
+                id: "06_chat_two_column",
                 setup: { done in
-                    setMainThreePane(brand: .mistBlue, mode: .dark, showBackstage: true)
-                    after(0.3) { done() }
+                    setMainThreePane(brand: .mistBlue, mode: .light, showBackstage: false)
+                    self.web.evaluateJavaScript(dismissIntroJS + " window.ui26?.ctx?.route?.('chat:open', {id: \(jsLit(ordinarySessionId)), view: 'mimi'});")
+                    waitForJS(self.web, "Boolean(document.querySelector('#thread .mine'))") {
+                        self.web.evaluateJavaScript("{ const sc=document.getElementById('scroll'); if(sc) sc.scrollTop=0; document.activeElement?.blur?.(); }")
+                        after(0.35) { done() }
+                    }
                 },
                 target: { (self.window, self.web) },
                 cleanup: nil
+            ),
+            R2SceneStep(
+                id: "07_genui_approval",
+                setup: { done in
+                    setMainThreePane(brand: .mistBlue, mode: .light, showBackstage: true)
+                    self.web.evaluateJavaScript(dismissIntroJS + " window.ui26?.ctx?.route?.('chat:open', {id: \(jsLit(sampleSessionId)), view: 'mimi'});")
+                    waitForJS(self.web, "Boolean(document.querySelector('#thread .gu-card')) && Boolean(document.querySelector('#thread .approval-card'))") {
+                        self.web.evaluateJavaScript("{ const sc=document.getElementById('scroll'); if(sc){ sc.scrollTop=sc.scrollHeight; } document.activeElement?.blur?.(); }")
+                        after(0.65) { done() }
+                    }
+                },
+                target: { (self.window, self.web) },
+                cleanup: nil
+            ),
+            R2SceneStep(
+                id: "08_high_risk_confirmation",
+                setup: { done in
+                    setMainThreePane(brand: .mistBlue, mode: .light, showBackstage: true)
+                    self.web.evaluateJavaScript(dismissIntroJS + " window.ui26?.ctx?.route?.('chat:open', {id: \(jsLit(ordinarySessionId)), view: 'mimi'});")
+                    waitForJS(self.web, "Boolean(document.querySelector('#thread'))") {
+                        self.web.evaluateJavaScript("{ const sc=document.getElementById('scroll'); if(sc){ sc.style.scrollbarWidth='none'; sc.scrollTop=0; } document.activeElement?.blur?.(); }")
+                        let alert = NSAlert()
+                        alert.alertStyle = .warning
+                        alert.messageText = "高风险操作确认"
+                        alert.informativeText = "[High-Risk] Publish signed macOS desktop bundle (requires approval)\nRequest: req-mac-highrisk · Run: run-mac-apr-1"
+                        alert.addButton(withTitle: "确认执行")
+                        alert.addButton(withTitle: "取消")
+                        activeSheetAlert = alert
+                        alert.beginSheetModal(for: self.window) { _ in }
+                        after(0.55) { done() }
+                    }
+                },
+                target: { (self.window, self.web) },
+                cleanup: {
+                    if let alert = activeSheetAlert {
+                        self.window.endSheet(alert.window)
+                        activeSheetAlert = nil
+                    }
+                }
+            ),
+            R2SceneStep(
+                id: "09_add_menu",
+                setup: { done in
+                    setMainThreePane(brand: .mistBlue, mode: .light, showBackstage: false)
+                    self.web.evaluateJavaScript(dismissIntroJS + " document.documentElement.classList.add('mimi-capture-static'); window.ui26?.ctx?.route?.('chat:open', {id: \(jsLit(emptySessionId)), view: 'mimi'});")
+                    waitForJS(self.web, "Boolean(document.querySelector('#comp .add, .comp .add')) && !document.querySelector('#thread .mine')", maxTries: 24, interval: 0.12) {
+                        after(0.32) {
+                            self.web.evaluateJavaScript("""
+                            (() => {
+                              const btn = document.querySelector('#comp .add, .comp .add');
+                              if (btn) {
+                                btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+                              }
+                              const m = document.getElementById('menu');
+                              return Boolean(m && m.classList.contains('open') && m.getBoundingClientRect().height > 40);
+                            })()
+                            """) { res, _ in
+                                let opened = (res as? Bool) ?? false
+                                if opened {
+                                    after(0.28) { done() }
+                                } else {
+                                    self.web.evaluateJavaScript("window.ui26?.prototype?.action?.('mention-menu', { element: document.querySelector('#comp .add, .comp .add') });")
+                                    waitForJS(self.web, "Boolean(document.querySelector('#menu.open'))", maxTries: 16, interval: 0.12) {
+                                        after(0.28) { done() }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                target: { (self.window, self.web) },
+                cleanup: {
+                    self.web.evaluateJavaScript("document.body.click(); document.getElementById('menu')?.classList?.remove('open');")
+                }
+            ),
+            R2SceneStep(
+                id: "10_typed",
+                setup: { done in
+                    setMainThreePane(brand: .mistBlue, mode: .light, showBackstage: false)
+                    let js = """
+                    (() => {
+                      document.documentElement.classList.add('mimi-capture-static');
+                      const ta = document.getElementById('input');
+                      const comp = document.getElementById('comp');
+                      if (!ta || !comp) return false;
+                      ta.style.caretColor = 'transparent';
+                      ta.value = '请整理今天 4 小时的深度专注计划，并保留 700pt 阅读列与两按钮输入区。';
+                      ta.dispatchEvent(new Event('input', {bubbles: true}));
+                      comp.classList.add('has-text');
+                      ta.blur();
+                      return true;
+                    })()
+                    """
+                    self.web.evaluateJavaScript(js) { _, _ in
+                        after(0.40) { done() }
+                    }
+                },
+                target: { (self.window, self.web) },
+                cleanup: {
+                    self.web.evaluateJavaScript("(() => { const ta=document.getElementById('input'); if(ta){ ta.value=''; ta.style.caretColor=''; ta.dispatchEvent(new Event('input',{bubbles:true})); } document.getElementById('comp')?.classList?.remove('has-text'); })()")
+                }
+            ),
+            R2SceneStep(
+                id: "11_generating",
+                setup: { done in
+                    setMainThreePane(brand: .mistBlue, mode: .light, showBackstage: false)
+                    self.web.evaluateJavaScript(dismissIntroJS + " window.ui26?.ctx?.route?.('chat:open', {id: \(jsLit(ordinarySessionId)), view: 'mimi'});")
+                    waitForJS(self.web, "Boolean(document.querySelector('#thread .mine'))") {
+                        let js = """
+                        (() => {
+                          try { window.ui26?.prototype?.set?.('busy', true); } catch (_) {}
+                          const comp = document.getElementById('comp');
+                          const sendBtn = comp?.querySelector('.round.send');
+                          const stopBtn = comp?.querySelector('.round.stop-gen');
+                          if (sendBtn) sendBtn.hidden = true;
+                          if (stopBtn) stopBtn.hidden = false;
+                          comp?.classList?.add('generating');
+                          document.activeElement?.blur?.();
+                        })()
+                        """
+                        self.web.evaluateJavaScript(js) { _, _ in
+                            after(0.30) { done() }
+                        }
+                    }
+                },
+                target: { (self.window, self.web) },
+                cleanup: {
+                    let js = """
+                    (() => {
+                      try { window.ui26?.prototype?.set?.('busy', false); } catch (_) {}
+                      const comp = document.getElementById('comp');
+                      const sendBtn = comp?.querySelector('.round.send');
+                      const stopBtn = comp?.querySelector('.round.stop-gen');
+                      if (sendBtn) sendBtn.hidden = false;
+                      if (stopBtn) stopBtn.hidden = true;
+                      comp?.classList?.remove('generating');
+                    })()
+                    """
+                    self.web.evaluateJavaScript(js)
+                }
+            ),
+            R2SceneStep(
+                id: "12_attachment",
+                setup: { done in
+                    setMainThreePane(brand: .mistBlue, mode: .light, showBackstage: false)
+                    let js = """
+                    (() => {
+                      const att = window.ui26?.prototype?.get?.('attached');
+                      if (Array.isArray(att)) {
+                        att.splice(0, att.length, {name: 'meeting_note.m4a', size: '2.4 MB'});
+                        window.ui26?.prototype?.call?.('renderAttach');
+                      } else {
+                        const el = document.getElementById('attach');
+                        if (el) el.innerHTML = '<span class="chip">meeting_note.m4a · 2.4 MB</span>';
+                      }
+                      document.activeElement?.blur?.();
+                    })()
+                    """
+                    self.web.evaluateJavaScript(js) { _, _ in
+                        after(0.30) { done() }
+                    }
+                },
+                target: { (self.window, self.web) },
+                cleanup: {
+                    self.web.evaluateJavaScript("(() => { const att = window.ui26?.prototype?.get?.('attached'); if(Array.isArray(att)){ att.splice(0, att.length); window.ui26?.prototype?.call?.('renderAttach'); } const el=document.getElementById('attach'); if(el) el.innerHTML=''; })()")
+                }
+            ),
+            R2SceneStep(
+                id: "13_library",
+                setup: { done in
+                    setMainThreePane(brand: .mistBlue, mode: .light, showBackstage: false)
+                    self.dispatchToWeb(action: "navigate", payload: ["nav": "library"])
+                    after(0.18) {
+                        self.dispatchToWeb(action: "toggle_backstage", payload: ["open": false])
+                        after(0.25) {
+                            self.web.evaluateJavaScript("document.activeElement?.blur?.();")
+                            done()
+                        }
+                    }
+                },
+                target: { (self.window, self.web) },
+                cleanup: {
+                    self.dispatchToWeb(action: "navigate", payload: ["nav": "mimi"])
+                }
+            ),
+            R2SceneStep(
+                id: "14_capabilities",
+                setup: { done in
+                    setMainThreePane(brand: .mistBlue, mode: .light, showBackstage: false)
+                    self.dispatchToWeb(action: "navigate", payload: ["nav": "capabilities"])
+                    waitForJS(self.web, "Boolean(document.querySelector('dialog[open]'))", maxTries: 20, interval: 0.12) {
+                        after(0.28) { done() }
+                    }
+                },
+                target: { (self.window, self.web) },
+                cleanup: {
+                    self.web.evaluateJavaScript("window.ui26CapabilityCenter?.close?.();")
+                }
+            ),
+            R2SceneStep(
+                id: "15_settings",
+                setup: { done in
+                    setMainThreePane(brand: .mistBlue, mode: .light, showBackstage: false)
+                    self.dispatchToWeb(action: "navigate", payload: ["nav": "settings"])
+                    waitForJS(self.web, "Boolean(document.querySelector('#p-body')?.children.length > 0 && !document.getElementById('app')?.classList?.contains('no-panel'))", maxTries: 20, interval: 0.12) {
+                        self.web.evaluateJavaScript("document.activeElement?.blur?.();")
+                        after(0.28) { done() }
+                    }
+                },
+                target: { (self.window, self.web) },
+                cleanup: {
+                    self.web.evaluateJavaScript("document.querySelector('[data-act=\"panel-close\"]')?.click?.(); delete document.documentElement.dataset.mimiNativeSettings;")
+                    self.dispatchToWeb(action: "toggle_backstage", payload: ["open": false])
+                }
             ),
             R2SceneStep(
                 id: "16_independent_workshop",
@@ -4297,7 +4542,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                     wsWin.center()
                     wsWin.makeKeyAndOrderFront(nil)
                     waitForJS(wsWeb, "Boolean(window.ui26?.ready && document.querySelector('#roster') && document.querySelector('#panel'))") {
-                        wsWeb.evaluateJavaScript(dismissIntroJS)
+                        wsWeb.evaluateJavaScript(dismissIntroJS + " document.activeElement?.blur?.();")
                         after(0.35) { done() }
                     }
                 },
@@ -4308,29 +4553,177 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                     self.workshopWindowController?.window?.orderOut(nil)
                     self.window.makeKeyAndOrderFront(nil)
                 }
+            ),
+            R2SceneStep(
+                id: "17_task_detail",
+                setup: { done in
+                    setMainThreePane(brand: .mistBlue, mode: .light, showBackstage: true)
+                    self.web.evaluateJavaScript(dismissIntroJS + " window.ui26?.ctx?.route?.('chat:open', {id: \(jsLit(sampleSessionId)), view: 'mimi'});")
+                    after(0.35) {
+                        self.web.evaluateJavaScript("(() => { const lane = document.querySelector('#p-body .lane'); if (lane) lane.click(); document.activeElement?.blur?.(); return Boolean(document.querySelector('#desktop-task-detail-modal[open], #panel.in-detail')); })()") { _, _ in
+                            after(0.35) { done() }
+                        }
+                    }
+                },
+                target: { (self.window, self.web) },
+                cleanup: {
+                    self.web.evaluateJavaScript("(() => { const dlg = document.getElementById('desktop-task-detail-modal'); if (dlg && dlg.open) dlg.close(); const back = document.getElementById('sub-back'); if (back && !back.hidden) back.click(); })()")
+                }
             )
         ]
 
         var sceneResults: [String: [String: Any]] = [:]
         var sceneOrder: [String] = []
+        var motionRecordings: [[String: Any]] = []
+
+        func readPrimaryNavRows(_ targetWeb: WKWebView, completion: @escaping ([[String: Any]]) -> Void) {
+            let js = """
+            (() => {
+              const btns = [...document.querySelectorAll('.rs-layer-primary .desktop-primary-nav button')];
+              const seen = new Set();
+              const out = [];
+              for (const b of btns) {
+                const labelEl = b.querySelector('.l') || b;
+                const title = (labelEl.textContent || '').trim();
+                if (!title || seen.has(title)) continue;
+                seen.add(title);
+                const r = b.getBoundingClientRect();
+                out.push({ title, x: r.x, y: r.y, width: r.width, height: r.height });
+              }
+              return out;
+            })()
+            """
+            targetWeb.evaluateJavaScript(js) { val, _ in
+                completion((val as? [[String: Any]]) ?? [])
+            }
+        }
 
         func runStep(_ idx: Int, finish: @escaping () -> Void) {
             guard idx < steps.count else { finish(); return }
             let step = steps[idx]
             step.setup {
                 let (win, targetWeb) = step.target()
-                self.snapshotGeometry(label: step.id, in: targetWeb) { nativeGeom in
-                    let shot = self.captureWindowImage(window: win, scenario: step.id, outputDir: outDir, enabled: captureScreens, subdir: "shots_retina")
-                    self.measureLayoutInWebView(targetWeb ?? self.web) { domMeasure in
-                        sceneOrder.append(step.id)
-                        sceneResults[step.id] = [
-                            "scene_id": step.id,
-                            "native_geometry": nativeGeom,
-                            "dom_layout": domMeasure,
-                            "pass1_retina": shot
-                        ]
-                        step.cleanup?()
-                        after(0.1) { runStep(idx + 1, finish: finish) }
+                win.contentView?.layoutSubtreeIfNeeded()
+                let winBounds = self.rectDict(win.contentView?.bounds ?? win.contentLayoutRect)
+                let tw = targetWeb ?? self.web!
+                if step.id == "09_add_menu" {
+                    tw.evaluateJavaScript("document.documentElement.classList.add('mimi-capture-static');")
+                } else {
+                    tw.evaluateJavaScript("document.documentElement.classList.add('mimi-capture-static'); document.activeElement?.blur?.();")
+                }
+                after(0.18) {
+                    self.snapshotGeometry(label: step.id, in: targetWeb) { nativeGeom in
+                        self.measureLayoutInWebView(tw) { domMeasure in
+                            readPrimaryNavRows(tw) { navRows in
+                                let logicalSize = win.contentView?.bounds.size ?? win.contentLayoutRect.size
+                                let p1Retina = self.captureWindowImage(window: win, scenario: step.id, outputDir: outDir, enabled: captureScreens, subdir: "shots_retina")
+                                let oneXURL = outDir.appendingPathComponent("shots_1x/\(step.id).png")
+                                var p1OneX: [String: Any] = ["rel_path": "shots_1x/\(step.id).png", "captured": false]
+                                if let p1Path = p1Retina["path"] as? String,
+                                   let meta1x = self.writeNominal1xPNG(from: URL(fileURLWithPath: p1Path), to: oneXURL, logicalSize: logicalSize) {
+                                    p1OneX = meta1x
+                                    p1OneX["rel_path"] = "shots_1x/\(step.id).png"
+                                    p1OneX["path"] = oneXURL.path
+                                    p1OneX["captured"] = true
+                                }
+                                after(0.16) {
+                                    win.contentView?.layoutSubtreeIfNeeded()
+                                    let p2Retina = self.captureWindowImage(window: win, scenario: step.id, outputDir: outDir, enabled: captureScreens, subdir: "shots_retina_pass2")
+                                    let oneXPass2URL = outDir.appendingPathComponent("shots_1x_pass2/\(step.id).png")
+                                    var p2OneX: [String: Any] = ["rel_path": "shots_1x_pass2/\(step.id).png", "captured": false]
+                                    if let p2Path = p2Retina["path"] as? String,
+                                       let meta2 = self.writeNominal1xPNG(from: URL(fileURLWithPath: p2Path), to: oneXPass2URL, logicalSize: logicalSize) {
+                                        p2OneX = meta2
+                                        p2OneX["rel_path"] = "shots_1x_pass2/\(step.id).png"
+                                        p2OneX["path"] = oneXPass2URL.path
+                                        p2OneX["captured"] = true
+                                    }
+                                    sceneOrder.append(step.id)
+                                    sceneResults[step.id] = [
+                                        "scene_id": step.id,
+                                        "window_content_bounds": winBounds,
+                                        "native_geometry": nativeGeom,
+                                        "dom_layout": domMeasure,
+                                        "primary_nav_rows": navRows,
+                                        "pass1_retina": p1Retina,
+                                        "pass1_1x": p1OneX,
+                                        "pass2_retina": p2Retina,
+                                        "pass2_1x": p2OneX
+                                    ]
+                                    step.cleanup?()
+                                    after(0.12) { runStep(idx + 1, finish: finish) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        func captureMotionSequences(done: @escaping () -> Void) {
+            setMainThreePane(brand: .mistBlue, mode: .light, showBackstage: true)
+            self.web.evaluateJavaScript(dismissIntroJS + " window.ui26?.ctx?.route?.('chat:open', {id: \(jsLit(sampleSessionId)), view: 'mimi'});")
+            after(0.30) {
+                var sbFrames: [String] = []
+                _ = self.captureWindowImage(window: self.window, scenario: "sb_00_open", outputDir: outDir, enabled: captureScreens, subdir: "recordings/frames_sidebar")
+                sbFrames.append("recordings/frames_sidebar/sb_00_open.png")
+                self.dispatchToWeb(action: "toggle_sidebar", payload: [:])
+                after(0.22) {
+                    _ = self.captureWindowImage(window: self.window, scenario: "sb_01_collapsed", outputDir: outDir, enabled: captureScreens, subdir: "recordings/frames_sidebar")
+                    sbFrames.append("recordings/frames_sidebar/sb_01_collapsed.png")
+                    self.dispatchToWeb(action: "toggle_sidebar", payload: [:])
+                    after(0.22) {
+                        _ = self.captureWindowImage(window: self.window, scenario: "sb_02_restored", outputDir: outDir, enabled: captureScreens, subdir: "recordings/frames_sidebar")
+                        sbFrames.append("recordings/frames_sidebar/sb_02_restored.png")
+
+                        var bgFrames: [String] = []
+                        _ = self.captureWindowImage(window: self.window, scenario: "bg_00_open", outputDir: outDir, enabled: captureScreens, subdir: "recordings/frames_backstage")
+                        bgFrames.append("recordings/frames_backstage/bg_00_open.png")
+                        self.dispatchToWeb(action: "toggle_backstage", payload: ["open": false])
+                        after(0.22) {
+                            _ = self.captureWindowImage(window: self.window, scenario: "bg_01_collapsed", outputDir: outDir, enabled: captureScreens, subdir: "recordings/frames_backstage")
+                            bgFrames.append("recordings/frames_backstage/bg_01_collapsed.png")
+                            self.dispatchToWeb(action: "toggle_backstage", payload: ["open": true])
+                            after(0.22) {
+                                _ = self.captureWindowImage(window: self.window, scenario: "bg_02_restored", outputDir: outDir, enabled: captureScreens, subdir: "recordings/frames_backstage")
+                                bgFrames.append("recordings/frames_backstage/bg_02_restored.png")
+
+                                let composerFrames = [
+                                    "shots_retina/05_welcome.png",
+                                    "shots_retina/09_add_menu.png",
+                                    "shots_retina/10_typed.png",
+                                    "shots_retina/11_generating.png",
+                                    "shots_retina/12_attachment.png"
+                                ]
+                                let sequences: [(String, String, [String])] = [
+                                    ("sidebar_collapse_independent", "recordings/sidebar_collapse_independent.mov", sbFrames),
+                                    ("backstage_collapse_independent", "recordings/backstage_collapse_independent.mov", bgFrames),
+                                    ("composer_interactions", "recordings/composer_interactions.mov", composerFrames)
+                                ]
+                                DispatchQueue.global(qos: .userInitiated).async {
+                                    var built: [[String: Any]] = []
+                                    for (recId, movRel, frames) in sequences {
+                                        let urls = frames.map { outDir.appendingPathComponent($0) }
+                                        let movURL = outDir.appendingPathComponent(movRel)
+                                        let ok = self.writeMovFromPNGs(pngURLs: urls, outputURL: movURL, fps: 6)
+                                        let bytes = ((try? FileManager.default.attributesOfItem(atPath: movURL.path)[.size]) as? NSNumber)?.intValue ?? 0
+                                        built.append([
+                                            "id": recId,
+                                            "path": movRel,
+                                            "rel_path": movRel,
+                                            "mov_ok": ok,
+                                            "bytes": bytes,
+                                            "keyframes": frames,
+                                            "frame_count": frames.count
+                                        ])
+                                    }
+                                    DispatchQueue.main.async {
+                                        motionRecordings = built
+                                        done()
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -4342,39 +4735,42 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             started = true
             waitForJS(self.web, "Boolean(window.ui26?.ready && window.ui26?.ctx?.route)") {
                 runStep(0) {
-                    self.verifyIndependentCollapseInvariant { collapseAudit in
-                        let payload: [String: Any] = [
-                            "schema": "v18-r2-17scenes-native-telemetry/1",
-                            "runtime_kind": "macos_native_app_bundle",
-                            "unified_shell": true,
-                            "legacy_ashell_deleted": true,
-                            "macos_version": ProcessInfo.processInfo.operatingSystemVersionString,
-                            "sdk_target": "arm64-apple-macos12.0",
-                            "scene_count": sceneOrder.count,
-                            "scene_order": sceneOrder,
-                            "scenes": sceneResults,
-                            "independent_collapse_check": collapseAudit,
-                            "r2_compliance": [
-                                "voice_asr_deferred": true,
-                                "native_mic_menu_entries": 0,
-                                "native_asr_dispatch_blocked": true,
-                                "audio_file_import_preserved": true,
-                                "independent_collapse_ok": (collapseAudit["ok"] as? Bool) ?? false
-                            ],
-                            "native_apis": [
-                                "NSWindow": true,
-                                "WKWebView": true,
-                                "NSMenu": true
+                    captureMotionSequences {
+                        self.verifyIndependentCollapseInvariant { collapseAudit in
+                            let payload: [String: Any] = [
+                                "schema": "v18-r2-17scenes-native-telemetry/1",
+                                "runtime_kind": "macos_native_app_bundle",
+                                "unified_shell": true,
+                                "legacy_ashell_deleted": true,
+                                "macos_version": ProcessInfo.processInfo.operatingSystemVersionString,
+                                "sdk_target": "arm64-apple-macos12.0",
+                                "scene_count": sceneOrder.count,
+                                "scene_order": sceneOrder,
+                                "scenes": sceneResults,
+                                "recordings": motionRecordings,
+                                "independent_collapse_check": collapseAudit,
+                                "r2_compliance": [
+                                    "voice_asr_deferred": true,
+                                    "native_mic_menu_entries": 0,
+                                    "native_asr_dispatch_blocked": true,
+                                    "audio_file_import_preserved": true,
+                                    "independent_collapse_ok": (collapseAudit["ok"] as? Bool) ?? false
+                                ],
+                                "native_apis": [
+                                    "NSWindow": true,
+                                    "WKWebView": true,
+                                    "NSMenu": true
+                                ]
                             ]
-                        ]
-                        if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) {
-                            try? data.write(to: telemetryURL)
-                            let defaultTelemetry = outDir.appendingPathComponent("native_r2_17scenes_telemetry.json")
-                            if telemetryURL != defaultTelemetry {
-                                try? data.write(to: defaultTelemetry)
+                            if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) {
+                                try? data.write(to: telemetryURL)
+                                let defaultTelemetry = outDir.appendingPathComponent("native_r2_17scenes_telemetry.json")
+                                if telemetryURL != defaultTelemetry {
+                                    try? data.write(to: defaultTelemetry)
+                                }
                             }
+                            NSApp.terminate(nil)
                         }
-                        NSApp.terminate(nil)
                     }
                 }
             }

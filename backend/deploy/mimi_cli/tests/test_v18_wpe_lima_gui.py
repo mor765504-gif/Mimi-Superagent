@@ -445,6 +445,91 @@ class TrackBEnvironmentAndLimaTests(unittest.TestCase):
             self.assertFalse(t02['gpu_accel'])
             self.assertTrue(t02['recovery_drill']['ok'])
 
+    def test_rc03_probe_passes_for_zero_mount_hardened_and_fails_for_sensitive_mount(self):
+        import base64
+        import hashlib
+        import re
+        from deploy.mimi_cli.mimi_vm_runtime import _probe_rc03_live_lima_readback
+
+        def make_runner(mounts, virtiofs_line=''):
+            guest_files = {}
+
+            def runner(argv, **_kwargs):
+                if argv[1:3] == ['list', '--json']:
+                    return subprocess.CompletedProcess(
+                        argv,
+                        0,
+                        stdout=json.dumps({
+                            'name': 'mimi-v18-guest',
+                            'status': 'Running',
+                            'arch': 'aarch64',
+                            'vmType': 'vz',
+                            'config': {
+                                'vmType': 'vz',
+                                'mounts': mounts,
+                                'ssh': {'loadDotSSHPubKeys': False, 'forwardAgent': False},
+                            },
+                        }) + '\n',
+                        stderr='',
+                    )
+                cmd = argv[-1]
+                if "printf '%s'" in cmd and 'base64 -d' in cmd and '---CONTENT---' not in cmd:
+                    matches = re.findall(r"printf '%s' '([^']+)' \| base64 -d > (?:'([^']+)'|(\S+))", cmd)
+                    shas = []
+                    for b64, p1, p2 in matches:
+                        path = p1 or p2
+                        data = base64.b64decode(b64.encode('ascii'))
+                        guest_files[path] = data
+                        shas.append(hashlib.sha256(data).hexdigest())
+                    return subprocess.CompletedProcess(argv, 0, stdout=shas[0] + '\n', stderr='')
+                if '---CONTENT---' in cmd:
+                    m = re.search(r"sha256sum '([^']+)'", cmd)
+                    path = m.group(1) if m else ''
+                    data = guest_files.pop(path, b'')
+                    sha = hashlib.sha256(data).hexdigest()
+                    return subprocess.CompletedProcess(argv, 0, stdout=f"{sha}\n---CONTENT---\n{data.decode('utf-8')}", stderr='')
+                if 'test ! -e' in cmd:
+                    return subprocess.CompletedProcess(argv, 0, stdout='', stderr='')
+                if '---MOUNTS---' in cmd:
+                    out = (
+                        "Linux lima-mimi-v18-guest 7.0.0 aarch64 GNU/Linux\n"
+                        "---OS---\nPRETTY_NAME=\"Ubuntu 26.04.1 LTS\"\n"
+                        f"---MOUNTS---\n{virtiofs_line}\n"
+                        "---DOTDIRS---\nno .codex\n"
+                    )
+                    return subprocess.CompletedProcess(argv, 0, stdout=out, stderr='')
+                return subprocess.CompletedProcess(argv, 0, stdout='', stderr='')
+
+            return runner
+
+        hardened = _probe_rc03_live_lima_readback(
+            instance_name='mimi-v18-guest',
+            limactl_bin='/usr/local/bin/limactl',
+            guest_running=True,
+            guest_state={'status': 'Running', 'arch': 'aarch64', 'vmType': 'vz'},
+            candidate_sha='deadbeef',
+            runner=make_runner([]),
+        )
+        self.assertEqual(hardened['status'], 'PASS', hardened)
+        self.assertTrue(hardened['zero_mount_hardened'])
+        self.assertTrue(hardened['no_host_home_ssh_codex_mounted'])
+        self.assertTrue(hardened['probe']['readback_matched'])
+
+        sensitive = _probe_rc03_live_lima_readback(
+            instance_name='mimi-v18-guest',
+            limactl_bin='/usr/local/bin/limactl',
+            guest_running=True,
+            guest_state={'status': 'Running', 'arch': 'aarch64', 'vmType': 'vz'},
+            candidate_sha='deadbeef',
+            runner=make_runner(
+                [{'location': '/Users/alice', 'mountPoint': '/Users/alice', 'writable': True}],
+                virtiofs_line='host-home on /Users/alice type virtiofs (rw,relatime)',
+            ),
+        )
+        self.assertEqual(sensitive['status'], 'FAIL', sensitive)
+        self.assertFalse(sensitive['zero_mount_hardened'])
+        self.assertFalse(sensitive['no_host_home_ssh_codex_mounted'])
+
 
 @unittest.skipUnless(
     shutil.which('limactl') and os.environ.get('MIMI_SKIP_LIVE_LIMA') != '1',

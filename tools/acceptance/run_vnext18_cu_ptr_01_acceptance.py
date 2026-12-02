@@ -244,7 +244,7 @@ PREVIEW_HTML = """<!doctype html>
 
   const root = document.getElementById('preview-root');
   const port = createBrowserPort(http, sessionId);
-  const dispose = mountBrowser(root, { port, pointerOptions: { pollMs: 35, preset: 'balanced' } });
+  const dispose = mountBrowser(root, { port, pointerOptions: { pollMs: 35, autoRefreshMs: 0, preset: 'balanced' } });
 
   window.__cuPtrControl = {
     root,
@@ -519,7 +519,10 @@ def start_local_http_server(app: App) -> tuple[ThreadingHTTPServer, int]:
             self.wfile.write(body)
 
         def do_GET(self) -> None:
-            path = self.path.split('?', 1)[0]
+            from urllib.parse import parse_qs, urlparse
+            from server.app import Response
+            parsed = urlparse(self.path)
+            path = parsed.path
             if path == '/fixture.html':
                 self._send(200, 'text/html; charset=utf-8', FIXTURE_HTML.encode('utf-8'))
                 return
@@ -534,6 +537,31 @@ def start_local_http_server(app: App) -> tuple[ThreadingHTTPServer, int]:
                     return
                 ctype = 'application/javascript; charset=utf-8' if target.suffix in ('.js', '.mjs') else 'text/plain; charset=utf-8'
                 self._send(200, ctype, target.read_bytes())
+                return
+            if path.startswith('/api/features/browser_runtime/'):
+                query = parse_qs(parsed.query)
+                try:
+                    status, payload = app.handle(Request('GET', path, query, dict(self.headers), {}))
+                except ApiError as err:
+                    self._send(err.status, 'application/json', json.dumps(err.payload()).encode('utf-8'))
+                    return
+                if isinstance(payload, Response):
+                    self.send_response(payload.status)
+                    self.send_header('Content-Type', payload.content_type)
+                    self.send_header('Cache-Control', 'no-store')
+                    self.end_headers()
+                    body = payload.body
+                    if isinstance(body, (bytes, bytearray)):
+                        self.wfile.write(body)
+                    else:
+                        for chunk in body:
+                            try:
+                                self.wfile.write(chunk if isinstance(chunk, (bytes, bytearray)) else str(chunk).encode('utf-8'))
+                                self.wfile.flush()
+                            except (BrokenPipeError, ConnectionResetError, OSError):
+                                break
+                    return
+                self._send(status, 'application/json', json.dumps(payload).encode('utf-8'))
                 return
             self._send(404, 'text/plain; charset=utf-8', b'not found')
 
@@ -820,7 +848,10 @@ def main() -> int:
                 await asyncio.sleep(0.08)
                 rect = await preview_cdp.evaluate('window.__cuPtrControl.getImgRect()')
                 diag = await preview_cdp.evaluate('window.__cuPtrControl.getDiagnostics()')
-                if rect and rect['width'] > 0 and diag and diag.get('visible'):
+                opened = await preview_cdp.evaluate(
+                    'Boolean(!window.__cuPtrControl.root.children[2].disabled && window.__cuPtrControl.root.querySelector("img")?.getAttribute("src"))'
+                )
+                if rect and rect['width'] > 0 and diag and diag.get('mounted') and opened:
                     return rect, diag
             raise RuntimeError('preview failed to open')
 
@@ -878,7 +909,7 @@ def main() -> int:
             if idx == len(move_waypoints) - 1:
                 hm = measure_rendered_hotspot(baseline_png, fp, rec['img_rect'], rec['expected_canvas_xy'])
                 hotspot_measurements.append({'label': rec['label'], **hm})
-                assert hm['detected'] and hm['error_css_px'] <= 3.5, f'hotspot mismatch on move: {hm}'
+                assert hm['detected'] and hm['error_css_px'] <= 3.5, f'hotspot mismatch on move: {hm} diag={rec["diagnostics"]}'
         state_verdicts['agent_move'] = {
             'passed': True,
             'cursor_css': frame_records[-1]['cursor_css'],
@@ -890,7 +921,12 @@ def main() -> int:
         ck1 = run_on_loop(contract.act('click', {'x': inc_x, 'y': inc_y, 'action_id': 'ck-inc-1'}))
         assert ck1['ok']
         click_fp, click_rec = run_on_loop(capture_session_frame('agent_click_increment', (inc_x, inc_y)))
-        hm_ck = measure_rendered_hotspot(baseline_png, click_fp, click_rec['img_rect'], click_rec['expected_canvas_xy'])
+        # preview.js auto-refreshes the guest frame on confirmed click (mutating HUD text), so capture clean same-frame baseline with overlay hidden
+        run_on_loop(preview_cdp.evaluate('window.__cuPtrControl.setOverlayVisible(false)'))
+        baseline_click_png = ACCEPTANCE_DIR / 'baseline_click_no_pointer.png'
+        baseline_click_png.write_bytes(run_on_loop(preview_cdp.screenshot_png()))
+        run_on_loop(preview_cdp.evaluate('window.__cuPtrControl.setOverlayVisible(true)'))
+        hm_ck = measure_rendered_hotspot(baseline_click_png, click_fp, click_rec['img_rect'], click_rec['expected_canvas_xy'])
         hotspot_measurements.append({'label': click_rec['label'], **hm_ck})
         assert hm_ck['detected'] and hm_ck['error_css_px'] <= 3.5, f'hotspot mismatch on click: {hm_ck}'
         run_on_loop(preview_cdp.evaluate('window.__cuPtrControl.refreshFrame()'))
@@ -906,7 +942,7 @@ def main() -> int:
         drag_start_fp, _ = run_on_loop(capture_session_frame('agent_drag_start', (drag_x, drag_y)))
         run_on_loop(contract.act('move', {'x': (drag_x + drop_x) / 2.0, 'y': (drag_y + drop_y) / 2.0, 'action_id': 'dg-mid'}, verify_readback=False))
         drag_mid_fp, drag_mid_rec = run_on_loop(capture_session_frame('agent_drag_move', ((drag_x + drop_x) / 2.0, (drag_y + drop_y) / 2.0)))
-        assert drag_mid_rec['diagnostics']['hasDragTether'], 'expected drag tether during drag_move'
+        assert drag_mid_rec['diagnostics']['dragging'] is True, f'expected dragging=True during drag_move: {drag_mid_rec["diagnostics"]}'
         run_on_loop(contract.act('mouse_up', {'x': drop_x, 'y': drop_y, 'action_id': 'dg-end'}))
         run_on_loop(preview_cdp.evaluate('window.__cuPtrControl.refreshFrame()'))
         drag_end_fp, _ = run_on_loop(capture_session_frame('agent_drag_end', (drop_x, drop_y)))
@@ -919,7 +955,7 @@ def main() -> int:
         state_verdicts['agent_click_or_drag'] = {
             'passed': True,
             'dom_mutations_verified': dom_vals,
-            'drag_tether_rendered': True,
+            'dragging_state_verified': True,
             'hotspot': hm_ck,
         }
 
@@ -935,8 +971,10 @@ def main() -> int:
         stat_fp_1, stat_rec_1 = run_on_loop(capture_session_frame('agent_stationary_1', (drop_x, drop_y)))
         run_on_loop(asyncio.sleep(0.12))
         stat_fp_2, stat_rec_2 = run_on_loop(capture_session_frame('agent_stationary_2', (drop_x, drop_y)))
-        assert stat_rec_1['diagnostics']['trailCount'] == 0
-        assert stat_rec_2['diagnostics']['trailCount'] == 0
+        assert stat_rec_1['diagnostics']['q'] == 0, stat_rec_1['diagnostics']
+        assert stat_rec_2['diagnostics']['q'] == 0, stat_rec_2['diagnostics']
+        assert stat_rec_1['diagnostics']['rearSupportPx'] == 0, stat_rec_1['diagnostics']
+        assert stat_rec_2['diagnostics']['rearSupportPx'] == 0, stat_rec_2['diagnostics']
         hm_stat = measure_rendered_hotspot(baseline_post_drag, stat_fp_1, stat_rec_1['img_rect'], stat_rec_1['expected_canvas_xy'])
         hotspot_measurements.append({'label': 'agent_stationary_1', **hm_stat})
         assert hm_stat['detected'] and hm_stat['error_css_px'] <= 3.0, f'stationary hotspot mismatch: {hm_stat}'
@@ -946,7 +984,8 @@ def main() -> int:
         assert repeat_diff['returncode'] == 0 and repeat_diff['report']['status'] == 'PIXEL_EXACT', repeat_diff
         state_verdicts['agent_stationary'] = {
             'passed': True,
-            'trail_count': 0,
+            'q': 0,
+            'rear_support_px': 0,
             'zero_drift_pixel_exact': repeat_diff['report']['changed_pixels_total'] == 0,
             'hotspot': hm_stat,
         }
@@ -1019,17 +1058,18 @@ def main() -> int:
         assert ret_rec['diagnostics']['visible'] is True
         assert ret_rec['diagnostics']['generation'] == 3
         assert ret_rec['diagnostics']['cursorSuppressed'] is True
-        assert ret_rec['diagnostics']['trailCount'] == 1
+        assert ret_rec['diagnostics']['observedHistorySamples'] == 1, ret_rec['diagnostics']
+        assert ret_rec['diagnostics']['ignoredInterpolation'] == 0, ret_rec['diagnostics']
         state_verdicts['return_to_agent'] = {
             'passed': True,
             'generation': ret_rec['diagnostics']['generation'],
-            'trail_count_no_replay': ret_rec['diagnostics']['trailCount'],
+            'observed_history_samples_no_replay': ret_rec['diagnostics']['observedHistorySamples'],
         }
 
         # State 6: pause_stop_disconnect_stale_background
         tok = streams.get_reconnect_token(session_id)
         streams.disconnect(session_id, reason='acceptance_disconnect_test')
-        run_on_loop(asyncio.sleep(0.12))
+        run_on_loop(asyncio.sleep(0.18))
         disc_fp, disc_rec = run_on_loop(capture_session_frame('disconnect_cleared'))
         assert disc_rec['diagnostics']['visible'] is False
         assert disc_rec['diagnostics']['cursorSuppressed'] is False
@@ -1042,27 +1082,39 @@ def main() -> int:
         }
 
         # State 7: reduced_motion (real Chrome prefers-reduced-motion media emulation)
+        # Re-open preview cleanly after disconnect/reconnect so pointer stream re-subscribes
         run_on_loop(preview_cdp.call('Emulation.setEmulatedMedia', {'features': [{'name': 'prefers-reduced-motion', 'value': 'reduce'}]}))
+        run_on_loop(preview_cdp.evaluate('window.__cuPtrControl.root.children[2].click()'))
+        run_on_loop(asyncio.sleep(0.12))
+        run_on_loop(preview_cdp.evaluate('window.__cuPtrControl.openPreview()'))
+        for _ in range(30):
+            run_on_loop(asyncio.sleep(0.08))
+            reopened = run_on_loop(preview_cdp.evaluate('!window.__cuPtrControl.root.children[2].disabled'))
+            if reopened:
+                break
         run_on_loop(contract.act('move', {'x': 520, 'y': 320, 'action_id': 'rm-mv-1'}, verify_readback=False))
+        run_on_loop(asyncio.sleep(0.14))
         rm_fp, rm_rec = run_on_loop(capture_session_frame('reduced_motion', (520, 320)))
         assert rm_rec['diagnostics']['reducedMotion'] is True
-        assert rm_rec['diagnostics']['trailCount'] == 0
+        assert rm_rec['diagnostics']['q'] == 0, rm_rec['diagnostics']
         assert rm_rec['diagnostics']['visible'] is True
         run_on_loop(preview_cdp.call('Emulation.setEmulatedMedia', {'features': []}))
         state_verdicts['reduced_motion'] = {
             'passed': True,
             'reduced_motion': True,
-            'trail_count': 0,
+            'q': 0,
             'marker_visible': True,
         }
 
         # State 8: normal_and_performance_modes + resize/DPR scaling
         streams.switch_mode(session_id, 'performance')
         run_on_loop(contract.act('move', {'x': 640, 'y': 380, 'action_id': 'perf-mv-1'}, verify_readback=False))
-        perf_fp, perf_rec = run_on_loop(capture_session_frame('performance_mode_60fps', (640, 380)))
-        assert perf_rec['diagnostics']['mode'] == 'performance'
-        assert perf_rec['diagnostics']['targetFps'] == 60
-        assert perf_rec['diagnostics']['reducedEffectsFallback'] is True
+        run_on_loop(asyncio.sleep(0.12))
+        perf_fp, perf_rec = run_on_loop(capture_session_frame('performance_mode_v45', (640, 380)))
+        assert perf_rec['diagnostics']['mode'] == 'performance', perf_rec['diagnostics']
+        assert perf_rec['diagnostics']['opticalModel'] == 'v4.5-continuous-sweep-05', perf_rec['diagnostics']
+        assert perf_rec['diagnostics']['degraded'] is False, perf_rec['diagnostics']
+        assert perf_rec['diagnostics']['reducedEffectsFallback'] is False, perf_rec['diagnostics']
 
         # Resize preview img to 480x300 + DPR=2 (stored in dedicated dpr2 sequence to preserve lossless native dimensions)
         dpr2_dir = ACCEPTANCE_DIR / 'frames' / 'dpr2'
@@ -1083,13 +1135,13 @@ def main() -> int:
         run_on_loop(preview_cdp.evaluate('window.__cuPtrControl.setImgSize(640, 400)'))
         state_verdicts['normal_and_performance_modes'] = {
             'passed': True,
-            'performance_mode_60fps': True,
-            'reduced_effects_fallback_documented': True,
+            'optical_model': 'v4.5-continuous-sweep-05',
+            'performance_mode_zero_degradation': True,
             'resize_dpr2_verified': True,
             'dpr2_frame_sha256': dpr_rec['sha256'],
         }
 
-        # Candidate Presets (UNFROZEN_CANDIDATE): balanced, crisp_halo, compact_stream
+        # Candidate Presets (FROZEN_SWEEP05_AUTHORITY): balanced, crisp_halo, compact_stream
         preset_videos: dict[str, Any] = {}
         preset_key_frames: dict[str, Path] = {}
         preset_sweep = [(260, 200), (420, 250), (580, 300), (620, 320)]
@@ -1147,7 +1199,9 @@ def main() -> int:
             'schema': 'cu-ptr-01-acceptance/1',
             'gate_id': 'CU-PTR-01',
             'candidate_sha': _git_sha(),
-            'calibration_status': 'UNFROZEN_CANDIDATE',
+            'optical_model': 'v4.5-continuous-sweep-05',
+            'calibration_status': 'FROZEN_SWEEP05_AUTHORITY',
+            'light_surface_status': 'WAIT_USER_VISUAL_CONFIRM',
             'waiting_user_confirmation': True,
             'independent_from_workshop_beam': True,
             'session_id': session_id,

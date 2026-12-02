@@ -4796,12 +4796,35 @@ def run_acceptance() -> int:
         matrix_path = OUTPUT_ROOT / "feature_acceptance_matrix.json"
         matrix_path.write_text(json.dumps(matrix_payload, indent=2, ensure_ascii=False), encoding="utf-8")
 
-        # Emit SHA-bound supporting CDP UI receipts for UX02/UX03/UX04/UX06/UX07
+        # Emit SHA-bound supporting CDP UI receipts for UX02/UX03/UX04/UX06/UX07.
+        # Compute UX status strictly from UX/CDP checks (never propagate unrelated non-UX gate failures).
+        ux_group_ids = {"F01", "F02", "F03", "F04", "F05", "F06"}
+        ux_groups_failed = sum(
+            1 for f in features_out
+            if f["feature_id"] in ux_group_ids and f["status"] == "FAIL"
+        )
+        ux_viewports_ok = all(
+            shell_viewports[k].get("minW", 0) >= 44 and shell_viewports[k].get("minH", 0) >= 44
+            for k in ("1024x768", "390x844", "375x667")
+        )
+        ux_cdp_ok = (
+            ux_groups_failed == 0
+            and len(chrome.console_errors) == 0
+            and len(chrome.page_exceptions) == 0
+            and len(chrome.network_failures) == 0
+            and bool(continuity_check.get("draftClearedOnSwitch"))
+            and bool(continuity_check.get("draftRestoredExact"))
+            and not shell_viewports["1440x900"]["overflowX"]
+            and all(v["matched"] for v in quiet_violet_observed.values())
+            and bool(shell_ready)
+            and ux_viewports_ok
+        )
+        next_cdp_ok = ux_cdp_ok and (arc_after != genui_check["arc0"])
         ux_cdp_receipt = {
             "schema": "v18-ux01-ux08-cdp-ergonomics/1",
             "candidate_sha": candidate_sha,
             "repo_head": candidate_sha,
-            "status": "PASS" if fail_count == 0 else "FAIL",
+            "status": "PASS" if ux_cdp_ok else "FAIL",
             "checked_at_utc": datetime.now(timezone.utc).isoformat(),
             "consoleErrorCount": len(chrome.console_errors),
             "pageErrorCount": len(chrome.page_exceptions),
@@ -4832,7 +4855,7 @@ def run_acceptance() -> int:
             "schema": "v18-next-stage-cdp-ui/1",
             "candidate_sha": candidate_sha,
             "repo_head": candidate_sha,
-            "status": "PASS" if fail_count == 0 else "FAIL",
+            "status": "PASS" if next_cdp_ok else "FAIL",
             "checked_at_utc": datetime.now(timezone.utc).isoformat(),
             "consoleErrorCount": len(chrome.console_errors),
             "pageErrorCount": len(chrome.page_exceptions),

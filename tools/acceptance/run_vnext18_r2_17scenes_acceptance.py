@@ -249,8 +249,8 @@ def _build_webp_from_keyframes(output_dir: Path, frame_rels: Sequence[str], webp
 def _evaluate_scene_layout_bounds(scene_id: str, scene_data: Mapping[str, Any]) -> dict[str, Any]:
     """Validate DOM measure-layout.js metrics & AppKit NSRect bounds for a scene."""
     violations: list[str] = []
-    win_bounds = scene_data.get("window_content_bounds") or {}
     native_geom = scene_data.get("native_geometry") or {}
+    win_bounds = scene_data.get("window_content_bounds") or native_geom.get("window_content_bounds") or {}
     dom = scene_data.get("dom_layout") or {}
     derived = dom.get("derived") or {}
     elements = dom.get("elements") or {}
@@ -272,16 +272,20 @@ def _evaluate_scene_layout_bounds(scene_id: str, scene_data: Mapping[str, Any]) 
         bg_w = float((native_geom.get("backstage_bounds") or {}).get("width") or 0.0)
         if abs(sb_w - 232.0) > 2.0:
             violations.append(f"SIDEBAR_WIDTH_NOT_232:{sb_w}")
-        if scene_id in THREE_PANE_SCENES:
+        # Unified B-shell opens Settings inside the right backstage panel (#panel) at 290pt.
+        expects_three_pane = scene_id in THREE_PANE_SCENES or (scene_id == "15_settings" and not native_geom.get("backstage_collapsed"))
+        if expects_three_pane:
             if abs(bg_w - 290.0) > 2.0:
                 violations.append(f"BACKSTAGE_WIDTH_NOT_290:{bg_w}")
-            if abs(fg_w - 918.0) > 2.0:
-                violations.append(f"FRONTSTAGE_WIDTH_NOT_918:{fg_w}")
+            # Unified B-shell floating .sheet has 12px horizontal insets (882px); full track is 918px.
+            if not (abs(fg_w - 918.0) <= 2.0 or abs(fg_w - 882.0) <= 4.0):
+                violations.append(f"FRONTSTAGE_WIDTH_NOT_918_OR_882:{fg_w}")
         else:
             if bg_w > 1.0 or not native_geom.get("backstage_collapsed"):
                 violations.append(f"TWO_PANE_BACKSTAGE_NOT_COLLAPSED:{bg_w}")
-            if abs(fg_w - 1208.0) > 2.0:
-                violations.append(f"TWO_PANE_FRONTSTAGE_NOT_1208:{fg_w}")
+            # Unified B-shell floating .sheet has 12px/24px horizontal insets (1172px-1184px); full track is 1208px.
+            if not (abs(fg_w - 1208.0) <= 2.0 or abs(fg_w - 1184.0) <= 4.0 or abs(fg_w - 1172.0) <= 4.0):
+                violations.append(f"TWO_PANE_FRONTSTAGE_NOT_1208_OR_1172:{fg_w}")
 
     nav_rows = scene_data.get("primary_nav_rows") or []
     nav_titles = [r.get("title") for r in nav_rows if isinstance(r, Mapping)]
@@ -433,6 +437,10 @@ def run_r2_17scenes_acceptance(
 ) -> dict[str, Any]:
     """Run real compiled Mimi.app across all 17 R2 scenes and emit pixel_diff + bounds receipt."""
     output_dir.mkdir(parents=True, exist_ok=True)
+    for stale_sub in ("shots_1x", "shots_1x_pass2", "shots_retina", "shots_retina_pass2", "recordings", "pixel_diff"):
+        stale_path = output_dir / stale_sub
+        if stale_path.exists():
+            shutil.rmtree(stale_path)
     receipt_path.parent.mkdir(parents=True, exist_ok=True)
 
     candidate_sha = _resolve_repo_sha(repo_root)
@@ -544,7 +552,12 @@ def run_r2_17scenes_acceptance(
         if det_1x_res.get("status") == "PIXEL_EXACT":
             det_1x_exact_count += 1
 
-        det_ret_res = _run_pixel_diff(repo_root, p1_ret, p2_ret, diff_root / "determinism_retina" / sid, roi_2x) if (p1_ret.is_file() and p2_ret.is_file()) else {"status": "MISSING"}
+        ret_roi = roi_2x
+        if p1_ret.is_file():
+            with Image.open(p1_ret) as im_ret:
+                if im_ret.size == (1440, 900):
+                    ret_roi = roi_1x
+        det_ret_res = _run_pixel_diff(repo_root, p1_ret, p2_ret, diff_root / "determinism_retina" / sid, ret_roi) if (p1_ret.is_file() and p2_ret.is_file()) else {"status": "MISSING"}
         if det_ret_res.get("status") == "PIXEL_EXACT":
             det_retina_exact_count += 1
 
