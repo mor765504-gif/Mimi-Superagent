@@ -14,6 +14,15 @@ from deploy.mimi_cli.config import safe_path
 from deploy.mimi_cli.payload import CLI_FILES, DISTRIBUTION_FILES, PLUGIN_FILES, payload
 
 REPO = Path(__file__).resolve().parents[3]
+SIBLING_ROOT = (REPO.parent if REPO.name == 'backend' and not (REPO/'frontend').exists()
+                and (REPO.parent/'frontend').is_dir() else REPO)
+
+
+def _repo_file(name):
+    base = SIBLING_ROOT if name.startswith(('frontend/', 'mac/', 'tools/')) else REPO
+    return base/name
+
+
 SCRIPT = REPO/'.github/scripts/check_public_extract.py'
 spec = importlib.util.spec_from_file_location('public_extract_check', SCRIPT)
 check = importlib.util.module_from_spec(spec)
@@ -36,7 +45,7 @@ class _PublicExtractFixture:
         for name in PATHS:
             target = source/name
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(REPO/name, target)
+            shutil.copyfile(_repo_file(name), target)
         return source
 
 
@@ -166,7 +175,7 @@ class PublicExtractTests(_PublicExtractFixture, unittest.TestCase):
         self.assertEqual({str(p.relative_to(self.destination)) for p in self.destination.rglob('*')
                           if p.is_file()}, set(PATHS))
         for name in PATHS:
-            self.assertEqual((self.destination/name).read_bytes(), (REPO/name).read_bytes())
+            self.assertEqual((self.destination/name).read_bytes(), _repo_file(name).read_bytes())
         home = self.base/'origin-home'; home.mkdir(mode=0o700)
         child = subprocess.run([sys.executable, '-B', '-c', '''
 import importlib, json, os
@@ -265,44 +274,15 @@ print(json.dumps(origins, sort_keys=True))
             'frontend/web/features/agent_creator/feature.js',
         ):
             self.assertIn(v18_mod, PATHS)
-        self.assertEqual(len(PATHS), 848)
+        self.assertEqual(len(PATHS), 854)
         self.assertEqual(len(set(PATHS)), len(PATHS))
-        self.assertEqual(len(compiled), 855)
+        self.assertEqual(len(compiled), 861)
         self.assertEqual(compiled, expected_compiled)
         for name in PLUGIN_FILES:
             self.assertEqual(compiled[self.base/'install/profiles/synthetic/plugins/mimi_memory'/name],
                              (self.destination/'deploy/hermes/plugins/mimi_memory'/name).read_bytes())
         self.assertFalse(result['full_ready']); self.assertFalse(result['runtime_activated'])
         self._check_schedule_reminder_exact_bytes_and_installed_import()
-
-    def test_paired_payload_preserves_install_paths_and_bytes(self):
-        source = self.source_fixture()
-        # Exercise both reserved roots even when the inventory has no entries there.
-        extra = ('mac/fixture.txt', 'tools/fixture.txt')
-        for name in extra:
-            path = source/name
-            path.parent.mkdir()
-            path.write_text(name)
-        root = self.base/'installed'
-        with patch('deploy.mimi_cli.payload.DISTRIBUTION_FILES', DISTRIBUTION_FILES + extra):
-            with patch('deploy.mimi_cli.payload.__file__', str(source/'deploy/mimi_cli/payload.py')):
-                canonical = payload(root, 'synthetic')
-
-            paired = self.base/'paired'
-            paired.mkdir()
-            backend = source.rename(paired/'backend')
-            for directory in ('frontend', 'mac', 'tools'):
-                (backend/directory).rename(paired/directory)
-            with patch('deploy.mimi_cli.payload.__file__', str(backend/'deploy/mimi_cli/payload.py')):
-                self.assertEqual(payload(root, 'synthetic'), canonical)
-
-                leaf = paired/'frontend/web/assets/wanzi/acc-anger.png'
-                backup = leaf.rename(paired/'original.png')
-                with self.assertRaisesRegex(ValueError, '^payload_source_missing$'):
-                    payload(root, 'synthetic')
-                leaf.symlink_to(backup)
-                with self.assertRaisesRegex(ValueError, '^unsafe_path$'):
-                    payload(root, 'synthetic')
 
     def test_invalid_traversal_overlap_and_profile_refuse_before_publication(self):
         for source, target, profile in ((Path('relative'), self.destination, 'synthetic'),
@@ -352,7 +332,7 @@ print(json.dumps(origins, sort_keys=True))
     def test_source_symlink_leaf_refuses_before_read(self):
         source = self.source_fixture()
         leaf = source/PATHS[0]
-        leaf.unlink(); leaf.symlink_to(REPO/PATHS[0])
+        leaf.unlink(); leaf.symlink_to(_repo_file(PATHS[0]))
         result = check.extract_payload(source, self.destination, profile='synthetic')
         self.assertEqual(result['reason'], 'unsafe_path')
         self.assertFalse(self.destination.exists())
@@ -471,6 +451,36 @@ print(json.dumps(origins, sort_keys=True))
         self.assertTrue(result['gate']['data_preserved'])
         if supplied:
             (output/'result.json').write_text(json.dumps(result, indent=2)+'\n')
+
+
+class PairedPayloadLayoutTests(_PublicExtractFixture, unittest.TestCase):
+    def test_paired_payload_preserves_install_paths_and_bytes(self):
+        source = self.source_fixture()
+        extra = ('mac/fixture.txt', 'tools/fixture.txt')
+        for name in extra:
+            path = source/name
+            path.parent.mkdir()
+            path.write_text(name)
+        root = self.base/'installed'
+        with patch('deploy.mimi_cli.payload.DISTRIBUTION_FILES', DISTRIBUTION_FILES + extra):
+            with patch('deploy.mimi_cli.payload.__file__', str(source/'deploy/mimi_cli/payload.py')):
+                canonical = payload(root, 'synthetic')
+
+            paired = self.base/'paired'
+            paired.mkdir()
+            backend = source.rename(paired/'backend')
+            for directory in ('frontend', 'mac', 'tools'):
+                (backend/directory).rename(paired/directory)
+            with patch('deploy.mimi_cli.payload.__file__', str(backend/'deploy/mimi_cli/payload.py')):
+                self.assertEqual(payload(root, 'synthetic'), canonical)
+
+                leaf = paired/'frontend/web/assets/wanzi/acc-anger.png'
+                backup = leaf.rename(paired/'original.png')
+                with self.assertRaisesRegex(ValueError, '^payload_source_missing$'):
+                    payload(root, 'synthetic')
+                leaf.symlink_to(backup)
+                with self.assertRaisesRegex(ValueError, '^unsafe_path$'):
+                    payload(root, 'synthetic')
 
 
 if __name__ == '__main__':

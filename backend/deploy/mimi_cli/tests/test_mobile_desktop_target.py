@@ -3,9 +3,15 @@ from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
+
+_REPO = Path(__file__).resolve().parents[3]
+_FRONTEND = (_REPO.parent / 'frontend') if (_REPO.name == 'backend' and not (_REPO / 'frontend').is_dir() and (_REPO.parent / 'frontend').is_dir()) else (_REPO / 'frontend')
+if str(_FRONTEND) not in sys.path:
+    sys.path.insert(0, str(_FRONTEND))
 
 from server.app import App, Request, RemoteAccessConfig
 from server.shared.transport import ApiError

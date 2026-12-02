@@ -966,6 +966,9 @@ jobs:
       - name: Verify Python can start with a clean environment
         if: steps.route.outputs.full != 'false'
         run: env -i "$(command -v python)" -c 'import sys; assert sys.version_info[:2] == (3, 11)'
+      - name: Install engineering suite dependencies
+        if: steps.route.outputs.full != 'false'
+        run: python -m pip install --disable-pip-version-check --progress-bar off cryptography Pillow PyYAML
       - name: Required engineering suite
         if: steps.route.outputs.full != 'false'
         run: |

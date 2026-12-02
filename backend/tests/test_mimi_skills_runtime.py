@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import pwd
+import sys
 import tempfile
 from types import SimpleNamespace
 
@@ -15,6 +16,9 @@ from deploy.mimi_cli import mimi_skill_features as feature
 
 
 BACKEND = Path(__file__).resolve().parents[1]
+_FRONTEND = (BACKEND.parent / 'frontend') if (BACKEND.name == 'backend' and not (BACKEND / 'frontend').is_dir() and (BACKEND.parent / 'frontend').is_dir()) else (BACKEND / 'frontend')
+if _FRONTEND.is_dir() and str(_FRONTEND) not in sys.path:
+    sys.path.insert(0, str(_FRONTEND))
 GRANT = dict(owner_ref='owner', scope='shared', read=True, write=True)
 
 

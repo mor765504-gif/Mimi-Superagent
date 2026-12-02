@@ -105,13 +105,27 @@ function activeBindingSessionId(ctx){
  const b=s.bindings.get(getView(ctx));if(!b)return null;
  return s.sender.get(b.session_id).session_id;
 }
+function draftScopeKey(ctx, view, binding = null) {
+ const s = state(ctx), b = binding || s.bindings.get(view);
+ if (!b) return null;
+ const sid = s.sender.get(b.session_id).session_id;
+ if (b.seat_id && view !== 'mimi') {
+  for (const [otherView, otherBinding] of s.bindings.entries()) {
+   if (otherView !== view && otherBinding?.session_id && s.sender.get(otherBinding.session_id).session_id === sid) {
+    return `${sid}::seat:${view}`;
+   }
+  }
+ }
+ return sid;
+}
 function clearDraftInComposer(ctx, s, session, draftSnapshot, submittedText, view) {
  if (!draftSnapshot) return;
- if (s.composerSession === draftSnapshot.session_id) {
-  s.draftStore.sync(draftSnapshot.session_id, input(ctx).value);
+ const dkey = draftSnapshot.draft_key || draftSnapshot.session_id;
+ if (s.composerSession === dkey) {
+  s.draftStore.sync(dkey, input(ctx).value);
  }
  const cleared = s.draftStore.accepted(
-  draftSnapshot.session_id,
+  dkey,
   draftSnapshot.draft_id,
   draftSnapshot.revision,
   submittedText,
@@ -126,7 +140,8 @@ function clearDraftInComposer(ctx, s, session, draftSnapshot, submittedText, vie
 function activateDraft(ctx,view){
  const s=state(ctx),b=s.bindings.get(view);if(!b)return;
  const sid=s.sender.get(b.session_id).session_id;
- const row=s.draftStore.activate(sid);input(ctx).value=row.text;s.composerSession=sid;
+ const dkey=draftScopeKey(ctx,view,b);
+ const row=s.draftStore.activate(dkey);input(ctx).value=row.text;s.composerSession=dkey;
  s.composerControl?.sync(s.sender.get(b.session_id));
  ctx.emit('chat:session',{view,session_id:sid});
 }
@@ -1376,7 +1391,8 @@ async function submitOrRouteTurn(p, ctx, explicitMode = null) {
   const originSid = b.session_id;
   const fromArtifactFollowup = p.from_artifact_followup === true;
   const rawValue = p.value !== undefined ? p.value : (input(ctx)?.value ?? '');
-  const draft = fromArtifactFollowup ? null : s.draftStore.capture(x.session_id, rawValue);
+  const dkey = draftScopeKey(ctx, view, b) || x.session_id;
+  const draft = fromArtifactFollowup ? null : { ...s.draftStore.capture(dkey, rawValue), session_id: x.session_id, draft_key: dkey };
   const group = s.groups.get(view);
   if (group?.kind === 'group' && !group.members.includes(selected.seat_id)) {
     throw chatError('GROUP_TARGET_REQUIRED', words('请选择当前群成员', 'Select a current group member'));
@@ -1603,7 +1619,8 @@ export default {
    if(name==='chat:pending-steer'){
     const sid=event.session_id || event.origin_session_id;
     const text=typeof event.pending_steer==='string'?event.pending_steer.trim():'';
-    if(sid && text && s.draftStore.restoreIfEmpty(sid,text) && s.composerSession===sid && !input(ctx).value){
+    const dkey=(activeBindingSessionId(ctx)===sid ? draftScopeKey(ctx,getView(ctx)) : null) || sid;
+    if(sid && text && s.draftStore.restoreIfEmpty(dkey,text) && s.composerSession===dkey && !input(ctx).value){
      input(ctx).value=text;ctx.prototype.call('grow');s.composerControl?.sync(s.sender.get(sid));
     }
     return;
@@ -1712,7 +1729,7 @@ export default {
    ctx.on('shell:ready',()=>{s.booted=true;const view=getView(ctx),b=s.bindings.get(view);if(b)ctx.emit('chat:session',{view,session_id:s.sender.get(b.session_id).session_id});})];
   try{
    s.profileMode=ctx.hostFeatures?.includes('mimi_profiles')===true;
-   const list=await s.sender.api.list();s.sessionList=list.data || [];s.initialSid=s.sessionList.find(row=>row.id===s.draftStore.active())?.id || s.sessionList[0]?.id;
+   const list=await s.sender.api.list();s.sessionList=list.data || [];const activeDraftSid=String(s.draftStore.active() || '').split('::seat:')[0];s.initialSid=s.sessionList.find(row=>row.id===activeDraftSid)?.id || s.sessionList[0]?.id;
    // U01 installs consumers first; ordered U02 bootstrap supplies mapping before replay.
    if(s.profileMode)s.initialPending=false;
    emptyComposer(ctx);
@@ -1728,14 +1745,17 @@ export default {
  },
  actions:{
   'chat:draft-capture':(_,ctx)=>{
-   const s=state(ctx),sid=activeSession(ctx);
-   if(s.composerSession!==sid)throw chatError('DRAFT_BINDING_CHANGED',words('会话已变化，请重新选择','The session changed. Select it again'));
-   return s.draftStore.capture(sid,input(ctx).value);
+   const s=state(ctx),sid=activeSession(ctx),dkey=draftScopeKey(ctx,getView(ctx)) || sid;
+   if(s.composerSession!==dkey)throw chatError('DRAFT_BINDING_CHANGED',words('会话已变化，请重新选择','The session changed. Select it again'));
+   const captured=s.draftStore.capture(dkey,input(ctx).value);
+   return {session_id:sid,draft_id:captured.draft_id,revision:captured.revision};
   },
   'chat:draft-insert':(p,ctx)=>{
    const s=state(ctx);let sid;try{sid=activeSession(ctx);}catch{return {inserted:false};}
-   if(s.composerSession!==sid)return {inserted:false};
-   const result=s.draftStore.insert(p,sid,input(ctx).value);
+   const dkey=draftScopeKey(ctx,getView(ctx)) || sid;
+   if(s.composerSession!==dkey)return {inserted:false};
+   const mapped=p&&p.session_id===sid?{...p,session_id:dkey}:p;
+   const result=s.draftStore.insert(mapped,dkey,input(ctx).value);
    if(result.inserted){input(ctx).value=result.text;ctx.prototype.call('grow');s.composerControl?.sync();}
    return {inserted:result.inserted};
   },
@@ -1809,7 +1829,8 @@ export default {
    }
    const x=s.sender.get(b.session_id);
    if(p.restore_draft===true && cancelled.text){
-    if(s.draftStore.restoreIfEmpty(x.session_id,cancelled.text) && s.composerSession===x.session_id && !input(ctx).value){
+    const dkey=draftScopeKey(ctx,view,b) || x.session_id;
+    if(s.draftStore.restoreIfEmpty(dkey,cancelled.text) && s.composerSession===dkey && !input(ctx).value){
      input(ctx).value=cancelled.text;ctx.prototype.call('grow');
     }
    }

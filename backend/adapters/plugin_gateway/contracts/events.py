@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import re
 
 from adapters.capability_contracts.models import (
@@ -264,7 +264,7 @@ class PluginUiEvent:
     tool_name: str
     generation: int
     status: str
-    payload: Mapping = freeze_value({})
+    payload: Mapping = field(default_factory=lambda: freeze_value({}))
     seq: int | None = None
 
     def __post_init__(self):
@@ -391,7 +391,7 @@ class McpAppBridgeMessage:
     session_id: str
     run_id: str
     generation: int
-    params: Mapping = freeze_value({})
+    params: Mapping = field(default_factory=lambda: freeze_value({}))
     id: str | None = None
     sandbox: str | None = None
     resource_uri: str | None = None

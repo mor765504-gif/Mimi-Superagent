@@ -58,7 +58,9 @@ jobs:
             -project ios/Mimi.xcodeproj \
             -scheme Mimi \
             -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
-            CODE_SIGNING_ALLOWED=NO
+            -onlyUsePackageVersionsFromResolvedFile \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO
 
   archive-and-testflight:
     needs: build-and-test
