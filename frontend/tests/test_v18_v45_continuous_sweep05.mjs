@@ -509,12 +509,11 @@ test('4. V4.1 Workshop beam.js stops hidden-Web CPU when nativeBeamActive=true o
   resetBeamHistory();
 });
 
-test('5. mac/Mimi.swift wires screen-synchronized CADisplayLink and nativeBeamActive / displayNominalRefreshHz state', () => {
+test('5. mac/Mimi.swift uses unified single-WKWebView B-shell and permanently excludes legacy A-shell classes', () => {
   const swiftSrc = fs.readFileSync(path.join(REPO_ROOT, 'mac/Mimi.swift'), 'utf8');
-  assert.match(swiftSrc, /self\.displayLink\(target:\s*displayLinkTarget/);
-  assert.match(swiftSrc, /NSWindow\.didChangeScreenNotification/);
-  assert.match(swiftSrc, /NSApplication\.didChangeScreenParametersNotification/);
-  assert.match(swiftSrc, /maximumFramesPerSecond/);
-  assert.match(swiftSrc, /data\.nativeBeamActive\s*=/);
-  assert.match(swiftSrc, /data\.displayNominalRefreshHz\s*=/);
+  assert.match(swiftSrc, /func\s+buildUnifiedDesktopWindow\s*\(/);
+  assert.match(swiftSrc, /class\s+MimiWorkshopWindowController\s*:/);
+  assert.equal(swiftSrc.includes('MimiNativeBeamOverlayView'), false);
+  assert.equal(swiftSrc.includes('MimiSidebarViewController'), false);
+  assert.equal(swiftSrc.includes('backstageConsoleWeb'), false);
 });

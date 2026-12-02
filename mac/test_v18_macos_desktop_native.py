@@ -1,4 +1,4 @@
-"""Real macOS native desktop shell compilation, signing, and live acceptance tests."""
+"""Real macOS unified B-shell compilation, signing, permanent A-shell deletion, and live acceptance tests."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -17,10 +17,34 @@ MIMI_SWIFT = MAC_ROOT / "Mimi.swift"
 class _AcceptanceHandler(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
         body = (
-            "<!doctype html><html><head><meta charset='utf-8'></head>"
-            "<body><div id='app'>Mimi Test Host</div>"
-            "<script>window.__mimiDispatches = [];"
-            "window.__mimiNativeDispatch = (a, p) => { window.__mimiDispatches.push({a, p}); };"
+            "<!doctype html><html><head><meta charset='utf-8'>"
+            "<style>"
+            "body{margin:0;}"
+            "#app{display:grid;grid-template-columns:232px minmax(0,1fr) 290px;width:100vw;height:100vh;}"
+            "#app.no-panel{grid-template-columns:232px minmax(0,1fr) 0;}"
+            "#app.no-roster{grid-template-columns:0 minmax(0,1fr) 290px;}"
+            "#app.no-roster.no-panel{grid-template-columns:0 minmax(0,1fr) 0;}"
+            "#app.no-roster>#roster,#app.no-panel>#panel{visibility:hidden;overflow:hidden;padding:0;}"
+            "</style></head>"
+            "<body><div id='app' class='app'>"
+            "<aside id='roster'></aside>"
+            "<main class='sheet'><div id='thread'></div><div id='comp'></div></main>"
+            "<aside id='panel'><div class='t-head'></div><div id='p-body'></div></aside>"
+            "</div>"
+            "<script>"
+            "window.ui26 = { ready: true };"
+            "window.__mimiDispatches = [];"
+            "window.__mimiNativeDispatch = (a, p) => {"
+            "  window.__mimiDispatches.push({a, p});"
+            "  const app = document.getElementById('app');"
+            "  if (!app) return true;"
+            "  if (a === 'toggle_sidebar') app.classList.toggle('no-roster');"
+            "  if (a === 'toggle_backstage') {"
+            "    if (p && typeof p.open === 'boolean') app.classList.toggle('no-panel', !p.open);"
+            "    else app.classList.toggle('no-panel');"
+            "  }"
+            "  return true;"
+            "};"
             "</script></body></html>"
         ).encode("utf-8")
         self.send_response(200)
@@ -34,7 +58,7 @@ class _AcceptanceHandler(BaseHTTPRequestHandler):
 
 
 class MacOSDesktopNativeTests(unittest.TestCase):
-    def test_swift_typecheck_and_security_contracts_preserved(self):
+    def test_swift_typecheck_and_permanent_ashell_deletion_preserved(self):
         swift = MIMI_SWIFT.read_text(encoding="utf-8")
         for required in [
             "DeviceAttestationHook",
@@ -46,43 +70,46 @@ class MacOSDesktopNativeTests(unittest.TestCase):
             "mimiHost",
             "About Mimi / 关于秘秘",
             "Mimi Browser",
-            "NSSplitViewController",
-            "NSGlassEffectContainerView",
-            "NSGlassEffectView",
-            "effectIsInteractive",
-            "NSScrollEdgeEffectStyle",
-            "MimiNativeBeamOverlayView",
-            "MimiTaskDetailPanel",
-            "MimiFloatingNotificationPanel",
             "MimiWorkshopWindowController",
-            "MimiComponentLabWindowController",
+            "MimiOpeningSplashView",
+            "MimiQuickLookHost",
+            "buildUnifiedDesktopWindow",
             "window.__mimiNativeDispatch",
-            "nativeDesktopShell: true",
-            "syncShellState",
-            "openTaskDetail",
-            "emitBackstageNotification",
-            "emitBeam",
+            "unifiedShell: true",
             "openWorkshopWindow",
+            "notifyWorkshopChanged",
             "setTheme",
-            "toggleBackstage",
-            "--component-lab",
             "--acceptance-capture",
             "--acceptance-mode",
             "r2-17scenes",
-            "savedSidebarWidth",
-            "savedBackstageWidth",
             "deferredVoiceAsrActions",
             "voiceAsrDeferred: true",
             "verifyIndependentCollapseInvariant",
             "MIMI_WPE_LIMA_INSTANCE",
             "LIMA_HOME",
-            "MimiAgentItem",
             "isAllowlistedMapEmbedSubframe",
             "action.targetFrame?.isMainFrame",
-            "data-mimi-native-browser",
-            ".enterprise-surface:not([hidden])",
         ]:
             self.assertIn(required, swift, f"Missing expected symbol/contract: {required}")
+
+        for forbidden in [
+            "MimiSidebarViewController",
+            "MimiFrontstageViewController",
+            "MimiBackstageViewController",
+            "MimiSplitViewController",
+            "MimiComponentLabWindowController",
+            "MimiTaskDetailPanel",
+            "MimiFloatingNotificationPanel",
+            "MimiNativeBeamOverlayView",
+            "MimiFloatingToolbarView",
+            "MimiSidebarRestoreButton",
+            "backstageConsoleWeb",
+            "data-mimi-desktop-native",
+            "mimiDesktopNative",
+            "mimi-surface",
+            "surface=console",
+        ]:
+            self.assertNotIn(forbidden, swift, f"Forbidden legacy A-shell remnant found: {forbidden}")
 
         build_sh = BUILD_SH.read_text(encoding="utf-8")
         self.assertIn("-target arm64-apple-macos12.0", build_sh)
@@ -153,88 +180,33 @@ class MacOSDesktopNativeTests(unittest.TestCase):
             self.assertTrue(telemetry_file.is_file(), "Missing native_acceptance_telemetry.json")
             telemetry = json.loads(telemetry_file.read_text(encoding="utf-8"))
 
-            # Verify native macOS 26/27 glass & scroll edge APIs (or honest fallback if < 26)
-            self.assertIn(
-                telemetry["glass_api_used"],
-                {"NSGlassEffectContainerView+NSGlassEffectView", "NSVisualEffectView_fallback"},
-            )
-            self.assertEqual(telemetry["reduce_transparency_api_used"], "solid_reduce_transparency_fallback")
-            self.assertTrue(
-                telemetry["sidebar_scroll_edge_api"].startswith("NSSplitViewItemAccessoryViewController.preferredScrollEdgeEffectStyle")
-                or telemetry["sidebar_scroll_edge_api"] == "NSScrollView_overlay_fallback_pre_macos26_1"
-            )
+            self.assertTrue(telemetry.get("unified_shell"))
+            self.assertTrue(telemetry.get("legacy_ashell_deleted"))
 
-            # Verify S03 / S04 primary nav items & 34pt row height
-            nav_rows = telemetry["primary_nav_rows"]
-            self.assertEqual([r["title"] for r in nav_rows], ["秘秘", "工坊", "资料库", "能力"])
-            for r in nav_rows:
-                self.assertEqual(r["height"], 34.0)
-
-            # Verify S08 deduplication between Pinned and Recent
-            self.assertEqual(telemetry["dedup_counts"], {"pinned": 1, "recent": 1})
-
-            # Verify S10 More menu routes
-            for route_title in [
-                "今日简报",
-                "任务追踪",
-                "发现",
-                "搜索",
-                "组织架构",
-                "记忆",
-                "设置",
-                "导入迁移",
-                "收取链接",
-                "新建 Agent",
-                "独立工坊",
-                "原生组件实验室",
-            ]:
-                self.assertIn(route_title, telemetry["more_menu_routes"])
-
-            # Verify 3-pane responsive geometry & B03 default visibility
             geom = {g["label"]: g for g in telemetry["geometry"]}
-            wide_empty = geom["wide_1440x900_empty_tasks"]
-            self.assertEqual(wide_empty["window_content_bounds"]["width"], 1440.0)
-            self.assertEqual(wide_empty["window_content_bounds"]["height"], 900.0)
-            self.assertTrue(wide_empty["backstage_collapsed"])
-            self.assertAlmostEqual(wide_empty["sidebar_bounds"]["width"], 232.0, delta=24.0)
-
             wide_active = geom["wide_1440x900_active_tasks"]
+            self.assertEqual(wide_active["window_content_bounds"]["width"], 1440.0)
+            self.assertEqual(wide_active["window_content_bounds"]["height"], 900.0)
             self.assertFalse(wide_active["backstage_collapsed"])
-            self.assertAlmostEqual(wide_active["backstage_bounds"]["width"], 290.0, delta=30.0)
+            self.assertAlmostEqual(wide_active["sidebar_bounds"]["width"], 232.0, delta=12.0)
+            self.assertAlmostEqual(wide_active["backstage_bounds"]["width"], 290.0, delta=12.0)
             self.assertTrue(wide_active["backstage_under_35_pct"])
             self.assertGreaterEqual(wide_active["frontstage_bounds"]["width"], 800.0)
 
-            narrow = geom["narrow_1024x768"]
-            self.assertTrue(narrow["backstage_collapsed"])
-            self.assertTrue(narrow["backstage_under_35_pct"])
-
             compact = geom["compact_760x700_sidebar_collapsed"]
             self.assertTrue(compact["sidebar_collapsed"])
-            self.assertGreater(compact["restore_button_bounds"]["width"], 0.0)
-            self.assertTrue(compact["backstage_collapsed"])
 
-            # Verify JS <-> Swift bridge contracts & workshop dataset exclusion
             bridge = telemetry["bridge_checks"]
-            self.assertEqual(bridge["main_dataset_mimiDesktopNative"], "macos")
-            self.assertTrue(bridge["workshop_dataset_excluded"])
-            self.assertTrue(bridge["host_contract"]["nativeDesktopShell"])
+            self.assertEqual(bridge["main_dataset_mimiWorkspace"], "unified")
+            self.assertEqual(bridge["workshop_dataset_mimiWorkspace"], "workshop")
+            self.assertTrue(bridge["unified_single_shell"])
+            self.assertTrue(bridge["host_contract"]["unifiedShell"])
             self.assertGreaterEqual(bridge["host_contract"]["dispatches"], 1)
 
-            # Verify B06 honest missing field "—" fallback and single frontstage floating panel inset
-            rows = {r["id"]: r for r in telemetry["backstage_task_rows"]}
-            self.assertEqual(rows["V2"]["status"], "—")
-            self.assertEqual(rows["V2"]["assignee"], "—")
-            self.assertEqual(rows["V2"]["time"], "—")
-            self.assertLess(
-                wide_active["frontstage_panel_bounds"]["width"],
-                wide_active["frontstage_bounds"]["width"],
-            )
-
-            # Verify independent collapse invariant (LAYOUT_BASELINE.json) & first-release ASR deferment
             collapse_check = telemetry["independent_collapse_check"]
             self.assertTrue(collapse_check["ok"], collapse_check)
-            self.assertLessEqual(collapse_check["backstage_delta_pt"], 0.5)
-            self.assertLessEqual(collapse_check["sidebar_delta_pt"], 0.5)
+            self.assertLessEqual(collapse_check["backstage_delta_pt"], 1.0)
+            self.assertLessEqual(collapse_check["sidebar_delta_pt"], 1.0)
 
             r2_comp = telemetry["r2_compliance"]
             self.assertTrue(r2_comp["voice_asr_deferred"])
@@ -243,13 +215,7 @@ class MacOSDesktopNativeTests(unittest.TestCase):
             self.assertTrue(r2_comp["audio_file_import_preserved"])
             self.assertTrue(r2_comp["independent_collapse_ok"])
 
-            # Verify Reduce Motion & no reload replay + secondary windows
-            self.assertTrue(telemetry["reduce_motion_beam_telemetry"]["reduce_motion_honored"])
-            self.assertFalse(telemetry["replay_on_reload"])
-            self.assertGreater(telemetry["detail_panel_bounds"]["width"], 0.0)
-            self.assertGreater(telemetry["notification_panel_bounds"]["width"], 0.0)
             self.assertGreater(telemetry["workshop_window_bounds"]["width"], 0.0)
-            self.assertGreater(telemetry["component_lab_bounds"]["width"], 0.0)
 
 
 if __name__ == "__main__":

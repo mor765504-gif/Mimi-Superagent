@@ -76,18 +76,12 @@ const isWorkshopWorkspace=()=>{
  if(document.documentElement?.dataset?.mimiWorkspace==='workshop'||document.documentElement?.dataset?.workspace==='workshop')return true;
  try{return new URLSearchParams(globalThis.location?.search||'').get('workspace')==='workshop';}catch{return false;}
 };
-const isConsoleSurface=()=>{
- if(document.documentElement?.dataset?.mimiSurface==='console')return true;
- try{return new URLSearchParams(globalThis.location?.search||'').get('surface')==='console';}catch{return false;}
-};
+const isUnifiedDesktopWorkspace=()=>document.documentElement?.dataset?.mimiWorkspace==='unified'||globalThis.__mimiHost?.platform==='macos-wkwebview';
 if(isWorkshopWorkspace()){
  document.documentElement.dataset.mimiWorkspace='workshop';
  document.documentElement.dataset.workspace='workshop';
- delete document.documentElement.dataset.mimiDesktopNative;
-}
-if(isConsoleSurface()){
- document.documentElement.dataset.mimiSurface='console';
- delete document.documentElement.dataset.mimiDesktopNative;
+}else if(isUnifiedDesktopWorkspace()&&!document.documentElement?.dataset?.mimiWorkspace){
+ document.documentElement.dataset.mimiWorkspace='unified';
 }
 const ST={ok:'var(--ok)',busy:'var(--busy)',rest:'var(--rest)',bad:'var(--bad)'};
 
@@ -243,17 +237,18 @@ function applyCalm(){
  const A=app.classList, small=isSmall(), wide=isWide(), mimiView=isMimiView();
  const hasTasks=hasActiveBackstageTasks();
  const dshOpen=app.dataset?.dshResourceOpen==='true';
- const forcedConsole=isWorkshopWorkspace()||isConsoleSurface();
+ const forcedConsole=isWorkshopWorkspace();
+ const unifiedShell=isUnifiedDesktopWorkspace();
  const explicitOpen=dshOpen||Boolean(panelSub)||mimiOpen||(view==='org'&&Boolean(orgSel))||forcedConsole;
  const manual=manualBackstageByView.get(view);
  const blockedByApproval=hasOpenInlineApprovalOrAlert();
  if(!small){
-  const shouldShow=explicitOpen?(dshOpen||manual!=='collapsed'||Boolean(panelSub)||mimiOpen||forcedConsole):(view==='c0'?manual!=='collapsed':(hasTasks?manual!=='collapsed':manual==='expanded'));
-  const autoHidden=!shouldShow&&!hasTasks&&!explicitOpen&&manual!=='expanded'&&view!=='c0';
+  const shouldShow=explicitOpen?(dshOpen||manual!=='collapsed'||Boolean(panelSub)||mimiOpen||forcedConsole):(view==='c0'?manual!=='collapsed':(unifiedShell?(wide?manual!=='collapsed':manual==='expanded'):(hasTasks?manual!=='collapsed':manual==='expanded')));
+  const autoHidden=!shouldShow&&!hasTasks&&!explicitOpen&&manual!=='expanded'&&view!=='c0'&&!unifiedShell;
   app.dataset.desktopBackstageAutoHidden=autoHidden?'true':'false';
   app.dataset.backstageEmpty=autoHidden?'true':'false';
   app.dataset.desktopEmptyHome=String(mimiView&&!hasActiveThreadMessages());
-  A.toggle('calm',wide&&mimiView&&!shouldShow);
+  A.toggle('calm',wide&&mimiView&&!shouldShow&&!unifiedShell);
   A.toggle('no-panel',!shouldShow);
   if(!wide&&blockedByApproval&&A.contains('today-open')&&!dshOpen) A.remove('today-open');
   if(!shouldShow&&!wide) A.remove('today-open');
@@ -281,7 +276,7 @@ function renderAttach(){ const el=$('#attach'); if(el) el.innerHTML=attached.map
 let recT=0, recS=0;
 function startRec(){ if(FIRST_RELEASE_ASR_DEFERRED){ $('#comp')?.classList?.remove('recording'); return {ok:false,status:'DEFERRED_BY_USER'}; } $('#comp').classList.add('recording'); setMood('listening'); recS=0; $('#rec-time').textContent='0:00'; recT=setInterval(()=>{ recS++; $('#rec-time').textContent='0:'+String(recS).padStart(2,'0'); if(recS>=30) stopRec() },1000) }
 function stopRec(){ clearInterval(recT); recT=0; $('#comp')?.classList?.remove('recording'); setMood('idle'); if(FIRST_RELEASE_ASR_DEFERRED){ return {ok:false,status:'DEFERRED_BY_USER'}; } input.value='帮我看看今天有什么'; grow(); $('#comp').classList.add('has-text'); input.focus() }
-let view=(isWorkshopWorkspace()||isConsoleSurface())?'c0':'mimi', panelSub=null, q='', syncShellTimer=0;
+let view=isWorkshopWorkspace()?'c0':'mimi', panelSub=null, q='', syncShellTimer=0;
 const THREADS={};
 
 
@@ -2284,15 +2279,13 @@ async function handleAction(e){
   }
   case 'panel-close': {
    if($('#app')?.dataset?.dshResourceOpen==='true'){ await getMimiResourceController(ctx)?.closeAll?.(); }
-   if(!isSmall()&&panelSub){ panelSub=null; if(document.documentElement.dataset.mimiDesktopNative==='macos') delete document.documentElement.dataset.mimiNativeSettings; renderPanel(); applyCalm(); break }
+   if(!isSmall()&&panelSub){ panelSub=null; renderPanel(); applyCalm(); break }
    if(!isSmall()){
     manualBackstageByView.set(view,'collapsed');
     mimiOpen=false;
-    if(document.documentElement.dataset.mimiDesktopNative==='macos') delete document.documentElement.dataset.mimiNativeSettings;
     if(!isWide()) closePanel(); else setLayout('no-panel',true);
     applyCalm(); break;
    }
-   if(document.documentElement.dataset.mimiDesktopNative==='macos') delete document.documentElement.dataset.mimiNativeSettings;
    closePanel(); break;
   }
   case 'settings': openNativePanelOverlay('settings'); break;
@@ -2641,15 +2634,6 @@ if(!ctx.fixture){
   ctx.emit('shell:before-render-thread',projection);
   if(projection.handled){ctx.emit('shell:render-thread',projection);return;}
   unloadNativeMessages();
-  if(view==='org'){
-   const en=document.documentElement.lang.toLowerCase().startsWith('en');
-   if(document.documentElement.dataset.mimiDesktopNative==='macos'){
-    thread.innerHTML=`<div class="hero" data-desktop-minimal-hero="true"><b>${en?'Organization · Coming soon':'组织功能 · 敬请期待'}</b><span data-shell-copy="true">${en?'Team hierarchy and collaborative graph are under active development.':'团队组织架构与多方协同图谱正在完善中，将在后续版本上线。'}</span></div>`;
-    ctx.emit('shell:render-thread',{view,element:thread});
-    applyCalm();
-    return;
-   }
-  }
   $('#app').classList.toggle('org-mode',view==='org');
   thread.innerHTML=view==='org'?`<div class="org-tabs"><button data-act="orgmode" data-id="formal">正式组织</button><button data-act="orgmode" data-id="actual">实际协作</button></div><p class="ro">组织数据尚未连接</p>`:(view==='mimi'?`<div class="hero" data-desktop-minimal-hero="true">${heroGreeting('秘秘')}</div>`:`<div class="hero" data-desktop-minimal-hero="true">${heroGreeting(bot(view)?.name||'工坊')}</div>`);
   ctx.emit('shell:render-thread',{view,element:thread});
@@ -2789,9 +2773,6 @@ function applyNativeAppearance(payload={}){
  return true;
 }
 function openNativePanelOverlay(sub){
- if(document.documentElement.dataset.mimiDesktopNative==='macos'){
-  document.documentElement.dataset.mimiNativeSettings='open';
- }
  panelSub=sub;
  manualBackstageByView.set(view,'expanded');
  renderPanel();
@@ -2808,7 +2789,6 @@ function nativeDispatch(action,payload={}){
   case 'select_chat': {
    const chatId=String(payload?.id||payload?.chat_id||payload?.view||'').trim();
    if(!chatId) return false;
-   if(document.documentElement.dataset.mimiDesktopNative==='macos') delete document.documentElement.dataset.mimiNativeSettings;
    go(chatId);
    return true;
   }
@@ -2821,9 +2801,6 @@ function nativeDispatch(action,payload={}){
   case 'navigate': {
    const target=String(payload?.view||payload?.id||payload?.nav||'').trim();
    if(!target) return false;
-   if(document.documentElement.dataset.mimiDesktopNative==='macos'&&!['settings','memory','migration'].includes(target)){
-    delete document.documentElement.dataset.mimiNativeSettings;
-   }
    if(target==='capabilities'){
     const btn=document.querySelector('[data-open-capabilities]');
     if(btn){ btn.click?.(); return true; }
@@ -2843,10 +2820,6 @@ function nativeDispatch(action,payload={}){
     renderPanel(); showPanelWide(); renderList();
     const trackTarget=$('#panel [data-mimi-tasks], #panel [data-act="track"], #panel .t-body');
     trackTarget?.scrollIntoView?.({behavior:scrollMotion(),block:'nearest'});
-    if(document.documentElement.dataset.mimiDesktopNative==='macos'){
-     const host=document.defaultView?.__mimiHost||globalThis.__mimiHost;
-     host?.toggleBackstage?.(true);
-    }
     return true;
    }
    if(target==='search'){ return nativeDispatch('search',payload); }
@@ -2875,6 +2848,10 @@ function nativeDispatch(action,payload={}){
    go(target); return true;
   }
   case 'set_appearance': return applyNativeAppearance(payload);
+  case 'toggle_sidebar': {
+   handleAction({target:Object.assign(document.createElement('button'),{dataset:{act:'roster-toggle'}})});
+   return true;
+  }
   case 'toggle_backstage': {
    if(typeof payload?.open==='boolean'){
     manualBackstageByView.set(view,payload.open?'expanded':'collapsed');

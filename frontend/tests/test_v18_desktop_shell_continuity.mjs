@@ -774,13 +774,13 @@ test('4. B04/B06/B10 Honest missing field —, B05 Floating Task Detail focus re
   assert.match(missingHtml, /data-act="hold"/);
   assert.match(missingHtml, /data-act="wstop"/);
 
-  // B09: beam.js native bridge when nativeDesktopShell is true vs web mode
+  // B09: beam.js renders unified DOM beam directly without A-shell native takeover
   resetBeamHistory();
   const beamsPosted = [];
   await withEnv({
     innerWidth: 1440,
     host: {
-      nativeDesktopShell: true,
+      unifiedShell: true,
       emitBeam: payload => beamsPosted.push(payload),
     },
   }, async env => {
@@ -794,13 +794,8 @@ test('4. B04/B06/B10 Honest missing field —, B05 Floating Task Detail focus re
     const ac = new AbortController();
     const svg = beam(src, dst, 0, ac.signal, { event_id: 'ev-beam-1' });
     assert.ok(svg);
-    assert.equal(beamsPosted.length, 1);
-    assert.equal(beamsPosted[0].op, 'emit_beam');
-    assert.equal(beamsPosted[0].task_id, 't-beam-1');
-    assert.equal(beamsPosted[0].stage, 2);
-    assert.equal(beamsPosted[0].kind, 'wait');
-    assert.equal(typeof beamsPosted[0].source_rect.width, 'number');
-    assert.equal(typeof beamsPosted[0].target_rect.width, 'number');
+    assert.equal(beamsPosted.length, 0);
+    assert.equal(getActiveBeamCount(), 1);
     ac.abort();
     assert.equal(getActiveBeamCount(), 0);
     resetBeamHistory();
@@ -866,23 +861,22 @@ test('4. B04/B06/B10 Honest missing field —, B05 Floating Task Detail focus re
     }
   });
 
-  // B05 Native macOS host openTaskDetail bridge + B01 ?workspace=workshop boot
+  // B05 Unified host openTaskDetail bridge + B01 ?workspace=workshop boot
   const nativeOpened = [];
   await withEnv({
     innerWidth: 1440,
     search: '?workspace=workshop',
     host: {
-      nativeDesktopShell: true,
+      unifiedShell: true,
       openTaskDetail: payload => nativeOpened.push(payload),
     },
   }, async env => {
-    env.documentElement.dataset.mimiDesktopNative = 'macos';
     const { mountPrototype } = await import('../web/shell/prototype.js');
     const ctx = makeCtx({ fixture: true });
     const api = mountPrototype(ctx);
     try {
       assert.equal(env.documentElement.dataset.mimiWorkspace, 'workshop');
-      assert.equal(env.documentElement.dataset.mimiDesktopNative, undefined, 'Independent workshop must not set mimiDesktopNative=macos');
+      assert.equal(env.documentElement.dataset.mimiDesktopNative, undefined);
       assert.equal(api.get('view'), 'c0', 'Independent workshop defaults to c0');
       const trigger = env.document.querySelector('#p-body .lane[data-task-id="R6"]');
       assert.ok(trigger);

@@ -389,11 +389,7 @@ export function beam(from, to, delay = 0, signal, options = {}) {
 
   // Native macOS Beam Bridge: post real WorkshopStore V4.1 beam geometry when native desktop shell is active.
   const host = view.__mimiHost || globalThis.__mimiHost;
-  const nativeShellOwnsOverlay = Boolean(
-    host?.nativeDesktopShell &&
-    typeof host.emitBeam === 'function' &&
-    doc.documentElement?.dataset?.mimiDesktopNative === 'macos',
-  );
+  const nativeShellOwnsOverlay = false;
   if (host?.nativeDesktopShell && typeof host.emitBeam === 'function') {
     const taskId = options.task_id ?? to?.dataset?.taskId ?? to?.closest?.('[data-task-id]')?.dataset?.taskId ?? from?.dataset?.taskId ?? '';
     const rawStage = options.stage ?? to?.dataset?.stageAt ?? to?.closest?.('[data-stage-at]')?.dataset?.stageAt ?? '';

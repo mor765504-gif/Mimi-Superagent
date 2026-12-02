@@ -90,10 +90,10 @@ test('2. Spatial contract, ~16%/64%/20% wide proportions, recessed panes, <1100p
   assert.match(s8c, /\.app\.no-roster\s*>\s*\.roster\s*\{[^}]*visibility:\s*hidden;[^}]*width:\s*0;/);
   assert.match(s8c, /\.app\.no-roster\s+\.show-roster\s*\{\s*display:\s*flex;\s*\}/);
 
-  // Native macOS webview mode (Mimi.app NSSplitViewController, excluding ?workspace=workshop)
-  assert.match(s8c, /:root\[data-mimi-desktop-native="macos"\]:not\(\[data-workspace="workshop"\]\)\s+\.app\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\);\s*padding:\s*0;/);
-  assert.match(s8c, /:root\[data-mimi-desktop-native="macos"\]:not\(\[data-workspace="workshop"\]\)\s+\.app\s*>\s*\.roster,\s*:root\[data-mimi-desktop-native="macos"\]:not\(\[data-workspace="workshop"\]\)(?::not\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))*\s+\.app\s*>\s*\.today,\s*:root\[data-mimi-desktop-native="macos"\]:not\(\[data-workspace="workshop"\]\)\s+\.app\s*>\s*\.sheet\s*>\s*\.head\s*\{\s*display:\s*none;/);
-  assert.match(s8c, /:root\[data-mimi-desktop-native="macos"\]:not\(\[data-workspace="workshop"\]\)\s+\.scroll\s*>\s*\.thread,\s*:root\[data-mimi-desktop-native="macos"\]:not\(\[data-workspace="workshop"\]\)\s+\.composer\s*\{[^}]*max-width:\s*700px;/);
+  // Unified B-shell macOS webview mode (shared single shell across Main Window and Independent Workshop)
+  assert.match(s8c, /:root\[data-mimi-workspace="unified"\]\s+\.app\s*\{[^}]*grid-template-columns:\s*232px\s+minmax\(0,\s*1fr\)\s+290px;/);
+  assert.equal(css.includes('data-mimi-desktop-native'), false, 'Legacy A-shell data-mimi-desktop-native must be permanently deleted');
+  assert.equal(css.includes('data-mimi-surface'), false, 'Legacy A-shell data-mimi-surface must be permanently deleted');
 });
 
 test('3. Frontstage F05-F12: 14pt/21pt desktop typography, 700px column & aligned composer, zero min(62%, 580px) regression, unframed prose & GenUI expansion', () => {

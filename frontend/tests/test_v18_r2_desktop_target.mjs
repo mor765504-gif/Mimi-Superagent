@@ -413,7 +413,8 @@ test('1. TARGET.json preview_source_values_css_px exact CSS alignment, 0px readi
   assert.match(css, /\.app\s*>\s*\.sheet\s*\{[^}]*border-radius:\s*32px;/);
   assert.match(css, /\.app\s*>\s*\.sheet\s*>\s*\.head\s*\{[^}]*min-height:\s*60px;\s*height:\s*60px;/);
   assert.match(css, /\.scroll\s*>\s*\.thread,\s*\.composer\s*\{\s*width:\s*min\(700px,\s*calc\(100%\s*-\s*48px\)\);\s*max-width:\s*700px;\s*margin-inline:\s*auto;\s*padding-inline:\s*0;/);
-  assert.match(css, /:root\[data-mimi-desktop-native="macos"\]:not\(\[data-workspace="workshop"\]\)\s+\.scroll\s*>\s*\.thread,\s*:root\[data-mimi-desktop-native="macos"\]:not\(\[data-workspace="workshop"\]\)\s+\.composer\s*\{\s*width:\s*min\(700px,\s*calc\(100%\s*-\s*48px\)\);\s*max-width:\s*700px;\s*margin-inline:\s*auto;\s*padding-inline:\s*0;/);
+  assert.match(css, /:root\[data-mimi-workspace="unified"\]\s+\.app\s*\{[^}]*grid-template-columns:\s*232px\s+minmax\(0,\s*1fr\)\s+290px;/);
+  assert.equal(css.includes('mimi-desktop-native'), false);
   assert.match(css, /\.comp\s*\{[^}]*min-height:\s*48px;\s*padding:\s*5px 7px 5px 12px;\s*gap:\s*9px;/);
   assert.match(css, /\.comp\s+\.add,\s*\.comp\s+\.round,\s*\.comp\s+\.round\.send,\s*\.comp\s+\.round\.stop-gen\s*\{[^}]*width:\s*30px;\s*height:\s*30px;/);
   assert.match(css, /\.menu\s*\{[^}]*width:\s*244px;[^}]*padding:\s*7px;\s*border-radius:\s*20px;/);

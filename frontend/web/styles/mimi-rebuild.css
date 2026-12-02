@@ -694,25 +694,6 @@ body {
     margin-block-start: 0;
   }
 }
-@media (min-width: 1181px) {
-  :root[data-mimi-platform="macos-desktop"] .app {
-    column-gap: 0;
-    padding-inline: 0;
-    padding-block: var(--gap);
-  }
-  :root[data-mimi-platform="macos-desktop"] .app > .roster {
-    padding-inline-end: var(--gap);
-  }
-  :root[data-mimi-platform="macos-desktop"] .app > .today {
-    padding-inline: var(--gap);
-  }
-  :root[data-mimi-platform="macos-desktop"] .app:is(.calm,.no-panel,[data-backstage-empty="true"]:not(.today-open)) > .sheet {
-    margin-inline-end: var(--gap);
-  }
-  :root[data-mimi-platform="macos-desktop"] .app.no-roster > .sheet {
-    margin-inline-start: var(--gap);
-  }
-}
 
 /* 3. Left Sidebar: Brand Header + Docked Hairline Info Trigger, Frameless Smart Nav & Channels */
 .roster {
@@ -4264,49 +4245,6 @@ details.approval-details > summary::-webkit-details-marker {
   border-radius: 8px;
 }
 
-:root[data-mimi-desktop-native="macos"] dialog.cap-center {
-  position: fixed;
-  inset: 46px 0 0 0;
-  z-index: 60;
-  width: 100%;
-  max-width: 100%;
-  height: calc(100% - 46px);
-  max-height: none;
-  margin: 0;
-  border-radius: 0;
-  border: 0;
-  box-shadow: none;
-  background: var(--sheet);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
-
-:root[data-mimi-desktop-native="macos"] dialog.cap-center::backdrop {
-  display: none;
-  background: transparent;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
-
-:root[data-mimi-desktop-native="macos"] .cap-head {
-  padding: 10px max(24px, calc((100% - 920px) / 2));
-  background: var(--sheet);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  box-shadow: none;
-  border-bottom: 1px solid var(--line);
-  justify-content: flex-start;
-}
-
-:root[data-mimi-desktop-native="macos"] .cap-head-title {
-  display: none;
-}
-
-:root[data-mimi-desktop-native="macos"] .cap-body {
-  background: var(--sheet);
-  padding: 18px max(24px, calc((100% - 920px) / 2)) 36px;
-}
-
 @media (max-width: 859px) {
   .cap-grid,
   .cap-app-list,
@@ -5450,287 +5388,23 @@ summary:focus-visible,
   }
 }
 
-/* Native macOS WebView Host Mode (inside Mimi.app NSSplitViewController, not ?workspace=workshop) */
-:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .app {
-  grid-template-columns: minmax(0, 1fr);
-  padding: 0;
-  gap: 0;
-}
-
-:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .app > .roster,
-:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]):not([data-mimi-native-settings="open"]):not([data-mimi-native-browser="open"]):not(:has(.app > .today .enterprise-surface:not([hidden]))) .app > .today,
-:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .app > .sheet > .head {
-  display: none;
-}
-
-:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]):is([data-mimi-native-browser="open"], :has(.app > .today .enterprise-surface:not([hidden]))) .app > .sheet > .scroll,
-:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]):is([data-mimi-native-browser="open"], :has(.app > .today .enterprise-surface:not([hidden]))) .app > .sheet > .composer {
-  display: none;
-}
-
-:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]):is([data-mimi-native-browser="open"], :has(.app > .today .enterprise-surface:not([hidden]))) .app > .today {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  position: fixed;
-  inset: 0;
-  z-index: 40;
-  background: var(--sheet);
-  padding: 58px 24px 28px;
-  overflow: auto;
-}
-
-:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]):is([data-mimi-native-browser="open"], :has(.app > .today .enterprise-surface:not([hidden]))) .app > .today > .today-in {
-  display: block;
-  width: min(920px, calc(100% - 48px));
-  max-width: 920px;
-  min-width: 0;
-  margin: 0 auto;
-  background: var(--sheet);
-  border: 0;
-  box-shadow: none;
-}
-
-:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]):is([data-mimi-native-browser="open"], :has(.app > .today .enterprise-surface:not([hidden]))) .app > .today > .today-in > nav:not([hidden]) {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 12px;
-}
-
-:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]):is([data-mimi-native-browser="open"], :has(.app > .today .enterprise-surface:not([hidden]))) .app > .today > .today-in > .enterprise-surface:not([hidden]) {
-  display: block;
-  width: 100%;
-}
-
-:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .app > .sheet {
-  border-radius: 0;
-  border: 0;
-  box-shadow: none;
-  background: var(--sheet);
-}
-
-:root[data-mimi-desktop-native="macos"],
 :root[data-workspace="workshop"],
-:root[data-mimi-workspace="workshop"] {
+:root[data-mimi-workspace="workshop"],
+:root[data-mimi-workspace="unified"] {
   --font-ui: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
 }
 
-:root[data-mimi-desktop-native="macos"] body,
-:root[data-mimi-desktop-native="macos"] button,
-:root[data-mimi-desktop-native="macos"] input,
-:root[data-mimi-desktop-native="macos"] textarea,
-:root[data-mimi-desktop-native="macos"] select {
+:root[data-workspace="workshop"] :is(body, button, input, textarea, select),
+:root[data-mimi-workspace="workshop"] :is(body, button, input, textarea, select),
+:root[data-mimi-workspace="unified"] :is(body, button, input, textarea, select) {
   font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
 }
 
-:root[data-mimi-desktop-native="macos"] code,
-:root[data-mimi-desktop-native="macos"] pre,
-:root[data-mimi-desktop-native="macos"] kbd {
+:root[data-workspace="workshop"] :is(code, pre, kbd),
+:root[data-mimi-workspace="workshop"] :is(code, pre, kbd),
+:root[data-mimi-workspace="unified"] :is(code, pre, kbd) {
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
-}
-
-/* Harmonized macOS desktop typographic hierarchy (preserving 14px/21px F05 prose) */
-:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) #thread:has(.mine, .bub) > .hero {
-  display: none !important;
-}
-
-:root[data-mimi-desktop-native="macos"] #thread > .hero.workspace-welcome {
-  gap: 8px;
-}
-
-:root[data-mimi-desktop-native="macos"] #thread > .hero.workspace-welcome .av.mimi-emblem {
-  width: 76px !important;
-  height: 64px !important;
-  filter: none;
-}
-
-:root[data-mimi-desktop-native="macos"] #thread > .hero.workspace-welcome b {
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-}
-
-:root[data-mimi-desktop-native="macos"] #thread > .hero.workspace-welcome span {
-  font-size: 13px;
-}
-
-:root[data-mimi-desktop-native="macos"] #thread > .hero.workspace-welcome .welcome-actions button {
-  height: 30px;
-  min-height: 30px;
-  font-size: 12.5px;
-  font-weight: 500;
-  padding: 0 14px;
-}
-
-:root[data-mimi-desktop-native="macos"] #thread .who {
-  font-size: 12.5px;
-  font-weight: 550;
-}
-
-:root[data-mimi-desktop-native="macos"] #thread .who time {
-  font-size: 11.5px;
-}
-
-:root[data-mimi-desktop-native="macos"] #thread :is(.gu-card, .gu-commerce-card) :is(h3, h4, .gu-h, .gu-title, b:first-child) {
-  font-size: 14.5px;
-  font-weight: 600;
-}
-
-:root[data-mimi-desktop-native="macos"] #thread :is(.gu-card, .gu-commerce-card) :is(.gu-sub, .gu-desc, p.sub) {
-  font-size: 12px;
-}
-
-:root[data-mimi-desktop-native="macos"] #thread :is(.gu-card, .approval-card, .decide) button {
-  height: 32px;
-  min-height: 32px;
-  font-size: 13px;
-  font-weight: 550;
-  padding: 0 14px;
-}
-
-:root[data-mimi-desktop-native="macos"] #thread .gu-expand-btn {
-  height: 28px;
-  min-height: 28px;
-  font-size: 12px;
-  padding: 0 10px;
-}
-
-:root[data-mimi-desktop-native="macos"] .foot,
-:root[data-mimi-desktop-native="macos"] .disclaimer {
-  font-size: 11px;
-}
-
-:root[data-mimi-desktop-native="macos"][data-mimi-native-settings="open"] .app > .today .t-head b {
-  font-size: 18px;
-  font-weight: 600;
-}
-
-:root[data-mimi-desktop-native="macos"][data-mimi-native-settings="open"] .app > .today #p-body [data-act="notifications-open"],
-:root[data-mimi-desktop-native="macos"][data-mimi-native-settings="open"] .app > .today .d-h {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink-2);
-}
-
-:root[data-mimi-desktop-native="macos"][data-mimi-native-settings="open"] .app > .today .opt .t b {
-  font-size: 13.5px;
-  font-weight: 550;
-}
-
-:root[data-mimi-desktop-native="macos"][data-mimi-native-settings="open"] .app > .today .opt .t span {
-  font-size: 12px;
-}
-
-:root[data-mimi-desktop-native="macos"][data-mimi-native-settings="open"] .app > .today .opt button.mini {
-  height: 28px;
-  min-height: 28px;
-  font-size: 12px;
-  font-weight: 500;
-}
-
-:root[data-mimi-desktop-native="macos"][data-mimi-native-settings="open"] .app > .today .font-opt b {
-  font-size: 12px;
-  color: var(--ink-2);
-}
-
-:root[data-mimi-desktop-native="macos"][data-mimi-native-settings="open"] .app > .today .font-opt span {
-  font-size: 14px;
-}
-
-:root[data-mimi-desktop-native="macos"] .helper-mode-bar,
-:root[data-mimi-desktop-native="macos"] [data-helper-mode-bar],
-:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .scroll [data-chat-toolbar]:not(:has([data-queue-pending], [data-feedback-queued], .stop)) {
-  display: none !important;
-}
-
-/* R3 User-Confirmed Desktop Option A: light-grey rounded assistant bubbles & layered user bubbles matching reference */
-:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) #thread .bub:not(.approval-card):not(.guard):not(.working):not(:has(.gu-card, .gu-commerce-card, .gu-app, .gu-bars, .gu-table, .gu-tw, .gu-gallery, [data-genui-surface="card"], table, iframe)),
-:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) #thread .bub.gu-bub > [data-chat-text]:not(:empty),
-:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) #thread .bub.gu-bub > [data-genui-slot] > [data-gu-block]:not(:has(.gu-card, .gu-commerce-card, .gu-app, .gu-bars, .gu-table, .gu-tw, .gu-gallery, [data-genui-surface="card"], table, iframe)) {
-  display: inline-block;
-  background: #F0F1F3;
-  border-radius: 18px;
-  border-top-left-radius: 6px;
-  padding: 10px 16px;
-  max-width: min(560px, 92%);
-  border: 0;
-  box-shadow: none;
-  color: var(--ink);
-}
-
-:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) #thread .bub.gu-bub:has(.gu-card, .gu-commerce-card, .gu-app, .gu-bars, .gu-table, .gu-tw, .gu-gallery, [data-genui-surface="card"], table, iframe) {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-}
-
-:root[data-mimi-desktop-native="macos"][data-color-theme="quiet-violet"]:not([data-theme="dark"]):not([data-workspace="workshop"]) #thread .bub:not(.approval-card):not(.guard):not(.working):not(:has(.gu-card, .gu-commerce-card, .gu-app, .gu-bars, .gu-table, .gu-tw, .gu-gallery, [data-genui-surface="card"], table, iframe)),
-:root[data-mimi-desktop-native="macos"][data-color-theme="quiet-violet"]:not([data-theme="dark"]):not([data-workspace="workshop"]) #thread .bub.gu-bub > [data-chat-text]:not(:empty),
-:root[data-mimi-desktop-native="macos"][data-color-theme="quiet-violet"]:not([data-theme="dark"]):not([data-workspace="workshop"]) #thread .bub.gu-bub > [data-genui-slot] > [data-gu-block]:not(:has(.gu-card, .gu-commerce-card, .gu-app, .gu-bars, .gu-table, .gu-tw, .gu-gallery, [data-genui-surface="card"], table, iframe)) {
-  background: #F3EFF5;
-}
-
-:root[data-mimi-desktop-native="macos"][data-theme="dark"]:not([data-workspace="workshop"]) #thread .bub:not(.approval-card):not(.guard):not(.working):not(:has(.gu-card, .gu-commerce-card, .gu-app, .gu-bars, .gu-table, .gu-tw, .gu-gallery, [data-genui-surface="card"], table, iframe)),
-:root[data-mimi-desktop-native="macos"][data-theme="dark"]:not([data-workspace="workshop"]) #thread .bub.gu-bub > [data-chat-text]:not(:empty),
-:root[data-mimi-desktop-native="macos"][data-theme="dark"]:not([data-workspace="workshop"]) #thread .bub.gu-bub > [data-genui-slot] > [data-gu-block]:not(:has(.gu-card, .gu-commerce-card, .gu-app, .gu-bars, .gu-table, .gu-tw, .gu-gallery, [data-genui-surface="card"], table, iframe)) {
-  background: #1C1C1E;
-  color: #FFFFFF;
-}
-
-:root[data-mimi-desktop-native="macos"]:not([data-theme="dark"]):not([data-workspace="workshop"]) .thread .mine {
-  background: #DCE4FC;
-  color: #141924;
-  border: 1px solid rgba(92, 124, 246, 0.14);
-  box-shadow: 0 2px 8px rgba(37, 84, 255, 0.06);
-}
-
-:root[data-mimi-desktop-native="macos"][data-color-theme="quiet-violet"]:not([data-theme="dark"]):not([data-workspace="workshop"]) .thread .mine {
-  background: #EFE5F5;
-  color: #26112B;
-  border: 1px solid rgba(114, 36, 108, 0.14);
-}
-
-:root[data-mimi-desktop-native="macos"][data-theme="dark"] {
-  --page: #000000;
-  --sheet: #111214;
-  --mist: #1C1C1E;
-  --mist-2: #242428;
-  --ink: #FFFFFF;
-  --ink-2: #98989D;
-  --ink-3: #636366;
-  --me-1: #1E2C56;
-  --me-2: #1E2C56;
-  --me-ink: #FFFFFF;
-}
-
-:root[data-mimi-desktop-native="macos"][data-color-theme="quiet-violet"][data-theme="dark"] {
-  --me-1: #451B4B;
-  --me-2: #451B4B;
-  --me-ink: #FFFFFF;
-}
-
-:root[data-mimi-desktop-native="macos"][data-theme="dark"] .app > .sheet {
-  background: #111214;
-}
-
-:root[data-mimi-desktop-native="macos"] .comp {
-  border-radius: 26px;
-  background: rgba(255, 255, 255, 0.78);
-  backdrop-filter: blur(26px) saturate(180%);
-  -webkit-backdrop-filter: blur(26px) saturate(180%);
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 8px 26px rgba(15, 23, 42, 0.08);
-}
-
-:root[data-mimi-desktop-native="macos"][data-theme="dark"] .comp {
-  background: rgba(41, 41, 45, 0.84);
-  backdrop-filter: blur(26px) saturate(160%);
-  -webkit-backdrop-filter: blur(26px) saturate(160%);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 10px 28px rgba(0, 0, 0, 0.55);
 }
 
 /* Deterministic static screenshot capture helper */
@@ -5773,70 +5447,114 @@ summary:focus-visible,
 .device-page .row-spacer { flex: 1; }
 .device-page .row-end { font-size: 12px; color: var(--ink-3); flex: none; }
 
-/* Clean R2/R3 Independent Workshop Chrome (unified with main window Mist Blue / OLED Dark aesthetic, preserving 232px / 1fr / 290px proportions) */
+/* Clean R2/R3 Unified B-Shell Chrome (shared identically between Main Window and Independent Workshop Window) */
 :root[data-workspace="workshop"]:not([data-theme="dark"]),
-:root[data-mimi-workspace="workshop"]:not([data-theme="dark"]) {
+:root[data-mimi-workspace="workshop"]:not([data-theme="dark"]),
+:root[data-mimi-workspace="unified"]:not([data-theme="dark"]) {
   background: #EAEDF3;
 }
 :root[data-workspace="workshop"]:not([data-theme="dark"]) body,
 :root[data-mimi-workspace="workshop"]:not([data-theme="dark"]) body,
+:root[data-mimi-workspace="unified"]:not([data-theme="dark"]) body,
 :root[data-workspace="workshop"]:not([data-theme="dark"]) .app,
-:root[data-mimi-workspace="workshop"]:not([data-theme="dark"]) .app {
+:root[data-mimi-workspace="workshop"]:not([data-theme="dark"]) .app,
+:root[data-mimi-workspace="unified"]:not([data-theme="dark"]) .app {
   background: #EAEDF3;
 }
 :root[data-theme="dark"][data-workspace="workshop"],
 :root[data-theme="dark"][data-mimi-workspace="workshop"],
+:root[data-theme="dark"][data-mimi-workspace="unified"],
 :root[data-theme="dark"][data-workspace="workshop"] body,
 :root[data-theme="dark"][data-mimi-workspace="workshop"] body,
+:root[data-theme="dark"][data-mimi-workspace="unified"] body,
 :root[data-theme="dark"][data-workspace="workshop"] .app,
-:root[data-theme="dark"][data-mimi-workspace="workshop"] .app {
+:root[data-theme="dark"][data-mimi-workspace="workshop"] .app,
+:root[data-theme="dark"][data-mimi-workspace="unified"] .app {
   background: #000000;
 }
 
 :root[data-workspace="workshop"] #overview-entry,
 :root[data-mimi-workspace="workshop"] #overview-entry,
+:root[data-mimi-workspace="unified"] #overview-entry,
 :root[data-workspace="workshop"] .shell-mode,
 :root[data-mimi-workspace="workshop"] .shell-mode,
+:root[data-mimi-workspace="unified"] .shell-mode,
 :root[data-workspace="workshop"] .app > .roster > .ro[role="status"],
 :root[data-mimi-workspace="workshop"] .app > .roster > .ro[role="status"],
+:root[data-mimi-workspace="unified"] .app > .roster > .ro[role="status"],
 :root[data-workspace="workshop"] .rs-layer-new,
 :root[data-mimi-workspace="workshop"] .rs-layer-new,
+:root[data-mimi-workspace="unified"] .rs-layer-new,
 :root[data-workspace="workshop"] .rs-subs,
 :root[data-mimi-workspace="workshop"] .rs-subs,
+:root[data-mimi-workspace="unified"] .rs-subs,
 :root[data-workspace="workshop"] .rs-onboard-hint,
 :root[data-mimi-workspace="workshop"] .rs-onboard-hint,
+:root[data-mimi-workspace="unified"] .rs-onboard-hint,
 :root[data-workspace="workshop"] .rs-desktop-more,
 :root[data-mimi-workspace="workshop"] .rs-desktop-more,
+:root[data-mimi-workspace="unified"] .rs-desktop-more,
 :root[data-workspace="workshop"] [data-groups-mapping],
 :root[data-mimi-workspace="workshop"] [data-groups-mapping],
+:root[data-mimi-workspace="unified"] [data-groups-mapping],
 :root[data-workspace="workshop"] .app > .sheet > .head .desk-top-tools,
 :root[data-mimi-workspace="workshop"] .app > .sheet > .head .desk-top-tools,
+:root[data-mimi-workspace="unified"] .app > .sheet > .head .desk-top-tools,
 :root[data-workspace="workshop"] .app > .sheet > .head .cap-trigger,
 :root[data-mimi-workspace="workshop"] .app > .sheet > .head .cap-trigger,
+:root[data-mimi-workspace="unified"] .app > .sheet > .head .cap-trigger,
 :root[data-workspace="workshop"] .app > .sheet > .head .cand-badge,
 :root[data-mimi-workspace="workshop"] .app > .sheet > .head .cand-badge,
+:root[data-mimi-workspace="unified"] .app > .sheet > .head .cand-badge,
 :root[data-workspace="workshop"] .app > .sheet > .head #ident .halo,
 :root[data-mimi-workspace="workshop"] .app > .sheet > .head #ident .halo,
+:root[data-mimi-workspace="unified"] .app > .sheet > .head #ident .halo,
 :root[data-workspace="workshop"] .app > .sheet > .head #ident .wmark,
 :root[data-mimi-workspace="workshop"] .app > .sheet > .head #ident .wmark,
+:root[data-mimi-workspace="unified"] .app > .sheet > .head #ident .wmark,
 :root[data-workspace="workshop"] .app > .sheet > .head #ident .mimi-emblem,
 :root[data-mimi-workspace="workshop"] .app > .sheet > .head #ident .mimi-emblem,
+:root[data-mimi-workspace="unified"] .app > .sheet > .head #ident .mimi-emblem,
 :root[data-workspace="workshop"] .app > .sheet > .head #ident .av,
 :root[data-mimi-workspace="workshop"] .app > .sheet > .head #ident .av,
+:root[data-mimi-workspace="unified"] .app > .sheet > .head #ident .av,
 :root[data-workspace="workshop"] .app > .sheet > .head #ident .dot,
-:root[data-mimi-workspace="workshop"] .app > .sheet > .head #ident .dot {
+:root[data-mimi-workspace="workshop"] .app > .sheet > .head #ident .dot,
+:root[data-mimi-workspace="unified"] .app > .sheet > .head #ident .dot {
   display: none !important;
 }
 
 :root[data-workspace="workshop"] .app,
-:root[data-mimi-workspace="workshop"] .app {
+:root[data-mimi-workspace="workshop"] .app,
+:root[data-mimi-workspace="unified"] .app {
   grid-template-columns: 232px minmax(0, 1fr) 290px;
   padding: 0 12px 0 0;
   gap: 12px;
 }
 
+:root[data-workspace="workshop"] .app.no-panel,
+:root[data-mimi-workspace="workshop"] .app.no-panel,
+:root[data-mimi-workspace="unified"] .app.no-panel {
+  grid-template-columns: 232px minmax(0, 1fr) 0;
+}
+
+:root[data-workspace="workshop"] .app.no-roster,
+:root[data-mimi-workspace="workshop"] .app.no-roster,
+:root[data-mimi-workspace="unified"] .app.no-roster {
+  grid-template-columns: 0 minmax(0, 1fr) 290px;
+  padding-left: 12px;
+}
+
+:root[data-workspace="workshop"] .app.no-roster.no-panel,
+:root[data-mimi-workspace="workshop"] .app.no-roster.no-panel,
+:root[data-mimi-workspace="unified"] .app.no-roster.no-panel {
+  grid-template-columns: 0 minmax(0, 1fr) 0;
+  padding-left: 12px;
+}
+
 :root[data-workspace="workshop"] .app > .roster,
-:root[data-mimi-workspace="workshop"] .app > .roster {
+:root[data-mimi-workspace="workshop"] .app > .roster,
+:root[data-mimi-workspace="unified"] .app > .roster {
   padding: 38px 10px 12px 10px;
   background: transparent;
   border-right: 0;
@@ -5844,12 +5562,14 @@ summary:focus-visible,
 }
 
 :root[data-workspace="workshop"] .app > .roster .brand,
-:root[data-mimi-workspace="workshop"] .app > .roster .brand {
+:root[data-mimi-workspace="workshop"] .app > .roster .brand,
+:root[data-mimi-workspace="unified"] .app > .roster .brand {
   padding: 4px 6px;
 }
 
 :root[data-workspace="workshop"] .roster-foot,
-:root[data-mimi-workspace="workshop"] .roster-foot {
+:root[data-mimi-workspace="workshop"] .roster-foot,
+:root[data-mimi-workspace="unified"] .roster-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -5859,7 +5579,8 @@ summary:focus-visible,
 }
 
 :root[data-workspace="workshop"] .roster-foot .mebtn,
-:root[data-mimi-workspace="workshop"] .roster-foot .mebtn {
+:root[data-mimi-workspace="workshop"] .roster-foot .mebtn,
+:root[data-mimi-workspace="unified"] .roster-foot .mebtn {
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -5881,20 +5602,24 @@ summary:focus-visible,
 }
 
 :root[data-workspace="workshop"] .roster-foot .mebtn .who,
-:root[data-mimi-workspace="workshop"] .roster-foot .mebtn .who {
+:root[data-mimi-workspace="workshop"] .roster-foot .mebtn .who,
+:root[data-mimi-workspace="unified"] .roster-foot .mebtn .who {
   display: none !important;
 }
 
 :root[data-workspace="workshop"] .roster-foot .mebtn .you,
-:root[data-workspace="workshop"] .roster-foot .mebtn .you svg,
-:root[data-workspace="workshop"] .roster-foot .mebtn .you,
-:root[data-workspace="workshop"] .roster-foot .mebtn .you svg {
+:root[data-mimi-workspace="workshop"] .roster-foot .mebtn .you svg,
+:root[data-mimi-workspace="workshop"] .roster-foot .mebtn .you,
+:root[data-mimi-workspace="workshop"] .roster-foot .mebtn .you svg,
+:root[data-mimi-workspace="unified"] .roster-foot .mebtn .you,
+:root[data-mimi-workspace="unified"] .roster-foot .mebtn .you svg {
   width: 24px;
   height: 24px;
 }
 
 :root[data-workspace="workshop"] .roster-foot button.iconbtn,
-:root[data-mimi-workspace="workshop"] .roster-foot button.iconbtn {
+:root[data-mimi-workspace="workshop"] .roster-foot button.iconbtn,
+:root[data-mimi-workspace="unified"] .roster-foot button.iconbtn {
   flex: none;
   width: 30px;
   min-width: 30px;
@@ -5909,7 +5634,8 @@ summary:focus-visible,
 }
 
 :root[data-workspace="workshop"] .app > .sheet,
-:root[data-mimi-workspace="workshop"] .app > .sheet {
+:root[data-mimi-workspace="workshop"] .app > .sheet,
+:root[data-mimi-workspace="unified"] .app > .sheet {
   margin-block: 12px;
   border-radius: 24px;
   border: 1px solid rgba(15, 23, 42, 0.06);
@@ -5918,20 +5644,23 @@ summary:focus-visible,
 }
 
 :root[data-theme="dark"][data-workspace="workshop"] .app > .sheet,
-:root[data-theme="dark"][data-mimi-workspace="workshop"] .app > .sheet {
+:root[data-theme="dark"][data-mimi-workspace="workshop"] .app > .sheet,
+:root[data-theme="dark"][data-mimi-workspace="unified"] .app > .sheet {
   border-color: rgba(255, 255, 255, 0.08);
   background: #0F0F12;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.52);
 }
 
 :root[data-workspace="workshop"] .app > .sheet > .head,
-:root[data-mimi-workspace="workshop"] .app > .sheet > .head {
+:root[data-mimi-workspace="workshop"] .app > .sheet > .head,
+:root[data-mimi-workspace="unified"] .app > .sheet > .head {
   padding: 14px 20px 10px;
   border-bottom: 0;
 }
 
 :root[data-workspace="workshop"] .app > .sheet > .head #pbtn,
-:root[data-mimi-workspace="workshop"] .app > .sheet > .head #pbtn {
+:root[data-mimi-workspace="workshop"] .app > .sheet > .head #pbtn,
+:root[data-mimi-workspace="unified"] .app > .sheet > .head #pbtn {
   width: 28px;
   height: 28px;
   min-width: 28px;
@@ -5943,12 +5672,14 @@ summary:focus-visible,
 }
 
 :root[data-workspace="workshop"] .app > .sheet > .head #pbtn span,
-:root[data-mimi-workspace="workshop"] .app > .sheet > .head #pbtn span {
+:root[data-mimi-workspace="workshop"] .app > .sheet > .head #pbtn span,
+:root[data-mimi-workspace="unified"] .app > .sheet > .head #pbtn span {
   display: none;
 }
 
 :root[data-workspace="workshop"] .app > .today,
-:root[data-mimi-workspace="workshop"] .app > .today {
+:root[data-mimi-workspace="workshop"] .app > .today,
+:root[data-mimi-workspace="unified"] .app > .today {
   position: static;
   width: 290px;
   max-width: 290px;
@@ -5958,32 +5689,37 @@ summary:focus-visible,
 }
 
 :root[data-workspace="workshop"] .app > .today > .today-in,
-:root[data-mimi-workspace="workshop"] .app > .today > .today-in {
+:root[data-mimi-workspace="workshop"] .app > .today > .today-in,
+:root[data-mimi-workspace="unified"] .app > .today > .today-in {
   max-width: 290px;
   background: transparent;
 }
 
 :root[data-workspace="workshop"] .app > .today .t-head,
-:root[data-mimi-workspace="workshop"] .app > .today .t-head {
+:root[data-mimi-workspace="workshop"] .app > .today .t-head,
+:root[data-mimi-workspace="unified"] .app > .today .t-head {
   padding: 6px 8px 10px;
   border-bottom: 0;
 }
 
 :root[data-workspace="workshop"] .app > .today .t-body,
-:root[data-mimi-workspace="workshop"] .app > .today .t-body {
+:root[data-mimi-workspace="workshop"] .app > .today .t-body,
+:root[data-mimi-workspace="unified"] .app > .today .t-body {
   padding: 0 4px 12px;
   gap: 10px;
 }
 
 :root[data-workspace="workshop"] .app > .today :is(.rt-card, .task-item, .notif-card, .t-card),
-:root[data-mimi-workspace="workshop"] .app > .today :is(.rt-card, .task-item, .notif-card, .t-card) {
+:root[data-mimi-workspace="workshop"] .app > .today :is(.rt-card, .task-item, .notif-card, .t-card),
+:root[data-mimi-workspace="unified"] .app > .today :is(.rt-card, .task-item, .notif-card, .t-card) {
   border-radius: 14px;
   background: rgba(255, 255, 255, 0.72);
   border: 1px solid rgba(15, 23, 42, 0.05);
 }
 
 :root[data-theme="dark"][data-workspace="workshop"] .app > .today :is(.rt-card, .task-item, .notif-card, .t-card),
-:root[data-theme="dark"][data-mimi-workspace="workshop"] .app > .today :is(.rt-card, .task-item, .notif-card, .t-card) {
+:root[data-theme="dark"][data-mimi-workspace="workshop"] .app > .today :is(.rt-card, .task-item, .notif-card, .t-card),
+:root[data-theme="dark"][data-mimi-workspace="unified"] .app > .today :is(.rt-card, .task-item, .notif-card, .t-card) {
   background: rgba(28, 28, 30, 0.86);
   border-color: rgba(255, 255, 255, 0.08);
 }
@@ -5991,96 +5727,21 @@ summary:focus-visible,
 /* Remove vertical indicator bar (::before) in desktop & workshop sidebars; use soft rounded pill highlight */
 :root[data-workspace="workshop"] :is(.rs-tile, .rs-nav, .rs-chat, .rs-dept, .rs-sub)[aria-current="true"]::before,
 :root[data-mimi-workspace="workshop"] :is(.rs-tile, .rs-nav, .rs-chat, .rs-dept, .rs-sub)[aria-current="true"]::before,
-:root[data-mimi-desktop-native="macos"] :is(.rs-tile, .rs-nav, .rs-chat, .rs-dept, .rs-sub)[aria-current="true"]::before {
+:root[data-mimi-workspace="unified"] :is(.rs-tile, .rs-nav, .rs-chat, .rs-dept, .rs-sub)[aria-current="true"]::before {
   display: none !important;
 }
 
 :root[data-workspace="workshop"] .app > .roster :is(.rs-tile, .rs-nav)[aria-current="true"],
-:root[data-mimi-workspace="workshop"] .app > .roster :is(.rs-tile, .rs-nav)[aria-current="true"] {
+:root[data-mimi-workspace="workshop"] .app > .roster :is(.rs-tile, .rs-nav)[aria-current="true"],
+:root[data-mimi-workspace="unified"] .app > .roster :is(.rs-tile, .rs-nav)[aria-current="true"] {
   border-radius: 9px;
   background: rgba(255, 255, 255, 0.86);
 }
 
 :root[data-theme="dark"][data-workspace="workshop"] .app > .roster :is(.rs-tile, .rs-nav)[aria-current="true"],
-:root[data-theme="dark"][data-mimi-workspace="workshop"] .app > .roster :is(.rs-tile, .rs-nav)[aria-current="true"] {
+:root[data-theme="dark"][data-mimi-workspace="workshop"] .app > .roster :is(.rs-tile, .rs-nav)[aria-current="true"],
+:root[data-theme="dark"][data-mimi-workspace="unified"] .app > .roster :is(.rs-tile, .rs-nav)[aria-current="true"] {
   background: #1C1C1E;
-}
-
-/* Native macOS Main Window Embedded Backstage Console Surface (?surface=console) */
-:root[data-mimi-surface="console"] body {
-  background: transparent;
-}
-
-:root[data-mimi-surface="console"] .app {
-  display: block;
-  grid-template-columns: minmax(0, 1fr);
-  padding: 0;
-  gap: 0;
-  min-height: 100vh;
-  background: transparent;
-}
-
-:root[data-mimi-surface="console"] .app > .roster,
-:root[data-mimi-surface="console"] .app > .sheet,
-:root[data-mimi-surface="console"] .app > .scrim,
-:root[data-mimi-surface="console"] .app > .today .t-close,
-:root[data-mimi-surface="console"] .shell-mode,
-:root[data-mimi-surface="console"] #overview-entry {
-  display: none !important;
-}
-
-:root[data-mimi-surface="console"] .app > .today {
-  display: flex;
-  position: static;
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
-  height: 100vh;
-  padding: 4px 6px 12px;
-  background: transparent;
-  border-left: 0;
-  box-shadow: none;
-  transform: none;
-  visibility: visible;
-}
-
-:root[data-mimi-surface="console"] .app > .today > .today-in {
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-}
-
-:root[data-mimi-surface="console"] .app > .today .t-head {
-  padding: 4px 8px 8px;
-  border-bottom: 0;
-}
-
-:root[data-mimi-surface="console"] .app > .today .t-body {
-  padding: 0 4px 12px;
-  gap: 10px;
-}
-
-:root[data-mimi-surface="console"] .app > .today :is(.rt-card, .task-item, .notif-card, .t-card, .task) {
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.72);
-  border: 1px solid rgba(15, 23, 42, 0.05);
-}
-
-:root[data-theme="dark"][data-mimi-surface="console"] .app > .today :is(.rt-card, .task-item, .notif-card, .t-card, .task) {
-  background: rgba(28, 28, 30, 0.86);
-  border-color: rgba(255, 255, 255, 0.08);
-}
-
-:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .scroll > .thread,
-:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .composer {
-  width: min(700px, calc(100% - 48px));
-  max-width: 700px;
-  margin-inline: auto;
-  padding-inline: 0;
-  box-sizing: border-box;
 }
 
 /* R2 2-Button Composer Enforcement, Mutual Exclusion (Send vs Stop) & First-Release ASR Deferral */
@@ -6293,10 +5954,31 @@ summary:focus-visible,
 }
 
 @media (min-width: 900px) and (max-width: 1099px) {
-  :root[data-workspace="workshop"] .app {
+  :root[data-workspace="workshop"] .app,
+  :root[data-mimi-workspace="workshop"] .app,
+  :root[data-mimi-workspace="unified"] .app {
     grid-template-columns: clamp(196px, 20vw, 232px) minmax(0, 1fr) clamp(260px, 28vw, 310px);
   }
-  :root[data-workspace="workshop"] .app > .today {
+  :root[data-workspace="workshop"] .app.no-panel,
+  :root[data-mimi-workspace="workshop"] .app.no-panel,
+  :root[data-mimi-workspace="unified"] .app.no-panel {
+    grid-template-columns: clamp(196px, 20vw, 232px) minmax(0, 1fr) 0;
+  }
+  :root[data-workspace="workshop"] .app.no-roster,
+  :root[data-mimi-workspace="workshop"] .app.no-roster,
+  :root[data-mimi-workspace="unified"] .app.no-roster {
+    grid-template-columns: 0 minmax(0, 1fr) clamp(260px, 28vw, 310px);
+    padding-left: 12px;
+  }
+  :root[data-workspace="workshop"] .app.no-roster.no-panel,
+  :root[data-mimi-workspace="workshop"] .app.no-roster.no-panel,
+  :root[data-mimi-workspace="unified"] .app.no-roster.no-panel {
+    grid-template-columns: 0 minmax(0, 1fr) 0;
+    padding-left: 12px;
+  }
+  :root[data-workspace="workshop"] .app > .today,
+  :root[data-mimi-workspace="workshop"] .app > .today,
+  :root[data-mimi-workspace="unified"] .app > .today {
     position: static;
     inset: auto;
     z-index: auto;
@@ -6304,7 +5986,9 @@ summary:focus-visible,
     transform: none;
     overflow: hidden;
   }
-  :root[data-workspace="workshop"] .app > .today > .today-in {
+  :root[data-workspace="workshop"] .app > .today > .today-in,
+  :root[data-mimi-workspace="workshop"] .app > .today > .today-in,
+  :root[data-mimi-workspace="unified"] .app > .today > .today-in {
     width: 100%;
     min-width: 0;
     border-radius: 0;
@@ -6314,66 +5998,37 @@ summary:focus-visible,
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
-  :root[data-workspace="workshop"] .app.today-open .scrim {
+  :root[data-workspace="workshop"] .app.today-open .scrim,
+  :root[data-mimi-workspace="workshop"] .app.today-open .scrim,
+  :root[data-mimi-workspace="unified"] .app.today-open .scrim {
     display: none;
   }
 }
 
 @media (max-width: 760px) {
-  :root:not([data-mimi-desktop-native="macos"]) .comp-tools {
+  .comp-tools {
     display: none;
-  }
-  :root[data-mimi-desktop-native="macos"] body,
-  :root[data-mimi-desktop-native="macos"] .bub,
-  :root[data-mimi-desktop-native="macos"] .mine,
-  :root[data-mimi-desktop-native="macos"] .thread,
-  :root[data-mimi-desktop-native="macos"] .gu,
-  :root[data-mimi-desktop-native="macos"] .gu-text {
-    font-size: 14px;
-    line-height: 21px;
-  }
-  :root[data-mimi-desktop-native="macos"] .mine {
-    border-radius: 20px;
-    max-width: 76%;
-  }
-  :root[data-mimi-desktop-native="macos"] .comp {
-    min-height: 48px;
-    border-radius: 9999px;
-    padding: 6px 6px 6px 8px;
-  }
-  :root[data-mimi-desktop-native="macos"] .comp textarea {
-    font-size: 14px;
-    line-height: 21px;
-    min-height: 36px;
-    padding: 8px 6px;
-  }
-  :root[data-mimi-desktop-native="macos"] .comp .add,
-  :root[data-mimi-desktop-native="macos"] .comp .round.send {
-    width: 36px;
-    height: 36px;
-    min-width: 36px;
-    min-height: 36px;
   }
   .toast {
     top: calc(60px + env(safe-area-inset-top, 0px));
   }
 }
 
-/* Minimalist slim overlay scrollbar styling for non-native web browsers; native macOS WKWebView hides chrome scrollbars cleanly */
-:root:not([data-mimi-desktop-native="macos"]) *::-webkit-scrollbar {
+/* Minimalist slim overlay scrollbar styling */
+*::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
-:root:not([data-mimi-desktop-native="macos"]) *::-webkit-scrollbar-track {
+*::-webkit-scrollbar-track {
   background: transparent;
 }
 
-:root:not([data-mimi-desktop-native="macos"]) *::-webkit-scrollbar-thumb {
+*::-webkit-scrollbar-thumb {
   background: rgba(120, 128, 142, 0.24);
   border-radius: 999px;
 }
 
-:root:not([data-mimi-desktop-native="macos"]) *::-webkit-scrollbar-thumb:hover {
+*::-webkit-scrollbar-thumb:hover {
   background: rgba(120, 128, 142, 0.42);
 }

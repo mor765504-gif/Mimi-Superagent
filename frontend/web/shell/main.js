@@ -32,20 +32,11 @@ const isWorkshopWorkspace = (() => {
     return false;
   }
 })();
-const isConsoleSurface = (() => {
-  try {
-    return new URLSearchParams(globalThis.location?.search || '').get('surface') === 'console';
-  } catch {
-    return false;
-  }
-})();
 if (isWorkshopWorkspace) {
   document.documentElement.dataset.mimiWorkspace = 'workshop';
-  delete document.documentElement.dataset.mimiDesktopNative;
-}
-if (isConsoleSurface) {
-  document.documentElement.dataset.mimiSurface = 'console';
-  delete document.documentElement.dataset.mimiDesktopNative;
+  document.documentElement.dataset.workspace = 'workshop';
+} else if (globalThis.__mimiHost?.platform === 'macos-wkwebview') {
+  document.documentElement.dataset.mimiWorkspace = 'unified';
 }
 const openingSplash = mountOpeningSplash({ doc: document });
 const overview = mountOverview(root);
@@ -336,7 +327,7 @@ try {
       }
     }
   }
-  if (!stopped && (isWorkshopWorkspace || isConsoleSurface)) {
+  if (!stopped && isWorkshopWorkspace) {
     runtime.ctx.prototype.call('go', 'c0');
     runtime.ctx.prototype.call('openPanel');
   }
@@ -352,9 +343,6 @@ try {
   });
   openingSplash?.markReady?.();
   runtime.ctx.emit('shell:ready', { mounted: [...runtime.mounted] });
-  if (isConsoleSurface) {
-    globalThis.__mimiHost?.notifyConsoleReady?.();
-  }
 } catch (error) {
   openingSplash?.fail?.();
   if (error.code !== 'RUNTIME_DISPOSED') {
