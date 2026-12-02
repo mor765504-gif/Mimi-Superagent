@@ -5957,28 +5957,36 @@ summary:focus-visible,
   :root[data-workspace="workshop"] .app,
   :root[data-mimi-workspace="workshop"] .app,
   :root[data-mimi-workspace="unified"] .app {
-    grid-template-columns: clamp(196px, 20vw, 232px) minmax(0, 1fr) clamp(260px, 28vw, 310px);
+    grid-template-columns: 232px minmax(0, 1fr) 0;
   }
-  :root[data-workspace="workshop"] .app.no-panel,
-  :root[data-mimi-workspace="workshop"] .app.no-panel,
-  :root[data-mimi-workspace="unified"] .app.no-panel {
-    grid-template-columns: clamp(196px, 20vw, 232px) minmax(0, 1fr) 0;
+  :root[data-workspace="workshop"] .app.today-open:not(.no-panel),
+  :root[data-mimi-workspace="workshop"] .app.today-open:not(.no-panel),
+  :root[data-mimi-workspace="unified"] .app.today-open:not(.no-panel) {
+    grid-template-columns: 232px minmax(0, 1fr) clamp(260px, 28vw, 310px);
   }
   :root[data-workspace="workshop"] .app.no-roster,
   :root[data-mimi-workspace="workshop"] .app.no-roster,
   :root[data-mimi-workspace="unified"] .app.no-roster {
-    grid-template-columns: 0 minmax(0, 1fr) clamp(260px, 28vw, 310px);
-    padding-left: 12px;
-  }
-  :root[data-workspace="workshop"] .app.no-roster.no-panel,
-  :root[data-mimi-workspace="workshop"] .app.no-roster.no-panel,
-  :root[data-mimi-workspace="unified"] .app.no-roster.no-panel {
     grid-template-columns: 0 minmax(0, 1fr) 0;
     padding-left: 12px;
   }
-  :root[data-workspace="workshop"] .app > .today,
-  :root[data-mimi-workspace="workshop"] .app > .today,
-  :root[data-mimi-workspace="unified"] .app > .today {
+  :root[data-workspace="workshop"] .app.no-roster.today-open:not(.no-panel),
+  :root[data-mimi-workspace="workshop"] .app.no-roster.today-open:not(.no-panel),
+  :root[data-mimi-workspace="unified"] .app.no-roster.today-open:not(.no-panel) {
+    grid-template-columns: 0 minmax(0, 1fr) clamp(260px, 28vw, 310px);
+    padding-left: 12px;
+  }
+  :root[data-workspace="workshop"] .app:not(.today-open) > .today,
+  :root[data-mimi-workspace="workshop"] .app:not(.today-open) > .today,
+  :root[data-mimi-workspace="unified"] .app:not(.today-open) > .today,
+  :root[data-workspace="workshop"] .app.no-panel > .today,
+  :root[data-mimi-workspace="workshop"] .app.no-panel > .today,
+  :root[data-mimi-workspace="unified"] .app.no-panel > .today {
+    display: none;
+  }
+  :root[data-workspace="workshop"] .app.today-open:not(.no-panel) > .today,
+  :root[data-mimi-workspace="workshop"] .app.today-open:not(.no-panel) > .today,
+  :root[data-mimi-workspace="unified"] .app.today-open:not(.no-panel) > .today {
     position: static;
     inset: auto;
     z-index: auto;
@@ -5997,11 +6005,6 @@ summary:focus-visible,
     box-shadow: none;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
-  }
-  :root[data-workspace="workshop"] .app.no-panel > .today,
-  :root[data-mimi-workspace="workshop"] .app.no-panel > .today,
-  :root[data-mimi-workspace="unified"] .app.no-panel > .today {
-    display: none;
   }
   :root[data-workspace="workshop"] .app.today-open .scrim,
   :root[data-mimi-workspace="workshop"] .app.today-open .scrim,
