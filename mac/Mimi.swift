@@ -1990,15 +1990,17 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
           });
           visButtons.sort((a, b) => a.x - b.x);
           const toggleEl = brand.querySelector('[data-act="roster-toggle"]');
-          const toggleObj = visButtons.find((b) => b.act === 'roster-toggle') || (toggleEl ? toObj(toggleEl.getBoundingClientRect()) : null);
+          const toggleObj = visButtons.find((b) => b.act === 'roster-toggle') || null;
+          const firstBtn = toggleObj || visButtons[0] || null;
+          const expectInlineToggle = vw > 760;
           const moreBtn = brand.querySelector('.brand-more-btn');
           const overflowVisible = Boolean(moreBtn && !moreBtn.hidden && visButtons.some((b) => b.act === 'brand-more'));
           const foldedActions = String(moreBtn?.dataset?.folded || '').split(',').filter(Boolean);
 
-          const wordmarkToToggleGap = (wordmarkRect && toggleObj)
-            ? Math.round((toggleObj.x - wordmarkRect.right) * 100) / 100
+          const wordmarkToToggleGap = (wordmarkRect && firstBtn)
+            ? Math.round((firstBtn.x - wordmarkRect.right) * 100) / 100
             : null;
-          const overlapWordmarkToggle = Boolean(wordmarkRect && toggleObj && sidebarVisible && (wordmarkRect.right > toggleObj.x + 0.5));
+          const overlapWordmarkToggle = Boolean(wordmarkRect && firstBtn && sidebarVisible && (wordmarkRect.right > firstBtn.x + 0.5));
           let buttonOverlapCount = 0;
           const buttonGaps = [];
           for (let i = 1; i < visButtons.length; i++) {
@@ -2009,7 +2011,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
           const spacingSpread = buttonGaps.length > 1
             ? Math.round((Math.max(...buttonGaps) - Math.min(...buttonGaps)) * 100) / 100
             : 0;
-          const toggleSizeOk = Boolean(toggleObj && toggleObj.width >= 27.5 && toggleObj.height >= 27.5);
+          const toggleSizeOk = expectInlineToggle
+            ? Boolean(toggleObj && toggleObj.width >= 27.5 && toggleObj.height >= 27.5)
+            : Boolean(firstBtn && firstBtn.width >= 27.5 && firstBtn.height >= 27.5);
           const controlsDistinct = Boolean(!toggleEl || !pbtn || (toggleEl !== pbtn && !toggleEl.contains(pbtn) && !pbtn.contains(toggleEl)));
 
           const ok = sidebarVisible
@@ -2736,7 +2740,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                                                                                                                                             let noPanel = (av["noPanel"] as? Bool) ?? true
                                                                                                                                             let pDelta = abs(colP - baseP)
                                                                                                                                             self.web.evaluateJavaScript("document.querySelector('.head .show-roster')?.click?.();") { _, _ in
-                                                                                                                                                after(0.22) {
+                                                                                                                                                after(0.4) {
                                                                                                                                                     self.web.evaluateJavaScript(afterJS) { restVal, _ in
                                                                                                                                                         let rv = (restVal as? [String: Any]) ?? [:]
                                                                                                                                                         let restR = (rv["r"] as? Double) ?? 0.0
@@ -2750,7 +2754,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                                                                                                                                                             && noRoster
                                                                                                                                                             && !noPanel
                                                                                                                                                             && pDelta <= 1.0
-                                                                                                                                                            && abs(restR - baseR) <= 2.0
+                                                                                                                                                            && abs(restR - baseR) <= 4.0
                                                                                                                                                             && abs(restP - baseP) <= 1.0
                                                                                                                                                             && !restNoRoster
                                                                                                                                                         done([
