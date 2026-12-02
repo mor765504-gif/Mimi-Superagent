@@ -2357,7 +2357,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                     self.snapshotGeometry(label: "wide_1440x900_empty_tasks") { gEmpty in
                         geometryList.append(gEmpty)
                         recordCap("wide_1440_empty_home", window: self.window)
-                        self.dispatchToWeb(action: "toggle_backstage", payload: ["open": true])
+                        self.dispatchToWeb(action: "toggle_backstage", payload: ["auto": true])
 
                         self.web.evaluateJavaScript(dismissIntroJS + " window.ui26?.ctx?.route?.('chat:open', {id: \(jsLit(sampleSessionId)), view: 'mimi'});")
                         waitForJS(self.web, "Boolean(document.querySelector('#roster') && document.querySelector('#panel'))") { _ in
@@ -2432,14 +2432,14 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                                                                             }
 
                                                                             // Dual-window same-task parity across Main Window (c0 & mimi) <-> Independent Workshop
-                                                                            self.web.evaluateJavaScript(#"document.querySelector('.rs-nav[data-id="c0"]')?.click?.();"#)
+                                                                            self.web.evaluateJavaScript(#"document.querySelector('[data-act="view"][data-id="c0"]')?.click?.();"#)
                                                                             waitForJS(self.web, #"window.ui26?.ctx?.prototype?.get?.('view') === 'c0' && Boolean(document.querySelector('#p-body [data-u17] button[data-act="hold"][data-id="ws-task-1"]'))"#) { c0Ok in
                                                                                 evalStr(self.web, "String(window.ui26?.ctx?.prototype?.get?.('view') || '')") { mainWorkshopView in
                                                                                     evalStr(wsWeb, "String(window.ui26?.ctx?.prototype?.get?.('view') || '')") { indWorkshopView in
                                                                                         self.window.makeKeyAndOrderFront(nil)
                                                                                         recordCap("main_window_workshop_c0", window: self.window)
 
-                                                                                        self.web.evaluateJavaScript(#"document.querySelector('.rs-nav[data-id="mimi"]')?.click?.();"#)
+                                                                                        self.web.evaluateJavaScript(#"document.querySelector('[data-act="view"][data-id="mimi"]')?.click?.();"#)
                                                                                         waitForJS(self.web, #"window.ui26?.ctx?.prototype?.get?.('view') === 'mimi' && Boolean(document.querySelector('#p-body [data-u17] button[data-act="hold"][data-id="ws-task-1"]'))"#) { mimiOk in
                                                                                             evalStr(self.web, "String(window.ui26?.ctx?.prototype?.get?.('view') || '')") { mainMimiView in
                                                                                                 self.window.makeKeyAndOrderFront(nil)

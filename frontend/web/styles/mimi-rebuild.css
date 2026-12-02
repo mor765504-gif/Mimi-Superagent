@@ -5998,9 +5998,34 @@ summary:focus-visible,
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
+  :root[data-workspace="workshop"] .app.no-panel > .today,
+  :root[data-mimi-workspace="workshop"] .app.no-panel > .today,
+  :root[data-mimi-workspace="unified"] .app.no-panel > .today {
+    display: none;
+  }
   :root[data-workspace="workshop"] .app.today-open .scrim,
   :root[data-mimi-workspace="workshop"] .app.today-open .scrim,
   :root[data-mimi-workspace="unified"] .app.today-open .scrim {
+    display: none;
+  }
+}
+
+@media (max-width: 899px) {
+  :root[data-workspace="workshop"] .app,
+  :root[data-mimi-workspace="workshop"] .app,
+  :root[data-mimi-workspace="unified"] .app {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0 12px;
+    gap: 0;
+  }
+  :root[data-workspace="workshop"] .app:not(.today-open) > .today,
+  :root[data-mimi-workspace="workshop"] .app:not(.today-open) > .today,
+  :root[data-mimi-workspace="unified"] .app:not(.today-open) > .today {
+    display: none;
+  }
+  :root[data-workspace="workshop"] .app:not(.drawer) > .roster,
+  :root[data-mimi-workspace="workshop"] .app:not(.drawer) > .roster,
+  :root[data-mimi-workspace="unified"] .app:not(.drawer) > .roster {
     display: none;
   }
 }

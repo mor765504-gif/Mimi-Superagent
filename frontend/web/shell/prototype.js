@@ -2853,6 +2853,7 @@ function nativeDispatch(action,payload={}){
    return true;
   }
   case 'toggle_backstage': {
+   if(payload?.auto===true){ manualBackstageByView.delete(view); mimiOpen=false; applyCalm(); renderList(); return true; }
    if(typeof payload?.open==='boolean'){
     manualBackstageByView.set(view,payload.open?'expanded':'collapsed');
     if(payload.open){
