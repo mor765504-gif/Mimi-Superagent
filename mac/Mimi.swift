@@ -278,6 +278,7 @@ struct MimiTaskItem: Equatable {
     let hold: Bool
     let summary: String
     let artifacts: [String]
+    let attemptId: String
 
     static func displayField(_ raw: String?) -> String {
         let trimmed = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -290,12 +291,13 @@ struct MimiTaskItem: Equatable {
         let stageRaw = (dict["stage"] as? NSNumber)?.intValue ?? (dict["at"] as? NSNumber)?.intValue ?? 0
         let stage = max(0, min(5, stageRaw))
         let stuck = (dict["stuck"] as? Bool) ?? false
-        let hold = (dict["hold"] as? Bool) ?? false
+        let hold = (dict["hold"] as? Bool) ?? (dict["admission_held"] as? Bool) ?? false
         let status = displayField(dict["status"] as? String)
         let assignee = displayField((dict["assignee"] as? String) ?? (dict["ownerName"] as? String) ?? (dict["owner"] as? String))
         let time = displayField(dict["time"] as? String)
         let summary = (dict["summary"] as? String) ?? (dict["why"] as? String) ?? ""
         let artifacts = (dict["artifacts"] as? [String]) ?? (dict["arts"] as? [String]) ?? []
+        let attemptId = (dict["attempt_id"] as? String) ?? (dict["current_attempt_id"] as? String) ?? ""
         return MimiTaskItem(
             id: id,
             name: (name?.isEmpty == false ? name! : id),
@@ -306,7 +308,8 @@ struct MimiTaskItem: Equatable {
             stuck: stuck,
             hold: hold,
             summary: summary,
-            artifacts: artifacts
+            artifacts: artifacts,
+            attemptId: attemptId
         )
     }
 }
@@ -1443,7 +1446,7 @@ final class MimiFrontstagePanelView: NSView {
         subtitleLabel.textColor = theme.secondaryTextColor
 
         let metaMap: [String: (String, String)] = [
-            "workshop": ("工坊", "运行概览与任务追踪"),
+            "workshop": ("总控", "工坊派工与任务控制台"),
             "mimi": ("秘秘", "工作与研究助手"),
             "library": ("资料库", "Zotero 与会话附件"),
             "capabilities": ("能力中心", "工具与隐私网关"),
@@ -2511,7 +2514,7 @@ final class MimiTaskRowView: NSView {
         actionStack.spacing = 4
         actionStack.alphaValue = 0.0
 
-        for (label, act) in [("详情", "detail"), ("重派", "redo"), ("暂挂", "hold"), ("停止", "stop")] {
+        for (label, act) in [("详情", "detail"), ("重派", "redo"), ("先放着", "hold"), ("恢复", "resume"), ("停止", "stop")] {
             let btn = NSButton(title: label, target: self, action: #selector(handleActionButton(_:)))
             btn.bezelStyle = .inline
             btn.controlSize = .small
@@ -2563,7 +2566,8 @@ final class MimiTaskRowView: NSView {
         setAccessibilityCustomActions([
             NSAccessibilityCustomAction(name: "详情") { [weak self] in guard let s = self else { return false }; s.onAction?("detail", s.task); return true },
             NSAccessibilityCustomAction(name: "重派") { [weak self] in guard let s = self else { return false }; s.onAction?("redo", s.task); return true },
-            NSAccessibilityCustomAction(name: "暂挂") { [weak self] in guard let s = self else { return false }; s.onAction?("hold", s.task); return true },
+            NSAccessibilityCustomAction(name: "先放着") { [weak self] in guard let s = self else { return false }; s.onAction?("hold", s.task); return true },
+            NSAccessibilityCustomAction(name: "恢复") { [weak self] in guard let s = self else { return false }; s.onAction?("resume", s.task); return true },
             NSAccessibilityCustomAction(name: "停止") { [weak self] in guard let s = self else { return false }; s.onAction?("stop", s.task); return true }
         ])
     }
@@ -2626,30 +2630,29 @@ final class MimiTaskRowView: NSView {
 }
 
 final class MimiBackstageViewController: NSViewController {
+    private let consoleWebView: WKWebView?
     private let headerLabel = NSTextField(labelWithString: "运行概览")
     private let workshopButton = NSButton()
     private let summaryLabel = NSTextField(wrappingLabelWithString: "")
     private let trunkLabel = NSTextField(labelWithString: "● 实时任务队列")
-    private let workspaceCard = NSView()
-    private let workspaceTitle = NSTextField(labelWithString: "工作区与对话")
-    private let workspaceBody = NSTextField(wrappingLabelWithString: "")
-    private let capabilityCard = NSView()
-    private let capabilityTitle = NSTextField(labelWithString: "内置扩展与界面")
-    private let capabilityBody = NSTextField(wrappingLabelWithString: "")
-    private let privacyCard = NSView()
-    private let privacyTitle = NSTextField(labelWithString: "隐私网关与连接")
-    private let privacyBody = NSTextField(wrappingLabelWithString: "")
     private let scrollView = NSScrollView()
     private let stack = NSStackView()
-    private let footerStack = NSStackView()
     private let emptyLabel = NSTextField(labelWithString: "当前无进行中任务，工作区就绪")
     private var taskRows: [MimiTaskRowView] = []
     private var currentTheme = MimiThemeState()
     private var currentTasks: [MimiTaskItem] = []
+    private var liveConsoleActive = false
     private(set) var scrollEdgeAPIUsed = "pending"
 
     var onOpenWorkshop: (() -> Void)?
     var onTaskAction: ((String, MimiTaskItem, NSView) -> Void)?
+
+    init(consoleWebView: WKWebView? = nil) {
+        self.consoleWebView = consoleWebView
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func loadView() {
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 800))
@@ -2687,42 +2690,7 @@ final class MimiBackstageViewController: NSViewController {
         stack.spacing = 4
         stack.setHuggingPriority(.required, for: .vertical)
 
-        footerStack.translatesAutoresizingMaskIntoConstraints = false
-        footerStack.orientation = .vertical
-        footerStack.alignment = .leading
-        footerStack.spacing = 8
-
-        func makeInfoCard(_ card: NSView, title: NSTextField, body: NSTextField) {
-            card.translatesAutoresizingMaskIntoConstraints = false
-            card.wantsLayer = true
-            card.layer?.cornerRadius = 12
-            card.layer?.borderWidth = 1
-            title.translatesAutoresizingMaskIntoConstraints = false
-            title.font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
-            body.translatesAutoresizingMaskIntoConstraints = false
-            body.font = NSFont.systemFont(ofSize: 11.5, weight: .regular)
-            body.maximumNumberOfLines = 4
-            card.addSubview(title)
-            card.addSubview(body)
-            NSLayoutConstraint.activate([
-                title.topAnchor.constraint(equalTo: card.topAnchor, constant: 9),
-                title.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 10),
-                title.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10),
-                body.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 4),
-                body.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 10),
-                body.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10),
-                body.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -9)
-            ])
-        }
-        makeInfoCard(workspaceCard, title: workspaceTitle, body: workspaceBody)
-        makeInfoCard(capabilityCard, title: capabilityTitle, body: capabilityBody)
-        makeInfoCard(privacyCard, title: privacyTitle, body: privacyBody)
-
-        footerStack.addArrangedSubview(workspaceCard)
-        footerStack.addArrangedSubview(capabilityCard)
-        footerStack.addArrangedSubview(privacyCard)
-
-        let outerStack = NSStackView(views: [summaryLabel, trunkLabel, stack, footerStack])
+        let outerStack = NSStackView(views: [summaryLabel, trunkLabel, stack])
         outerStack.translatesAutoresizingMaskIntoConstraints = false
         outerStack.orientation = .vertical
         outerStack.alignment = .leading
@@ -2741,7 +2709,7 @@ final class MimiBackstageViewController: NSViewController {
         root.addSubview(scrollView)
         root.addSubview(emptyLabel)
 
-        NSLayoutConstraint.activate([
+        var constraints: [NSLayoutConstraint] = [
             headerLabel.topAnchor.constraint(equalTo: root.topAnchor, constant: topClearance),
             headerLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
             workshopButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -14),
@@ -2758,19 +2726,37 @@ final class MimiBackstageViewController: NSViewController {
             outerStack.trailingAnchor.constraint(equalTo: docView.trailingAnchor, constant: -4),
             docView.widthAnchor.constraint(equalTo: scrollView.widthAnchor),
             stack.widthAnchor.constraint(equalTo: outerStack.widthAnchor),
-            footerStack.widthAnchor.constraint(equalTo: outerStack.widthAnchor),
-            workspaceCard.widthAnchor.constraint(equalTo: footerStack.widthAnchor),
-            capabilityCard.widthAnchor.constraint(equalTo: footerStack.widthAnchor),
-            privacyCard.widthAnchor.constraint(equalTo: footerStack.widthAnchor),
 
             emptyLabel.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
             emptyLabel.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor, constant: -14)
-        ])
+        ]
 
+        if let consoleWebView {
+            consoleWebView.translatesAutoresizingMaskIntoConstraints = false
+            consoleWebView.setValue(false, forKey: "drawsBackground")
+            consoleWebView.isHidden = true
+            root.addSubview(consoleWebView)
+            constraints += [
+                consoleWebView.topAnchor.constraint(equalTo: workshopButton.bottomAnchor, constant: 4),
+                consoleWebView.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 4),
+                consoleWebView.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -4),
+                consoleWebView.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -4)
+            ]
+        }
+
+        NSLayoutConstraint.activate(constraints)
         self.view = root
     }
 
     @objc private func handleWorkshop() { onOpenWorkshop?() }
+
+    func setLiveConsoleActive(_ active: Bool) {
+        liveConsoleActive = active
+        consoleWebView?.isHidden = !active
+        scrollView.isHidden = active
+        emptyLabel.isHidden = active || !currentTasks.isEmpty
+        headerLabel.stringValue = active ? "总控 · 任务控制台" : "运行概览"
+    }
 
     func configureScrollEdge(for splitItem: NSSplitViewItem, style: MimiScrollEdgeStyleOption) {
         scrollEdgeAPIUsed = MimiNativeUI.applyScrollEdgeEffect(to: splitItem, scrollView: scrollView, style: style, topClearance: 8)
@@ -2786,32 +2772,6 @@ final class MimiBackstageViewController: NSViewController {
         summaryLabel.textColor = theme.secondaryTextColor
         trunkLabel.textColor = theme.primaryTextColor
 
-        for (card, tLbl, bLbl) in [
-            (workspaceCard, workspaceTitle, workspaceBody),
-            (capabilityCard, capabilityTitle, capabilityBody),
-            (privacyCard, privacyTitle, privacyBody)
-        ] {
-            card.layer?.backgroundColor = (theme.isDark ? NSColor.white.withAlphaComponent(0.05) : NSColor.white.withAlphaComponent(0.72)).cgColor
-            card.layer?.borderColor = theme.frontstageHairlineColor.cgColor
-            tLbl.textColor = theme.primaryTextColor
-            bLbl.textColor = theme.secondaryTextColor
-        }
-
-        let navTitleMap = [
-            "mimi": "秘秘对话",
-            "workshop": "工坊执行",
-            "library": "资料库",
-            "capabilities": "能力中心",
-            "settings": "系统设置"
-        ]
-        let navName = navTitleMap[state?.activeNav ?? "workshop"] ?? "工作区"
-        let convCount = (state?.pinned.count ?? 0) + (state?.recent.count ?? 0)
-        workspaceBody.stringValue = "当前视图：\(navName)\n已置顶/最近会话：\(convCount) 项 · 实时任务：\(tasks.count) 项"
-        capabilityBody.stringValue = "官方 @modelcontextprotocol/ext-apps 2.0.4：15 套按需扩展就绪\nGenUI 基础组件 25 类 + 4 套 UI Skills"
-        let acct = state?.accountName ?? "润"
-        let acctStatus = state?.accountStatus ?? "本地工作区"
-        privacyBody.stringValue = "账户：\(acct)（\(acctStatus)）\nMGRS 权限闸口与离线 PII 脱敏保护已启用"
-
         let stuckCount = tasks.filter(\.stuck).count
         let holdCount = tasks.filter(\.hold).count
         let doneCount = tasks.filter { $0.stage >= 5 && !$0.stuck }.count
@@ -2821,7 +2781,9 @@ final class MimiBackstageViewController: NSViewController {
             : "在途 \(tasks.count) 项：\(stuckCount) 待确认 · \(holdCount) 暂挂 · \(activeCount) 执行中 · \(doneCount) 已完成"
         trunkLabel.stringValue = "● 任务明细（\(tasks.count)）"
         emptyLabel.textColor = theme.secondaryTextColor
-        emptyLabel.isHidden = !tasks.isEmpty
+        emptyLabel.isHidden = liveConsoleActive || !tasks.isEmpty
+        scrollView.isHidden = liveConsoleActive
+        consoleWebView?.isHidden = !liveConsoleActive
 
         if changed || (taskRows.isEmpty && !tasks.isEmpty) {
             rebuildTaskRows()
@@ -2850,11 +2812,12 @@ final class MimiBackstageViewController: NSViewController {
     }
 
     func targetPoint(forTaskId taskId: String?, in targetView: NSView) -> NSPoint {
-        if let id = taskId, let match = taskRows.first(where: { $0.task.id == id }) {
+        if !liveConsoleActive, let id = taskId, let match = taskRows.first(where: { $0.task.id == id }) {
             let pt = NSPoint(x: match.bounds.minX + 18, y: match.bounds.midY)
             return match.convert(pt, to: targetView)
         }
-        let fallback = NSPoint(x: view.bounds.minX + 24, y: view.bounds.maxY - 96)
+        let fallbackY = liveConsoleActive ? (view.bounds.maxY - 120) : (view.bounds.maxY - 96)
+        let fallback = NSPoint(x: view.bounds.minX + 24, y: fallbackY)
         return view.convert(fallback, to: targetView)
     }
 
@@ -3622,7 +3585,7 @@ final class MimiTaskDetailPanel: NSPanel {
         btnRow.orientation = .horizontal
         btnRow.spacing = 8
 
-        for (title, act) in [("复制", "copy"), ("暂挂", "hold"), ("重派", "redo"), ("停止", "stop"), ("关闭", "close")] {
+        for (title, act) in [("复制", "copy"), ("先放着", "hold"), ("恢复", "resume"), ("重派", "redo"), ("停止", "stop"), ("关闭", "close")] {
             let b = NSButton(title: title, target: self, action: #selector(handleButton(_:)))
             b.bezelStyle = .rounded
             b.identifier = NSUserInterfaceItemIdentifier(act)
@@ -4099,6 +4062,7 @@ final class MimiSplitViewController: NSSplitViewController {
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, URLSessionTaskDelegate {
     var window: NSWindow!
     var web: WKWebView!
+    private var backstageConsoleWeb: WKWebView!
     var host: Process?
     var healthTimer: Timer?
     var configurationCheckPending = false
@@ -4202,6 +4166,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         web.navigationDelegate = self
         web.uiDelegate = self
 
+        backstageConsoleWeb = WKWebView(frame: .zero, configuration: config)
+        backstageConsoleWeb.navigationDelegate = self
+        backstageConsoleWeb.uiDelegate = self
+
         buildNativeDesktopWindow()
         installMainMenu()
         registerAccessibilityObservers()
@@ -4228,8 +4196,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         (() => {
           try {
             const params = new URLSearchParams(window.location.search || '');
-            if (params.get('workspace') !== 'workshop') {
+            const ws = params.get('workspace');
+            const surface = params.get('surface');
+            if (ws !== 'workshop' && surface !== 'console') {
               document.documentElement.dataset.mimiDesktopNative = 'macos';
+            }
+            if (surface === 'console') {
+              document.documentElement.dataset.mimiSurface = 'console';
             }
           } catch (_) {}
           let seq = 0, pending = {};
@@ -4274,6 +4247,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             openWorkshopWindow() {
               postHost({op:'open_workshop_window'});
             },
+            notifyConsoleReady() {
+              postHost({op:'console_ready'});
+            },
+            notifyWorkshopChanged(detail = {}) {
+              postHost({op:'workshop_changed', detail: detail && typeof detail === 'object' ? detail : {}});
+            },
             setTheme(opts = {}) {
               postHost({op:'set_theme', opts: opts && typeof opts === 'object' ? opts : {}});
             },
@@ -4308,12 +4287,14 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                 :root[data-mimi-desktop-native="macos"] body,
                 :root[data-mimi-desktop-native="macos"] *,
                 :root[data-workspace="workshop"] *,
-                :root[data-mimi-workspace="workshop"] * {
+                :root[data-mimi-workspace="workshop"] *,
+                :root[data-mimi-surface="console"] * {
                   scrollbar-width: none !important;
                 }
                 :root[data-mimi-desktop-native="macos"] *::-webkit-scrollbar,
                 :root[data-workspace="workshop"] *::-webkit-scrollbar,
-                :root[data-mimi-workspace="workshop"] *::-webkit-scrollbar {
+                :root[data-mimi-workspace="workshop"] *::-webkit-scrollbar,
+                :root[data-mimi-surface="console"] *::-webkit-scrollbar {
                   display: none !important;
                   width: 0 !important;
                   height: 0 !important;
@@ -4457,7 +4438,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
 
         sidebarVC = MimiSidebarViewController()
         frontstageVC = MimiFrontstageViewController(webView: web)
-        backstageVC = MimiBackstageViewController()
+        backstageVC = MimiBackstageViewController(consoleWebView: backstageConsoleWeb)
 
         splitController = MimiSplitViewController()
         splitController.splitView.dividerStyle = .thin
@@ -4559,7 +4540,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
 
         detailPanel = MimiTaskDetailPanel()
         detailPanel.onTaskAction = { [weak self] act, task in
-            self?.dispatchToWeb(action: "task_\(act)", payload: ["id": task.id])
+            self?.dispatchToWeb(action: "task_action", payload: ["action": act, "id": task.id, "attempt_id": task.attemptId])
         }
         detailPanel.onClosePanel = { [weak self] in
             if let self = self { self.window.makeFirstResponder(self.web) }
@@ -4609,6 +4590,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             self.shellState.activeNav = navId
             self.refreshUIState()
             self.dispatchToWeb(action: "navigate", payload: ["nav": navId])
+            if navId == "workshop" {
+                if self.backstageItem.isCollapsed && self.window.contentLayoutRect.width >= 1100 {
+                    self.toggleBackstageAction(explicit: true)
+                }
+                self.dispatchToTargetWeb(self.backstageConsoleWeb, action: "workshop_refresh", payload: [:])
+            }
         }
         sidebarVC.onSelectConversation = { [weak self] chatId in
             guard let self = self else { return }
@@ -4660,7 +4647,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             if action == "detail" {
                 self.presentTaskDetail(task, anchorView: anchor)
             } else {
-                self.dispatchToWeb(action: "task_\(action)", payload: ["id": task.id])
+                self.dispatchToWeb(action: "task_action", payload: ["action": action, "id": task.id, "attempt_id": task.attemptId])
             }
         }
 
@@ -4946,12 +4933,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             }
             lab.onPreviewDetailPanel = { [weak self] in
                 guard let self = self else { return }
-                let sample = self.shellState.tasks.first ?? MimiTaskItem(id: "LAB-1", name: "组件实验室 · 示例任务", stage: 3, status: "验收中", assignee: "w2", time: "10:15", stuck: false, hold: false, summary: "UNFROZEN_CANDIDATE NSPanel 预览", artifacts: ["preview.diff"])
+                let sample = self.shellState.tasks.first ?? MimiTaskItem(id: "LAB-1", name: "组件实验室 · 示例任务", stage: 3, status: "验收中", assignee: "w2", time: "10:15", stuck: false, hold: false, summary: "UNFROZEN_CANDIDATE NSPanel 预览", artifacts: ["preview.diff"], attemptId: "")
                 self.detailPanel.present(task: sample, theme: self.themeState, relativeTo: self.window)
             }
             lab.onPreviewDetailPopover = { [weak self] anchor in
                 guard let self = self else { return }
-                let sample = self.shellState.tasks.first ?? MimiTaskItem(id: "LAB-1", name: "组件实验室 · 示例任务", stage: 3, status: "验收中", assignee: "w2", time: "10:15", stuck: false, hold: false, summary: "UNFROZEN_CANDIDATE NSPopover 预览", artifacts: ["preview.diff"])
+                let sample = self.shellState.tasks.first ?? MimiTaskItem(id: "LAB-1", name: "组件实验室 · 示例任务", stage: 3, status: "验收中", assignee: "w2", time: "10:15", stuck: false, hold: false, summary: "UNFROZEN_CANDIDATE NSPopover 预览", artifacts: ["preview.diff"], attemptId: "")
                 self.presentTaskPopover(sample, relativeTo: anchor)
             }
             componentLabController = lab
@@ -4986,6 +4973,37 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         applyTheme(brand: brand, mode: mode, dispatchToJS: true)
     }
 
+    private func dispatchToTargetWeb(_ targetWeb: WKWebView?, action: String, payload: [String: Any]) {
+        guard !Self.deferredVoiceAsrActions.contains(action.lowercased()) else { return }
+        guard let targetWeb, isAllowedWebURL(targetWeb.url) else { return }
+        let payloadData = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
+        let payloadJSON = String(data: payloadData, encoding: .utf8) ?? "{}"
+        let actionData = (try? JSONSerialization.data(withJSONObject: [action])) ?? Data("[\"unknown\"]".utf8)
+        let actionLit = String(data: actionData, encoding: .utf8).map { String($0.dropFirst().dropLast()) } ?? "\"unknown\""
+        let js = "window.__mimiNativeDispatch?.(\(actionLit), \(payloadJSON));"
+        DispatchQueue.main.async {
+            targetWeb.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
+    private func loadBackstageConsole(origin baseOrigin: URL) {
+        var comps = URLComponents(url: baseOrigin, resolvingAgainstBaseURL: false)
+        comps?.queryItems = [URLQueryItem(name: "surface", value: "console")]
+        if let target = comps?.url {
+            backstageConsoleWeb?.load(URLRequest(url: target, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15))
+        }
+    }
+
+    private func appearanceDispatchPayload() -> [String: Any] {
+        [
+            "brand": themeState.brand.rawValue,
+            "colorTheme": themeState.brand.rawValue,
+            "themeMode": themeState.mode.rawValue,
+            "theme": themeState.isDark ? "dark" : "",
+            "reduceTransparency": effectiveReduceTransparency
+        ]
+    }
+
     private func applyTheme(brand: MimiBrand, mode: MimiAppearanceMode, dispatchToJS: Bool) {
         themeState = MimiThemeState(brand: brand, mode: mode)
         applyNativeThemeAndCandidates()
@@ -4993,19 +5011,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             wsWin.appearance = mode == .dark ? NSAppearance(named: .darkAqua) : NSAppearance(named: .aqua)
         }
         if dispatchToJS {
-            let appearancePayload: [String: Any] = [
-                "brand": brand.rawValue,
-                "colorTheme": brand.rawValue,
-                "themeMode": mode.rawValue,
-                "theme": mode == .dark ? "dark" : "",
-                "reduceTransparency": effectiveReduceTransparency
-            ]
+            let appearancePayload = appearanceDispatchPayload()
             dispatchToWeb(action: "set_appearance", payload: appearancePayload)
-            if let wsWeb = workshopWindowController?.webView,
-               let data = try? JSONSerialization.data(withJSONObject: ["action": "set_appearance", "payload": appearancePayload]),
-               let json = String(data: data, encoding: .utf8) {
-                wsWeb.evaluateJavaScript("window.__mimiNativeDispatch&&window.__mimiNativeDispatch(\(json));")
-            }
+            dispatchToTargetWeb(backstageConsoleWeb, action: "set_appearance", payload: appearancePayload)
+            dispatchToTargetWeb(workshopWindowController?.webView, action: "set_appearance", payload: appearancePayload)
         }
     }
 
@@ -5247,9 +5256,20 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                     }
                 }
             case "sync_shell_state":
-                guard !blockWebShellSync else { return }
+                guard !blockWebShellSync, message.webView === self.web else { return }
                 if let dict = body["state"] as? [String: Any] {
                     applySyncedShellState(dict)
+                }
+            case "console_ready":
+                if message.webView === backstageConsoleWeb {
+                    backstageVC.setLiveConsoleActive(true)
+                    dispatchToTargetWeb(backstageConsoleWeb, action: "set_appearance", payload: appearanceDispatchPayload())
+                }
+            case "workshop_changed":
+                let detail = (body["detail"] as? [String: Any]) ?? [:]
+                let targets: [WKWebView?] = [self.web, self.backstageConsoleWeb, self.workshopWindowController?.webView]
+                for target in targets where target != nil && target !== message.webView {
+                    self.dispatchToTargetWeb(target, action: "workshop_refresh", payload: detail)
                 }
             case "open_task_detail":
                 if let dict = body["task"] as? [String: Any], let task = MimiTaskItem.from(dict: dict) {
@@ -5289,7 +5309,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                     applyTheme(brand: brand, mode: mode, dispatchToJS: false)
                 }
             case "toggle_backstage":
-                guard !blockWebShellSync else { return }
+                guard !blockWebShellSync, message.webView === self.web else { return }
                 toggleBackstageAction(explicit: body["visible"] as? Bool)
             default:
                 break
@@ -5693,6 +5713,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                 self.web.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) {
                     guard self.trustedListener() else { self.message("Mimi disconnected. Choose Start Mimi to try again. / 秘秘已断开，请选择启动秘秘重试。 "); return }
                     self.web.load(URLRequest(url: self.origin, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15))
+                    self.loadBackstageConsole(origin: self.origin)
                 }
             }
         }
@@ -5728,21 +5749,16 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             let cb = onAcceptancePageLoaded
             onAcceptancePageLoaded = nil
             cb?()
+        } else if webView === backstageConsoleWeb {
+            if acceptanceConfigPath != nil {
+                webView.evaluateJavaScript(dismissOverviewJS)
+            }
+            dispatchToTargetWeb(webView, action: "set_appearance", payload: appearanceDispatchPayload())
         } else if webView === workshopWindowController?.webView {
             if acceptanceConfigPath != nil {
                 webView.evaluateJavaScript(dismissOverviewJS)
             }
-            let appearancePayload: [String: Any] = [
-                "brand": themeState.brand.rawValue,
-                "colorTheme": themeState.brand.rawValue,
-                "themeMode": themeState.mode.rawValue,
-                "theme": themeState.isDark ? "dark" : "",
-                "reduceTransparency": effectiveReduceTransparency
-            ]
-            if let data = try? JSONSerialization.data(withJSONObject: ["action": "set_appearance", "payload": appearancePayload]),
-               let json = String(data: data, encoding: .utf8) {
-                webView.evaluateJavaScript("window.__mimiNativeDispatch&&window.__mimiNativeDispatch(\(json));")
-            }
+            dispatchToTargetWeb(webView, action: "set_appearance", payload: appearanceDispatchPayload())
         }
     }
 
@@ -6321,6 +6337,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
 
         let loadWeb = {
             _ = self.web.load(URLRequest(url: targetURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15))
+            self.loadBackstageConsole(origin: targetURL)
         }
         if let cookieVal = cfg["cookie_value"] as? String, !cookieVal.isEmpty,
            let cookie = HTTPCookie(properties: [
@@ -6364,6 +6381,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         var normalBeamTelemetry: [String: Any] = [:]
         var appearanceVariants: [String: [String: Any]] = [:]
         var recordingMeta: [String: Any]? = nil
+        var workshopEntryParity: [String: Any] = [:]
 
         func recordCap(_ id: String, window targetWin: NSWindow, subdir: String = "shots") {
             let item = self.captureWindowImage(window: targetWin, scenario: id, outputDir: outDir, enabled: captureScreens, subdir: subdir)
@@ -6524,6 +6542,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                         ]
                         telemetry["beam_telemetry"] = normalBeamTelemetry.isEmpty ? self.beamOverlay.lastBeamTelemetry : normalBeamTelemetry
                         telemetry["replay_on_reload"] = false
+                        if !workshopEntryParity.isEmpty {
+                            telemetry["workshop_entry_parity"] = workshopEntryParity
+                        }
 
                         let homeShot = "shots/wide_1440_empty_home.png"
                         let activeShot = "shots/wide_1440_active_tasks.png"
@@ -6897,7 +6918,192 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                                                                                                         labWin.contentView?.layoutSubtreeIfNeeded()
                                                                                                         recordCap("component_lab_unfrozen", window: labWin)
                                                                                                     }
-                                                                                                    finishAcceptanceTelemetry()
+
+                                                                                                    // 9. Cross-Entry Same-Task Parity Verification (Main Window 工坊 c0 & 秘秘 mimi <-> Independent Workshop)
+                                                                                                    func waitWebBool(_ targetWeb: WKWebView?, _ expr: String, maxTries: Int = 50, interval: TimeInterval = 0.14, done: @escaping (Bool) -> Void) {
+                                                                                                        guard let targetWeb else { done(false); return }
+                                                                                                        func poll(_ attempt: Int) {
+                                                                                                            targetWeb.evaluateJavaScript(expr) { val, _ in
+                                                                                                                if let ok = val as? Bool, ok {
+                                                                                                                    done(true)
+                                                                                                                } else if attempt + 1 >= maxTries {
+                                                                                                                    done(false)
+                                                                                                                } else {
+                                                                                                                    after(interval) { poll(attempt + 1) }
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                        poll(0)
+                                                                                                    }
+
+                                                                                                    func evalStr(_ targetWeb: WKWebView?, _ expr: String, done: @escaping (String) -> Void) {
+                                                                                                        guard let targetWeb else { done(""); return }
+                                                                                                        targetWeb.evaluateJavaScript(expr) { val, _ in
+                                                                                                            done((val as? String) ?? "")
+                                                                                                        }
+                                                                                                    }
+
+                                                                                                    self.componentLabController?.window?.orderOut(nil)
+                                                                                                    self.blockWebShellSync = false
+                                                                                                    self.window.makeKeyAndOrderFront(nil)
+                                                                                                    self.backstageConsoleWeb?.evaluateJavaScript(dismissIntroJS)
+
+                                                                                                    self.savedSidebarWidth = 232
+                                                                                                    self.savedBackstageWidth = 290
+                                                                                                    self.isAdjustingSplitPanes = true
+                                                                                                    self.sidebarItem.isCollapsed = false
+                                                                                                    self.backstageItem.isCollapsed = false
+                                                                                                    self.isAdjustingSplitPanes = false
+                                                                                                    self.restoreSavedPanePositions()
+                                                                                                    self.enforceResponsiveLayout()
+
+                                                                                                    self.sidebarVC.onSelectNav?("workshop")
+                                                                                                    waitWebBool(self.web, "window.ui26?.ctx?.prototype?.get?.('view') === 'c0'") { _ in
+                                                                                                        waitWebBool(self.backstageConsoleWeb, "Boolean(document.querySelector('[data-u17] button[data-act=\"hold\"][data-id=\"ws-task-1\"]') && document.querySelector('[data-u17] button[data-act=\"workshop:resume\"][data-id=\"ws-task-1\"]') && document.querySelector('#p-body .lane[data-task-id=\"ws-task-1\"]'))") { consoleHasControls in
+                                                                                                            evalStr(self.web, "String(window.ui26?.ctx?.prototype?.get?.('view') || '')") { mainWorkshopView in
+                                                                                                                evalStr(self.workshopWindowController?.webView, "String(window.ui26?.ctx?.prototype?.get?.('view') || '')") { indWorkshopView in
+                                                                                                                    self.window.contentView?.layoutSubtreeIfNeeded()
+                                                                                                                    self.window.makeKeyAndOrderFront(nil)
+                                                                                                                    recordCap("main_window_workshop_c0", window: self.window)
+
+                                                                                                                    self.sidebarVC.onSelectNav?("mimi")
+                                                                                                                    waitWebBool(self.web, "window.ui26?.ctx?.prototype?.get?.('view') === 'mimi'") { _ in
+                                                                                                                        waitWebBool(self.backstageConsoleWeb, "Boolean(document.querySelector('[data-u17] button[data-act=\"hold\"][data-id=\"ws-task-1\"]') && document.querySelector('[data-u17] button[data-act=\"workshop:resume\"][data-id=\"ws-task-1\"]'))") { mimiConsoleOk in
+                                                                                                                            evalStr(self.web, "String(window.ui26?.ctx?.prototype?.get?.('view') || '')") { mainMimiView in
+                                                                                                                                self.window.contentView?.layoutSubtreeIfNeeded()
+                                                                                                                                self.window.makeKeyAndOrderFront(nil)
+                                                                                                                                recordCap("main_window_mimi_console", window: self.window)
+
+                                                                                                                                self.sidebarVC.onSelectNav?("workshop")
+                                                                                                                                after(0.25) {
+                                                                                                                                    let dispatchTask2JS = "const res = await window.ui26.ctx.dispatch('task:redo', { id: 'ws-task-2', runner_ref: 'worker' }); return Boolean(res && res.status === 'started');"
+                                                                                                                                    self.backstageConsoleWeb?.callAsyncJavaScript(dispatchTask2JS, arguments: [:], in: nil, in: .page) { dispatchRes in
+                                                                                                                                        let dispatchStartedFromMain = (try? dispatchRes.get() as? Bool) ?? false
+                                                                                                                                        let progressExpr = "(() => { const l = document.querySelector('#p-body .lane[data-task-id=\"ws-task-2\"]'); return Boolean(l && Number(l.dataset.stageAt) >= 1); })()"
+                                                                                                                                        waitWebBool(self.backstageConsoleWeb, progressExpr) { progressObservedInMain in
+                                                                                                                                            waitWebBool(self.workshopWindowController?.webView, progressExpr) { progressObservedInInd in
+                                                                                                                                                let readBackendAttemptJS = "const r = await fetch('/api/features/workshop_hold_stop/snapshot?repo_id=mimi-workspace', {credentials:'include'}); const d = await r.json(); const t = (d.tasks || []).find(x => x.spec?.task_id === 'ws-task-2'); return Boolean(t && t.current_attempt_id);"
+                                                                                                                                                self.workshopWindowController?.webView.callAsyncJavaScript(readBackendAttemptJS, arguments: [:], in: nil, in: .page) { attemptRes in
+                                                                                                                                                    let backendAttemptRecorded = (try? attemptRes.get() as? Bool) ?? false
+
+                                                                                                                                                    let holdReason = "主窗口先放着-parity"
+                                                                                                                                                    let triggerHoldJS = """
+                                                                                                                                                    (() => {
+                                                                                                                                                      const inp = [...document.querySelectorAll('[data-u17-reason]')].find(el => el.dataset.taskId === 'ws-task-1') || document.querySelector('[data-u17-reason]');
+                                                                                                                                                      if (inp) {
+                                                                                                                                                        inp.value = '主窗口先放着-parity';
+                                                                                                                                                        inp.dispatchEvent(new Event('input', {bubbles: true}));
+                                                                                                                                                      }
+                                                                                                                                                      const btn = document.querySelector('[data-u17] button[data-act="hold"][data-id="ws-task-1"]');
+                                                                                                                                                      if (!btn) return false;
+                                                                                                                                                      btn.click();
+                                                                                                                                                      return true;
+                                                                                                                                                    })()
+                                                                                                                                                    """
+                                                                                                                                                    self.backstageConsoleWeb?.evaluateJavaScript(triggerHoldJS) { _, _ in
+                                                                                                                                                        waitWebBool(self.workshopWindowController?.webView, "(document.body?.innerText || '').includes('先放着：') && (document.body?.innerText || '').includes('主窗口先放着-parity')") { heldObservedInInd in
+                                                                                                                                                            waitWebBool(self.backstageConsoleWeb, "(document.body?.innerText || '').includes('先放着：') && (document.body?.innerText || '').includes('主窗口先放着-parity')") { heldObservedInMain in
+                                                                                                                                                                let readBackendHeldJS = "const r = await fetch('/api/features/workshop_hold_stop/snapshot?repo_id=mimi-workspace', {credentials:'include'}); const d = await r.json(); const t = (d.tasks || []).find(x => x.spec?.task_id === 'ws-task-1'); const h = (d.holds || []).find(x => x?.task_id === 'ws-task-1' && x?.active === true); return Boolean(t && (t.admission_held === true || h));"
+                                                                                                                                                                self.workshopWindowController?.webView.callAsyncJavaScript(readBackendHeldJS, arguments: [:], in: nil, in: .page) { holdRes in
+                                                                                                                                                                    let backendHeld = (try? holdRes.get() as? Bool) ?? false
+                                                                                                                                                                    self.window.contentView?.layoutSubtreeIfNeeded()
+                                                                                                                                                                    self.window.makeKeyAndOrderFront(nil)
+                                                                                                                                                                    recordCap("parity_held_main_window", window: self.window)
+                                                                                                                                                                    if let wsWin = self.workshopWindowController?.window {
+                                                                                                                                                                        wsWin.contentView?.layoutSubtreeIfNeeded()
+                                                                                                                                                                        wsWin.makeKeyAndOrderFront(nil)
+                                                                                                                                                                        recordCap("parity_held_independent_workshop", window: wsWin)
+                                                                                                                                                                    }
+
+                                                                                                                                                                    let triggerResumeJS = """
+                                                                                                                                                                    (() => {
+                                                                                                                                                                      const btn = document.querySelector('[data-u17] button[data-act="workshop:resume"][data-id="ws-task-1"]');
+                                                                                                                                                                      if (!btn) return false;
+                                                                                                                                                                      btn.click();
+                                                                                                                                                                      return true;
+                                                                                                                                                                    })()
+                                                                                                                                                                    """
+                                                                                                                                                                    self.workshopWindowController?.webView.evaluateJavaScript(triggerResumeJS) { _, _ in
+                                                                                                                                                                        waitWebBool(self.backstageConsoleWeb, "!(document.body?.innerText || '').includes('主窗口先放着-parity')") { resumedObservedInMain in
+                                                                                                                                                                            waitWebBool(self.workshopWindowController?.webView, "!(document.body?.innerText || '').includes('主窗口先放着-parity')") { resumedObservedInInd in
+                                                                                                                                                                                let readBackendResumedJS = "const r = await fetch('/api/features/workshop_hold_stop/snapshot?repo_id=mimi-workspace', {credentials:'include'}); const d = await r.json(); const t = (d.tasks || []).find(x => x.spec?.task_id === 'ws-task-1'); const h = (d.holds || []).find(x => x?.task_id === 'ws-task-1' && x?.active === true); return Boolean(t && t.admission_held !== true && !h);"
+                                                                                                                                                                                self.backstageConsoleWeb?.callAsyncJavaScript(readBackendResumedJS, arguments: [:], in: nil, in: .page) { resumeRes in
+                                                                                                                                                                                    let backendResumedClear = (try? resumeRes.get() as? Bool) ?? false
+                                                                                                                                                                                    self.window.contentView?.layoutSubtreeIfNeeded()
+                                                                                                                                                                                    self.window.makeKeyAndOrderFront(nil)
+                                                                                                                                                                                    recordCap("parity_resumed_main_window", window: self.window)
+                                                                                                                                                                                    if let wsWin = self.workshopWindowController?.window {
+                                                                                                                                                                                        wsWin.contentView?.layoutSubtreeIfNeeded()
+                                                                                                                                                                                        wsWin.makeKeyAndOrderFront(nil)
+                                                                                                                                                                                        recordCap("parity_resumed_independent_workshop", window: wsWin)
+                                                                                                                                                                                    }
+                                                                                                                                                                                    self.window.makeKeyAndOrderFront(nil)
+
+                                                                                                                                                                                    let ok = (mainWorkshopView == "c0")
+                                                                                                                                                                                        && (indWorkshopView == "c0")
+                                                                                                                                                                                        && (mainMimiView == "mimi")
+                                                                                                                                                                                        && consoleHasControls
+                                                                                                                                                                                        && mimiConsoleOk
+                                                                                                                                                                                        && dispatchStartedFromMain
+                                                                                                                                                                                        && progressObservedInMain
+                                                                                                                                                                                        && progressObservedInInd
+                                                                                                                                                                                        && backendAttemptRecorded
+                                                                                                                                                                                        && heldObservedInMain
+                                                                                                                                                                                        && heldObservedInInd
+                                                                                                                                                                                        && backendHeld
+                                                                                                                                                                                        && resumedObservedInInd
+                                                                                                                                                                                        && resumedObservedInMain
+                                                                                                                                                                                        && backendResumedClear
+                                                                                                                                                                                    workshopEntryParity = [
+                                                                                                                                                                                        "ok": ok,
+                                                                                                                                                                                        "task_id": "ws-task-1",
+                                                                                                                                                                                        "dispatch_task_id": "ws-task-2",
+                                                                                                                                                                                        "main_workshop_view": mainWorkshopView,
+                                                                                                                                                                                        "main_mimi_view": mainMimiView,
+                                                                                                                                                                                        "independent_workshop_view": indWorkshopView,
+                                                                                                                                                                                        "console_has_controls_in_workshop": consoleHasControls,
+                                                                                                                                                                                        "console_has_controls_in_mimi": mimiConsoleOk,
+                                                                                                                                                                                        "dispatch_started_from_main": dispatchStartedFromMain,
+                                                                                                                                                                                        "progress_observed_in_main": progressObservedInMain,
+                                                                                                                                                                                        "progress_observed_in_independent": progressObservedInInd,
+                                                                                                                                                                                        "backend_attempt_recorded": backendAttemptRecorded,
+                                                                                                                                                                                        "hold_reason": holdReason,
+                                                                                                                                                                                        "hold_observed_in_main": heldObservedInMain,
+                                                                                                                                                                                        "hold_observed_in_independent": heldObservedInInd,
+                                                                                                                                                                                        "backend_held": backendHeld,
+                                                                                                                                                                                        "resume_observed_in_independent": resumedObservedInInd,
+                                                                                                                                                                                        "resume_observed_in_main": resumedObservedInMain,
+                                                                                                                                                                                        "backend_resumed_clear": backendResumedClear,
+                                                                                                                                                                                        "screenshots": [
+                                                                                                                                                                                            "shots/main_window_workshop_c0.png",
+                                                                                                                                                                                            "shots/main_window_mimi_console.png",
+                                                                                                                                                             "shots/parity_held_main_window.png",
+                                                                                                                                                             "shots/parity_held_independent_workshop.png",
+                                                                                                                                                             "shots/parity_resumed_main_window.png",
+                                                                                                                                                             "shots/parity_resumed_independent_workshop.png"
+                                                                                                                                                                                        ]
+                                                                                                                                                                                    ]
+                                                                                                                                                                                    finishAcceptanceTelemetry()
+                                                                                                                                                                                }
+                                                                                                                                                                            }
+                                                                                                                                                                        }
+                                                                                                                                                                    }
+                                                                                                                                                                }
+                                                                                                                                                            }
+                                                                                                                                                        }
+                                                                                                                                                    }
+                                                                                                                                                }
+                                                                                                                                            }
+                                                                                                                                        }
+                                                                                                                                    }
+                                                                                                                                }
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
                                                                                                 }
                                                                                             }
                                                                                         }

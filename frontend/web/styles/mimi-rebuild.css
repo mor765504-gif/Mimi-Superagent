@@ -6006,6 +6006,74 @@ summary:focus-visible,
   background: #1C1C1E;
 }
 
+/* Native macOS Main Window Embedded Backstage Console Surface (?surface=console) */
+:root[data-mimi-surface="console"] body {
+  background: transparent;
+}
+
+:root[data-mimi-surface="console"] .app {
+  display: block;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0;
+  gap: 0;
+  min-height: 100vh;
+  background: transparent;
+}
+
+:root[data-mimi-surface="console"] .app > .roster,
+:root[data-mimi-surface="console"] .app > .sheet,
+:root[data-mimi-surface="console"] .app > .scrim,
+:root[data-mimi-surface="console"] .app > .today .t-close,
+:root[data-mimi-surface="console"] .shell-mode,
+:root[data-mimi-surface="console"] #overview-entry {
+  display: none !important;
+}
+
+:root[data-mimi-surface="console"] .app > .today {
+  display: flex;
+  position: static;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  height: 100vh;
+  padding: 4px 6px 12px;
+  background: transparent;
+  border-left: 0;
+  box-shadow: none;
+  transform: none;
+  visibility: visible;
+}
+
+:root[data-mimi-surface="console"] .app > .today > .today-in {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+:root[data-mimi-surface="console"] .app > .today .t-head {
+  padding: 4px 8px 8px;
+  border-bottom: 0;
+}
+
+:root[data-mimi-surface="console"] .app > .today .t-body {
+  padding: 0 4px 12px;
+  gap: 10px;
+}
+
+:root[data-mimi-surface="console"] .app > .today :is(.rt-card, .task-item, .notif-card, .t-card, .task) {
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(15, 23, 42, 0.05);
+}
+
+:root[data-theme="dark"][data-mimi-surface="console"] .app > .today :is(.rt-card, .task-item, .notif-card, .t-card, .task) {
+  background: rgba(28, 28, 30, 0.86);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
 :root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .scroll > .thread,
 :root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .composer {
   width: min(700px, calc(100% - 48px));

@@ -8,6 +8,22 @@ const say=(zh,en)=>language()==='en'?en:zh;
 const mounted = new WeakMap();
 const POLL_MS = 4000;
 const MAX_POLL_BACKOFF_MS = 30000;
+const isUnifiedConsole = (ctx, view, sub) => !sub && (view === 'c0' || (view === 'mimi' && !ctx.prototype.get('mimiOpen')));
+const broadcastRedoChanged = (ctx, detail = {}) => {
+  try { ctx.emit?.('workshop:changed', { ...detail, source: 'workshop_redo', local: true }); } catch {}
+  try {
+    const BC = ctx.root?.ownerDocument?.defaultView?.BroadcastChannel || globalThis.BroadcastChannel;
+    if (typeof BC === 'function') {
+      const ch = new BC('mimi-workshop-sync');
+      ch.postMessage({ type: 'workshop_changed', ...detail, at: Date.now() });
+      ch.close?.();
+    }
+  } catch {}
+  try {
+    const host = ctx.root?.ownerDocument?.defaultView?.__mimiHost || globalThis.__mimiHost;
+    host?.notifyWorkshopChanged?.(detail);
+  } catch {}
+};
 
 async function action(kind, payload, ctx) {
   const state = mounted.get(ctx);
@@ -26,6 +42,7 @@ async function action(kind, payload, ctx) {
   ctx.ui.toast(result.status==='started'?say(`已启动 ${result.linked?`关联任务 ${result.task_id} · `:''}${result.attempt_id}`,`Started ${result.linked?`linked task ${result.task_id} · `:''}${result.attempt_id}`):result.status==='collected'?(verification==='verified'?say('结果已收集 · 已验证','Result collected · verified'):verification==='unverified'?say('结果已收集 · 未验证','Result collected · unverified'):say('结果已收集 · 状态待核实','Result collected · status unknown')):result.status==='unknown'?say('回执未确认，续查同一次操作','Receipt unconfirmed; check the same operation'):say('等待结果，可继续查询','Waiting for result; continue checking'));
   await state.refresh();
   state.collected(result);
+  broadcastRedoChanged(ctx, { operation: kind, task_id: result.task_id, attempt_id: result.attempt_id, status: result.status });
   return result;
 }
 
@@ -154,7 +171,7 @@ export default {
   id: 'workshop_redo',
   async mount(ctx) {
     const stopCopy = mountCopy(ctx);
-    const docForTitle=ctx.root?.ownerDocument;const updateTitle=()=>{const title=ctx.slots['p-title'];if(!ctx.prototype.get('panelSub')&&ctx.prototype.get('view')==='c0' && ['任务','Tasks'].includes(title?.textContent))title.textContent=say('任务','Tasks');};docForTitle?.addEventListener('mimi:language',updateTitle);
+    const docForTitle=ctx.root?.ownerDocument;const updateTitle=()=>{const title=ctx.slots['p-title'];if(isUnifiedConsole(ctx,ctx.prototype.get('view'),ctx.prototype.get('panelSub')) && ['任务','Tasks'].includes(title?.textContent))title.textContent=say('任务','Tasks');};docForTitle?.addEventListener('mimi:language',updateTitle);
     const hostErrors=new WeakSet();
     const actionsCtx={...ctx,http:async(...args)=>{try{return await ctx.http(...args)}catch(error){if(error && typeof error==='object')hostErrors.add(error);throw error;}}};
     const state = {
@@ -200,10 +217,13 @@ export default {
         slot.dataset.taskId=task.id; slot.innerHTML=taskDetailBody(task);
         const field=slot.querySelector('[data-redo-goal]');
         if(field && draft!==undefined){field.value=draft;field.closest('details').open=!!wasOpen;if(focused){field.focus({preventScroll:true});field.setSelectionRange(start,end);}}
-      } else if (!sub && view === 'c0') {
+      } else if (isUnifiedConsole(ctx, view, sub)) {
         if (ctx.slots['p-title']) ctx.slots['p-title'].textContent = say('任务','Tasks');
         let slot=body.querySelector('[data-workshop-u18]');
-        if (!slot) {slot=body.ownerDocument.createElement('section');slot.dataset.workshopU18='';body.prepend(slot);}
+        if (!slot) {
+          for (const stale of body.querySelectorAll?.(':scope > .wlead, :scope > .lanes, :scope > .llegend') || []) stale.remove();
+          slot=body.ownerDocument.createElement('section');slot.dataset.workshopU18='';body.prepend(slot);
+        }
         slot.dataset.taskId='';
         if (state.error) {
           slot.innerHTML = `<p class="ro" role="alert">${escapeHTML(state.error.message)}</p><button data-act="workshop:refresh">${ui('重新连接任务','Reconnect tasks')}</button>`;
@@ -345,7 +365,7 @@ export default {
       ctx.on('shell:render-panel', renderPanel),
       ctx.on('shell:view', () => { resetFlights(); void state.refresh(); }),
       ctx.on('chat:accepted', sent),
-      ctx.on('workshop:changed', () => { void state.refresh(); }),
+      ctx.on('workshop:changed', d => { if (d?.source === 'workshop_redo' && d?.local === true) return; void state.refresh(); }),
       ctx.on('workshop:events', () => { void state.refresh(); }),
       ctx.on('workshop:acceptance', view => {
         if (disposed || !view?.task_id) return;
@@ -367,8 +387,8 @@ export default {
     const timer = setInterval(async () => {
       if (polling || disposed || doc?.visibilityState === 'hidden') return;
       if (state.nextPollAt && Date.now() < state.nextPollAt) return;
-      const sub=ctx.prototype.get('panelSub');
-      if ((sub && !sub.startsWith('tk:')) || ctx.prototype.get('view') !== 'c0') return;
+      const sub=ctx.prototype.get('panelSub'), curView=ctx.prototype.get('view');
+      if ((sub && !sub.startsWith('tk:')) || (!sub && !isUnifiedConsole(ctx, curView, sub))) return;
       polling = true;
       const seq = ++refreshSeq;
       try {

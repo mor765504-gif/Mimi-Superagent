@@ -270,7 +270,7 @@ export function renderMultiAgentCardHTML(cardData, { assetBase = '/web/assets/wa
       `<div class="mac-list" role="list">${rowsHTML}</div>` +
       `<footer class="mac-footer">` +
         `<span class="mac-footer-count">${card.totalCount} 项任务 · ${card.completedCount} 项已完成</span>` +
-        `<button type="button" class="mac-workshop-btn" data-mac-open-workshop="true" data-act="view" data-id="g1">工坊详情</button>` +
+        `<button type="button" class="mac-workshop-btn" data-mac-open-workshop="true" data-act="view" data-id="c0">工坊详情</button>` +
       `</footer>` +
     `</section>`
   );
@@ -403,10 +403,10 @@ export function mountMultiAgentCard(container, opts = {}) {
       if (typeof proto?.click === 'function') {
         proto.click(workshopBtn);
       } else if (typeof proto?.set === 'function') {
-        proto.set('view', 'g1');
+        proto.set('view', 'c0');
       }
       if (typeof onAction === 'function') {
-        await onAction({ type: 'open_workshop', target: 'g1', run_id: currentCard.run_id });
+        await onAction({ type: 'open_workshop', target: 'c0', run_id: currentCard.run_id });
       }
     }
   };

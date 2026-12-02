@@ -32,8 +32,19 @@ const isWorkshopWorkspace = (() => {
     return false;
   }
 })();
+const isConsoleSurface = (() => {
+  try {
+    return new URLSearchParams(globalThis.location?.search || '').get('surface') === 'console';
+  } catch {
+    return false;
+  }
+})();
 if (isWorkshopWorkspace) {
   document.documentElement.dataset.mimiWorkspace = 'workshop';
+  delete document.documentElement.dataset.mimiDesktopNative;
+}
+if (isConsoleSurface) {
+  document.documentElement.dataset.mimiSurface = 'console';
   delete document.documentElement.dataset.mimiDesktopNative;
 }
 const openingSplash = mountOpeningSplash({ doc: document });
@@ -318,12 +329,14 @@ try {
     catch(error) {failed.push('mimi_profiles');toastError(error,'账号配置未能加载，请重试。','Could not load profile settings. Please retry.');}
   }
   if(!stopped)await runtime.ctx.dispatch('chat:restore-selection');
-  if (!stopped && isWorkshopWorkspace) {
-    if (!context.fixture) {
-      for (const wsId of ['workshop_hold_stop', 'workshop_redo']) {
+  if (!stopped && !context.fixture) {
+    for (const wsId of ['workshop_hold_stop', 'workshop_redo']) {
+      if (!Array.isArray(context.features) || context.features.includes(wsId)) {
         try { await runtime.ensure(wsId); } catch {}
       }
     }
+  }
+  if (!stopped && (isWorkshopWorkspace || isConsoleSurface)) {
     runtime.ctx.prototype.call('go', 'c0');
     runtime.ctx.prototype.call('openPanel');
   }
@@ -339,6 +352,9 @@ try {
   });
   openingSplash?.markReady?.();
   runtime.ctx.emit('shell:ready', { mounted: [...runtime.mounted] });
+  if (isConsoleSurface) {
+    globalThis.__mimiHost?.notifyConsoleReady?.();
+  }
 } catch (error) {
   openingSplash?.fail?.();
   if (error.code !== 'RUNTIME_DISPOSED') {

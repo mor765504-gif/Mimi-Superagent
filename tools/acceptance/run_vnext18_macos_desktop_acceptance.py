@@ -82,7 +82,7 @@ from deploy.mimi_cli.ota_client import OtaClient  # noqa: E402
 from deploy.mimi_cli.ota_publisher import AdminAuthRegistry, OtaPublisher  # noqa: E402
 from deploy.mimi_cli.ui26_connections import compose as compose_connections  # noqa: E402
 from deploy.mimi_cli.ui26_host import MemoryPort, NativeTransport, ScopedFeed  # noqa: E402
-from engineering.parallel_control.contracts import RegisterTask, TaskSpec  # noqa: E402
+from engineering.parallel_control.contracts import RegisterTask, TaskSpec, Transition  # noqa: E402
 from engineering.parallel_control.mimi_native_eval_runner import (  # noqa: E402
     _deepseek_http_transport,
     resolve_local_deepseek_credential,
@@ -1040,6 +1040,20 @@ def _start_real_backend(
             )
         ),
     )
+    ws_host.dispatch(
+        "register_task",
+        RegisterTask(
+            task=TaskSpec(
+                task_id="ws-task-2",
+                repo_id=ws_host.repo_id,
+                goal="VNext18 跨入口派工与进度同步核验",
+                acceptance_refs=("unit", "smoke"),
+                base_sha=ws_host.run.combined_sha,
+                write_set=("src",),
+            )
+        ),
+    )
+    ws_host.dispatch("transition", Transition(entity_kind="task", entity_id="ws-task-2", state="READY"))
 
     ident = {"authenticated": True, "principal": principal, "profile": "default", "roles": ["owner"], "allowed_sessions": [live_sid]}
     connections_sources[(principal, "default")] = {
@@ -1244,6 +1258,7 @@ def run_desktop_acceptance(
         "unfrozen_candidates": unfrozen_candidates,
         "confirmed_32_audit": telemetry.get("confirmed_32_audit") or {},
         "macd_evidence": telemetry.get("macd_evidence") or {},
+        "workshop_entry_parity": telemetry.get("workshop_entry_parity") or {},
         "artifact_sha256": artifact_hashes,
     }
 
@@ -1281,6 +1296,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         and receipt.get("launch_result", {}).get("exit_code") == 0
         and receipt.get("app_bundle", {}).get("codesign_verified") is True
         and receipt.get("geometry_measurements", {}).get("ok") is True
+        and receipt.get("workshop_entry_parity", {}).get("ok") is True
     )
     print(
         json.dumps(
@@ -1293,6 +1309,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "telemetry_present": receipt.get("telemetry_present"),
                 "launch_exit_code": receipt.get("launch_result", {}).get("exit_code"),
                 "geometry_ok": receipt.get("geometry_measurements", {}).get("ok"),
+                "workshop_entry_parity_ok": receipt.get("workshop_entry_parity", {}).get("ok"),
                 "live_genui_status": receipt.get("live_backend", {}).get("genui", {}).get("live_genui_status"),
             },
             indent=2,

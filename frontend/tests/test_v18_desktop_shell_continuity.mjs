@@ -577,17 +577,19 @@ test('1. Desktop Sidebar 4-Nav (S03/S07/S10), Zero Feature Loss, Pinned/Recent S
       assert.ok(env.document.querySelector('#list [data-list-key="agents"] [data-act="open-agent-creator"]'), 'Agents section + creator trigger rendered below More');
       assert.ok(env.document.querySelector('#list [data-list-key="agents"] .rs-agent-row .wanzi-avatar'), 'Sidebar agent rows render Wanzi avatars');
 
-      // Routing checks for 秘秘, 工坊, 资料库
+      // Routing checks for 秘秘, 工坊, 资料库 (both 工坊 and 秘秘 converge on c0 / unified console)
       const flush = () => new Promise(r => setTimeout(r, 0));
       primaryNavs[1].click(); // 工坊
       await flush();
-      assert.equal(['c0', 'g1'].includes(api.get('view')), true);
+      assert.equal(api.get('view'), 'c0');
       primaryNavs[2].click(); // 资料库
       await flush();
       assert.equal(api.get('view'), 'a2');
       primaryNavs[0].click(); // 秘秘
       await flush();
       assert.equal(api.get('view'), 'mimi');
+      assert.equal(env.document.getElementById('p-title')?.textContent, '任务', 'mimi view renders unified 任务 console instead of brief when !mimiOpen');
+      assert.equal(Boolean(env.document.querySelector('#p-body [data-runtime-log-fold]')), true, 'mimi view renders unified workshop runtime log fold when !mimiOpen');
 
       // More menu (S10) opens popover with all 9 routes
       const moreBtn = env.document.querySelector('#list [data-act="desktop-more"]');
@@ -934,7 +936,7 @@ test('5. MACD09 Continuity across __mimiNativeDispatch (navigate, appearance, ba
 
       // Navigate to workshop -> write different draft -> change appearance -> toggle backstage -> search -> back to mimi
       assert.equal(env.view.__mimiNativeDispatch('navigate', { view: 'workshop' }), true);
-      assert.equal(['c0', 'g1'].includes(api.get('view')), true);
+      assert.equal(api.get('view'), 'c0');
       assert.equal(input.value, '');
       input.value = 'Workshop draft';
       scroller.scrollTop = 95;

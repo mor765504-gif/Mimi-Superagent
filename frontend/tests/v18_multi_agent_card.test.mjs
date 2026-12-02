@@ -437,7 +437,7 @@ test('WP-2B 5: multi-agent-card renders Wanzi avatars, 6 status pills, XSS escap
   assert.match(html, /等待授权/);
   assert.match(html, /已停止/);
   assert.match(html, /6 项任务 · 1 项已完成/);
-  assert.match(html, /data-mac-open-workshop="true"[^>]*data-act="view"[^>]*data-id="g1"/);
+  assert.match(html, /data-mac-open-workshop="true"[^>]*data-act="view"[^>]*data-id="c0"/);
 
   // Mount & test interactive drawer, steer/stop/resume, Workshop click, and beam transitions
   resetCollabBeamHistory();
@@ -478,7 +478,7 @@ test('WP-2B 5: multi-agent-card renders Wanzi avatars, 6 status pills, XSS escap
   assert.equal(httpCalls[0].req.body.context, '请补充2025年数据');
   assert.equal(httpCalls[1].url, '/api/features/workshop_hold_stop/stop');
   assert.equal(httpCalls[2].url, '/api/features/workshop_hold_stop/resume');
-  assert.deepEqual(protoClicks, ['g1']);
+  assert.deepEqual(protoClicks, ['c0']);
   assert.equal(actions.map(a => a.type).join(','), 'steer,stop,resume,open_workshop');
 
   // Beam transitions: idle -> running (dispatch), running -> done (recycle), coldLoad=true suppressed

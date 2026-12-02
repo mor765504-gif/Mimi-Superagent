@@ -76,9 +76,17 @@ const isWorkshopWorkspace=()=>{
  if(document.documentElement?.dataset?.mimiWorkspace==='workshop'||document.documentElement?.dataset?.workspace==='workshop')return true;
  try{return new URLSearchParams(globalThis.location?.search||'').get('workspace')==='workshop';}catch{return false;}
 };
+const isConsoleSurface=()=>{
+ if(document.documentElement?.dataset?.mimiSurface==='console')return true;
+ try{return new URLSearchParams(globalThis.location?.search||'').get('surface')==='console';}catch{return false;}
+};
 if(isWorkshopWorkspace()){
  document.documentElement.dataset.mimiWorkspace='workshop';
  document.documentElement.dataset.workspace='workshop';
+ delete document.documentElement.dataset.mimiDesktopNative;
+}
+if(isConsoleSurface()){
+ document.documentElement.dataset.mimiSurface='console';
  delete document.documentElement.dataset.mimiDesktopNative;
 }
 const ST={ok:'var(--ok)',busy:'var(--busy)',rest:'var(--rest)',bad:'var(--bad)'};
@@ -235,12 +243,13 @@ function applyCalm(){
  const A=app.classList, small=isSmall(), wide=isWide(), mimiView=isMimiView();
  const hasTasks=hasActiveBackstageTasks();
  const dshOpen=app.dataset?.dshResourceOpen==='true';
- const explicitOpen=dshOpen||Boolean(panelSub)||mimiOpen||(view==='org'&&Boolean(orgSel))||isWorkshopWorkspace();
+ const forcedConsole=isWorkshopWorkspace()||isConsoleSurface();
+ const explicitOpen=dshOpen||Boolean(panelSub)||mimiOpen||(view==='org'&&Boolean(orgSel))||forcedConsole;
  const manual=manualBackstageByView.get(view);
  const blockedByApproval=hasOpenInlineApprovalOrAlert();
  if(!small){
-  const shouldShow=explicitOpen?(dshOpen||manual!=='collapsed'||Boolean(panelSub)||mimiOpen||isWorkshopWorkspace()):(hasTasks?manual!=='collapsed':manual==='expanded');
-  const autoHidden=!shouldShow&&!hasTasks&&!explicitOpen&&manual!=='expanded';
+  const shouldShow=explicitOpen?(dshOpen||manual!=='collapsed'||Boolean(panelSub)||mimiOpen||forcedConsole):(view==='c0'?manual!=='collapsed':(hasTasks?manual!=='collapsed':manual==='expanded'));
+  const autoHidden=!shouldShow&&!hasTasks&&!explicitOpen&&manual!=='expanded'&&view!=='c0';
   app.dataset.desktopBackstageAutoHidden=autoHidden?'true':'false';
   app.dataset.backstageEmpty=autoHidden?'true':'false';
   app.dataset.desktopEmptyHome=String(mimiView&&!hasActiveThreadMessages());
@@ -272,7 +281,7 @@ function renderAttach(){ const el=$('#attach'); if(el) el.innerHTML=attached.map
 let recT=0, recS=0;
 function startRec(){ if(FIRST_RELEASE_ASR_DEFERRED){ $('#comp')?.classList?.remove('recording'); return {ok:false,status:'DEFERRED_BY_USER'}; } $('#comp').classList.add('recording'); setMood('listening'); recS=0; $('#rec-time').textContent='0:00'; recT=setInterval(()=>{ recS++; $('#rec-time').textContent='0:'+String(recS).padStart(2,'0'); if(recS>=30) stopRec() },1000) }
 function stopRec(){ clearInterval(recT); recT=0; $('#comp')?.classList?.remove('recording'); setMood('idle'); if(FIRST_RELEASE_ASR_DEFERRED){ return {ok:false,status:'DEFERRED_BY_USER'}; } input.value='帮我看看今天有什么'; grow(); $('#comp').classList.add('has-text'); input.focus() }
-let view=isWorkshopWorkspace()?'c0':'mimi', panelSub=null, q='', syncShellTimer=0;
+let view=(isWorkshopWorkspace()||isConsoleSurface())?'c0':'mimi', panelSub=null, q='', syncShellTimer=0;
 const THREADS={};
 
 
@@ -503,8 +512,8 @@ function needYou(){ return FLAGS.filter(f=>!f.st).length }
 function decisions(){
  const out=[];
  Object.entries(THREADS).forEach(([id,ms])=>(ms||[]).forEach(m=>{ if(m.ask&&!m.ask.state) out.push({view:id,title:m.ask.title||String(m.text||'').split(/[\n。]/)[0]}) }));
- TASKS.filter(t=>t.stuck).forEach(t=>out.push({view:'g1',title:t.name}));
- FLAGS.filter(f=>!f.st).forEach(f=>out.push({view:'g1',title:f.kind}));
+ TASKS.filter(t=>t.stuck).forEach(t=>out.push({view:'c0',title:t.name}));
+ FLAGS.filter(f=>!f.st).forEach(f=>out.push({view:'c0',title:f.kind}));
  return out;
 }
 
@@ -771,7 +780,7 @@ function buildSidebarAgentEntries(){
  };
  const tile=(act,id,ico,tone,name,n,hot,current)=>`<button class="rs-tile" data-act="${act}"${id?` data-id="${id}"`:''} data-tone="${tone}" aria-current="${current}" aria-label="${name}${n?'，'+n:''}"><span class="rs-tile-ic">${ic(ico,'ico')}</span><span class="l">${name}</span><span class="n${hot?' hot':''}">${n||''}</span></button>`;
  const running=TASKS.filter(t=>typeof t.at==='number'?t.at<5:!['ACCEPTED','CANCELLED'].includes(t.state)).length, unread=FEED.filter(f=>f.unread).length;
- const inTasks=view==='g1'||view==='c0'||panelSub==='workers';
+ const inTasks=view==='c0'||panelSub==='workers';
  const rawTalkItems=[
   ...SIDES.map(x=>({id:x.id,name:x.name,t:x.t,act:x.act,sym:'i-nav-chat',unread:!!x.unread,attention:!!x.attention})),
   ...GROUPS.filter(g=>g.id!=='g1').map(g=>({id:g.id,name:g.name,t:g.t,act:g.act,sym:'i-nav-group',unread:!!g.unread,attention:!!g.attention}))
@@ -784,7 +793,7 @@ function buildSidebarAgentEntries(){
  const pinnedTalks=pinnedIds.map((id,idx)=>{ const x=talkMap.get(id); return chat(x.id,x.name,x.t,x.act,x.sym,{pinned:true,pinIdx:idx,pinCount:pinnedIds.length,unread:x.unread,attention:x.attention}); });
  const recentTalks=allTalkItems.filter(x=>!pinnedSet.has(x.id)).map(x=>chat(x.id,x.name,x.t,x.act,x.sym,{pinned:false,unread:x.unread,attention:x.attention}));
  if(!isSmall()){
-  const workshopId=grp('g1')?'g1':'c0';
+  const workshopId='c0';
   const desktopTile=(navKey,act,id,ico,tone,name,n,hot,current,extraAttr='')=>`<button type="button" class="rs-tile" data-desktop-nav="${navKey}"${act?` data-act="${act}"`:''}${id?` data-id="${id}"`:''}${extraAttr} data-tone="${tone}" aria-current="${current}" aria-label="${esc(name+(n?'，'+n:''))}"><span class="rs-tile-ic">${ic(ico,'ico')}</span><span class="l">${esc(name)}</span><span class="n${hot?' hot':''}">${n||''}</span></button>`;
   const mimiLabel=en?'Mimi':'秘秘';
   const workshopLabel=en?'Workshop':'工坊';
@@ -802,7 +811,7 @@ function buildSidebarAgentEntries(){
   h+=`</div>`;
   if(inTasks){
    const runCount=WORKERS.filter(w=>w.st==='run').length;
-   h+=`<div class="rs-subs">${grp('g1')?`<button class="rs-sub" data-act="view" data-id="c0" aria-current="${view==='c0'&&panelSub!=='workers'}"><b>${esc(bot("c0").name)}</b></button>`:''}<button class="wsum rs-sub" data-act="workers" aria-current="${panelSub==='workers'}"><span class="t"><b>${ctx.fixture?L(`${WORKERS.length} 个 worker`,`${WORKERS.length} workers`):L('Worker 尚未连接','Workers not connected')}</b><span class="s">${ctx.fixture?L(`${runCount} 在跑`,`${runCount} running`):L('状态不可用','Status unavailable')}</span></span></button></div>`;
+   h+=`<div class="rs-subs"><button class="wsum rs-sub" data-act="workers" aria-current="${panelSub==='workers'}"><span class="t"><b>${ctx.fixture?L(`${WORKERS.length} 个 worker`,`${WORKERS.length} workers`):L('Worker 尚未连接','Workers not connected')}</b><span class="s">${ctx.fixture?L(`${runCount} 在跑`,`${runCount} running`):L('状态不可用','Status unavailable')}</span></span></button></div>`;
   }
   if(!isMigrationHintDismissed()){
    h+=`<div class="rs-onboard-hint" data-onboarding-migration><button type="button" class="rs-onboard-link" data-act="open-import-migration">${L('导入已有 AI 环境','Import existing AI setup')}</button><button type="button" class="rs-onboard-dismiss" data-dismiss-migration-hint ${A('隐藏导入提示','Hide import hint')} title="${en?'Hide':'隐藏'}">${ic('close','ico s')}</button></div>`;
@@ -825,9 +834,9 @@ function buildSidebarAgentEntries(){
  }
  if(!ctx.fixture){
   const secondaryOpen=['a1','a2','org'].includes(view);
-  let h=`<div class="rs-layer-primary" data-list-key="primary"><div class="rs-tiles slim-tiles">${tile('nav-today','','nav-today','blue',shellText('today'),todo.length,true,view==='mimi'&&mimiOpen)}${tile('view',grp('g1')?'g1':'c0',inTasks?'nav-tasks-active':'nav-tasks','indigo',shellText('tasks'),running,false,inTasks)}</div>`;
+  let h=`<div class="rs-layer-primary" data-list-key="primary"><div class="rs-tiles slim-tiles">${tile('nav-today','','nav-today','blue',shellText('today'),todo.length,true,view==='mimi'&&mimiOpen)}${tile('view','c0',inTasks?'nav-tasks-active':'nav-tasks','indigo',shellText('tasks'),running,false,inTasks)}</div>`;
   if(inTasks){
-   h+=`<div class="rs-subs">${grp('g1')?`<button class="rs-sub" data-act="view" data-id="c0" aria-current="${view==='c0'&&panelSub!=='workers'}"><b>${esc(bot("c0").name)}</b></button>`:''}<button class="wsum rs-sub" data-act="workers" aria-current="${panelSub==='workers'}"><span class="t"><b>${L('Worker 尚未连接','Workers not connected')}</b><span class="s">${L('状态不可用','Status unavailable')}</span></span></button></div>`;
+   h+=`<div class="rs-subs"><button class="wsum rs-sub" data-act="workers" aria-current="${panelSub==='workers'}"><span class="t"><b>${L('Worker 尚未连接','Workers not connected')}</b><span class="s">${L('状态不可用','Status unavailable')}</span></span></button></div>`;
   }
   h+=`<button class="rs-nav" type="button" data-open-capabilities><svg class="ico"><use href="#i-grid"/></svg>${en?'Capabilities':'能力中心'}</button>`;
   if(!isMigrationHintDismissed()){
@@ -848,10 +857,10 @@ function buildSidebarAgentEntries(){
   scheduleSyncShellState();
   return;
  }
- let h=`<div class="rs-layer-primary" data-list-key="primary"><div class="rs-tiles">${tile('nav-today','','nav-today','blue',shellText('today'),todo.length,true,view==='mimi'&&mimiOpen)}${tile('view',grp('g1')?'g1':'c0',inTasks?'nav-tasks-active':'nav-tasks','indigo',shellText('tasks'),running,false,inTasks)}${tile('view','a1','nav-find','amber',shellText('discover'),unread,false,view==='a1')}${tile('view','a2','nav-lib','teal',shellText('library'),0,false,view==='a2')}</div>`;
+ let h=`<div class="rs-layer-primary" data-list-key="primary"><div class="rs-tiles">${tile('nav-today','','nav-today','blue',shellText('today'),todo.length,true,view==='mimi'&&mimiOpen)}${tile('view','c0',inTasks?'nav-tasks-active':'nav-tasks','indigo',shellText('tasks'),running,false,inTasks)}${tile('view','a1','nav-find','amber',shellText('discover'),unread,false,view==='a1')}${tile('view','a2','nav-lib','teal',shellText('library'),0,false,view==='a2')}</div>`;
  if(inTasks){
   const run=WORKERS.filter(w=>w.st==='run').length;
-  h+=`<div class="rs-subs">${grp('g1')?`<button class="rs-sub" data-act="view" data-id="c0" aria-current="${view==='c0'&&panelSub!=='workers'}"><b>${esc(bot("c0").name)}</b></button>`:''}<button class="wsum rs-sub" data-act="workers" aria-current="${panelSub==='workers'}"><span class="t"><b>${L(`${WORKERS.length} 个 worker`,`${WORKERS.length} workers`)}</b><span class="s">${L(`${run} 在跑`,`${run} running`)}</span></span></button></div>`;
+  h+=`<div class="rs-subs"><button class="wsum rs-sub" data-act="workers" aria-current="${panelSub==='workers'}"><span class="t"><b>${L(`${WORKERS.length} 个 worker`,`${WORKERS.length} workers`)}</b><span class="s">${L(`${run} 在跑`,`${run} running`)}</span></span></button></div>`;
  }
  h+=`<button class="rs-nav" type="button" data-open-capabilities><svg class="ico"><use href="#i-grid"/></svg>${en?'Capabilities':'能力中心'}</button>`;
  if(!isMigrationHintDismissed()){
@@ -1522,7 +1531,8 @@ function renderTaskDetailModalContent(t,id){
   `<div class="desktop-task-actions" role="group" aria-label="${esc(enLang?'Task actions':'任务操作')}">`+
   `<button type="button" data-act="task-detail-copy" data-id="${esc(id)}">${esc(enLang?'Copy':'复制')}</button>`+
   `<button type="button" data-act="task" data-v="redo" data-id="${esc(id)}">${esc(enLang?'Redo':'重派')}</button>`+
-  `<button type="button" data-act="hold" data-id="${esc(id)}">${esc(enLang?'Hold':'暂挂')}</button>`+
+  `<button type="button" data-act="hold" data-id="${esc(id)}">${esc(enLang?'Hold':'先放着')}</button>`+
+  `<button type="button" data-act="workshop:resume" data-id="${esc(id)}">${esc(enLang?'Resume':'恢复')}</button>`+
   `<button type="button" data-act="wstop" data-id="${esc(id)}" data-attempt-id="${esc(t?.attempt_id||'')}">${esc(enLang?'Stop':'停止')}</button>`+
   `</div><div class="desktop-modal-body" data-task-detail-body>${bodyHtml}</div>`;
 }
@@ -1560,7 +1570,7 @@ function tasksHTML(list){
    trk+=`<i class="nd ${c}" title="${STEPS[i]}">${c==='ok'?'<svg viewBox="0 0 8 8"><path d="M1.6 4.2l1.6 1.6 3.2-3.4" fill="none" stroke="var(--sheet)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>':''}</i>`;
   }
   const taskName=t.name||t.id||'—';
-  const actionsHTML=`<span class="lane-actions" role="group" aria-label="${esc(taskName)} 操作"><button type="button" class="lane-act" data-act="tdetail" data-id="${esc(t.id)}" aria-label="${esc(`详情：${taskName}`)}">详情</button><button type="button" class="lane-act" data-act="task" data-v="redo" data-id="${esc(t.id)}" aria-label="${esc(`重派：${taskName}`)}">重派</button><button type="button" class="lane-act" data-act="hold" data-id="${esc(t.id)}" aria-label="${esc(`暂挂：${taskName}`)}">暂挂</button><button type="button" class="lane-act" data-act="wstop" data-id="${esc(t.id)}" data-attempt-id="${esc(t.attempt_id||'')}" aria-label="${esc(`停止：${taskName}`)}">停止</button></span>`;
+  const actionsHTML=`<span class="lane-actions" role="group" aria-label="${esc(taskName)} 操作"><button type="button" class="lane-act" data-act="tdetail" data-id="${esc(t.id)}" aria-label="${esc(`详情：${taskName}`)}">详情</button><button type="button" class="lane-act" data-act="task" data-v="redo" data-id="${esc(t.id)}" aria-label="${esc(`重派：${taskName}`)}">重派</button><button type="button" class="lane-act" data-act="hold" data-id="${esc(t.id)}" aria-label="${esc(`先放着：${taskName}`)}">先放着</button><button type="button" class="lane-act" data-act="workshop:resume" data-id="${esc(t.id)}" aria-label="${esc(`恢复：${taskName}`)}">恢复</button><button type="button" class="lane-act" data-act="wstop" data-id="${esc(t.id)}" aria-label="${esc(`停止：${taskName}`)}" data-attempt-id="${esc(t.attempt_id||'')}">停止</button></span>`;
   return `<div class="lane st-${snap.kind}" role="button" tabindex="0" data-act="tdetail" data-id="${esc(t.id)}" data-task-id="${esc(t.id)}" data-stage-at="${at}" data-stage-kind="${snap.kind}" aria-label="${esc(taskName)}：${esc(snap.label)} · ${esc(snap.owner)} · ${esc(snap.time)}"><svg class="fork" viewBox="0 0 26 20" aria-hidden="true"><path d="M7.25 0C7.25 7 9 10 16 10H26"/></svg><span class="lt"><b>${esc(taskName)}</b><time data-task-time>${esc(snap.time)}</time></span><span class="ls"><span class="ls-meta"><span class="ls-status" data-task-status>${esc(snap.label)}</span> · <span class="ls-owner" data-task-owner>${esc(snap.owner)}</span> · <span class="ls-time">${esc(snap.time)}</span></span>${actionsHTML}</span><span class="trk" aria-hidden="true">${trk}</span></div>`;
  };
  return `<div class="lanes"><div class="lhead"><i></i><b>总控</b><span>派出 ${list.filter(t=>taskStatusSnapshot(t).at>=0).length} 包</span></div>${list.map(row).join('')}</div>`+
@@ -1597,9 +1607,10 @@ function renderPanel(){
  };
  if(panelSub==='settings'||panelSub==='memory'){ settingsPanel(B); animateSub(); finishPanel(); return }
  if(isMimiView()){
-  if(!mimiOpen&&!panelSub&&hasActiveBackstageTasks()&&!isSmall()){
-   $('#p-title').textContent=document.documentElement.lang.toLowerCase().startsWith('en')?'Workshop tasks':'工坊任务';
-   B.innerHTML=`<p class="wlead">${taskSummary(TASKS)}</p>${tasksHTML(TASKS)}`;
+  if(!mimiOpen&&!panelSub&&(hasActiveBackstageTasks()||!ctx.fixture)&&!isSmall()){
+   const runs=ctx.fixture?'':runsHTML(['c0','mimi']);
+   $('#p-title').textContent=document.documentElement.lang.toLowerCase().startsWith('en')?(ctx.fixture?'Workshop tasks':'Tasks'):(ctx.fixture?'工坊任务':'任务');
+   B.innerHTML=(hasActiveBackstageTasks()?`<p class="wlead">${taskSummary(TASKS)}</p>${tasksHTML(TASKS)}`:'')+(runs?`<details class="calm-fold" data-runtime-log-fold><summary>${L('运行历史','Run history')}</summary>${runs}</details>`:'');
    animateSub(); finishPanel(); return;
   }
   mimiPanel(B); animateSub(); finishPanel(); return;
@@ -1944,6 +1955,7 @@ function closeMenu(){ if(owner?.dataset?.act==='desktop-more'||owner?.dataset?.a
 
 /* ================= 所有按钮 ================= */
 function go(id){
+ if(!ctx.fixture&&id==='g1'&&!grp('g1')) id='c0';
  const prevView=view;
  if(prevView&&prevView!==id&&expandedGenui) collapseExpandedGenui();
  const prevInputValue=input?input.value:'';
@@ -2698,13 +2710,14 @@ function buildShellStateSnapshot(){
  const pendingCap=document.querySelectorAll('.cap-badge:not([hidden])').length;
  const appEl=$('#app');
  return {
+  activeNav:view==='c0'?'workshop':view==='a2'?'library':isMimiView()?'mimi':view,
   active_view:view,
   panel_sub:panelSub,
   backstage_visible:Boolean(appEl&&!appEl.classList.contains('no-panel')&&!appEl.classList.contains('calm')),
   nav_counts:{mimi:todo.length,workshop:running,library:0,capabilities:pendingCap},
   pinned:pinnedIds.map(id=>talkMap.get(id)),
   recent:allTalkItems.filter(x=>!pinnedSet.has(x.id)),
-  tasks:TASKS.map(t=>{const s=taskStatusSnapshot(t);return {id:t.id,name:t.name||t.id,owner:s.owner,status:s.label,kind:s.kind,at:s.at,time:s.time};}),
+  tasks:TASKS.map(t=>{const s=taskStatusSnapshot(t);return {id:t.id,name:t.name||t.id,owner:s.owner,status:s.label,kind:s.kind,at:s.at,time:s.time,hold:Boolean(t.hold||t.admission_held),stuck:Boolean(t.stuck),hold_reason:String(t.hold_reason||''),attempt_id:String(t.attempt_id||''),state:String(t.state||'')};}),
   agents:buildSidebarAgentEntries().map(item=>({
    id:item.id,
    name:item.name,
@@ -2819,7 +2832,7 @@ function nativeDispatch(action,payload={}){
     document.dispatchEvent(new CustomEvent('mimi:open-capabilities',{detail:payload}));
     return true;
    }
-   if(target==='workshop'){ go(grp('g1')?'g1':'c0'); return true; }
+   if(target==='workshop'){ go('c0'); return true; }
    if(target==='library'){ go('a2'); return true; }
    if(target==='discover'){ go('a1'); return true; }
    if(target==='today'){ handleAction({target:Object.assign(document.createElement('button'),{dataset:{act:'nav-today'}})}); return true; }
@@ -2876,6 +2889,15 @@ function nativeDispatch(action,payload={}){
    handleAction({target:Object.assign(document.createElement('button'),{dataset:{act:'panel'}})});
    return true;
   }
+  case 'workshop_refresh': {
+   ctx.emit?.('workshop:changed', payload && typeof payload === 'object' ? payload : {});
+   return true;
+  }
+  case 'task_hold': return nativeDispatch('task_action', { ...payload, action: 'hold' });
+  case 'task_resume': return nativeDispatch('task_action', { ...payload, action: 'resume' });
+  case 'task_redo': return nativeDispatch('task_action', { ...payload, action: 'redo' });
+  case 'task_stop': return nativeDispatch('task_action', { ...payload, action: 'stop' });
+  case 'task_detail': return nativeDispatch('task_action', { ...payload, action: 'detail' });
   case 'task_action': {
    const op=String(payload?.action||payload?.op||'detail');
    const id=String(payload?.id||payload?.task_id||'');
@@ -2885,9 +2907,9 @@ function nativeDispatch(action,payload={}){
     if(!isSmall()){ openTaskDetailFloating(id,trigger); return true; }
     panelSub='tk:'+id; renderPanel(); openPanel(); return true;
    }
-   if(op==='hold'||op==='wstop'||op==='workshop:resume'){
+   if(op==='hold'||op==='wstop'||op==='workshop:resume'||op==='resume'){
     const btn=document.createElement('button');
-    btn.dataset.act=op==='stop'?'wstop':op; btn.dataset.id=id;
+    btn.dataset.act=op==='resume'?'workshop:resume':(op==='stop'?'wstop':op); btn.dataset.id=id;
     if(payload?.attempt_id) btn.dataset.attemptId=String(payload.attempt_id);
     void handleAction({target:btn});
     return true;

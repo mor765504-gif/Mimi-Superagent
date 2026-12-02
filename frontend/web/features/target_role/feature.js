@@ -477,7 +477,7 @@ function syncCollabTurnCards(ctx, s, { thread, session, projected = [], nodes = 
       else ctx.prototype?.set?.(key, val);
     },
     click(el) {
-      const id = el?.getAttribute?.('data-id') || el?.dataset?.id || 'g1';
+      const id = el?.getAttribute?.('data-id') || el?.dataset?.id || 'c0';
       ctx.prototype?.call?.('go', id);
     },
   };
@@ -1619,7 +1619,7 @@ export default {
   };
   const off=[ctx.on('shell:before-render-thread',detail=>{s.shellHook=true;const b=s.bindings.get(detail.view);if(!b){s.activityPanel.clearAll();s.composerControl.sync(null);ctx.slots.thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]')?.remove();return;}detail.handled=true;const previous=s.drawing;s.drawing=true;try{project(ctx,s.sender.get(b.session_id),true);}finally{s.drawing=previous;}}),
    ctx.on('shell:render-thread',({view,handled})=>{const b=s.bindings.get(view);if(b && !handled)project(ctx,s.sender.get(b.session_id),true);else if(!b){s.activityPanel.clearAll();s.composerControl.sync(null);emptyComposer(ctx);}}),
-   ctx.on('shell:view',({id})=>{const samePendingSeat=s.pendingSeatOpen?.seat_id===id && s.pendingSeatOpen.generation===s.selectionGeneration;if(s.publishingSelection===null && !samePendingSeat)explicitSelection(ctx);edited();s.composerSession=null;input(ctx).value='';composerTarget(ctx,id);const b=s.bindings.get(id);if(b){const sid=s.sender.get(b.session_id).session_id;s.unreadCounts.set(sid,0);ctx.emit('chat:unread-changed',{session_id:sid,unread_count:0});activateDraft(ctx,id);project(ctx,s.sender.get(b.session_id),true);}else{s.activityPanel.clearAll();s.composerControl.sync(null);}}),
+   ctx.on('shell:view',({id})=>{const samePendingSeat=s.pendingSeatOpen?.seat_id===id && s.pendingSeatOpen.generation===s.selectionGeneration;if(s.publishingSelection===null && !samePendingSeat)explicitSelection(ctx);edited();s.composerSession=null;input(ctx).value='';composerTarget(ctx,id);const b=s.bindings.get(id);if(b){const sid=s.sender.get(b.session_id).session_id;s.unreadCounts.set(sid,0);ctx.emit('chat:unread-changed',{session_id:sid,unread_count:0});activateDraft(ctx,id);project(ctx,s.sender.get(b.session_id),true);}else if(id==='c0'){const c0Target=s.targets.find(t=>t.seat_id==='c0');const fallbackSid=c0Target?.session_id||s.bindings.get('mimi')?.session_id||s.initialSid;if(fallbackSid){void safely(()=>bind(ctx,'c0',fallbackSid,'c0',s.selectionGeneration));}else{s.activityPanel.clearAll();s.composerControl.sync(null);}}else{s.activityPanel.clearAll();s.composerControl.sync(null);}}),
    ctx.on('collab:handoff-received',p=>{const sid=p?.target_session_id||p?.session_id;if(!sid)return;const list=s.handoffInbox.get(sid)||[];if(!list.some(x=>x.delivery_id&&x.delivery_id===p.delivery_id)){s.handoffInbox.set(sid,[...list,p]);const flags=s.windowFlags.get(sid)||{};const activeSid=activeBindingSessionId(ctx);if(activeSid!==sid&&!flags.muted&&!flags.dnd){const next=(s.unreadCounts.get(sid)||0)+1;s.unreadCounts.set(sid,next);ctx.emit('chat:unread-changed',{session_id:sid,unread_count:next});}}}),
    ctx.on('org:seat-open',p=>void safely(()=>openSeat(p,ctx))),
    ctx.on('chat:bind',p=>{const generation=explicitSelection(ctx);void safely(()=>bind(ctx,p.view,p.session_id,p.seat_id,generation));}),
@@ -1654,7 +1654,7 @@ export default {
    if(s.profileMode)s.initialPending=false;
    emptyComposer(ctx);
   }catch(error){ctx.ui.toast(error.message);emptyComposer(ctx);}
-  try{await refreshTargets(ctx);const b=s.bindings.get(getView(ctx));if(b)project(ctx,s.sender.get(b.session_id),true);}catch(error){ctx.ui.toast(error.message);}
+  try{await refreshTargets(ctx);const curView=getView(ctx);if(curView==='c0'&&!s.bindings.has('c0')){const c0Target=s.targets.find(t=>t.seat_id==='c0');const fallbackSid=c0Target?.session_id||s.bindings.get('mimi')?.session_id||s.initialSid;if(fallbackSid)await bind(ctx,'c0',fallbackSid,'c0',s.selectionGeneration);}const b=s.bindings.get(curView);if(b)project(ctx,s.sender.get(b.session_id),true);}catch(error){ctx.ui.toast(error.message);}
   const focusComposer=e=>{if(e.target.closest?.('[data-workspace-focus]')) input(ctx).focus();};
   const onDomFollowup=e=>{handleFollowupEvent(ctx,s,e?.detail);};
   ctx.root.addEventListener?.('click',focusComposer);
