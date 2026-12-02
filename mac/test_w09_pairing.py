@@ -20,8 +20,16 @@ class MacW09PairingTests(unittest.TestCase):
         self.swift_source = (MAC_ROOT / 'Mimi.swift').read_text(encoding='utf-8')
 
     def test_wkwebview_registers_mimi_host_and_notifications_with_loopback_origin_fence(self):
-        self.assertIn('config.userContentController.add(self, name: "mimiNotifications")', self.swift_source)
-        self.assertIn('config.userContentController.add(self, name: "mimiHost")', self.swift_source)
+        self.assertTrue(
+            'config.userContentController.add(self, name: "mimiNotifications")' in self.swift_source
+            or ('let controller = config.userContentController' in self.swift_source
+                and 'controller.add(self, name: "mimiNotifications")' in self.swift_source)
+        )
+        self.assertTrue(
+            'config.userContentController.add(self, name: "mimiHost")' in self.swift_source
+            or ('let controller = config.userContentController' in self.swift_source
+                and 'controller.add(self, name: "mimiHost")' in self.swift_source)
+        )
         self.assertIn('message.frameInfo.isMainFrame', self.swift_source)
         self.assertIn('message.frameInfo.securityOrigin.host == "127.0.0.1"', self.swift_source)
         self.assertIn('message.frameInfo.securityOrigin.port == 18260', self.swift_source)
