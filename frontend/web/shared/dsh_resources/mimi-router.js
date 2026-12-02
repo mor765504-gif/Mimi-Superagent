@@ -214,7 +214,10 @@ export function mountMimiResourceHost(ctx, options = {}) {
 
   const artifactRegistry = new Map();
   const kindResolvers = new Map(Object.entries(options.resolvers || {}));
-  let activeSessionId = options.sessionId || ctx?.prototype?.get?.('view') || ctx?.auth?.allowed_sessions?.[0] || null;
+  const safeProtoView = () => {
+    try { return ctx?.prototype?.get?.('view') || null; } catch { return null; }
+  };
+  let activeSessionId = options.sessionId || safeProtoView() || ctx?.auth?.allowed_sessions?.[0] || null;
   let hostSnapshotBeforeOpen = null;
   let panelPrevSnapshot = null;
   let navigatorOpen = false;

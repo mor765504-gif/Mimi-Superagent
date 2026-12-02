@@ -203,7 +203,7 @@ const ensureDshResourceController=()=>{
  const appEl=$('#app');
  if(!appEl||!$('#p-body'))return null;
  ensureDshResourcesStylesheet();
- return getMimiResourceController(ctx)||mountMimiResourceHost(ctx,{doc:document,root:appEl});
+ return getMimiResourceController(ctx)||mountMimiResourceHost(ctx,{doc:document,root:appEl,sessionId:typeof view==='string'?view:null});
 };
 function mimiPanel(B){
  const k=panelSub||'';

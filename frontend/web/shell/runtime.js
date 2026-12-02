@@ -137,8 +137,8 @@ export function createRuntime({ http, auth, fixture = false, root, ui, entries =
     root, fixture, genuiFlags:Object.freeze({incremental_rendering:genuiFlags.incremental_rendering===true,local_streaming_interaction:genuiFlags.local_streaming_interaction===true,motion:genuiFlags.motion===true}), hostFeatures:Object.freeze([...hostFeatures]), get auth() { return currentAuth; }, http: boundHttp, ...events, emit, ui, runtimeKey,
     slots: Object.fromEntries([...root.querySelectorAll('[id]'), root].map(el => [el.id, el])),
     prototype: {
-      get: name => prototype.get(name), set: (name, value) => prototype.set(name, value),
-      call: (name, ...args) => prototype.call(name, ...args),
+      get: name => prototype?.get?.(name), set: (name, value) => prototype?.set?.(name, value),
+      call: (name, ...args) => prototype?.call?.(name, ...args),
       wrap: (name, factory) => wrappers.add('shell', name, factory),
     },
     async dispatch(action, payload = {}) {

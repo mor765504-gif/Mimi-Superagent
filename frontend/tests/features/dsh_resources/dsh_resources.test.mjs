@@ -531,3 +531,20 @@ test('DSH right-pane default expand opens PDF, code, and web links alongside cha
   assert.equal(app.dataset.dshResourceOpen, undefined);
   ctrl.dispose();
 });
+
+test('Boot regression: mountMimiResourceHost works before runtime.attachPrototype attaches prototype', () => {
+  const { app } = createHostShellDom();
+  const runtime = createRuntime({
+    http: async () => ({}),
+    auth: { authenticated: true, principal: 'boot-owner', profile: 'default', allowed_sessions: ['sess-boot'] },
+    root: app,
+    ui: { toast() {} },
+  });
+  // Mimics main.js:119 -> mountPrototype -> ensureDshResourceController before attachPrototype completes.
+  assert.doesNotThrow(() => runtime.ctx.prototype.get('view'));
+  assert.equal(runtime.ctx.prototype.get('view'), undefined);
+  const ctrl = mountMimiResourceHost(runtime.ctx, { doc: app.ownerDocument, root: app });
+  assert.ok(ctrl);
+  ctrl.dispose();
+  runtime.dispose();
+});
