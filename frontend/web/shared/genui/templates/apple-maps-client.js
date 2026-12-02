@@ -326,7 +326,12 @@ export function renderAppleMapRightPanelHTML(state, opts = {}) {
   ];
 
   return (
-    `<section class="gu-map-panel" data-apple-map-panel="true" data-map-panel-id="${e(s.id || '')}" data-map-type="${e(mapType)}">` +
+    `<section class="gu-map-panel" data-apple-map-panel="true" data-map-panel-id="${e(s.id || '')}" data-map-type="${e(mapType)}"` +
+    (titlePlace ? ` data-map-name="${e(titlePlace)}"` : '') +
+    (countryCode ? ` data-map-country-code="${e(countryCode)}"` : '') +
+    (region ? ` data-map-region="${e(region)}"` : '') +
+    (hasCoords ? ` data-map-lat="${e(String(s.lat))}" data-map-lng="${e(String(s.lng))}"` : '') +
+    ` data-span-meters="${e(String(Math.round(spanMeters)))}">` +
       `<header class="gu-map-panel-head">` +
         `<strong class="gu-map-panel-title">${e(headerTitle)}</strong>` +
         (pillParts.length

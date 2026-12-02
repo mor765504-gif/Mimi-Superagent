@@ -216,6 +216,9 @@ export default {
         if(cardEl?.dataset){
           if(snap.country_code)cardEl.dataset.mapCountryCode=String(snap.country_code);
           if(snap.region)cardEl.dataset.mapRegion=String(snap.region);
+          if(snap.name)cardEl.dataset.mapName=String(snap.name);
+          if(snap.lat!==undefined&&Number.isFinite(Number(snap.lat)))cardEl.dataset.mapLat=String(snap.lat);
+          if(snap.lng!==undefined&&Number.isFinite(Number(snap.lng)))cardEl.dataset.mapLng=String(snap.lng);
         }
         if(viewportEl.dataset){
           if(snap.lat!==undefined&&Number.isFinite(Number(snap.lat)))viewportEl.dataset.mapLat=String(snap.lat);
