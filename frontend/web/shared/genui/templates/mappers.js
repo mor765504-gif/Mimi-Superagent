@@ -188,6 +188,7 @@ const TEMPLATE_ALIASES = Object.freeze({
   map_route: 'map_route',
   tencent_maps: 'map_route',
   google_maps: 'map_route',
+  apple_maps: 'map_route',
 });
 
 // Explicitly unwired external providers: NEVER claim support or fabricate values.
@@ -198,7 +199,6 @@ const UNWIRED_PROVIDER_TOOLS = new Set([
   'openweather',
   'map',
   'maps',
-  'apple_maps',
   'amap',
   'baidu_map',
   'map_directions',
@@ -1630,9 +1630,19 @@ export function mapMapRouteResult(toolName, result) {
   const env = normalizeEnvelope(toolName, result);
   if (!env) return null;
   const d = isPlainObject(env.data) ? env.data : {};
+  const normalizedTool = String(toolName || '').trim().toLowerCase();
+  if (
+    normalizedTool === 'apple_maps'
+    && !('routed_provider' in d || 'provider' in d || 'destination' in d || 'origin' in d
+      || 'map_url' in d || 'deep_link' in d || 'items' in d || 'route' in d
+      || 'auth_state' in d || 'status' in d || 'render_mode' in d || 'query' in d)
+  ) {
+    return null;
+  }
   const routedProvider = rawOptionalString(d.routed_provider || d.provider) || (
-    String(toolName || '').trim().toLowerCase() === 'tencent_maps' ? 'tencent_maps'
-      : (String(toolName || '').trim().toLowerCase() === 'google_maps' ? 'google_maps' : 'tencent_maps')
+    normalizedTool === 'tencent_maps' ? 'tencent_maps'
+      : (normalizedTool === 'google_maps' ? 'google_maps'
+        : (normalizedTool === 'apple_maps' ? 'apple_maps' : 'tencent_maps'))
   );
   const rawStatus = rawOptionalString(d.status);
   const authState = rawOptionalString(d.auth_state || d.status) || 'WAIT_AUTH';
@@ -1641,13 +1651,20 @@ export function mapMapRouteResult(toolName, result) {
   const isReady = (normalizedAuth === 'READY' || normalizedAuth === 'READY_DIRECT_URL')
     && normalizedStatus !== 'WAIT_AUTH'
     && normalizedStatus !== 'ERROR';
-  const renderMode = rawOptionalString(d.render_mode) || (normalizedAuth === 'READY_DIRECT_URL' ? 'direct_url' : '');
+  const renderMode = rawOptionalString(d.render_mode) || (
+    routedProvider === 'apple_maps' && normalizedAuth === 'READY_DIRECT_URL'
+      ? 'native_mapkit'
+      : (normalizedAuth === 'READY_DIRECT_URL' ? 'direct_url' : '')
+  );
   const mapUrl = rawOptionalString(d.map_url || d.deep_link);
   const embedUrl = rawOptionalString(d.embed_url);
   const previewFrameDataUrl = rawOptionalString(d.preview_frame_data_url);
-  const title = rawOptionalString(d.destination)
-    ? `${routedProvider === 'google_maps' ? 'Google Maps' : '腾讯地图'} · ${d.destination}`
+  const providerTitle = routedProvider === 'apple_maps'
+    ? 'Apple 地图'
     : (routedProvider === 'google_maps' ? 'Google Maps' : '腾讯地图');
+  const title = rawOptionalString(d.destination)
+    ? `${providerTitle} · ${d.destination}`
+    : providerTitle;
   return {
     template: 'map_route',
     title,
@@ -1679,7 +1696,7 @@ function detectTemplateFromShape(result) {
   if (obj.version === 'c-f/1.0' || ('outcome' in obj && 'payload' in obj)) return 'finance_metrics';
   const d = isPlainObject(obj.data) ? obj.data : obj;
   if (!isPlainObject(d)) return null;
-  if (d.routed_provider === 'tencent_maps' || d.routed_provider === 'google_maps') return 'map_route';
+  if (d.routed_provider === 'apple_maps' || d.provider === 'apple_maps' || d.routed_provider === 'tencent_maps' || d.routed_provider === 'google_maps') return 'map_route';
   if ('commitments' in d || 'day_plans' in d || ('drift' in d && 'recovery' in d)) return 'schedule_itinerary';
   if (('overdue' in d && 'today' in d && 'undated' in d) || ('applied' in d && 'task' in d)) return 'task_board';
   if (('mail' in d && 'drive' in d) || Array.isArray(d.threads) || (Array.isArray(d.items) && 'unavailable_count' in d)) return 'inbox_digest';

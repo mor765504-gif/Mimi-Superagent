@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import hashlib
 import json
 import math
 import os
@@ -20,6 +21,18 @@ import urllib.request
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 import jwt
+
+from .maps_routing import (
+    _CJK_RE,
+    _CN_MAINLAND_EN_RE,
+    _CN_MAINLAND_ZH,
+    _HK_MO_TW_EN_RE,
+    _HK_MO_TW_ZH,
+    _OVERSEAS_EN_RE,
+    _OVERSEAS_ZH,
+    _classify_coords,
+    _contains_any_zh,
+)
 
 
 SOLE_FIRST_VERSION_MAP_PROVIDER = "apple_maps"
@@ -350,6 +363,109 @@ def _build_apple_maps_link(
         if _is_finite_coord(lat, lng):
             params["sll"] = f"{float(lat)},{float(lng)}"
     return f"https://maps.apple.com/?{urllib.parse.urlencode(params)}" if params else "https://maps.apple.com/"
+
+
+def classify_apple_maps_destination(
+    destination: str = "",
+    *,
+    region_hint: str | None = None,
+    lat: float | None = None,
+    lng: float | None = None,
+) -> dict[str, str]:
+    """Deterministically classify a place into cn_mainland or overseas for Apple Maps cards."""
+    dest = str(destination or "").strip()
+    hint = str(region_hint or "").strip().lower()
+    if hint in ("cn_mainland", "overseas"):
+        return {
+            "region": hint,
+            "provider": SOLE_FIRST_VERSION_MAP_PROVIDER,
+            "reason": f"explicit_region_hint_{hint}",
+        }
+    if not dest and not _is_finite_coord(lat, lng):
+        raise ValueError("destination_or_coordinates_required")
+
+    if dest:
+        if _contains_any_zh(dest, _HK_MO_TW_ZH) or _HK_MO_TW_EN_RE.search(dest):
+            return {"region": "overseas", "provider": SOLE_FIRST_VERSION_MAP_PROVIDER, "reason": "hk_mo_tw_destination"}
+        if _contains_any_zh(dest, _OVERSEAS_ZH) or _OVERSEAS_EN_RE.search(dest):
+            return {"region": "overseas", "provider": SOLE_FIRST_VERSION_MAP_PROVIDER, "reason": "overseas_destination_match"}
+        if _contains_any_zh(dest, _CN_MAINLAND_ZH) or _CN_MAINLAND_EN_RE.search(dest):
+            return {"region": "cn_mainland", "provider": SOLE_FIRST_VERSION_MAP_PROVIDER, "reason": "cn_mainland_destination_match"}
+
+    if _is_finite_coord(lat, lng):
+        region, _legacy_provider, reason = _classify_coords(float(lat), float(lng))
+        return {"region": region, "provider": SOLE_FIRST_VERSION_MAP_PROVIDER, "reason": reason}
+
+    if dest and _CJK_RE.search(dest):
+        return {"region": "cn_mainland", "provider": SOLE_FIRST_VERSION_MAP_PROVIDER, "reason": "cn_text_heuristic"}
+
+    return {"region": "overseas", "provider": SOLE_FIRST_VERSION_MAP_PROVIDER, "reason": "default_overseas"}
+
+
+def build_apple_maps_chat_card(
+    *,
+    query: str,
+    region_hint: str | None = None,
+    lat: float | None = None,
+    lng: float | None = None,
+    country_code: str | None = None,
+    name: str | None = None,
+    address: str | None = None,
+    result_id: str | None = None,
+    use_case: str = "chat",
+) -> dict[str, Any]:
+    """Build a canonical `map_route` chat card payload for native Apple Maps rendering."""
+    clean_query = str(query or "").strip()
+    if not clean_query:
+        raise ValueError("query_required")
+    clean_use_case = _validate_use_case(use_case)
+    if (lat is None) != (lng is None):
+        raise ValueError("lat_and_lng_must_be_paired")
+    if lat is not None and not _is_finite_coord(lat, lng):
+        raise ValueError("invalid_coordinates")
+
+    classified = classify_apple_maps_destination(
+        clean_query,
+        region_hint=region_hint,
+        lat=float(lat) if lat is not None else None,
+        lng=float(lng) if lng is not None else None,
+    )
+    map_url = _build_apple_maps_link(
+        query=clean_query,
+        lat=float(lat) if lat is not None else None,
+        lng=float(lng) if lng is not None else None,
+    )
+    digest = hashlib.sha256(clean_query.encode("utf-8")).hexdigest()[:10]
+    clean_result_id = str(result_id or "").strip() or f"apple-map-{digest}"
+    card: dict[str, Any] = {
+        "ok": True,
+        "template": "map_route",
+        "result_id": clean_result_id,
+        "routed_provider": SOLE_FIRST_VERSION_MAP_PROVIDER,
+        "provider": SOLE_FIRST_VERSION_MAP_PROVIDER,
+        "routing_reason": f"apple_maps_{classified['reason']}",
+        "destination_region": classified["region"],
+        "auth_state": "READY_DIRECT_URL",
+        "status": "READY",
+        "render_mode": "native_mapkit",
+        "use_case": clean_use_case,
+        "destination": clean_query,
+        "query": clean_query,
+        "map_url": map_url,
+        "deep_link": map_url,
+        "items": [],
+        "route": None,
+    }
+    if isinstance(country_code, str) and country_code.strip():
+        card["country_code"] = country_code.strip()
+    if isinstance(name, str) and name.strip():
+        card["name"] = name.strip()
+    if isinstance(address, str) and address.strip():
+        card["address"] = address.strip()
+    if lat is not None and lng is not None:
+        card["lat"] = float(lat)
+        card["lng"] = float(lng)
+    return card
 
 
 def _read_key_material(inline_value: str | None, path_value: str | None) -> str:
@@ -1543,4 +1659,30 @@ class AppleEcosystemService:
             stale_after_seconds=stale_after_seconds,
             relevance_score=relevance_score,
             apns_configured=apns_ok,
+        )
+
+    def build_maps_chat_card(
+        self,
+        *,
+        query: str,
+        region_hint: str | None = None,
+        lat: float | None = None,
+        lng: float | None = None,
+        country_code: str | None = None,
+        name: str | None = None,
+        address: str | None = None,
+        result_id: str | None = None,
+        use_case: str = "chat",
+    ) -> dict[str, Any]:
+        """Build a native Apple Maps chat card payload via the sole map provider contract."""
+        return build_apple_maps_chat_card(
+            query=query,
+            region_hint=region_hint,
+            lat=lat,
+            lng=lng,
+            country_code=country_code,
+            name=name,
+            address=address,
+            result_id=result_id,
+            use_case=use_case,
         )

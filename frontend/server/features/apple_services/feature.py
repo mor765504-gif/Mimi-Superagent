@@ -16,6 +16,8 @@ from deploy.mimi_cli.apple_services import (
     SUPPORTED_USE_CASES,
     WEATHERKIT_DEFAULT_DATA_SETS,
     WEATHERKIT_SUPPORTED_DATA_SETS,
+    build_apple_maps_chat_card,
+    classify_apple_maps_destination,
 )
 
 
@@ -24,6 +26,17 @@ _BASE = "/api/features/apple_services"
 _ALLOWED_TOKEN_FIELDS = frozenset({"origin", "ttl_seconds"})
 _ALLOWED_SEARCH_FIELDS = frozenset({"query", "lat", "lng", "language", "use_case"})
 _ALLOWED_ROUTE_FIELDS = frozenset({"origin", "destination", "transport_type", "language", "use_case"})
+_ALLOWED_CHAT_CARD_FIELDS = frozenset({
+    "query",
+    "region_hint",
+    "lat",
+    "lng",
+    "country_code",
+    "name",
+    "address",
+    "result_id",
+    "use_case",
+})
 _ALLOWED_WEATHER_FIELDS = frozenset({"lat", "lng", "data_sets", "language", "country_code", "use_case"})
 _ALLOWED_LIVE_ACTIVITY_FIELDS = frozenset({
     "activity_id",
@@ -234,6 +247,54 @@ def register(app):
             )
         except ValueError as exc:
             raise ApiError(400, "INVALID_APPLE_MAPS_ROUTE", str(exc)) from None
+
+    @app.route("POST", f"{_BASE}/maps/chat_card")
+    def apple_services_maps_chat_card(request):
+        _authenticate(request)
+        if not isinstance(request.json, Mapping):
+            raise ApiError(400, "INVALID_JSON", "Request body must be a JSON object")
+        body = _require_json_object(request, _ALLOWED_CHAT_CARD_FIELDS, "INVALID_APPLE_MAPS_CHAT_CARD")
+
+        query = body.get("query")
+        if not isinstance(query, str) or not query.strip():
+            raise ApiError(400, "INVALID_APPLE_MAPS_CHAT_CARD", "query is required")
+
+        region_hint = body.get("region_hint")
+        if region_hint is not None:
+            if not isinstance(region_hint, str) or region_hint.strip().lower() not in ("cn_mainland", "overseas"):
+                raise ApiError(400, "INVALID_APPLE_MAPS_CHAT_CARD", "region_hint must be cn_mainland or overseas")
+            region_hint = region_hint.strip().lower()
+
+        lat = body.get("lat")
+        lng = body.get("lng")
+        if (lat is None) != (lng is None):
+            raise ApiError(400, "INVALID_APPLE_MAPS_CHAT_CARD", "lat and lng must both be provided together")
+        if lat is not None and (not _is_finite_number(lat) or not _is_finite_number(lng)):
+            raise ApiError(400, "INVALID_APPLE_MAPS_CHAT_CARD", "lat and lng must be finite numbers")
+
+        use_case = body.get("use_case", "chat")
+        if not isinstance(use_case, str) or use_case.strip().lower() not in SUPPORTED_USE_CASES:
+            raise ApiError(400, "INVALID_APPLE_MAPS_CHAT_CARD", "Unsupported use_case")
+
+        for str_field in ("country_code", "name", "address", "result_id"):
+            val = body.get(str_field)
+            if val is not None and not isinstance(val, str):
+                raise ApiError(400, "INVALID_APPLE_MAPS_CHAT_CARD", f"{str_field} must be a string or null")
+
+        try:
+            return build_apple_maps_chat_card(
+                query=query.strip(),
+                region_hint=region_hint,
+                lat=float(lat) if lat is not None else None,
+                lng=float(lng) if lng is not None else None,
+                country_code=body.get("country_code"),
+                name=body.get("name"),
+                address=body.get("address"),
+                result_id=body.get("result_id"),
+                use_case=use_case.strip().lower(),
+            )
+        except ValueError as exc:
+            raise ApiError(400, "INVALID_APPLE_MAPS_CHAT_CARD", str(exc)) from None
 
     def _handle_weather(request):
         _authenticate(request)

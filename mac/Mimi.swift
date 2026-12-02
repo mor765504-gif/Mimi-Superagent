@@ -1,10 +1,12 @@
 import AppKit
 import AVFoundation
+import CoreLocation
 import CoreMedia
 import CoreVideo
 import CryptoKit
 import Darwin
 import LocalAuthentication
+import MapKit
 import Quartz
 import QuartzCore
 import Security
@@ -679,6 +681,410 @@ final class MimiWorkshopWindowController: NSWindowController {
     }
 }
 
+// MARK: - Native Apple Maps Engine (CoreLocation + MapKit, macOS 12.0+)
+
+enum MimiNativeAppleMapsEngine {
+    private static func parseDouble(_ raw: Any?) -> Double? {
+        if raw is Bool { return nil }
+        if let d = raw as? Double, d.isFinite { return d }
+        if let i = raw as? Int { return Double(i) }
+        if let n = raw as? NSNumber {
+            let d = n.doubleValue
+            return d.isFinite ? d : nil
+        }
+        if let s = raw as? String {
+            let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, let d = Double(trimmed), d.isFinite { return d }
+        }
+        return nil
+    }
+
+    private static func parseInt(_ raw: Any?, defaultValue: Int) -> Int {
+        if raw is Bool { return defaultValue }
+        if let i = raw as? Int { return i }
+        if let d = raw as? Double, d.isFinite { return Int(d.rounded()) }
+        if let n = raw as? NSNumber { return n.intValue }
+        if let s = raw as? String, let i = Int(s.trimmingCharacters(in: .whitespacesAndNewlines)) { return i }
+        return defaultValue
+    }
+
+    static func regionForCountryCode(_ countryCode: String) -> String {
+        let code = countryCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if code == "CN" { return "cn_mainland" }
+        if ["HK", "MO", "TW"].contains(code) { return "hk_mo_tw" }
+        return "overseas"
+    }
+
+    private static func formatAddress(placemark: CLPlacemark?) -> String {
+        guard let p = placemark else { return "" }
+        var parts: [String] = []
+        for raw in [p.country, p.administrativeArea, p.locality, p.subLocality, p.thoroughfare, p.subThoroughfare] {
+            if let s = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty, !parts.contains(s) {
+                parts.append(s)
+            }
+        }
+        if parts.isEmpty, let name = p.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            return name
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    private static func buildAppleMapsURL(coord: CLLocationCoordinate2D, name: String, mapType: String) -> String {
+        var comps = URLComponents(string: "https://maps.apple.com/")!
+        var items = [
+            URLQueryItem(name: "ll", value: String(format: "%.6f,%.6f", coord.latitude, coord.longitude)),
+            URLQueryItem(name: "q", value: name.isEmpty ? String(format: "%.6f,%.6f", coord.latitude, coord.longitude) : name),
+        ]
+        if mapType == "hybrid" {
+            items.append(URLQueryItem(name: "t", value: "h"))
+        } else if mapType == "satellite" {
+            items.append(URLQueryItem(name: "t", value: "k"))
+        }
+        comps.queryItems = items
+        return comps.url?.absoluteString ?? "https://maps.apple.com/"
+    }
+
+    private static func resolvePlace(
+        query: String,
+        completion: @escaping (CLLocationCoordinate2D?, CLPlacemark?, MKMapItem?, String?) -> Void
+    ) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            completion(nil, nil, nil, "missing_query")
+            return
+        }
+        let geocoder = CLGeocoder()
+        geocoder.geocodeAddressString(trimmed) { placemarks, geoError in
+            if let first = placemarks?.first(where: { $0.location != nil }),
+               let loc = first.location,
+               CLLocationCoordinate2DIsValid(loc.coordinate) {
+                completion(loc.coordinate, first, nil, nil)
+                return
+            }
+            let req = MKLocalSearch.Request()
+            req.naturalLanguageQuery = trimmed
+            let search = MKLocalSearch(request: req)
+            search.start { response, searchError in
+                if let item = response?.mapItems.first,
+                   CLLocationCoordinate2DIsValid(item.placemark.coordinate) {
+                    completion(item.placemark.coordinate, item.placemark, item, nil)
+                    return
+                }
+                let errMsg = searchError?.localizedDescription ?? geoError?.localizedDescription ?? "place_not_found"
+                completion(nil, nil, nil, errMsg)
+            }
+        }
+    }
+
+    private static func renderPinSnapshotPNGDataURL(
+        snapshot: MKMapSnapshotter.Snapshot,
+        coordinate: CLLocationCoordinate2D,
+        width: Int,
+        height: Int
+    ) -> String? {
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: width,
+            pixelsHigh: height,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else {
+            return nil
+        }
+        let size = NSSize(width: width, height: height)
+        rep.size = size
+
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        guard let ctx = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        NSGraphicsContext.current = ctx
+
+        snapshot.image.draw(
+            in: NSRect(origin: .zero, size: size),
+            from: .zero,
+            operation: .copy,
+            fraction: 1.0
+        )
+
+        let pt = snapshot.point(for: coordinate)
+        let pinRadius: CGFloat = 11.0
+        let centerY = pt.y + 20.76
+
+        let groundShadow = NSBezierPath(
+            ovalIn: NSRect(x: pt.x - 6.0, y: pt.y - 2.5, width: 12.0, height: 5.0)
+        )
+        NSColor.black.withAlphaComponent(0.28).setFill()
+        groundShadow.fill()
+
+        let pinPath = NSBezierPath()
+        let center = NSPoint(x: pt.x, y: centerY)
+        pinPath.move(to: pt)
+        pinPath.appendArc(
+            withCenter: center,
+            radius: pinRadius,
+            startAngle: 212.0,
+            endAngle: -32.0,
+            clockwise: true
+        )
+        pinPath.close()
+
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowOffset = NSSize(width: 0, height: -2.0)
+        shadow.shadowBlurRadius = 5.0
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.36)
+        shadow.set()
+
+        NSColor.white.setFill()
+        pinPath.fill()
+        NSGraphicsContext.restoreGraphicsState()
+
+        NSColor.white.withAlphaComponent(0.95).setStroke()
+        pinPath.lineWidth = 2.6
+        pinPath.lineJoinStyle = .round
+        pinPath.stroke()
+
+        let innerRadius: CGFloat = 8.4
+        let innerPin = NSBezierPath(
+            ovalIn: NSRect(
+                x: center.x - innerRadius,
+                y: center.y - innerRadius,
+                width: innerRadius * 2.0,
+                height: innerRadius * 2.0
+            )
+        )
+        NSColor(srgbRed: 1.0, green: 0.231, blue: 0.188, alpha: 1.0).setFill()
+        innerPin.fill()
+
+        let dotRadius: CGFloat = 3.2
+        let centerDot = NSBezierPath(
+            ovalIn: NSRect(
+                x: center.x - dotRadius,
+                y: center.y - dotRadius,
+                width: dotRadius * 2.0,
+                height: dotRadius * 2.0
+            )
+        )
+        NSColor.white.setFill()
+        centerDot.fill()
+
+        guard let pngData = rep.representation(using: .png, properties: [:]) else {
+            return nil
+        }
+        return "data:image/png;base64," + pngData.base64EncodedString()
+    }
+
+    static func resolveAndSnapshot(params: [String: Any], completion: @escaping ([String: Any]) -> Void) {
+        let query = ((params["query"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let explicitName = ((params["name"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let explicitAddress = ((params["address"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let explicitCountry = ((params["country_code"] as? String) ?? (params["countryCode"] as? String) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .uppercased()
+
+        let span = min(500_000.0, max(200.0, parseDouble(params["spanMeters"] ?? params["span_meters"]) ?? 1400.0))
+        let width = min(960, max(240, parseInt(params["width"], defaultValue: 640)))
+        let height = min(720, max(180, parseInt(params["height"], defaultValue: 360)))
+        let rawMapType = ((params["mapType"] as? String) ?? (params["map_type"] as? String) ?? "standard")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        let mapTypeStr: String
+        let mkMapType: MKMapType
+        switch rawMapType {
+        case "hybrid":
+            mapTypeStr = "hybrid"
+            mkMapType = .hybrid
+        case "satellite":
+            mapTypeStr = "satellite"
+            mkMapType = .satellite
+        default:
+            mapTypeStr = "standard"
+            mkMapType = .standard
+        }
+        let darkMode = (params["darkMode"] as? Bool) ?? (params["dark_mode"] as? Bool) ?? false
+
+        func takeSnapshot(
+            coord: CLLocationCoordinate2D,
+            placemark: CLPlacemark?,
+            mapItem: MKMapItem?
+        ) {
+            let countryCode = !explicitCountry.isEmpty
+                ? explicitCountry
+                : (placemark?.isoCountryCode ?? "").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            let region = regionForCountryCode(countryCode)
+            let resolvedName = [explicitName, mapItem?.name ?? "", placemark?.name ?? "", query]
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first(where: { !$0.isEmpty }) ?? String(format: "%.5f, %.5f", coord.latitude, coord.longitude)
+            let resolvedAddress = !explicitAddress.isEmpty ? explicitAddress : formatAddress(placemark: placemark)
+            let mapUrl = buildAppleMapsURL(coord: coord, name: resolvedName, mapType: mapTypeStr)
+
+            DispatchQueue.main.async {
+                let options = MKMapSnapshotter.Options()
+                options.region = MKCoordinateRegion(
+                    center: coord,
+                    latitudinalMeters: span,
+                    longitudinalMeters: span
+                )
+                options.size = NSSize(width: width, height: height)
+                options.mapType = mkMapType
+                options.showsBuildings = true
+                options.pointOfInterestFilter = .includingAll
+                options.appearance = NSAppearance(named: darkMode ? .darkAqua : .aqua)
+
+                let snapshotter = MKMapSnapshotter(options: options)
+                snapshotter.start(with: .main) { snapshot, error in
+                    _ = snapshotter
+                    guard let snapshot = snapshot,
+                          let dataUrl = renderPinSnapshotPNGDataURL(
+                              snapshot: snapshot,
+                              coordinate: coord,
+                              width: width,
+                              height: height
+                          ) else {
+                        completion([
+                            "ok": false,
+                            "provider": "apple_maps",
+                            "error": error?.localizedDescription ?? "snapshot_render_failed",
+                        ])
+                        return
+                    }
+                    completion([
+                        "ok": true,
+                        "provider": "apple_maps",
+                        "provider_label": "Apple 地图",
+                        "name": resolvedName,
+                        "address": resolvedAddress,
+                        "country_code": countryCode,
+                        "region": region,
+                        "lat": coord.latitude,
+                        "lng": coord.longitude,
+                        "span_meters": span,
+                        "map_type": mapTypeStr,
+                        "map_url": mapUrl,
+                        "width": width,
+                        "height": height,
+                        "image_data_url": dataUrl,
+                    ])
+                }
+            }
+        }
+
+        if let lat = parseDouble(params["lat"]),
+           let lng = parseDouble(params["lng"]),
+           (-90.0...90.0).contains(lat),
+           (-180.0...180.0).contains(lng) {
+            let coord = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+            if CLLocationCoordinate2DIsValid(coord) {
+                if explicitCountry.isEmpty || explicitName.isEmpty || explicitAddress.isEmpty {
+                    let geocoder = CLGeocoder()
+                    geocoder.reverseGeocodeLocation(CLLocation(latitude: lat, longitude: lng)) { placemarks, _ in
+                        takeSnapshot(coord: coord, placemark: placemarks?.first, mapItem: nil)
+                    }
+                } else {
+                    takeSnapshot(coord: coord, placemark: nil, mapItem: nil)
+                }
+                return
+            }
+        }
+
+        resolvePlace(query: query) { coord, placemark, mapItem, errMsg in
+            guard let coord = coord else {
+                completion([
+                    "ok": false,
+                    "provider": "apple_maps",
+                    "error": errMsg ?? "place_not_found",
+                ])
+                return
+            }
+            takeSnapshot(coord: coord, placemark: placemark, mapItem: mapItem)
+        }
+    }
+
+    static func searchPlaces(query: String, completion: @escaping ([String: Any]) -> Void) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            completion([
+                "ok": false,
+                "provider": "apple_maps",
+                "items": [],
+                "error": "missing_query",
+            ])
+            return
+        }
+
+        func itemDict(
+            coord: CLLocationCoordinate2D,
+            placemark: CLPlacemark?,
+            mapItem: MKMapItem?
+        ) -> [String: Any] {
+            let countryCode = (placemark?.isoCountryCode ?? "").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            let region = regionForCountryCode(countryCode)
+            let name = [mapItem?.name ?? "", placemark?.name ?? "", trimmed]
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first(where: { !$0.isEmpty }) ?? trimmed
+            let address = formatAddress(placemark: placemark)
+            return [
+                "provider": "apple_maps",
+                "provider_label": "Apple 地图",
+                "name": name,
+                "address": address,
+                "country_code": countryCode,
+                "region": region,
+                "lat": coord.latitude,
+                "lng": coord.longitude,
+                "map_url": buildAppleMapsURL(coord: coord, name: name, mapType: "standard"),
+            ]
+        }
+
+        var items: [[String: Any]] = []
+        var seenCoords: [CLLocation] = []
+
+        func appendIfNew(coord: CLLocationCoordinate2D, placemark: CLPlacemark?, mapItem: MKMapItem?) {
+            guard CLLocationCoordinate2DIsValid(coord) else { return }
+            let loc = CLLocation(latitude: coord.latitude, longitude: coord.longitude)
+            if seenCoords.contains(where: { $0.distance(from: loc) < 40.0 }) { return }
+            seenCoords.append(loc)
+            items.append(itemDict(coord: coord, placemark: placemark, mapItem: mapItem))
+        }
+
+        let geocoder = CLGeocoder()
+        geocoder.geocodeAddressString(trimmed) { placemarks, geoError in
+            for pm in placemarks ?? [] {
+                if let loc = pm.location {
+                    appendIfNew(coord: loc.coordinate, placemark: pm, mapItem: nil)
+                }
+            }
+            let req = MKLocalSearch.Request()
+            req.naturalLanguageQuery = trimmed
+            let search = MKLocalSearch(request: req)
+            search.start { response, searchError in
+                for mapItem in (response?.mapItems ?? []).prefix(5) {
+                    appendIfNew(coord: mapItem.placemark.coordinate, placemark: mapItem.placemark, mapItem: mapItem)
+                }
+                if items.isEmpty {
+                    completion([
+                        "ok": false,
+                        "provider": "apple_maps",
+                        "items": [],
+                        "error": searchError?.localizedDescription ?? geoError?.localizedDescription ?? "place_not_found",
+                    ])
+                } else {
+                    completion([
+                        "ok": true,
+                        "provider": "apple_maps",
+                        "items": items,
+                    ])
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Unified macOS Desktop Window & Application Delegate
 
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, URLSessionTaskDelegate {
@@ -700,6 +1106,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     private var themeState = MimiThemeState()
     private var sharedWebConfig: WKWebViewConfiguration!
     private var quickLookHost: MimiQuickLookHost?
+    private var externalMapsAppLaunchedCount: Int = 0
 
     private var effectiveReduceTransparency: Bool {
         NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
@@ -743,15 +1150,17 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
 
         let config = WKWebViewConfiguration()
         config.websiteDataStore = Bundle.main.object(forInfoDictionaryKey: "MimiHome") == nil && ProcessInfo.processInfo.environment["MIMI_HOME"] == nil ? .default() : .nonPersistent()
-        config.userContentController.add(self, name: "mimiNotifications")
-        config.userContentController.add(self, name: "mimiHost")
+        let controller = config.userContentController
+        controller.add(self, name: "mimiNotifications")
+        controller.add(self, name: "mimiHost")
+        controller.add(self, name: "mimiAppleEcosystem")
         let qlHost = MimiQuickLookHost { [weak self] in
             guard let self = self else { return 18260 }
             return self.acceptanceConfigPath == nil ? 18260 : self.allowedOriginPort
         }
         self.quickLookHost = qlHost
-        config.userContentController.add(qlHost, name: "mimiQuickLook")
-        config.userContentController.addUserScript(WKUserScript(source: buildBridgeScript(), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        controller.add(qlHost, name: "mimiQuickLook")
+        controller.addUserScript(WKUserScript(source: buildBridgeScript(), injectionTime: .atDocumentStart, forMainFrameOnly: true))
         sharedWebConfig = config
 
         web = WKWebView(frame: .zero, configuration: config)
@@ -788,6 +1197,41 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
           } catch (_) {}
           let seq = 0, pending = {};
           window.__mimiNotifyResult = (id, allowed) => { if (pending[id]) { pending[id](allowed ? 'granted' : 'denied'); delete pending[id]; } };
+          let appleSeq = 0;
+          const applePending = {};
+          const resolveAppleEcosystem = (id, payload) => {
+            const key = String(id || '');
+            const entry = applePending[key];
+            if (!entry) return;
+            clearTimeout(entry.timer);
+            delete applePending[key];
+            entry.resolve(payload && typeof payload === 'object' ? payload : { ok: false, provider: 'apple_maps', error: 'invalid_payload' });
+          };
+          window.__mimiAppleMapsResolve = resolveAppleEcosystem;
+          window.__mimiAppleEcosystemCallback = resolveAppleEcosystem;
+          const callAppleEcosystem = (op, opts = {}, timeoutMs = 20000) => new Promise(resolve => {
+            const handler = window.webkit?.messageHandlers?.mimiAppleEcosystem;
+            if (!handler || typeof handler.postMessage !== 'function') {
+              resolve({ ok: false, provider: 'apple_maps', error: 'apple_ecosystem_bridge_unavailable' });
+              return;
+            }
+            const id = 'ae_' + String(++appleSeq);
+            const timer = setTimeout(() => {
+              if (applePending[id]) {
+                delete applePending[id];
+                resolve({ ok: false, provider: 'apple_maps', error: 'apple_ecosystem_timeout' });
+              }
+            }, timeoutMs);
+            applePending[id] = { resolve, timer };
+            try {
+              const payload = opts && typeof opts === 'object' ? { ...opts, op, id } : { op, id };
+              handler.postMessage(payload);
+            } catch (err) {
+              clearTimeout(timer);
+              delete applePending[id];
+              resolve({ ok: false, provider: 'apple_maps', error: String(err?.message || err || 'post_failed') });
+            }
+          });
           const postHost = (payload) => window.webkit?.messageHandlers?.mimiHost?.postMessage(payload);
           class MimiNotification {
             static permission = 'default';
@@ -800,7 +1244,18 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             contract: 'mimi-ui/1',
             unifiedShell: true,
             voiceAsrDeferred: true,
+            appleMapsAvailable: true,
             firstReleaseComposerButtons: Object.freeze(['add', 'send_or_stop']),
+            appleMapsSnapshot(opts = {}) {
+              return callAppleEcosystem('maps_snapshot', opts, 25000);
+            },
+            appleMapsSearch(opts = {}) {
+              const payload = typeof opts === 'string' ? { query: opts } : (opts && typeof opts === 'object' ? opts : {});
+              return callAppleEcosystem('maps_search', payload, 20000);
+            },
+            appleEcosystemCapabilities() {
+              return callAppleEcosystem('capabilities', {}, 10000);
+            },
             openCapabilities(preset = '') {
               postHost({op:'open_capabilities', preset:String(preset || '').slice(0, 16)});
             },
@@ -1004,6 +1459,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
 
     @objc func openWorkshopWindow() {
         if workshopWindowController == nil {
+            let controller = sharedWebConfig.userContentController
+            controller.removeScriptMessageHandler(forName: "mimiAppleEcosystem")
+            controller.add(self, name: "mimiAppleEcosystem")
             workshopWindowController = MimiWorkshopWindowController(
                 configuration: sharedWebConfig,
                 navigationDelegate: self,
@@ -1093,6 +1551,22 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         Bundle.main.bundleIdentifier != nil && Bundle.main.bundleURL.pathExtension == "app"
     }
 
+    private func sendAppleEcosystemReply(to targetWeb: WKWebView?, requestId: String, payload: [String: Any]) {
+        guard let targetWeb else { return }
+        let payloadData = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{\"ok\":false}".utf8)
+        let jsonPayload = String(data: payloadData, encoding: .utf8) ?? "{\"ok\":false}"
+        let idData = (try? JSONSerialization.data(withJSONObject: [requestId])) ?? Data("[\"\"]".utf8)
+        let requestIdLit = String(data: idData, encoding: .utf8).map { String($0.dropFirst().dropLast()) } ?? "\"\""
+        let js = """
+        window.__mimiAppleMapsResolve?.(\(requestIdLit), \(jsonPayload));
+        window.__mimiAppleEcosystemCallback?.(\(requestIdLit), \(jsonPayload));
+        """
+        DispatchQueue.main.async {
+            guard self.isAllowedWebURL(targetWeb.url) else { return }
+            targetWeb.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         let originPortAllowed = (acceptanceConfigPath == nil)
             ? (message.frameInfo.securityOrigin.port == 18260)
@@ -1100,6 +1574,43 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.protocol == "http",
               message.frameInfo.securityOrigin.host == "127.0.0.1", originPortAllowed,
               let body = message.body as? [String: Any], let op = body["op"] as? String else { return }
+
+        if message.name == "mimiAppleEcosystem" {
+            let targetWeb = message.webView
+            let requestId = (body["id"] as? String) ?? (body["requestId"] as? String) ?? (body["request_id"] as? String) ?? ""
+            switch op {
+            case "maps_snapshot":
+                MimiNativeAppleMapsEngine.resolveAndSnapshot(params: body) { [weak self] result in
+                    self?.sendAppleEcosystemReply(to: targetWeb, requestId: requestId, payload: result)
+                }
+            case "maps_search":
+                let query = (body["query"] as? String) ?? ""
+                MimiNativeAppleMapsEngine.searchPlaces(query: query) { [weak self] result in
+                    self?.sendAppleEcosystemReply(to: targetWeb, requestId: requestId, payload: result)
+                }
+            case "capabilities":
+                let laCtx = LAContext()
+                var laErr: NSError?
+                let biometryOrPasscode = laCtx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &laErr)
+                sendAppleEcosystemReply(to: targetWeb, requestId: requestId, payload: [
+                    "ok": true,
+                    "sole_map_provider": "apple_maps",
+                    "apple_maps_available": true,
+                    "appleMapsAvailable": true,
+                    "local_auth_available": biometryOrPasscode,
+                    "quick_look_available": true,
+                    "vision_ocr_available": true,
+                    "apple_developer_program": "WAIT_APPLE_DEVELOPER_PROGRAM",
+                ])
+            default:
+                sendAppleEcosystemReply(to: targetWeb, requestId: requestId, payload: [
+                    "ok": false,
+                    "provider": "apple_maps",
+                    "error": "unsupported_op",
+                ])
+            }
+            return
+        }
 
         if message.name == "mimiHost" {
             if Self.deferredVoiceAsrActions.contains(op.lowercased()) { return }
@@ -1630,14 +2141,19 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { decisionHandler(.cancel); return }
         let isMainFrame = action.targetFrame?.isMainFrame ?? true
-        if url.scheme == "http" && url.host == "127.0.0.1" && url.port == allowedOriginPort {
+        let scheme = url.scheme?.lowercased() ?? ""
+        let host = url.host?.lowercased() ?? ""
+        if scheme == "http" && host == "127.0.0.1" && url.port == allowedOriginPort {
             if action.shouldPerformDownload { decisionHandler(.download) } else { decisionHandler(.allow) }
-        } else if url.scheme?.lowercased() == "mimi" {
+        } else if scheme == "mimi" {
             if isMainFrame { handleMimiScheme(url) }
             decisionHandler(.cancel)
         } else if isAllowlistedMapEmbedSubframe(url, targetFrame: action.targetFrame) {
             decisionHandler(.allow)
-        } else if action.navigationType == .linkActivated && isMainFrame && ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+        } else if action.navigationType == .linkActivated && isMainFrame && ["http", "https", "maps"].contains(scheme) {
+            if scheme == "maps" || host == "maps.apple.com" || host.hasSuffix(".maps.apple.com") {
+                externalMapsAppLaunchedCount += 1
+            }
             NSWorkspace.shared.open(url); decisionHandler(.cancel)
         } else { decisionHandler(.cancel) }
     }
@@ -2346,6 +2862,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         let targetURL = ((cfg["app_url"] as? String) ?? (cfg["url"] as? String)).flatMap(URL.init(string:)) ?? origin
         let cookieName = (cfg["cookie_name"] as? String) ?? "ui26_session"
         let modeName = (cfg["mode"] as? String) ?? ""
+        let scenarioList = (cfg["scenarios"] as? [[String: Any]]) ?? []
+        let hasAppleMapsE2EScenario = (modeName == "apple_maps_e2e")
+            || ((cfg["scenario_id"] as? String) == "apple_maps_e2e")
+            || scenarioList.contains { ($0["id"] as? String) == "apple_maps_e2e" }
+        let isExclusiveAppleMapsE2E = (modeName == "apple_maps_e2e")
+            || ((cfg["scenario_id"] as? String) == "apple_maps_e2e")
+            || (scenarioList.count == 1 && (scenarioList.first?["id"] as? String) == "apple_maps_e2e")
         let fullScenarios = (cfg["scenarios"] as? [[String: Any]]) != nil
         let sampleSessionId = (cfg["session_id"] as? String) ?? "accept-desktop-main"
         let ordinarySessionId = (cfg["ordinary_session_id"] as? String) ?? sampleSessionId
@@ -2395,6 +2918,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         var sidebarHeaderResizeAudit: [String: Any] = [:]
         var sidebarToggleMimiAndWorkshop: [String: Any] = [:]
         var workshopEntryParity: [String: Any] = [:]
+        var appleMapsE2EResult: [String: Any] = [:]
 
         func recordCap(_ id: String, window targetWin: NSWindow, subdir: String = "shots") {
             let item = self.captureWindowImage(window: targetWin, scenario: id, outputDir: outDir, enabled: captureScreens, subdir: subdir)
@@ -2451,10 +2975,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                     group.leave()
                 }
 
-                group.enter()
-                self.workshopWindowController?.webView.evaluateJavaScript("document.documentElement.dataset.mimiWorkspace || ''") { val, _ in
-                    workshopWorkspaceAttr = val
-                    group.leave()
+                if let wsWeb = self.workshopWindowController?.webView {
+                    group.enter()
+                    wsWeb.evaluateJavaScript("document.documentElement.dataset.mimiWorkspace || ''") { val, _ in
+                        workshopWorkspaceAttr = val
+                        group.leave()
+                    }
                 }
 
                 group.notify(queue: .main) {
@@ -2518,6 +3044,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                             if !workshopEntryParity.isEmpty {
                                 telemetry["workshop_entry_parity"] = workshopEntryParity
                             }
+                            if !appleMapsE2EResult.isEmpty {
+                                telemetry["apple_maps_e2e"] = appleMapsE2EResult
+                            }
 
                             if let data = try? JSONSerialization.data(withJSONObject: telemetry, options: [.prettyPrinted, .sortedKeys]) {
                                 try? data.write(to: telemetryURL)
@@ -2562,6 +3091,320 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                     return String(s.dropFirst().dropLast())
                 }
                 return "\"\""
+            }
+
+            func evalDict(_ targetWeb: WKWebView?, _ expr: String, done: @escaping ([String: Any]) -> Void) {
+                guard let targetWeb else { done([:]); return }
+                targetWeb.evaluateJavaScript(expr) { val, _ in
+                    done((val as? [String: Any]) ?? [:])
+                }
+            }
+
+            func runAppleMapsE2EScenario(_ done: @escaping () -> Void) {
+                let domesticQuery = "北京国贸在哪里，帮我在地图上标出来"
+                let overseasQuery = "东京塔在哪里，帮我在地图上标出来"
+
+                func cardMetaJS(regionFilter: String) -> String {
+                    """
+                    (() => {
+                      const cards = [...document.querySelectorAll('#thread .gu-map-card[data-map-provider="apple_maps"]')];
+                      const card = cards.find(c => (c.dataset.mapRegion || c.getAttribute('data-map-region') || '') === '\(regionFilter)');
+                      if (!card) return { ok: false };
+                      const img = card.querySelector('img.gu-map-preview-img');
+                      const src = img ? (img.getAttribute('src') || '') : '';
+                      return {
+                        ok: Boolean(img && src.startsWith('data:image/png;base64,') && img.complete && img.naturalWidth >= 300),
+                        name: card.dataset.mapName || card.getAttribute('data-map-name') || card.querySelector('.gu-map-title, .gu-map-name, b, h3, h4')?.textContent?.trim() || '',
+                        country_code: (card.dataset.mapCountryCode || card.dataset.countryCode || card.getAttribute('data-country-code') || card.getAttribute('data-map-country-code') || '').toUpperCase(),
+                        region: card.dataset.mapRegion || card.getAttribute('data-map-region') || '',
+                        lat: Number(card.dataset.mapLat || card.dataset.lat || card.getAttribute('data-map-lat') || card.getAttribute('data-lat') || 0),
+                        lng: Number(card.dataset.mapLng || card.dataset.lng || card.getAttribute('data-map-lng') || card.getAttribute('data-lng') || 0),
+                        naturalWidth: img ? img.naturalWidth : 0,
+                        naturalHeight: img ? img.naturalHeight : 0
+                      };
+                    })()
+                    """
+                }
+
+                func panelMetaJS() -> String {
+                    """
+                    (() => {
+                      const panel = document.getElementById('panel');
+                      const mp = document.querySelector('#panel [data-apple-map-panel="true"]');
+                      if (!panel || !mp) return { ok: false };
+                      const img = mp.querySelector('img.gu-map-panel-img');
+                      const src = img ? (img.getAttribute('src') || '') : '';
+                      const panelRect = panel.getBoundingClientRect();
+                      const spanMeters = Number(mp.dataset.spanMeters || mp.dataset.mapSpan || mp.getAttribute('data-span-meters') || 0);
+                      const mapType = mp.dataset.mapType || mp.getAttribute('data-map-type') || '';
+                      return {
+                        ok: Boolean(img && src.startsWith('data:image/png;base64,') && img.complete && img.naturalWidth >= 300 && panelRect.width >= 260),
+                        name: mp.dataset.mapName || mp.getAttribute('data-map-name') || mp.querySelector('.gu-map-title, .gu-map-name, b, h3, h4')?.textContent?.trim() || '',
+                        country_code: (mp.dataset.mapCountryCode || mp.dataset.countryCode || mp.getAttribute('data-country-code') || mp.getAttribute('data-map-country-code') || '').toUpperCase(),
+                        region: mp.dataset.mapRegion || mp.getAttribute('data-map-region') || '',
+                        lat: Number(mp.dataset.mapLat || mp.dataset.lat || mp.getAttribute('data-map-lat') || mp.getAttribute('data-lat') || 0),
+                        lng: Number(mp.dataset.mapLng || mp.dataset.lng || mp.getAttribute('data-map-lng') || mp.getAttribute('data-lng') || 0),
+                        naturalWidth: img ? img.naturalWidth : 0,
+                        naturalHeight: img ? img.naturalHeight : 0,
+                        panelWidth: Math.round(panelRect.width * 100) / 100,
+                        spanMeters,
+                        mapType,
+                        imgSrcLen: src.length,
+                        imgSrcHead: src.slice(0, 64),
+                        imgSrcTail: src.slice(-32)
+                      };
+                    })()
+                    """
+                }
+
+                func submitComposerQuery(_ query: String, submitted: @escaping (Bool) -> Void) {
+                    let submitJS = """
+                    (() => {
+                      const inp = document.querySelector('#in, #input');
+                      const form = document.getElementById('composer');
+                      if (!inp || !form) return false;
+                      inp.focus();
+                      inp.value = \(jsLit(query));
+                      inp.dispatchEvent(new Event('input', { bubbles: true }));
+                      if (typeof form.requestSubmit === 'function') form.requestSubmit();
+                      else form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+                      return true;
+                    })()
+                    """
+                    self.web.evaluateJavaScript(submitJS) { val, _ in
+                        submitted((val as? Bool) ?? false)
+                    }
+                }
+
+                waitForJS(self.web, "Boolean(window.ui26?.ready)", maxTries: 50, interval: 0.15) { _ in
+                    self.window.setContentSize(NSSize(width: 1440, height: 900))
+                    self.window.center()
+                    self.window.makeKeyAndOrderFront(nil)
+                    let setupJS = dismissIntroJS + """
+                    window.ui26?.ctx?.prototype?.call?.('go', 'mimi');
+                    (() => {
+                      const app = document.getElementById('app');
+                      app?.classList?.remove('no-panel');
+                      const closeBtn = document.querySelector('#panel [data-apple-map-panel="true"] [data-apple-map-close], #panel [data-apple-map-close]');
+                      if (closeBtn) closeBtn.click();
+                    })();
+                    """
+                    self.web.evaluateJavaScript(setupJS) { _, _ in
+                        self.dispatchToWeb(action: "toggle_backstage", payload: ["open": true])
+                        after(0.4) {
+                            submitComposerQuery(domesticQuery) { _ in
+                                let domReadyExpr = """
+                                (() => {
+                                  const cards = [...document.querySelectorAll('#thread .gu-map-card[data-map-provider="apple_maps"]')];
+                                  return cards.some(c => {
+                                    const reg = c.dataset.mapRegion || c.getAttribute('data-map-region') || '';
+                                    const img = c.querySelector('img.gu-map-preview-img');
+                                    const src = img ? (img.getAttribute('src') || '') : '';
+                                    return reg === 'cn_mainland' && img && src.startsWith('data:image/png;base64,') && img.complete && img.naturalWidth >= 300;
+                                  });
+                                })()
+                                """
+                                waitForJS(self.web, domReadyExpr, maxTries: 125, interval: 0.2) { domWaitOk in
+                                    evalDict(self.web, cardMetaJS(regionFilter: "cn_mainland")) { domCardRaw in
+                                        submitComposerQuery(overseasQuery) { _ in
+                                            let ovReadyExpr = """
+                                            (() => {
+                                              const cards = [...document.querySelectorAll('#thread .gu-map-card[data-map-provider="apple_maps"]')];
+                                              return cards.some(c => {
+                                                const reg = c.dataset.mapRegion || c.getAttribute('data-map-region') || '';
+                                                const img = c.querySelector('img.gu-map-preview-img');
+                                                const src = img ? (img.getAttribute('src') || '') : '';
+                                                return reg === 'overseas' && img && src.startsWith('data:image/png;base64,') && img.complete && img.naturalWidth >= 300;
+                                              });
+                                            })()
+                                            """
+                                            waitForJS(self.web, ovReadyExpr, maxTries: 125, interval: 0.2) { ovWaitOk in
+                                                evalDict(self.web, cardMetaJS(regionFilter: "overseas")) { ovCardRaw in
+                                                    self.web.evaluateJavaScript("(() => { const s = document.getElementById('scroll') || document.getElementById('thread'); if (s) s.scrollTop = s.scrollHeight; })()") { _, _ in
+                                                        after(0.25) {
+                                                            recordCap("apple_maps_chat_both_cards", window: self.window)
+
+                                                            // Open domestic card in right #panel and click zoom-in
+                                                            let openDomPanelJS = """
+                                                            (() => {
+                                                              const card = [...document.querySelectorAll('#thread .gu-map-card[data-map-provider="apple_maps"]')].find(c => (c.dataset.mapRegion || c.getAttribute('data-map-region')) === 'cn_mainland');
+                                                              const btn = card?.querySelector('[data-map-open-panel]');
+                                                              if (!btn) return false;
+                                                              btn.click();
+                                                              return true;
+                                                            })()
+                                                            """
+                                                            self.web.evaluateJavaScript(openDomPanelJS) { _, _ in
+                                                                let panelImgReadyExpr = """
+                                                                (() => {
+                                                                  const p = document.getElementById('panel');
+                                                                  const mp = document.querySelector('#panel [data-apple-map-panel="true"]');
+                                                                  const img = mp?.querySelector('img.gu-map-panel-img');
+                                                                  const src = img ? (img.getAttribute('src') || '') : '';
+                                                                  return Boolean(p && p.getBoundingClientRect().width >= 260 && mp && img && src.startsWith('data:image/png;base64,') && img.complete && img.naturalWidth >= 300);
+                                                                })()
+                                                                """
+                                                                waitForJS(self.web, panelImgReadyExpr, maxTries: 75, interval: 0.2) { domPanelReady in
+                                                                    evalDict(self.web, panelMetaJS()) { beforeZoom in
+                                                                        let prevSrcHead = (beforeZoom["imgSrcHead"] as? String) ?? ""
+                                                                        let prevSrcTail = (beforeZoom["imgSrcTail"] as? String) ?? ""
+                                                                        let prevSrcLen = (beforeZoom["imgSrcLen"] as? Int) ?? 0
+                                                                        let prevSpan = (beforeZoom["spanMeters"] as? Double) ?? 0.0
+                                                                        self.web.evaluateJavaScript("document.querySelector('#panel [data-apple-map-panel=\"true\"] [data-apple-map-zoom=\"in\"]')?.click?.();") { _, _ in
+                                                                            let zoomDoneExpr = """
+                                                                            (() => {
+                                                                              const mp = document.querySelector('#panel [data-apple-map-panel="true"]');
+                                                                              const img = mp?.querySelector('img.gu-map-panel-img');
+                                                                              const src = img ? (img.getAttribute('src') || '') : '';
+                                                                              if (!mp || !img || !src.startsWith('data:image/png;base64,') || !img.complete || img.naturalWidth < 300) return false;
+                                                                              const spanNow = Number(mp.dataset.spanMeters || mp.dataset.mapSpan || mp.getAttribute('data-span-meters') || 0);
+                                                                              const spanChanged = (\(prevSpan) > 0 && spanNow > 0 && spanNow !== \(prevSpan));
+                                                                              const imgChanged = (src.length !== \(prevSrcLen)) || (src.slice(0, 64) !== \(jsLit(prevSrcHead))) || (src.slice(-32) !== \(jsLit(prevSrcTail)));
+                                                                              return spanChanged || imgChanged;
+                                                                            })()
+                                                                            """
+                                                                            waitForJS(self.web, zoomDoneExpr, maxTries: 75, interval: 0.2) { zoomUpdated in
+                                                                                after(0.2) {
+                                                                                    recordCap("apple_maps_domestic_right_panel", window: self.window)
+                                                                                    evalDict(self.web, panelMetaJS()) { domPanelRaw in
+
+                                                                                        // Open overseas card in right #panel and switch to hybrid
+                                                                                        let openOvPanelJS = """
+                                                                                        (() => {
+                                                                                          const card = [...document.querySelectorAll('#thread .gu-map-card[data-map-provider="apple_maps"]')].find(c => (c.dataset.mapRegion || c.getAttribute('data-map-region')) === 'overseas');
+                                                                                          const btn = card?.querySelector('[data-map-open-panel]');
+                                                                                          if (!btn) return false;
+                                                                                          btn.click();
+                                                                                          return true;
+                                                                                        })()
+                                                                                        """
+                                                                                        self.web.evaluateJavaScript(openOvPanelJS) { _, _ in
+                                                                                            let ovPanelReadyExpr = """
+                                                                                            (() => {
+                                                                                              const p = document.getElementById('panel');
+                                                                                              const mp = document.querySelector('#panel [data-apple-map-panel="true"]');
+                                                                                              const img = mp?.querySelector('img.gu-map-panel-img');
+                                                                                              const src = img ? (img.getAttribute('src') || '') : '';
+                                                                                              const cc = (mp?.dataset?.mapCountryCode || mp?.dataset?.countryCode || mp?.getAttribute('data-country-code') || mp?.getAttribute('data-map-country-code') || '').toUpperCase();
+                                                                                              const reg = mp?.dataset?.mapRegion || mp?.getAttribute('data-map-region') || '';
+                                                                                              return Boolean(p && p.getBoundingClientRect().width >= 260 && mp && (cc === 'JP' || reg === 'overseas') && img && src.startsWith('data:image/png;base64,') && img.complete && img.naturalWidth >= 300);
+                                                                                            })()
+                                                                                            """
+                                                                                            waitForJS(self.web, ovPanelReadyExpr, maxTries: 75, interval: 0.2) { ovPanelReady in
+                                                                                                evalDict(self.web, panelMetaJS()) { beforeHybrid in
+                                                                                                    let prevHybTail = (beforeHybrid["imgSrcTail"] as? String) ?? ""
+                                                                                                    let prevHybLen = (beforeHybrid["imgSrcLen"] as? Int) ?? 0
+                                                                                                    self.web.evaluateJavaScript("document.querySelector('#panel [data-apple-map-panel=\"true\"] [data-apple-map-type=\"hybrid\"]')?.click?.();") { _, _ in
+                                                                                                        let hybridDoneExpr = """
+                                                                                                        (() => {
+                                                                                                          const mp = document.querySelector('#panel [data-apple-map-panel="true"]');
+                                                                                                          const img = mp?.querySelector('img.gu-map-panel-img');
+                                                                                                          const src = img ? (img.getAttribute('src') || '') : '';
+                                                                                                          if (!mp || !img || !src.startsWith('data:image/png;base64,') || !img.complete || img.naturalWidth < 300) return false;
+                                                                                                          const mType = mp.dataset.mapType || mp.getAttribute('data-map-type') || '';
+                                                                                                          const imgChanged = (\(prevHybLen) === 0) || (src.length !== \(prevHybLen)) || (src.slice(-32) !== \(jsLit(prevHybTail)));
+                                                                                                          return mType === 'hybrid' && imgChanged;
+                                                                                                        })()
+                                                                                                        """
+                                                                                                        waitForJS(self.web, hybridDoneExpr, maxTries: 75, interval: 0.2) { hybridUpdated in
+                                                                                                            after(0.2) {
+                                                                                                                recordCap("apple_maps_overseas_right_panel", window: self.window)
+                                                                                                                evalDict(self.web, panelMetaJS()) { ovPanelRaw in
+                                                                                                                    let domCardOk = domWaitOk && ((domCardRaw["ok"] as? Bool) ?? false)
+                                                                                                                    let ovCardOk = ovWaitOk && ((ovCardRaw["ok"] as? Bool) ?? false)
+                                                                                                                    let domPanelOk = domPanelReady && zoomUpdated && ((domPanelRaw["ok"] as? Bool) ?? false)
+                                                                                                                    let ovPanelOk = ovPanelReady && hybridUpdated && ((ovPanelRaw["ok"] as? Bool) ?? false)
+                                                                                                                    let domPanelInfo: [String: Any] = [
+                                                                                                                        "ok": domPanelOk,
+                                                                                                                        "name": domPanelRaw["name"] ?? "",
+                                                                                                                        "country_code": domPanelRaw["country_code"] ?? "",
+                                                                                                                        "region": domPanelRaw["region"] ?? "",
+                                                                                                                        "lat": domPanelRaw["lat"] ?? 0.0,
+                                                                                                                        "lng": domPanelRaw["lng"] ?? 0.0,
+                                                                                                                        "naturalWidth": domPanelRaw["naturalWidth"] ?? 0,
+                                                                                                                        "naturalHeight": domPanelRaw["naturalHeight"] ?? 0,
+                                                                                                                        "panelWidth": domPanelRaw["panelWidth"] ?? 0.0,
+                                                                                                                        "zoomVerified": zoomUpdated,
+                                                                                                                    ]
+                                                                                                                    let ovPanelInfo: [String: Any] = [
+                                                                                                                        "ok": ovPanelOk,
+                                                                                                                        "name": ovPanelRaw["name"] ?? "",
+                                                                                                                        "country_code": ovPanelRaw["country_code"] ?? "",
+                                                                                                                        "region": ovPanelRaw["region"] ?? "",
+                                                                                                                        "lat": ovPanelRaw["lat"] ?? 0.0,
+                                                                                                                        "lng": ovPanelRaw["lng"] ?? 0.0,
+                                                                                                                        "naturalWidth": ovPanelRaw["naturalWidth"] ?? 0,
+                                                                                                                        "naturalHeight": ovPanelRaw["naturalHeight"] ?? 0,
+                                                                                                                        "panelWidth": ovPanelRaw["panelWidth"] ?? 0.0,
+                                                                                                                        "hybridVerified": hybridUpdated,
+                                                                                                                    ]
+                                                                                                                    let domCardInfo: [String: Any] = [
+                                                                                                                        "ok": domCardOk,
+                                                                                                                        "name": domCardRaw["name"] ?? "",
+                                                                                                                        "country_code": domCardRaw["country_code"] ?? "",
+                                                                                                                        "region": domCardRaw["region"] ?? "",
+                                                                                                                        "lat": domCardRaw["lat"] ?? 0.0,
+                                                                                                                        "lng": domCardRaw["lng"] ?? 0.0,
+                                                                                                                        "naturalWidth": domCardRaw["naturalWidth"] ?? 0,
+                                                                                                                        "naturalHeight": domCardRaw["naturalHeight"] ?? 0,
+                                                                                                                    ]
+                                                                                                                    let ovCardInfo: [String: Any] = [
+                                                                                                                        "ok": ovCardOk,
+                                                                                                                        "name": ovCardRaw["name"] ?? "",
+                                                                                                                        "country_code": ovCardRaw["country_code"] ?? "",
+                                                                                                                        "region": ovCardRaw["region"] ?? "",
+                                                                                                                        "lat": ovCardRaw["lat"] ?? 0.0,
+                                                                                                                        "lng": ovCardRaw["lng"] ?? 0.0,
+                                                                                                                        "naturalWidth": ovCardRaw["naturalWidth"] ?? 0,
+                                                                                                                        "naturalHeight": ovCardRaw["naturalHeight"] ?? 0,
+                                                                                                                    ]
+                                                                                                                    let allOk = domCardOk && ovCardOk && domPanelOk && ovPanelOk && self.externalMapsAppLaunchedCount == 0
+                                                                                                                    appleMapsE2EResult = [
+                                                                                                                        "ok": allOk,
+                                                                                                                        "external_maps_app_launched_count": self.externalMapsAppLaunchedCount,
+                                                                                                                        "domestic_card": domCardInfo,
+                                                                                                                        "overseas_card": ovCardInfo,
+                                                                                                                        "domestic_panel": domPanelInfo,
+                                                                                                                        "overseas_panel": ovPanelInfo,
+                                                                                                                        "shots": [
+                                                                                                                            "shots/apple_maps_chat_both_cards.png",
+                                                                                                                            "shots/apple_maps_domestic_right_panel.png",
+                                                                                                                            "shots/apple_maps_overseas_right_panel.png",
+                                                                                                                        ],
+                                                                                                                    ]
+                                                                                                                    done()
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if isExclusiveAppleMapsE2E {
+                runAppleMapsE2EScenario {
+                    finishAcceptanceTelemetry()
+                }
+                return
             }
 
             if !fullScenarios {
@@ -3035,7 +3878,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                                                                                                                                                         "shots/parity_resumed_independent_workshop.png"
                                                                                                                                                     ]
                                                                                                                                                 ]
-                                                                                                                                                finishAcceptanceTelemetry()
+                                                                                                                                                if hasAppleMapsE2EScenario {
+                                                                                                                                                    runAppleMapsE2EScenario {
+                                                                                                                                                        finishAcceptanceTelemetry()
+                                                                                                                                                    }
+                                                                                                                                                } else {
+                                                                                                                                                    finishAcceptanceTelemetry()
+                                                                                                                                                }
                                                                                                                                             }
                                                                                                                                         }
                                                                                                                                     }

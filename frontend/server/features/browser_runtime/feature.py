@@ -17,6 +17,7 @@ from server.features.groups.feature import authorize_session
 _TENCENT_MAP_HOST_RE = re.compile(r'^(?:[a-z0-9-]+\.)*map\.qq\.com$')
 _GOOGLE_MAPS_HOST_RE = re.compile(r'^maps\.google\.(?:[a-z]{2,3}|(?:com|co)\.[a-z]{2})$')
 _GOOGLE_WWW_HOST_RE = re.compile(r'^www\.google\.(?:[a-z]{2,3}|(?:com|co)\.[a-z]{2})$')
+_APPLE_MAPS_HOST_RE = re.compile(r'^maps\.apple\.com$')
 _SENSITIVE_MAP_QUERY_KEYS = frozenset({
     'key', 'api_key', 'apikey', 'token', 'access_token', 'secret', 'signature', 'sig',
 })
@@ -363,6 +364,8 @@ def _validate_map_preview_url(raw_url):
         provider = 'google_maps'
     elif _GOOGLE_WWW_HOST_RE.fullmatch(hostname) and (path == '/maps' or path.startswith('/maps/')):
         provider = 'google_maps'
+    elif _APPLE_MAPS_HOST_RE.fullmatch(hostname):
+        provider = 'apple_maps'
     else:
         bad()
     _assert_non_private_host(hostname, 443)

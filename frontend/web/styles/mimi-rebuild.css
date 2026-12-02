@@ -6236,3 +6236,135 @@ summary:focus-visible,
 *::-webkit-scrollbar-thumb:hover {
   background: rgba(120, 128, 142, 0.42);
 }
+
+/* Apple Maps inline trigger & interactive right panel */
+.gu-map-turn-attach {
+  margin-top: 10px;
+}
+
+.gu-map-preview-trigger {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--mist);
+  cursor: pointer;
+  overflow: hidden;
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+
+.gu-map-preview-trigger:hover {
+  border-color: var(--accent-border);
+  box-shadow: var(--shadow-1);
+}
+
+.gu-map-preview-trigger:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.gu-map-preview-trigger .gu-map-preview-img {
+  display: block;
+  width: 100%;
+}
+
+.gu-map-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 0 12px;
+  color: var(--ink);
+}
+
+.gu-map-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gu-map-panel-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.35;
+}
+
+.gu-map-panel-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  min-height: 190px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--mist);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gu-map-panel-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.gu-map-panel-status {
+  padding: 14px;
+  font-size: 13px;
+  color: var(--ink-2);
+  text-align: center;
+}
+
+.gu-map-panel-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gu-map-panel-ctrl-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gu-map-panel-controls .gu-tpl-btn[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-ink);
+}
+
+.gu-map-panel-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--sheet);
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.gu-map-panel-meta-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.gu-map-panel-meta-row code {
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.gu-map-panel-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+

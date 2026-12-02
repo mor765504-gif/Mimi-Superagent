@@ -42,13 +42,60 @@ struct MimiWebView: UIViewRepresentable {
         config.userContentController.add(context.coordinator, name: "mimiNotifications")
         config.userContentController.add(context.coordinator, name: "mimiHost")
         config.userContentController.add(context.coordinator.quickLookBridge, name: "mimiQuickLook")
+        config.userContentController.add(context.coordinator.appleEcosystemBridge, name: AppleEcosystemBridge.messageHandlerName)
 
         let initialTraits = currentTraitsPayload
         let bridge = """
         (() => {
-          let seq = 0, pending = {};
+          let seq = 0, pending = {}, ecoSeq = 0;
           window.__mimiNotifyResult = (id, allowed) => {
             if (pending[id]) { pending[id](allowed ? 'granted' : 'denied'); delete pending[id]; }
+          };
+          window.__mimiAppleMapsPending = window.__mimiAppleMapsPending || {};
+          window.__mimiAppleEcosystemPending = window.__mimiAppleEcosystemPending || {};
+          const resolveEcoPending = (map, id, payload) => {
+            const key = String(id || '');
+            const entry = map[key];
+            if (!entry) return;
+            delete map[key];
+            if (entry.timer) clearTimeout(entry.timer);
+            entry.resolve(payload && typeof payload === 'object' ? payload : { ok: false, error: 'invalid_payload' });
+          };
+          window.__mimiAppleMapsResolve = (id, payload) => {
+            resolveEcoPending(window.__mimiAppleMapsPending, id, payload);
+            resolveEcoPending(window.__mimiAppleEcosystemPending, id, payload);
+          };
+          window.__mimiAppleEcosystemCallback = (id, payload) => {
+            resolveEcoPending(window.__mimiAppleEcosystemPending, id, payload);
+            resolveEcoPending(window.__mimiAppleMapsPending, id, payload);
+          };
+          const postEcosystem = (op, payload = {}) => {
+            const handler = window.webkit?.messageHandlers?.mimiAppleEcosystem;
+            if (!handler) {
+              return Promise.resolve({ ok: false, error: 'apple_ecosystem_bridge_unavailable' });
+            }
+            return new Promise((resolve) => {
+              const requestId = 'eco_' + String(++ecoSeq);
+              const timer = setTimeout(() => {
+                delete window.__mimiAppleEcosystemPending[requestId];
+                delete window.__mimiAppleMapsPending[requestId];
+                resolve({ ok: false, error: 'timeout' });
+              }, 15000);
+              const entry = { resolve, timer };
+              window.__mimiAppleEcosystemPending[requestId] = entry;
+              if (op === 'maps_snapshot' || op === 'maps_search' || op === 'maps_route') {
+                window.__mimiAppleMapsPending[requestId] = entry;
+              }
+              try {
+                const safePayload = (payload && typeof payload === 'object') ? payload : {};
+                handler.postMessage({ ...safePayload, op, requestId });
+              } catch (err) {
+                delete window.__mimiAppleEcosystemPending[requestId];
+                delete window.__mimiAppleMapsPending[requestId];
+                clearTimeout(timer);
+                resolve({ ok: false, error: String(err && err.message ? err.message : err) });
+              }
+            });
           };
           class MimiNotification {
             static permission = 'default';
@@ -98,6 +145,7 @@ struct MimiWebView: UIViewRepresentable {
             platform: 'ios-wkwebview',
             contract: 'mimi-ui/1',
             channel: '\(session.channel)',
+            appleMapsAvailable: true,
             get horizontalSizeClass() { return traits.horizontalSizeClass; },
             get verticalSizeClass() { return traits.verticalSizeClass; },
             get reduceMotion() { return traits.reduceMotion; },
@@ -115,6 +163,28 @@ struct MimiWebView: UIViewRepresentable {
             },
             openQuickLook(payload = {}) {
               window.webkit?.messageHandlers?.mimiQuickLook?.postMessage({ op: 'preview', ...(payload && typeof payload === 'object' ? payload : {}) });
+            },
+            appleMapsSnapshot(opts = {}) {
+              return postEcosystem('maps_snapshot', opts);
+            },
+            appleMapsSearch(opts = {}) {
+              return postEcosystem('maps_search', opts);
+            },
+            appleMapsRoute(opts = {}) {
+              return postEcosystem('maps_route', opts);
+            },
+            appleEcosystemCapabilities() {
+              return postEcosystem('capabilities', {});
+            },
+            appleSetConsent(capability, granted) {
+              return postEcosystem('setConsent', { capability: String(capability || ''), granted: Boolean(granted) });
+            },
+            appleLocalAuth(opts = {}) {
+              return postEcosystem('local_auth', opts);
+            },
+            paymentHandoff(opts = {}) {
+              const safeOpts = (opts && typeof opts === 'object') ? opts : {};
+              window.webkit?.messageHandlers?.mimiHost?.postMessage({ ...safeOpts, op: 'payment_handoff' });
             }
           });
         })();
@@ -129,6 +199,10 @@ struct MimiWebView: UIViewRepresentable {
         webView.allowsBackForwardNavigationGestures = true
         webView.scrollView.contentInsetAdjustmentBehavior = .automatic
         context.coordinator.webView = webView
+        context.coordinator.appleEcosystemBridge.webView = webView
+        context.coordinator.appleEcosystemBridge.originAuthorizer = { [weak coordinator = context.coordinator] frameInfo in
+            coordinator?.isAuthorizedFrame(frameInfo) ?? false
+        }
         context.coordinator.latestTraits = initialTraits
         loadEntry(in: webView)
         return webView
@@ -182,6 +256,9 @@ struct MimiWebView: UIViewRepresentable {
         private let notifications: NotificationManager
         private let onShare: ([Any]) -> Void
         weak var webView: WKWebView?
+        lazy var appleEcosystemBridge = AppleEcosystemBridge()
+        lazy var paymentHandoffBridge = PaymentHandoffBridge()
+        private var pendingPaymentHandoff: PaymentHandoffDispatchRequest?
         lazy var quickLookBridge = MimiIOSQuickLookBridge(
             baseURLProvider: { [weak self] in self?.session.remoteBaseURL },
             onPreviewReady: { [weak self] url in self?.presentQuickLook(url: url) }
@@ -222,30 +299,36 @@ struct MimiWebView: UIViewRepresentable {
             pushTraits(latestTraits, to: webView)
         }
 
-        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.frameInfo.isMainFrame else { return }
-            let origin = message.frameInfo.securityOrigin
+        func isAuthorizedFrame(_ frameInfo: WKFrameInfo) -> Bool {
+            guard frameInfo.isMainFrame else { return false }
+            let origin = frameInfo.securityOrigin
             let originURL = SessionValidation.originURL(protocol: origin.protocol, host: origin.host, port: origin.port)
             let isBundled = origin.protocol == "file"
             let isRemote = SessionValidation.isAuthorizedOrigin(originURL, expectedBase: session.remoteBaseURL)
-            guard isBundled || isRemote else { return }
-            guard let body = message.body as? [String: String], let op = body["op"] else { return }
+            return isBundled || isRemote
+        }
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard isAuthorizedFrame(message.frameInfo) else { return }
+            guard let body = message.body as? [String: Any], let op = body["op"] as? String else { return }
 
             if message.name == "mimiHost" {
                 switch op {
                 case "open_capabilities":
-                    let preset = body["preset"] ?? ""
+                    let preset = (body["preset"] as? String) ?? ""
                     guard ["", "cn", "global"].contains(preset) else { return }
                     let arg = preset.isEmpty ? "undefined" : "\"\(preset)\""
                     webView?.evaluateJavaScript("window.ui26CapabilityCenter?.open?.(\(arg))")
                 case "manual_fallback":
-                    if let raw = body["url"], let url = URL(string: raw) {
+                    if let raw = body["url"] as? String, let url = URL(string: raw) {
                         handleMimiScheme(url)
                     }
                 case "share":
-                    if let text = body["text"], !text.isEmpty {
+                    if let text = body["text"] as? String, !text.isEmpty {
                         DispatchQueue.main.async { self.onShare([text]) }
                     }
+                case "payment_handoff":
+                    handlePaymentHandoff(body)
                 default:
                     break
                 }
@@ -253,15 +336,105 @@ struct MimiWebView: UIViewRepresentable {
             }
 
             if message.name == "mimiNotifications" {
-                if op == "permission", let id = body["id"], id.allSatisfy({ $0.isNumber }), id.count < 12 {
+                if op == "permission", let id = body["id"] as? String, id.allSatisfy({ $0.isNumber }), id.count < 12 {
                     Task { @MainActor in
                         let allowed = await notifications.requestPermission()
                         webView?.evaluateJavaScript("window.__mimiNotifyResult(\"\(id)\", \(allowed ? "true" : "false"))", completionHandler: nil)
                     }
-                } else if op == "show", let title = body["title"], let text = body["body"] {
+                } else if op == "show", let title = body["title"] as? String, let text = body["body"] as? String {
                     Task { @MainActor in
                         await notifications.scheduleLocalNotification(title: title, body: text)
                     }
+                }
+            }
+        }
+
+        private func dispatchHostEvent(_ eventName: String, detail: [String: Any]) {
+            guard JSONSerialization.isValidJSONObject(detail),
+                  let data = try? JSONSerialization.data(withJSONObject: detail, options: []),
+                  let json = String(data: data, encoding: .utf8) else {
+                return
+            }
+            let js = "window.dispatchEvent(new CustomEvent('\(eventName)', { detail: \(json) }));"
+            webView?.evaluateJavaScript(js, completionHandler: nil)
+        }
+
+        private func handlePaymentHandoff(_ body: [String: Any]) {
+            let handoffId = (body["handoff_id"] as? String) ?? (body["handoffId"] as? String) ?? ""
+            let orderId = (body["order_id"] as? String) ?? (body["orderId"] as? String) ?? ""
+            let nonce = (body["nonce"] as? String) ?? ""
+            let authContextHash = (body["auth_context_hash"] as? String) ?? (body["authContextHash"] as? String) ?? ""
+            let pairedDeviceId = (body["paired_device_id"] as? String) ?? (body["pairedDeviceId"] as? String) ?? ""
+            let merchantOrigin = (body["merchant_origin"] as? String) ?? (body["merchantOrigin"] as? String) ?? ""
+            let rawTarget = (body["target_url"] as? String) ?? (body["targetUrl"] as? String) ?? (body["url"] as? String) ?? ""
+            let rawUniversal = (body["universal_link_url"] as? String) ?? (body["universalLinkUrl"] as? String)
+            let rawFallback = (body["fallback_cashier_url"] as? String) ?? (body["fallbackCashierUrl"] as? String) ?? rawTarget
+            let rawQR = (body["raw_merchant_qr_payload"] as? String) ?? (body["rawMerchantQRPayload"] as? String)
+            let kind = HandoffKind(rawValue: (body["handoff_kind"] as? String) ?? (body["handoffKind"] as? String) ?? "payment") ?? .payment
+            let channel = (body["channel"] as? String).flatMap { HandoffChannel(rawValue: $0) }
+            let authType = ((body["auth_type"] as? String) ?? (body["authType"] as? String)).flatMap { HandoffAuthType(rawValue: $0) }
+            let userApproved = (body["user_approved"] as? Bool) ?? (body["userApproved"] as? Bool) ?? false
+
+            guard let targetURL = URL(string: rawTarget),
+                  let fallbackURL = URL(string: rawFallback),
+                  !merchantOrigin.isEmpty,
+                  !handoffId.isEmpty,
+                  !orderId.isEmpty,
+                  !nonce.isEmpty else {
+                dispatchHostEvent("mimi:payment-handoff", detail: [
+                    "ok": false,
+                    "launched": false,
+                    "state": HandoffState.fallbackManualTakeover.rawValue,
+                    "reason_code": "INVALID_OR_INCOMPLETE_HANDOFF_REQUEST",
+                    "fallback_cashier_url": rawFallback,
+                    "raw_merchant_qr_payload": rawQR ?? "",
+                    "can_claim_paid": false,
+                ])
+                return
+            }
+
+            let request = PaymentHandoffDispatchRequest(
+                handoffId: handoffId,
+                orderId: orderId,
+                nonce: nonce,
+                authContextHash: authContextHash,
+                pairedDeviceId: pairedDeviceId,
+                merchantOrigin: merchantOrigin,
+                targetURL: targetURL,
+                universalLinkURL: rawUniversal.flatMap { URL(string: $0) },
+                fallbackCashierURL: fallbackURL,
+                rawMerchantQRPayload: rawQR,
+                handoffKind: kind,
+                channel: channel,
+                authType: authType,
+                userApproved: userApproved
+            )
+            pendingPaymentHandoff = request
+
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                do {
+                    let outcome = try await self.paymentHandoffBridge.launchHandoff(request, universalLinksOnly: true)
+                    self.dispatchHostEvent("mimi:payment-handoff", detail: [
+                        "ok": true,
+                        "launched": outcome.launched,
+                        "state": outcome.state.rawValue,
+                        "reason_code": outcome.reasonCode,
+                        "fallback_cashier_url": outcome.fallbackCashierURL.absoluteString,
+                        "raw_merchant_qr_payload": outcome.rawMerchantQRPayload ?? "",
+                        "can_claim_paid": false,
+                    ])
+                } catch {
+                    self.dispatchHostEvent("mimi:payment-handoff", detail: [
+                        "ok": false,
+                        "launched": false,
+                        "state": HandoffState.fallbackManualTakeover.rawValue,
+                        "reason_code": "HANDOFF_LAUNCH_BLOCKED_OR_FAILED",
+                        "fallback_cashier_url": request.fallbackCashierURL.absoluteString,
+                        "raw_merchant_qr_payload": request.rawMerchantQRPayload ?? "",
+                        "can_claim_paid": false,
+                        "error": String(describing: error),
+                    ])
                 }
             }
         }
@@ -284,12 +457,17 @@ struct MimiWebView: UIViewRepresentable {
         }
 
         func handleMimiScheme(_ url: URL) {
-            guard url.scheme?.lowercased() == "mimi",
-                  url.host?.lowercased() == "settings",
+            guard url.scheme?.lowercased() == "mimi" else { return }
+            let host = url.host?.lowercased() ?? ""
+            let path = url.path
+            if host == "payment-handoff", path == "/return" {
+                handlePaymentHandoffReturn(url)
+                return
+            }
+            guard host == "settings",
                   url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else {
                 return
             }
-            let path = url.path
             if path == "/migration" {
                 webView?.evaluateJavaScript("window.ui26?.activate?.('preferences')")
                 return
@@ -298,6 +476,65 @@ struct MimiWebView: UIViewRepresentable {
                 return
             }
             webView?.evaluateJavaScript("window.ui26CapabilityCenter?.open?.()")
+        }
+
+        private func handlePaymentHandoffReturn(_ url: URL) {
+            if let pending = pendingPaymentHandoff {
+                do {
+                    let event = try paymentHandoffBridge.handleReturnURL(url, pendingRequest: pending)
+                    pendingPaymentHandoff = nil
+                    dispatchHostEvent("mimi:payment-handoff-return", detail: [
+                        "ok": true,
+                        "handoff_id": event.handoffId,
+                        "order_id": event.orderId,
+                        "state": event.state.rawValue,
+                        "requires_merchant_readback": event.requiresMerchantReadback,
+                        "can_claim_paid": false,
+                        "callback_paid_claim_ignored": event.callbackPaidClaimIgnored,
+                    ])
+                    if let baseURL = session.remoteBaseURL, let token = session.sessionToken {
+                        Task { [weak self] in
+                            guard let self = self else { return }
+                            _ = try? await self.paymentHandoffBridge.submitReturnToHost(
+                                baseURL: baseURL,
+                                sessionToken: token,
+                                event: event
+                            )
+                        }
+                    }
+                    return
+                } catch {
+                    dispatchHostEvent("mimi:payment-handoff-return", detail: [
+                        "ok": false,
+                        "state": HandoffState.returnedPendingMerchantReadback.rawValue,
+                        "requires_merchant_readback": true,
+                        "can_claim_paid": false,
+                        "error": String(describing: error),
+                    ])
+                    return
+                }
+            }
+
+            let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            let queryItems = components?.queryItems ?? []
+            let queryMap = Dictionary(
+                queryItems.compactMap { item -> (String, String)? in
+                    guard let value = item.value else { return nil }
+                    return (item.name, value)
+                },
+                uniquingKeysWith: { _, latest in latest }
+            )
+            let hadPaidClaim = (queryMap["paid"] != nil || queryMap["status"] != nil || queryMap["claimed_status"] != nil)
+            // CRITICAL: Return callback never marks an order paid; always await authoritative merchant readback.
+            dispatchHostEvent("mimi:payment-handoff-return", detail: [
+                "ok": true,
+                "handoff_id": queryMap["handoff_id"] ?? "",
+                "order_id": queryMap["order_id"] ?? "",
+                "state": "RETURNED_PENDING_MERCHANT_READBACK",
+                "requires_merchant_readback": true,
+                "can_claim_paid": false,
+                "callback_paid_claim_ignored": hadPaidClaim,
+            ])
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {

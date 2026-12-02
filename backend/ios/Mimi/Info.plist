@@ -50,6 +50,14 @@
 	<string>允许秘秘在语音输入时访问麦克风。 / Allow Mimi to access the microphone for voice input.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>允许秘秘选择并上传图片附件。 / Allow Mimi to select images for attachment.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>允许秘秘在使用 Apple 地图定位或附近地点查询时访问您的位置。 / Allow Mimi to access your location for Apple Maps and nearby place lookups.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>允许秘秘在敏感操作与支付交接确认时使用面容 ID 验证身份。 / Allow Mimi to use Face ID to verify sensitive approvals and payment handoff confirmations.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>允许秘秘在您明确授权后访问日历日程。 / Allow Mimi to access your calendar events after your explicit consent.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>允许秘秘在您明确授权后查找联系人信息。 / Allow Mimi to look up contacts after your explicit consent.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

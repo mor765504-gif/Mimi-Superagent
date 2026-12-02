@@ -9,6 +9,8 @@ import { laneOf as sharedLaneOf, taskStateMeta as sharedTaskStateMeta } from '..
 import { FIRST_RELEASE_ASR_DEFERRED } from '../features/asr/feature.js';
 import { renderWanziAvatarHTML, normalizeWanziSpec, resolveWanziExpression } from '../shared/avatar/wanzi.js';
 import { mountMimiResourceHost, getMimiResourceController } from '../shared/dsh_resources/mimi-router.js';
+import { extractAppleMapPlaceQuery, buildAppleMapCardData, renderAppleMapRightPanelHTML } from '../shared/genui/templates/apple-maps-client.js';
+import { renderMapRouteBlock } from '../shared/genui/templates/map-route.js';
 export { FIRST_RELEASE_ASR_DEFERRED };
 // Fixed research-agent-v2 6f53951dc4fe13293dab06bc362a692050f548e8.
 // Track 5 UF/IC convergence: geometric Mimi emblem + 4-layer keyed sidebar, zero dango assets.
@@ -1422,7 +1424,7 @@ function renderThread(){
   if(m.guard){ h+=`<div class="guard" id="${m.id}">${m.state?`<span class="k" style="color:var(--ink-3)">花费守卫</span><div class="after"><span>${esc(m.state)}</span><button data-act="guard-undo" data-id="${m.id}">撤销</button></div>`:`<span class="k">花费守卫</span><b>${esc(m.title)}</b><p>还要继续吗？不理的话，明天这个时候会自动暂停。</p><div class="three"><button data-act="guard" data-id="${m.id}" data-v="pause">暂停</button><button data-act="guard" data-id="${m.id}" data-v="snooze">静音 30 天</button><button class="primary" data-act="guard" data-id="${m.id}" data-v="keep">继续跑</button></div>`}</div>`; last=null; return }
   if(m.working){ h+=`<div class="working" style="color:var(--ink-3)"><span>${esc(bot(m.who).name)} ${esc(m.text)}</span><i></i><i></i><i></i></div>`; last=null; return }
   const b=bot(m.who); if(last!==m.who){ h+=(last?'</div>':'')+`<div class="grp">${whoLine(b,m.t)}`; last=m.who } else {}
-  let body=m.ui?.record?'':fmt(m.text); if(m.ui) body+=guBlock(m);
+  let body=m.ui?.record?'':fmt(m.text); if(m.ui) body+=guBlock(m); if(m.mapHtml) body+=m.mapHtml;
   if(m.ask) body+=m.ask.state?`<div class="after">${m.ask.state==='yes'?`<span class="okdot">${ic('check')}</span>`:''}<span>${esc(m.ask.state==='yes'?m.ask.doneYes:m.ask.doneNo)}</span><button data-act="undo" data-id="${m.id}">撤销</button></div>`:`<div class="decide"><button class="no" data-act="decide" data-id="${m.id}" data-v="no">${esc(m.ask.no)}</button><button class="yes" data-act="decide" data-id="${m.id}" data-v="yes">${esc(m.ask.yes)}</button></div>`;
   if(m.links) body+=`<span class="links">${m.links.map(id=>{ const f=FEED.find(x=>x.id===id); return `<button class="lk" data-act="feed" data-id="${f.id}">${esc(f.title)}</button>` }).join('')}</span>`;
   h+=isMimiView()?`<div class="bub mb${m.ui?' gu-bub':''}" data-mid="${m.id}">${body}<span class="macts">${m.ui&&m.ui.done?`<button data-act="m-src" data-id="${m.id}" aria-pressed="${!!m.ui.show}" aria-label="看源码和企业微信里的样子">${ic('info','ico s')}</button>`:''}<button data-act="m-quote" data-id="${m.id}" aria-label="引用">${ic('quote','ico s')}</button><button data-act="m-copy" data-id="${m.id}" aria-label="复制">${ic('copy','ico s')}</button><button data-act="m-rate" data-id="${m.id}" data-v="up" aria-pressed="${rated[m.id]==='up'}" aria-label="有用">${ic('up','ico s')}</button><button data-act="m-rate" data-id="${m.id}" data-v="down" aria-pressed="${rated[m.id]==='down'}" aria-label="没用">${ic('down','ico s')}</button></span></div>`:`<div class="bub${m.ui?' gu-bub':''}">${body}</div>`;
@@ -1645,6 +1647,97 @@ function routinesHTML(list){ return list.map(r=>`<div class="routine"><span clas
 function runsHTML(owners){ const rs=RUNS.filter(r=>owners.includes(r.owner)); const sp=(SPARK[owners[0]]||'').split(' ').filter(Boolean);
  return (owners.length===1&&sp.length?`<div class="spark" aria-label="最近 12 次运行">${sp.map((k,i)=>`<i class="${k}" style="height:${k==='bad'?9:12+((i*7)%12)}px"></i>`).join('')}</div>`:'')+rs.map(r=>`<div class="run"><i class="d" style="background:${r.ok?'var(--ok)':'var(--bad)'}"></i><b>${esc(r.title)}</b><time>${r.t}</time><span class="s">${esc(bot(r.owner).name)} · ${esc(r.sub)}</span>${r.art.length?`<span class="art">${r.art.map(a=>`<button class="artchip" data-act="art" data-id="${a}"><svg class="ico"><use href="#i-file"/></svg>${esc(a)}</button>`).join('')}</span>`:''}</div>`).join('')||'<p class="ro">还没有运行记录。</p>' }
 function poolsHTML(){ return POOLS.map(p=>`<div class="pool"><b>${esc(p.n)}</b><span>剩 ${p.v}%</span><div class="meter ${p.v<25?'low':''}"><i style="width:${p.v}%"></i></div><small>${esc(p.note)}</small></div>`).join('') }
+const MAP_PANELS=new Map();
+let lastMapSnapRequest={key:'',at:0};
+function currentMapDarkMode(){
+ return document.documentElement?.dataset?.theme==='dark';
+}
+async function refreshMapPanelSnapshot(id){
+ const st=MAP_PANELS.get(id); if(!st) return;
+ const host=document.defaultView?.__mimiHost||globalThis.__mimiHost;
+ if(typeof host?.appleMapsSnapshot!=='function'){
+  st.loading=false;
+  if(!st.image_data_url){
+   st.error=document.documentElement.lang.toLowerCase().startsWith('en')
+    ?'Apple Maps native snapshot requires macOS desktop host.'
+    :'Apple 地图原生预览需在 macOS 桌面端运行。';
+  }
+  if(panelSub==='map:'+id) renderPanel();
+  return;
+ }
+ const reqKey=JSON.stringify([id,st.query,st.lat,st.lng,st.spanMeters,st.mapType,currentMapDarkMode()]);
+ const now=Date.now();
+ if(st.loading&&lastMapSnapRequest.key===reqKey&&now-lastMapSnapRequest.at<200) return;
+ lastMapSnapRequest={key:reqKey,at:now};
+ st.loading=true; st.error='';
+ if(panelSub==='map:'+id) renderPanel();
+ try{
+  const req={
+   query:st.query||st.name||'',
+   spanMeters:st.spanMeters||1400,
+   width:680,
+   height:440,
+   mapType:st.mapType||'standard',
+   darkMode:currentMapDarkMode(),
+  };
+  if(typeof st.lat==='number'&&Number.isFinite(st.lat)&&typeof st.lng==='number'&&Number.isFinite(st.lng)){
+   req.lat=st.lat; req.lng=st.lng;
+  }
+  const data=await host.appleMapsSnapshot(req);
+  if(data?.ok===true&&typeof data.image_data_url==='string'&&/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(data.image_data_url)){
+   st.image_data_url=data.image_data_url;
+   if(typeof data.lat==='number'&&Number.isFinite(data.lat)){ st.lat=data.lat; if(st.centerLat===null) st.centerLat=data.lat; }
+   if(typeof data.lng==='number'&&Number.isFinite(data.lng)){ st.lng=data.lng; if(st.centerLng===null) st.centerLng=data.lng; }
+   if(data.name) st.name=String(data.name);
+   if(data.address) st.address=String(data.address);
+   if(data.country_code) st.country_code=String(data.country_code);
+   if(data.region) st.region=String(data.region);
+   if(data.map_url) st.map_url=String(data.map_url);
+   st.error='';
+  }else{
+   st.error=data?.error||(document.documentElement.lang.toLowerCase().startsWith('en')?'Map snapshot unavailable.':'Apple 地图快照暂不可用。');
+  }
+ }catch(err){
+  st.error=err?.message||'apple_maps_snapshot_failed';
+ }finally{
+  st.loading=false;
+  if(panelSub==='map:'+id) renderPanel();
+ }
+}
+function openMapPanel(payload={}){
+ const query=String(payload?.query||payload?.destination||payload?.name||'').trim();
+ const id=String(payload?.id||payload?.panelId||query||'default').trim()||'default';
+ const existing=MAP_PANELS.get(id);
+ const lat=typeof payload?.lat==='number'&&Number.isFinite(payload.lat)?payload.lat:(existing?.lat??null);
+ const lng=typeof payload?.lng==='number'&&Number.isFinite(payload.lng)?payload.lng:(existing?.lng??null);
+ const st={
+  id,
+  query:query||existing?.query||'',
+  name:String(payload?.name||existing?.name||query||'').trim(),
+  address:String(payload?.address||existing?.address||'').trim(),
+  country_code:String(payload?.country_code||existing?.country_code||'').trim(),
+  region:String(payload?.region||existing?.region||'').trim(),
+  lat,
+  lng,
+  centerLat:existing?.centerLat??lat,
+  centerLng:existing?.centerLng??lng,
+  spanMeters:Number(payload?.spanMeters)||existing?.spanMeters||1400,
+  mapType:['standard','hybrid','satellite'].includes(payload?.mapType)?payload.mapType:(existing?.mapType||'standard'),
+  image_data_url:String(payload?.image_data_url||existing?.image_data_url||'').trim(),
+  map_url:String(payload?.map_url||existing?.map_url||'').trim(),
+  loading:existing?.loading||false,
+  error:existing?.error||'',
+ };
+ MAP_PANELS.set(id,st);
+ panelSub='map:'+id;
+ renderPanel();
+ showPanelWide();
+ if(isSmall()) openPanel();
+ if(!existing||!st.image_data_url){
+  void refreshMapPanelSnapshot(id);
+ }
+ return st;
+}
 function renderPanel(){
  const B=$('#p-body'); if(!B) return;
  if($('#app')?.dataset?.dshResourceOpen==='true'&&!panelSub){ applyCalm(); scheduleSyncShellState(); return; }
@@ -1663,6 +1756,57 @@ function renderPanel(){
   scheduleSyncShellState();
  };
  if(panelSub==='settings'||panelSub==='memory'){ settingsPanel(B); animateSub(); finishPanel(); return }
+ if(panelSub&&panelSub.startsWith('map:')){
+  const mapId=panelSub.slice(4);
+  const st=MAP_PANELS.get(mapId);
+  if(st){
+   const lang=document.documentElement.lang.toLowerCase().startsWith('en')?'en':'zh';
+   $('#p-title').textContent=(lang==='en'?'Apple Maps':'Apple 地图')+(st.name||st.query?` · ${st.name||st.query}`:'');
+   B.innerHTML=renderAppleMapRightPanelHTML(st,{lang});
+   const panelEl=B.querySelector('[data-apple-map-panel="true"]');
+   panelEl?.querySelectorAll('[data-apple-map-zoom]')?.forEach(btn=>{
+    btn.addEventListener('click',()=>{
+     const dir=btn.dataset.appleMapZoom;
+     const cur=st.spanMeters||1400;
+     st.spanMeters=dir==='in'?Math.max(150,Math.round(cur*0.55)):Math.min(500000,Math.round(cur*1.8));
+     void refreshMapPanelSnapshot(mapId);
+    });
+   });
+   panelEl?.querySelectorAll('[data-apple-map-pan]')?.forEach(btn=>{
+    btn.addEventListener('click',()=>{
+     const dir=btn.dataset.appleMapPan;
+     if(dir==='reset'){
+      if(typeof st.centerLat==='number') st.lat=st.centerLat;
+      if(typeof st.centerLng==='number') st.lng=st.centerLng;
+      st.spanMeters=1400;
+      void refreshMapPanelSnapshot(mapId);
+      return;
+     }
+     if(typeof st.lat!=='number'||typeof st.lng!=='number') return;
+     const span=st.spanMeters||1400;
+     const dLat=(span*0.35)/111320;
+     const cosLat=Math.max(0.2,Math.cos((st.lat*Math.PI)/180));
+     const dLng=(span*0.35)/(111320*cosLat);
+     if(dir==='n') st.lat=Math.min(85,st.lat+dLat);
+     else if(dir==='s') st.lat=Math.max(-85,st.lat-dLat);
+     else if(dir==='e') st.lng=st.lng+dLng;
+     else if(dir==='w') st.lng=st.lng-dLng;
+     void refreshMapPanelSnapshot(mapId);
+    });
+   });
+   panelEl?.querySelectorAll('[data-apple-map-type]')?.forEach(btn=>{
+    btn.addEventListener('click',()=>{
+     const nextType=btn.dataset.appleMapType;
+     if(['standard','hybrid','satellite'].includes(nextType)){
+      st.mapType=nextType;
+      void refreshMapPanelSnapshot(mapId);
+     }
+    });
+   });
+   animateSub(); finishPanel(); return;
+  }
+  panelSub=null;
+ }
  if(isMimiView()){
   if(!mimiOpen&&!panelSub&&(hasActiveBackstageTasks()||!ctx.fixture)&&!isSmall()){
    const runs=ctx.fixture?'':runsHTML(['c0','mimi']);
@@ -1727,6 +1871,7 @@ async function reply(text){ if(!ctx.fixture) return ctx.dispatch('chat:send',{va
   if(flags||st) push(view,{who:'c0',text:`等你的只有${[flags?`督工的 ${flags} 条疑点（在 worker 列表里）`:'',st?`${st.name} 要不要换思路重派`:''].filter(Boolean).join('，和 ')}。`}) }
  else if(target==='mimi'&&/记住|记一下|记得/.test(text)){ drop(); setMood('writing'); await wait(400); MEMORY.unshift({id:'x'+Date.now(),text:text.replace(/^(请|帮我)?(记住|记一下|记得)[：:，, ]*/,'')||text,when:'今天'}); push(view,{who:'mimi',text:'记下了。'}); if(panelSub==='memory') renderPanel() }
  else if(target==='mimi'&&guPick(text)){ drop(); await guStream(view,guPick(text)) }
+ else if(target==='mimi'&&extractAppleMapPlaceQuery(text)){ drop(); setMood('found'); await wait(350); const mq=extractAppleMapPlaceQuery(text); const lang=document.documentElement.lang.toLowerCase().startsWith('en')?'en':'zh'; const cardData=buildAppleMapCardData(mq.query,{regionHint:mq.regionHint}); const cardHtml=renderMapRouteBlock(cardData,{lang}); const intro=lang==='en'?`Here is **${mq.query}** on Apple Maps. Click the map or open the right panel for zoom, pan, and layer controls.`:`已为你定位「${mq.query}」的 Apple 地图位置，点击地图或在右栏查看可进行缩放、平移与图层切换：`; push(view,{who:'mimi',text:intro,mapHtml:cardHtml}); ctx.emit?.('mimi:hydrate-maps',{root:thread}); }
  else if(target==='mimi'&&/今天|早报/.test(text)){ drop(); setMood('writing'); await wait(500); push(view,{who:'mimi',text:'今天三件事：\n1. 周一交作业，还差参考文献\n2. 导师问会议时间，草稿备好了\n3. 昨晚刷到 2 条值得看',links:['f1','f2']}) }
  else if(target==='mimi'&&text==='__file'){ drop(); setMood('writing'); await wait(500); push(view,{who:'mimi',text:'收到了，我先看一遍，有要你决定的再叫你。'}) }
  else if(target==='mimi'){ drop(); setMood('writing'); await wait(300); const R=[[/账|订阅|报销|扣费|花了|钱/,'fin'],[/合同|条款|法|协议/,'law'],[/密钥|权限|安全|暴露|泄露/,'sec'],[/调研|拆解|竞品|资料|查查/,'research'],[/论文|文献|zotero|Zotero/,'a2'],[/代理|vpn|VPN|vps|VPS|额度|节点/,'a3'],[/B ?站|抖音|视频|刷/,'a1'],[/代码|修|部署|bug|施工|派工/,'c0']]; const hit=R.find(r=>r[0].test(text)); const to=hit&&seat(hit[1]);
@@ -3046,6 +3191,8 @@ if(document.defaultView&&document.defaultView!==globalThis){
 scheduleSyncShellState();
 
 const getters={conductor:()=>conductor,
+openMapPanel:()=>openMapPanel,
+MAP_PANELS:()=>MAP_PANELS,
 crew:()=>crew,
 setMood:()=>setMood,
 ring:()=>ring,

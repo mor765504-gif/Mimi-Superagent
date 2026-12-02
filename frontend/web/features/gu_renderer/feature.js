@@ -168,15 +168,105 @@ export default {
   async function hydrateMapViewport(viewportEl,force=false){
     if(!viewportEl||disposed)return;
     if(!force&&viewportEl.dataset?.mapHydrated)return;
+    const cardEl=viewportEl.closest?.('[data-template="map_route"]');
     const previewUrl=viewportEl.dataset?.mapPreviewUrl||'';
     const embedUrl=viewportEl.dataset?.mapEmbedUrl||'';
-    const provider=viewportEl.dataset?.mapProvider||'';
-    if(!previewUrl)return;
+    const provider=viewportEl.dataset?.mapProvider||cardEl?.dataset?.mapProvider||'';
+    const renderMode=viewportEl.dataset?.mapRenderMode||cardEl?.dataset?.mapRenderMode||'';
+    const isAppleNative=provider==='apple_maps'||renderMode==='native_mapkit';
+    const queryText=viewportEl.dataset?.mapQuery||cardEl?.dataset?.mapQuery||cardEl?.querySelector?.('.gu-tpl-title')?.textContent||'';
+    if(!previewUrl&&!(isAppleNative&&queryText))return;
     viewportEl.dataset.mapHydrated='pending';
     viewportEl.dataset.mapState='loading';
     const en=language(doc)==='en';
     const img=viewportEl.querySelector?.('.gu-map-preview-img');
     const statusEl=viewportEl.querySelector?.('[data-map-viewport-status="true"]');
+    const hostAppleSnap=win?.__mimiHost?.appleMapsSnapshot;
+    if(isAppleNative&&typeof hostAppleSnap==='function'){
+      if(statusEl){
+        statusEl.textContent=en?'Loading Apple Maps snapshot...':'正在加载 Apple 地图实时预览...';
+        statusEl.hidden=false;
+      }
+      const rawLat=viewportEl.dataset?.mapLat;
+      const rawLng=viewportEl.dataset?.mapLng;
+      const lat=rawLat!=null&&rawLat!==''&&Number.isFinite(Number(rawLat))?Number(rawLat):undefined;
+      const lng=rawLng!=null&&rawLng!==''&&Number.isFinite(Number(rawLng))?Number(rawLng):undefined;
+      let snap=null;
+      try{
+        const req={
+          query:queryText,
+          spanMeters:1400,
+          width:640,
+          height:360,
+          mapType:'standard',
+          darkMode:doc?.documentElement?.dataset?.theme==='dark',
+        };
+        if(lat!==undefined&&lng!==undefined){req.lat=lat;req.lng=lng;}
+        snap=await hostAppleSnap(req);
+      }catch(err){
+        snap={ok:false,error:err?.code||err?.message||'apple_maps_snapshot_unavailable'};
+      }
+      if(disposed)return;
+      if(snap?.ok===true&&typeof snap.image_data_url==='string'&&/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(snap.image_data_url)){
+        if(img){
+          img.src=snap.image_data_url;
+          img.hidden=false;
+          img.removeAttribute?.('hidden');
+        }
+        if(cardEl?.dataset){
+          if(snap.country_code)cardEl.dataset.mapCountryCode=String(snap.country_code);
+          if(snap.region)cardEl.dataset.mapRegion=String(snap.region);
+        }
+        if(viewportEl.dataset){
+          if(snap.lat!==undefined&&Number.isFinite(Number(snap.lat)))viewportEl.dataset.mapLat=String(snap.lat);
+          if(snap.lng!==undefined&&Number.isFinite(Number(snap.lng)))viewportEl.dataset.mapLng=String(snap.lng);
+          if(snap.name)viewportEl.dataset.mapName=String(snap.name);
+          if(snap.address)viewportEl.dataset.mapAddress=String(snap.address);
+          if(snap.map_url)viewportEl.dataset.mapUrl=String(snap.map_url);
+          if(snap.country_code)viewportEl.dataset.mapCountryCode=String(snap.country_code);
+          if(snap.region)viewportEl.dataset.mapRegion=String(snap.region);
+        }
+        const placeMetaEl=cardEl?.querySelector?.('[data-map-place-meta="true"]');
+        if(placeMetaEl){
+          const coordText=(snap.lat!==undefined&&snap.lng!==undefined&&Number.isFinite(Number(snap.lat))&&Number.isFinite(Number(snap.lng)))
+            ?`${Number(snap.lat).toFixed(4)}, ${Number(snap.lng).toFixed(4)}`
+            :'';
+          const metaBits=[snap.address,coordText,snap.country_code].filter(Boolean);
+          if(metaBits.length){
+            placeMetaEl.textContent=metaBits.join(' · ');
+            placeMetaEl.hidden=false;
+            placeMetaEl.removeAttribute?.('hidden');
+          }
+        }
+        const titleEl=cardEl?.querySelector?.('.gu-tpl-title');
+        if(titleEl&&snap.name)titleEl.textContent=String(snap.name);
+        const regionEl=cardEl?.querySelector?.('[data-map-region]');
+        if(regionEl&&snap.region){
+          regionEl.textContent=String(snap.region);
+          if(regionEl.dataset)regionEl.dataset.mapRegion=String(snap.region);
+        }
+        const deepLinkEl=cardEl?.querySelector?.('[data-map-deep-link="true"]');
+        if(deepLinkEl&&typeof snap.map_url==='string'&&/^https:\/\/maps\.apple\.com\//.test(snap.map_url)){
+          deepLinkEl.href=snap.map_url;
+          deepLinkEl.setAttribute?.('href',snap.map_url);
+        }
+        viewportEl.querySelector?.('.gu-map-embed-frame')?.remove?.();
+        if(statusEl)statusEl.hidden=true;
+        viewportEl.dataset.mapState='live';
+        viewportEl.dataset.mapHydrated='true';
+        return;
+      }
+      if(img)img.hidden=true;
+      if(statusEl){
+        statusEl.hidden=false;
+        statusEl.textContent=en
+          ?'Apple Maps snapshot unavailable; open in Apple Maps below.'
+          :'Apple 地图实时预览暂不可用，可点击下方链接在 Apple 地图中打开。';
+      }
+      viewportEl.dataset.mapState='unavailable';
+      viewportEl.dataset.mapHydrated='true';
+      return;
+    }
     if(statusEl){
       statusEl.textContent=en?'Loading live map via built-in browser...':'正在通过内置浏览器加载实时地图...';
       statusEl.hidden=false;
@@ -235,7 +325,11 @@ export default {
   function hydrateMapViewports(scopeEl){
     const container=scopeEl||ctx.root;
     if(disposed||!container?.querySelectorAll)return;
-    for(const vp of container.querySelectorAll('.gu-map-viewport[data-map-preview-url]:not([data-map-hydrated])')){
+    const found=new Set([
+      ...container.querySelectorAll('.gu-map-viewport[data-map-preview-url]:not([data-map-hydrated])'),
+      ...container.querySelectorAll('.gu-map-viewport[data-map-viewport="true"]:not([data-map-hydrated])'),
+    ]);
+    for(const vp of found){
       void hydrateMapViewport(vp,false);
     }
   }
@@ -246,6 +340,33 @@ export default {
     if(mapRefreshBtn){
       const viewportEl=mapRefreshBtn.closest?.('[data-map-viewport="true"]');
       if(viewportEl)void hydrateMapViewport(viewportEl,true);
+      return;
+    }
+    const mapPanelBtn=target.closest('[data-map-open-panel]');
+    if(mapPanelBtn){
+      event.preventDefault?.();
+      const cardEl=mapPanelBtn.closest?.('[data-template="map_route"]');
+      const viewportEl=mapPanelBtn.closest?.('[data-map-viewport="true"]')||cardEl?.querySelector?.('[data-map-viewport="true"]');
+      const imgEl=viewportEl?.querySelector?.('.gu-map-preview-img');
+      const rawLat=viewportEl?.dataset?.mapLat??cardEl?.dataset?.mapLat;
+      const rawLng=viewportEl?.dataset?.mapLng??cardEl?.dataset?.mapLng;
+      const lat=rawLat!=null&&rawLat!==''&&Number.isFinite(Number(rawLat))?Number(rawLat):null;
+      const lng=rawLng!=null&&rawLng!==''&&Number.isFinite(Number(rawLng))?Number(rawLng):null;
+      const payload={
+        id:mapPanelBtn.dataset?.mapPanelId||viewportEl?.dataset?.mapPanelId||cardEl?.dataset?.mapPanelId||'',
+        query:mapPanelBtn.dataset?.mapQuery||viewportEl?.dataset?.mapQuery||cardEl?.dataset?.mapQuery||cardEl?.querySelector?.('.gu-tpl-title')?.textContent||'',
+        name:viewportEl?.dataset?.mapName||cardEl?.querySelector?.('.gu-tpl-title')?.textContent||'',
+        address:viewportEl?.dataset?.mapAddress||'',
+        country_code:viewportEl?.dataset?.mapCountryCode||cardEl?.dataset?.mapCountryCode||'',
+        region:viewportEl?.dataset?.mapRegion||cardEl?.dataset?.mapRegion||cardEl?.querySelector?.('[data-map-region]')?.textContent||'',
+        lat,
+        lng,
+        map_url:viewportEl?.dataset?.mapUrl||viewportEl?.dataset?.mapPreviewUrl||cardEl?.querySelector?.('[data-map-deep-link]')?.getAttribute?.('href')||'',
+        image_data_url:imgEl&&!imgEl.hidden&&typeof imgEl.src==='string'&&imgEl.src.startsWith('data:image/')?imgEl.src:'',
+        session_id:cardEl?.dataset?.sessionId||mapPanelBtn.closest?.('[data-session-id]')?.dataset?.sessionId||'',
+      };
+      try{win?.ui26?.openMapPanel?.(payload);}catch{}
+      emitSeamlessEvent('mimi:map-open-panel',payload,mapPanelBtn);
       return;
     }
     const mapOpenBtn=target.closest('[data-map-open-browser]');
@@ -732,7 +853,11 @@ export default {
     // Historical native text proves no run outcome. Restore trusted persisted blocks separately.
     restoreNativeHistory(store,history);
     if(history.session_id)void loadHistory(history.session_id);
-  }),ctx.on('genui:restore',record=>restoreControl(record).catch(error=>{if(!disposed)ctx.ui.toast(mapUserError(error,{lang:language(doc),fallbackZh:'界面状态同步失败，请重试。',fallbackEn:'Could not sync view state. Please retry.'}))})),ctx.on('genui:leaves',payload=>{if(payload&&typeof payload==='object'){if(payload.leaves)store.setLeaves(payload.leaves);if(typeof payload.resolveRef==='function')store.setResolveRef(payload.resolveRef);textCache.clear();}}),ctx.on('genui:refs',payload=>{if(payload?.session_id&&(payload.message_id!=null||payload.presentation_key)&&payload.refs){store.bindRefs(payload.session_id,payload.message_id??payload.presentation_key,payload.refs);}}),ctx.on('genui:media-slot',payload=>{if(payload?.ref||payload?.render_key)store.updateMediaSlot(payload.ref||payload.render_key,payload.state||'loaded');}),ctx.on('shell:view',()=>{for(const r of store.all())project(r)}),ctx.on('auth:stale',()=>{retireRendering('auth_stale');authorityEpoch++;for(const observer of sizeObservers.values())observer.disconnect();sizeObservers.clear();clearRenderStamps();store.invalidateAuthority();capabilityBySession.clear();pending.clear();indexed.clear();nodesByKey.clear();textCache.clear();received.clear();patchJobs.clear();preparedJobs.clear();lastCommitFrames.clear();resizeJobs.clear();}),ctx.on('auth:restored',()=>{authorityEpoch++;store.restoreAuthority();}),ctx.on('auth:retired',()=>{retireRendering('auth_retired');authorityEpoch++;for(const observer of sizeObservers.values())observer.disconnect();sizeObservers.clear();clearRenderStamps();store.invalidateAuthority();capabilityBySession.clear();pending.clear();indexed.clear();nodesByKey.clear();textCache.clear();received.clear();patchJobs.clear();preparedJobs.clear();lastCommitFrames.clear();resizeJobs.clear();})];
+  }),ctx.on('genui:restore',record=>restoreControl(record).catch(error=>{if(!disposed)ctx.ui.toast(mapUserError(error,{lang:language(doc),fallbackZh:'界面状态同步失败，请重试。',fallbackEn:'Could not sync view state. Please retry.'}))})),ctx.on('genui:leaves',payload=>{if(payload&&typeof payload==='object'){if(payload.leaves)store.setLeaves(payload.leaves);if(typeof payload.resolveRef==='function')store.setResolveRef(payload.resolveRef);textCache.clear();}}),ctx.on('genui:refs',payload=>{if(payload?.session_id&&(payload.message_id!=null||payload.presentation_key)&&payload.refs){store.bindRefs(payload.session_id,payload.message_id??payload.presentation_key,payload.refs);}}),ctx.on('genui:media-slot',payload=>{if(payload?.ref||payload?.render_key)store.updateMediaSlot(payload.ref||payload.render_key,payload.state||'loaded');}),ctx.on('mimi:hydrate-maps',payload=>{hydrateMapViewports(payload?.root||ctx.root);}),ctx.on('shell:view',()=>{for(const r of store.all())project(r)}),ctx.on('auth:stale',()=>{retireRendering('auth_stale');authorityEpoch++;for(const observer of sizeObservers.values())observer.disconnect();sizeObservers.clear();clearRenderStamps();store.invalidateAuthority();capabilityBySession.clear();pending.clear();indexed.clear();nodesByKey.clear();textCache.clear();received.clear();patchJobs.clear();preparedJobs.clear();lastCommitFrames.clear();resizeJobs.clear();}),ctx.on('auth:restored',()=>{authorityEpoch++;store.restoreAuthority();}),ctx.on('auth:retired',()=>{retireRendering('auth_retired');authorityEpoch++;for(const observer of sizeObservers.values())observer.disconnect();sizeObservers.clear();clearRenderStamps();store.invalidateAuthority();capabilityBySession.clear();pending.clear();indexed.clear();nodesByKey.clear();textCache.clear();received.clear();patchJobs.clear();preparedJobs.clear();lastCommitFrames.clear();resizeJobs.clear();})];
+  let installedRefreshMaps=false;
+  if(ctx.ui&&typeof ctx.ui==='object'&&!Object.isFrozen(ctx.ui)&&!ctx.ui.refreshMaps){
+    try{ctx.ui.refreshMaps=scope=>hydrateMapViewports(scope||ctx.root);installedRefreshMaps=true;}catch{}
+  }
   // U01 mounts first and may have loaded history before this subscriber existed.
   const initial=Object.values(ctx.prototype.get('THREADS')).flat();
   remember(initial);
@@ -758,7 +883,7 @@ export default {
     try{mapSlotObserver.observe(ctx.root,{childList:true,subtree:true});}catch{mapSlotObserver=null;}
   }
   hydrateMapViewports(ctx.root);
-  return ()=>{retireRendering('unmount');disposed=true;mapSlotObserver?.disconnect?.();for(const observer of sizeObservers.values())observer.disconnect();sizeObservers.clear();clearRenderStamps();untrack();if(ctx.root.removeEventListener){ctx.root.removeEventListener('load',onMediaLoad,true);ctx.root.removeEventListener('error',onMediaError,true);ctx.root.removeEventListener('click',onDelegatedClick);ctx.root.removeEventListener('keydown',onTabKeydown);ctx.root.removeEventListener('input',onControlInput);ctx.root.removeEventListener('toggle',onFoldToggle,true);}doc?.removeEventListener?.('visibilitychange',visible);if(frame!==null){win.cancelAnimationFrame?.(frame.raf);win.clearTimeout(frame.timer);}pending.clear();indexed.clear();nodesByKey.clear();textCache.clear();received.clear();patchJobs.clear();preparedJobs.clear();lastCommitFrames.clear();resizeJobs.clear();doc?.removeEventListener?.('mimi:language',onLanguage);off.forEach(fn=>fn());for(const [name,fn]of Object.entries(originals))ctx.prototype.set(name,fn);injectedStylesheet?.remove?.();const idx=activeStores.indexOf(store);if(idx>=0)activeStores.splice(idx,1);instances.delete(ctx.root)};
+  return ()=>{retireRendering('unmount');disposed=true;if(installedRefreshMaps&&ctx.ui)delete ctx.ui.refreshMaps;mapSlotObserver?.disconnect?.();for(const observer of sizeObservers.values())observer.disconnect();sizeObservers.clear();clearRenderStamps();untrack();if(ctx.root.removeEventListener){ctx.root.removeEventListener('load',onMediaLoad,true);ctx.root.removeEventListener('error',onMediaError,true);ctx.root.removeEventListener('click',onDelegatedClick);ctx.root.removeEventListener('keydown',onTabKeydown);ctx.root.removeEventListener('input',onControlInput);ctx.root.removeEventListener('toggle',onFoldToggle,true);}doc?.removeEventListener?.('visibilitychange',visible);if(frame!==null){win.cancelAnimationFrame?.(frame.raf);win.clearTimeout(frame.timer);}pending.clear();indexed.clear();nodesByKey.clear();textCache.clear();received.clear();patchJobs.clear();preparedJobs.clear();lastCommitFrames.clear();resizeJobs.clear();doc?.removeEventListener?.('mimi:language',onLanguage);off.forEach(fn=>fn());for(const [name,fn]of Object.entries(originals))ctx.prototype.set(name,fn);injectedStylesheet?.remove?.();const idx=activeStores.indexOf(store);if(idx>=0)activeStores.splice(idx,1);instances.delete(ctx.root)};
  },
  actions:{
   // Await this dispatch before a producer releases its control/action queue.

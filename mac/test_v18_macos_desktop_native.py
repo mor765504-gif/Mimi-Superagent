@@ -89,6 +89,16 @@ class MacOSDesktopNativeTests(unittest.TestCase):
             "LIMA_HOME",
             "isAllowlistedMapEmbedSubframe",
             "action.targetFrame?.isMainFrame",
+            "import CoreLocation",
+            "import MapKit",
+            "MimiNativeAppleMapsEngine",
+            "mimiAppleEcosystem",
+            "appleMapsAvailable: true",
+            "appleMapsSnapshot",
+            "appleMapsSearch",
+            "appleEcosystemCapabilities",
+            "externalMapsAppLaunchedCount",
+            "apple_maps_e2e",
         ]:
             self.assertIn(required, swift, f"Missing expected symbol/contract: {required}")
 
@@ -113,6 +123,8 @@ class MacOSDesktopNativeTests(unittest.TestCase):
 
         build_sh = BUILD_SH.read_text(encoding="utf-8")
         self.assertIn("-target arm64-apple-macos12.0", build_sh)
+        self.assertIn("-framework MapKit", build_sh)
+        self.assertIn("-framework CoreLocation", build_sh)
         self.assertIn("codesign --verify --deep --strict", build_sh)
 
     def test_signed_app_build_probe_and_live_acceptance_telemetry(self):

@@ -26,6 +26,8 @@
 		100000000000000000000109 /* MimiTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000209 /* MimiTests.swift */; };
 		200000000000000000000004 /* NativeChatTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000004 /* NativeChatTests.swift */; };
 		200000000000000000000009 /* MultiAgentActivityModelCLIRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000009 /* MultiAgentActivityModelCLIRunner.swift */; };
+		20000000000000000000000A /* AppleEcosystemBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000A /* AppleEcosystemBridge.swift */; };
+		20000000000000000000000B /* PaymentHandoffBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000B /* PaymentHandoffBridge.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -60,6 +62,8 @@
 		100000000000000000000209 /* MimiTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MimiTests.swift; sourceTree = "<group>"; };
 		300000000000000000000004 /* NativeChatTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeChatTests.swift; sourceTree = "<group>"; };
 		300000000000000000000009 /* MultiAgentActivityModelCLIRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiAgentActivityModelCLIRunner.swift; sourceTree = "<group>"; };
+		30000000000000000000000A /* AppleEcosystemBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleEcosystemBridge.swift; sourceTree = "<group>"; };
+		30000000000000000000000B /* PaymentHandoffBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaymentHandoffBridge.swift; sourceTree = "<group>"; };
 		10000000000000000000020A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -106,6 +110,8 @@
 				100000000000000000000204 /* KeychainStore.swift */,
 				100000000000000000000205 /* ShareAndFiles.swift */,
 				100000000000000000000206 /* NotificationManager.swift */,
+				30000000000000000000000A /* AppleEcosystemBridge.swift */,
+				30000000000000000000000B /* PaymentHandoffBridge.swift */,
 				100000000000000000000207 /* Assets.xcassets */,
 				100000000000000000000208 /* PrivacyInfo.xcprivacy */,
 				300000000000000000000005 /* MobileIcons-Licenses.txt */,
@@ -258,6 +264,8 @@
 				100000000000000000000104 /* KeychainStore.swift in Sources */,
 				100000000000000000000105 /* ShareAndFiles.swift in Sources */,
 				100000000000000000000106 /* NotificationManager.swift in Sources */,
+				20000000000000000000000A /* AppleEcosystemBridge.swift in Sources */,
+				20000000000000000000000B /* PaymentHandoffBridge.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

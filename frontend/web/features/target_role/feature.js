@@ -21,6 +21,8 @@ import {createMaterialPresentation} from './material-presentation.js';
 import {createActivityPanel, setActivityRenderer, getActivityPanel, FALLBACK_ACTIVITY_CSS} from './activity-panel.js';
 import {mountPluginAppContainer, PLUGIN_APPS_STYLESHEET_PATH} from '../plugin_apps/index.js';
 import {mountMultiAgentCard} from '../../shared/chat/multi-agent-card.js';
+import {extractAppleMapPlaceQuery, buildAppleMapCardData} from '../../shared/genui/templates/apple-maps-client.js';
+import {renderMapRouteBlock} from '../../shared/genui/templates/map-route.js';
 export {setActivityRenderer, getActivityPanel};
 const mounted = new WeakMap();
 const mountKey = ctx => ctx?.runtimeKey ?? ctx?.root ?? ctx;
@@ -671,6 +673,48 @@ function project(ctx, session, redraw = false) {
       }});
     });
     const effectiveStatus = s.sender.isStopping(session) ? 'stopping' : session.status;
+    let attachedAppleMap = false;
+    projected.forEach((m, i) => {
+      if (m.role !== 'assistant') return;
+      const msgEl = nodes[i];
+      if (!msgEl) return;
+      const turnStatus = m.status || session.status;
+      const isCompletedTurn = m.status === 'completed' || (
+        (!m.status || m.status === 'idle')
+        && (session.status === 'completed' || (session.status === 'idle' && !session.pending))
+      );
+      if (!isCompletedTurn || turnStatus === 'running' || turnStatus === 'submitting' || turnStatus === 'stopping') return;
+      const prev = i > 0 ? projected[i - 1] : null;
+      if (!prev || prev.role !== 'user') return;
+      const userText = typeof prev.content === 'string' ? prev.content : (prev.text || '');
+      const q = extractAppleMapPlaceQuery(userText);
+      if (!q) return;
+      if (msgEl.querySelector?.('.gu-map-card') || msgEl.querySelector?.('[data-apple-map-attached="true"]')) return;
+      const lang = english() ? 'en' : 'zh';
+      const sid = session.origin_session_id || session.session_id;
+      const cardData = buildAppleMapCardData(q.query, {
+        regionHint: q.regionHint,
+        session_id: sid,
+        result_id: `apple-map-${m.presentation_key || m.message_id || i}`,
+      });
+      const cardHtml = renderMapRouteBlock(cardData, { lang, session_id: sid });
+      const doc = msgEl.ownerDocument;
+      if (doc?.createElement) {
+        const container = msgEl.querySelector?.('.mbody') || msgEl;
+        const wrap = doc.createElement('div');
+        wrap.className = 'gu-map-turn-attach';
+        wrap.dataset.appleMapAttached = 'true';
+        wrap.innerHTML = cardHtml;
+        const acts = container.querySelector?.(':scope > .macts');
+        if (acts && container.insertBefore) container.insertBefore(wrap, acts);
+        else container.append?.(wrap);
+        attachedAppleMap = true;
+        try { ctx.ui?.refreshMaps?.(msgEl); } catch {}
+      }
+    });
+    if (attachedAppleMap) {
+      ctx.emit?.('mimi:hydrate-maps', { root: thread, session_id: session.session_id });
+    }
     s.activityPanel?.syncSession({ thread, session, projected, nodes, effectiveStatus });
     syncCollabTurnCards(ctx, s, { thread, session, projected, nodes });
     let toolbar = thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]');

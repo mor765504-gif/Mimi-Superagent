@@ -177,6 +177,14 @@ def build_capability_prompt(context, catalog_export, examples=None):
     )
     parts = [header, 'Types: s=string/interpolation; n=finite number/expression; b=boolean; id=state identifier; x=restricted expression; *=required.',
              '\n'.join(lines), catalog_export['rules'], guidance_block]
+    if 'ToolCard' in allowed:
+        parts.append(
+            'Apple Maps ToolCard guidance: for location lookup / map display requests, you may emit '
+            '<ToolCard template="map_route" title="Apple 地图 · <place>" status="ready" data=\'{...}\'/> '
+            'with routed_provider="apple_maps", auth_state="READY_DIRECT_URL", render_mode="native_mapkit", '
+            'destination="<place>", destination_region="cn_mainland"|"overseas", and '
+            'map_url="https://maps.apple.com/?q=<urlencoded>". Never fabricate coordinates or street addresses.'
+        )
     if not context['supports_app']:
         parts.append('App is disabled on this channel. Never emit an App block.')
     parts.extend('Example ' + e['id'] + ' (illustrative only):\n```mimi-ui\n' + e['markup'] + '\n```' for e in selected)

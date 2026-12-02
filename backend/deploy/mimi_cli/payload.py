@@ -857,6 +857,7 @@ DISTRIBUTION_FILES = (INVOCATION_FILES + STUDENT_FILES + FOUNDATION_CORE_FILES +
     'frontend/website/i18n.js',
     'frontend/website/styles.css',
     'frontend/website/app.js',
+    'frontend/web/shared/genui/templates/apple-maps-client.js',
     'frontend/web/shared/genui/templates/life-apple-cloud.js',
     'frontend/web/shared/genui/templates/life-apple-cloud.css',
     'adapters/personal_migration/conversation_parsers.py',

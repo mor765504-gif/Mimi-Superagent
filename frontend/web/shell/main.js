@@ -95,7 +95,10 @@ try {
   const runtime = createRuntime({ http, root, auth: freeze(context.auth), fixture: context.fixture === true, entries:featureEntries, hostFeatures:context.features || [], genuiFlags:context.genui_flags,
     onAuthRetired(){document.querySelector('#menu')?.replaceChildren();showRecovery('auth');},
     ui: { toast, openServicePicker: () => openServicePicker(), activityRenderer: { renderActivityGroup, resolveIcon }, genuiLeaves, refresh() { for (const name of ['renderList', 'renderHead', 'renderThread', 'renderPanel']) runtime.ctx.prototype.call(name); } } });
-  let stopped = false, stopEnterprise = () => {}, stopSurface = () => {}, offScope = () => {}, offHandoffDemand = () => {}, offFollowup = () => {}, offOnboarding = () => {}, offBrowserReceipt = () => {}, offBrowserConfigure = () => {}, pendingBrowserAutoOpen = false, pendingBrowserNavigate = null, onServicePickerClick = () => {}, onServicePickerEvent = () => {}, stopPluginApps = null, paymentSandbox = null, agentCreator = null, capabilityCenter = null, servicePicker = null, browserHandoff = null;
+  let stopped = false, stopEnterprise = () => {}, stopSurface = () => {}, offScope = () => {}, offHandoffDemand = () => {}, offFollowup = () => {}, offOnboarding = () => {}, offBrowserReceipt = () => {}, offBrowserConfigure = () => {}, offMapPanel = () => {}, pendingBrowserAutoOpen = false, pendingBrowserNavigate = null, onServicePickerClick = () => {}, onServicePickerEvent = () => {}, stopPluginApps = null, paymentSandbox = null, agentCreator = null, capabilityCenter = null, servicePicker = null, browserHandoff = null;
+  offMapPanel = runtime.ctx.on('mimi:map-open-panel', payload => {
+    if (!stopped) runtime.ctx.prototype.call('openMapPanel', payload);
+  });
   offFollowup = runtime.ctx.on('mimi:evidence-followup', detail => {
     if (stopped || !detail) return;
     const hint = typeof detail.prompt_hint === 'string' && detail.prompt_hint.trim()
@@ -108,8 +111,8 @@ try {
       inputEl.focus?.();
     }
   });
-  addEventListener('pagehide', () => { stopped = true; pendingBrowserAutoOpen = false; pendingBrowserNavigate = null; offScope(); offHandoffDemand(); offFollowup(); offOnboarding(); offBrowserReceipt(); offBrowserConfigure(); document.removeEventListener('click', onServicePickerClick); document.removeEventListener('mimi:open-service-picker', onServicePickerEvent); stopPluginApps?.(); paymentSandbox?.dispose?.(); agentCreator?.dispose?.(); capabilityCenter?.dispose?.(); servicePicker?.dispose?.(); browserHandoff?.dispose?.(); try { stopEnterprise(); } finally { try { runtime.dispose(); } finally { stopSurface(); } } }, { once: true });
-  runtime.ctx.on('auth:retired',()=>{stopped=true;pendingBrowserAutoOpen=false;pendingBrowserNavigate=null;offScope();offHandoffDemand();offFollowup();offOnboarding();offBrowserReceipt();offBrowserConfigure();document.removeEventListener('click', onServicePickerClick);document.removeEventListener('mimi:open-service-picker', onServicePickerEvent);stopPluginApps?.();paymentSandbox?.dispose?.();agentCreator?.dispose?.();capabilityCenter?.dispose?.();servicePicker?.dispose?.();browserHandoff?.dispose?.();stopEnterprise();stopSurface();});
+  addEventListener('pagehide', () => { stopped = true; pendingBrowserAutoOpen = false; pendingBrowserNavigate = null; offScope(); offHandoffDemand(); offFollowup(); offOnboarding(); offBrowserReceipt(); offBrowserConfigure(); offMapPanel(); document.removeEventListener('click', onServicePickerClick); document.removeEventListener('mimi:open-service-picker', onServicePickerEvent); stopPluginApps?.(); paymentSandbox?.dispose?.(); agentCreator?.dispose?.(); capabilityCenter?.dispose?.(); servicePicker?.dispose?.(); browserHandoff?.dispose?.(); try { stopEnterprise(); } finally { try { runtime.dispose(); } finally { stopSurface(); } } }, { once: true });
+  runtime.ctx.on('auth:retired',()=>{stopped=true;pendingBrowserAutoOpen=false;pendingBrowserNavigate=null;offScope();offHandoffDemand();offFollowup();offOnboarding();offBrowserReceipt();offBrowserConfigure();offMapPanel();document.removeEventListener('click', onServicePickerClick);document.removeEventListener('mimi:open-service-picker', onServicePickerEvent);stopPluginApps?.();paymentSandbox?.dispose?.();agentCreator?.dispose?.();capabilityCenter?.dispose?.();servicePicker?.dispose?.();browserHandoff?.dispose?.();stopEnterprise();stopSurface();});
   runtime.ctx.on('auth:stale',()=>{
     let bar=document.querySelector('#authority-stale');if(bar)return;
     bar=document.createElement('div');bar.id='authority-stale';bar.className='authority-stale';bar.setAttribute('role','alert');
@@ -333,7 +336,7 @@ try {
   }
   if (stopped) throw Object.assign(new Error('runtime disposed'), {code:'RUNTIME_DISPOSED'});
   // Deliberate public integration port for producers and isolated browser tests.
-  window.ui26 = Object.freeze({ ctx: runtime.ctx, get mounted(){return [...runtime.mounted];}, inspect:runtime.inspect, ensure:runtime.ensure, activate:open, deactivate:()=>{retire();demand=null;}, entries:featureEntries.map(({load,...entry})=>entry), failed, pluginApps: stopPluginApps ? Object.freeze({ mountApp: stopPluginApps.mountApp, activityBridge: stopPluginApps.activityBridge }) : null, ready: true });
+  window.ui26 = Object.freeze({ ctx: runtime.ctx, get mounted(){return [...runtime.mounted];}, inspect:runtime.inspect, ensure:runtime.ensure, activate:open, deactivate:()=>{retire();demand=null;}, openMapPanel: payload => runtime.ctx.prototype.call('openMapPanel', payload), entries:featureEntries.map(({load,...entry})=>entry), failed, pluginApps: stopPluginApps ? Object.freeze({ mountApp: stopPluginApps.mountApp, activityBridge: stopPluginApps.activityBridge }) : null, ready: true });
 
   // A trusted host that changes enterprise identity in-place must signal this
   // after changing its binding. Retire all old consumers synchronously.

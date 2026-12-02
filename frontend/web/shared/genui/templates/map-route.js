@@ -59,7 +59,8 @@ function sanitizePreviewDataUrl(raw) {
   return '';
 }
 
-function providerLabel(provider) {
+function providerLabel(provider, lang = 'zh') {
+  if (provider === 'apple_maps') return lang === 'en' ? 'Apple Maps' : 'Apple 地图';
   if (provider === 'tencent_maps') return '腾讯地图';
   if (provider === 'google_maps') return 'Google Maps';
   return cleanText(provider) || '未知地图';
@@ -91,14 +92,24 @@ function resolveLang(opts) {
   return 'zh';
 }
 
-function normalizeMapData(raw) {
+function normalizeMapData(raw, lang = 'zh') {
   const d = isPlainObject(raw) ? raw : {};
   const routedProvider = cleanText(d.routed_provider || d.provider);
   const authState = cleanText(d.auth_state || d.status || 'WAIT_AUTH').toUpperCase();
   const status = cleanText(d.status || authState).toUpperCase();
   const isReady = (authState === 'READY' || authState === 'READY_DIRECT_URL') && status !== 'WAIT_AUTH' && status !== 'ERROR';
-  const renderMode = cleanText(d.render_mode) || (authState === 'READY_DIRECT_URL' ? 'direct_url' : '');
+  const renderMode = cleanText(d.render_mode) || (
+    routedProvider === 'apple_maps' && authState === 'READY_DIRECT_URL'
+      ? 'native_mapkit'
+      : (authState === 'READY_DIRECT_URL' ? 'direct_url' : '')
+  );
   const destination = cleanText(d.destination);
+  const query = cleanText(d.query || d.destination);
+  const name = cleanText(d.name);
+  const address = cleanText(d.address);
+  const countryCode = cleanText(d.country_code);
+  const lat = typeof d.lat === 'number' && Number.isFinite(d.lat) ? d.lat : null;
+  const lng = typeof d.lng === 'number' && Number.isFinite(d.lng) ? d.lng : null;
   const origin = cleanText(d.origin);
   const routingReason = cleanText(d.routing_reason);
   const destinationRegion = cleanText(d.destination_region);
@@ -148,7 +159,7 @@ function normalizeMapData(raw) {
   return {
     result_id: resultId,
     routed_provider: routedProvider,
-    provider_label: providerLabel(routedProvider),
+    provider_label: providerLabel(routedProvider, lang),
     routing_reason: routingReason,
     destination_region: destinationRegion,
     auth_state: authState,
@@ -156,6 +167,12 @@ function normalizeMapData(raw) {
     render_mode: renderMode,
     is_ready: isReady,
     destination,
+    query,
+    name,
+    address,
+    country_code: countryCode,
+    lat,
+    lng,
     origin,
     error_code: errorCode,
     deep_link: deepLink,
@@ -168,10 +185,13 @@ function normalizeMapData(raw) {
 }
 
 export function renderMapRouteBlock(data, opts = {}) {
-  const m = normalizeMapData(data);
   const lang = resolveLang(opts);
+  const m = normalizeMapData(data, lang);
   const tone = m.auth_state === 'WAIT_AUTH' ? 'unknown' : (m.auth_state === 'ERROR' ? 'bad' : 'ok');
   const selectedId = cleanText(opts?.selectedId);
+  const isNativeAppleMaps = m.routed_provider === 'apple_maps' || m.render_mode === 'native_mapkit';
+  const queryText = m.query || m.destination || m.name;
+  const panelId = m.result_id || (queryText ? `apple-map-${queryText.replace(/\s+/g, '-').slice(0, 32)}` : 'apple-map-default');
 
   const summaryBits = [];
   if (m.origin && m.destination) {
@@ -218,27 +238,51 @@ export function renderMapRouteBlock(data, opts = {}) {
     const sections = [];
     const primaryUrl = m.map_url || m.deep_link;
     const shouldRenderDirectViewport = Boolean(
-      primaryUrl && (m.render_mode === 'direct_url' || (m.items.length === 0 && !m.route))
+      (primaryUrl || isNativeAppleMaps) && (m.render_mode === 'direct_url' || m.render_mode === 'native_mapkit' || (m.items.length === 0 && !m.route))
     );
     if (shouldRenderDirectViewport) {
       hasViewport = true;
       const altText = m.destination
         ? (lang === 'en' ? `Live map preview for ${m.destination}` : `${m.destination} 实时地图预览`)
         : (lang === 'en' ? 'Live map preview' : '实时地图预览');
-      const statusMsg = lang === 'en'
-        ? 'Loading live map via built-in browser...'
-        : '正在通过内置浏览器加载实时地图...';
+      const statusMsg = isNativeAppleMaps
+        ? (lang === 'en' ? 'Loading Apple Maps snapshot...' : '正在加载 Apple 地图实时预览...')
+        : (lang === 'en' ? 'Loading live map via built-in browser...' : '正在通过内置浏览器加载实时地图...');
       const refreshLabel = lang === 'en' ? 'Refresh map' : '刷新地图';
+      const openPanelLabel = lang === 'en' ? 'View in right panel' : '在右栏查看地图';
       const openBrowserLabel = lang === 'en' ? 'Interact in built-in browser' : '在内置浏览器中交互';
       const openExternalLabel = lang === 'en' ? `Open in ${m.provider_label}` : `在${m.provider_label}中打开`;
       const preloaded = Boolean(m.preview_frame_data_url);
+      const coordText = m.lat !== null && m.lng !== null ? `${m.lat.toFixed(4)}, ${m.lng.toFixed(4)}` : '';
+      const placeMetaText = [m.address, coordText, m.country_code].filter(Boolean).join(' · ');
+      const imgTag =
+        `<img class="gu-map-preview-img" alt="${e(altText)}" style="width:100%;aspect-ratio:16 / 9;max-height:360px;border-radius:10px;object-fit:contain;background:rgba(15,23,42,0.06);"${preloaded ? ` src="${e(m.preview_frame_data_url)}"` : ' hidden'}>`;
+      const mediaHtml = isNativeAppleMaps
+        ? `<button type="button" class="gu-map-preview-trigger" data-map-open-panel="true" data-map-panel-id="${e(panelId)}" data-map-query="${e(queryText)}" aria-label="${e(openPanelLabel)}">${imgTag}</button>`
+        : imgTag;
+      const placeMetaHtml = isNativeAppleMaps
+        ? `<div class="gu-tpl-row-sub" data-map-place-meta="true"${placeMetaText ? '' : ' hidden'}>${e(placeMetaText)}</div>`
+        : '';
+      const primaryActionBtn = isNativeAppleMaps
+        ? `<button type="button" class="gu-tpl-btn gu-tpl-btn-primary" data-map-open-panel="true" data-map-panel-id="${e(panelId)}" data-map-query="${e(queryText)}">${e(openPanelLabel)}</button>`
+        : `<button type="button" class="gu-tpl-btn" data-map-open-browser="${e(primaryUrl)}">${e(openBrowserLabel)}</button>`;
+      const extraViewportAttrs = isNativeAppleMaps
+        ? ` data-map-render-mode="${e(m.render_mode || 'native_mapkit')}" data-map-panel-id="${e(panelId)}" data-map-query="${e(queryText)}"`
+          + (m.name ? ` data-map-name="${e(m.name)}"` : '')
+          + (m.address ? ` data-map-address="${e(m.address)}"` : '')
+          + (m.country_code ? ` data-map-country-code="${e(m.country_code)}"` : '')
+          + (m.destination_region ? ` data-map-region="${e(m.destination_region)}"` : '')
+          + (m.lat !== null && m.lng !== null ? ` data-map-lat="${e(m.lat)}" data-map-lng="${e(m.lng)}"` : '')
+          + (primaryUrl ? ` data-map-url="${e(primaryUrl)}"` : '')
+        : '';
       sections.push(
-        `<div class="gu-map-viewport" data-map-viewport="true" data-map-preview-url="${e(primaryUrl)}" data-map-embed-url="${e(m.embed_url)}" data-map-provider="${e(m.routed_provider)}" data-map-state="${preloaded ? 'live' : 'loading'}"${preloaded ? ' data-map-hydrated="true"' : ''} style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">` +
-        `<img class="gu-map-preview-img" alt="${e(altText)}" style="width:100%;aspect-ratio:16 / 9;max-height:360px;border-radius:10px;object-fit:contain;background:rgba(15,23,42,0.06);"${preloaded ? ` src="${e(m.preview_frame_data_url)}"` : ' hidden'}>` +
+        `<div class="gu-map-viewport" data-map-viewport="true" data-map-preview-url="${e(primaryUrl)}" data-map-embed-url="${e(m.embed_url)}" data-map-provider="${e(m.routed_provider)}"${extraViewportAttrs} data-map-state="${preloaded ? 'live' : 'loading'}"${preloaded ? ' data-map-hydrated="true"' : ''} style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">` +
+        mediaHtml +
+        placeMetaHtml +
         `<div class="gu-map-viewport-status gu-tpl-row-sub" data-map-viewport-status="true" role="status"${preloaded ? ' hidden' : ''}>${e(statusMsg)}</div>` +
         `<div class="gu-map-viewport-actions" style="display:flex;flex-wrap:wrap;gap:8px;">` +
         `<button type="button" class="gu-tpl-btn" data-map-refresh="true">${e(refreshLabel)}</button>` +
-        `<button type="button" class="gu-tpl-btn" data-map-open-browser="${e(primaryUrl)}">${e(openBrowserLabel)}</button>` +
+        primaryActionBtn +
         (m.deep_link || primaryUrl
           ? `<a class="gu-tpl-btn" href="${e(m.deep_link || primaryUrl)}" target="_blank" rel="noopener noreferrer" data-map-deep-link="true">${e(openExternalLabel)}</a>`
           : '') +
@@ -326,7 +370,7 @@ export function renderMapRouteBlock(data, opts = {}) {
     : '';
 
   return (
-    `<article class="gu-tool-card gu-map-card" data-template="${MAP_ROUTE_TEMPLATE_ID}" data-tone="${e(tone)}" data-map-provider="${e(m.routed_provider)}" data-map-auth-state="${e(m.auth_state)}"${m.render_mode ? ` data-map-render-mode="${e(m.render_mode)}"` : ''}${opts?.session_id ? ` data-session-id="${e(opts.session_id)}"` : ''}>` +
+    `<article class="gu-tool-card gu-map-card" data-template="${MAP_ROUTE_TEMPLATE_ID}" data-tone="${e(tone)}" data-map-provider="${e(m.routed_provider)}" data-map-auth-state="${e(m.auth_state)}"${m.render_mode ? ` data-map-render-mode="${e(m.render_mode)}"` : ''}${isNativeAppleMaps ? ` data-map-panel-id="${e(panelId)}" data-map-query="${e(queryText)}"` : ''}${m.destination_region ? ` data-map-region="${e(m.destination_region)}"` : ''}${m.country_code ? ` data-map-country-code="${e(m.country_code)}"` : ''}${opts?.session_id ? ` data-session-id="${e(opts.session_id)}"` : ''}>` +
     headHtml +
     metaHtml +
     bodyHtml +
@@ -336,8 +380,8 @@ export function renderMapRouteBlock(data, opts = {}) {
 }
 
 export function projectMapRoutePlainText(data, opts = {}) {
-  const m = normalizeMapData(data);
   const lang = resolveLang(opts);
+  const m = normalizeMapData(data, lang);
   const lines = [];
 
   lines.push(`[${m.provider_label}] ${m.auth_state}${m.destination_region ? ` (${m.destination_region})` : ''}`);
