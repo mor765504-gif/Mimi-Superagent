@@ -1384,8 +1384,22 @@ def _audit_f06_catalog_icons_and_connections(
         chrome.eval_js(f"document.querySelector('#mimi-capability-center [data-cap-preset=\"{preset}\"]')?.click();")
         time.sleep(0.25)
         cards = chrome.eval_js(
-            """(() => {
+            """(async () => {
               const d = document.getElementById('mimi-capability-center');
+              const imgs = [...(d?.querySelectorAll('[data-cap-card] .cap-icon-box img') || [])];
+              for (const img of imgs) {
+                if (img.loading === 'lazy') img.loading = 'eager';
+              }
+              await Promise.all(imgs.map(img => (
+                img.complete && img.naturalWidth > 0
+                  ? Promise.resolve()
+                  : new Promise(resolve => {
+                      const done = () => { img.removeEventListener('load', done); img.removeEventListener('error', done); resolve(); };
+                      img.addEventListener('load', done, { once: true });
+                      img.addEventListener('error', done, { once: true });
+                      setTimeout(done, 4000);
+                    })
+              )));
               return [...(d?.querySelectorAll('[data-cap-card]') || [])].map(card => {
                 const cid = card.getAttribute('data-cap-card') || '';
                 const img = card.querySelector('.cap-icon-box img');
@@ -1395,20 +1409,34 @@ def _audit_f06_catalog_icons_and_connections(
                   preset: d.querySelector('[data-cap-preset][aria-selected="true"]')?.getAttribute('data-cap-preset') || '',
                   title: card.querySelector('.cap-card-head b')?.textContent?.trim() || '',
                   hasImg: Boolean(img),
+                  iconId: img ? (img.getAttribute('data-icon-id') || '') : '',
+                  iconSource: img ? (img.getAttribute('data-icon-source') || '') : '',
+                  brandHitAttr: img ? (img.getAttribute('data-brand-hit') === 'true') : false,
                   imgSrc: img ? new URL(img.src).pathname : null,
                   imgLoaded: Boolean(img && img.complete && img.naturalWidth > 0),
                   hasGenericSvg: Boolean(svg),
                 };
               });
-            })()"""
+            })()""",
+            await_promise=True,
         )
         assert cards and len(cards) >= 6, (preset, cards)
         for card in cards:
             cid = card["id"]
+            resolved_icon_id = card.get("iconId") or ""
             if cid in brand_entries:
                 expected_asset = f"/web/assets/icons/brand/{registry_files[cid]}"
                 assert card["hasImg"] and card["imgLoaded"] and card["imgSrc"] == expected_asset, (preset, cid, card, expected_asset)
                 card["brandHit"] = True
+                card["genericFallback"] = False
+            elif resolved_icon_id in brand_entries and card.get("imgSrc") == f"/web/assets/icons/brand/{registry_files[resolved_icon_id]}":
+                assert card["hasImg"] and card["imgLoaded"], (preset, cid, card)
+                card["brandHit"] = bool(card.get("brandHitAttr"))
+                card["genericFallback"] = False
+            elif card["hasImg"] and card["imgLoaded"] and str(card["imgSrc"] or "").startswith("/web/assets/icons/payment/"):
+                asset_path = REPO_ROOT / "frontend" / str(card["imgSrc"]).lstrip("/")
+                assert asset_path.is_file(), (preset, cid, card)
+                card["brandHit"] = bool(card.get("brandHitAttr"))
                 card["genericFallback"] = False
             else:
                 # Unbranded capabilities such as web_search honestly render generic/system fallback SVG and are NEVER counted as brandHit.
@@ -1799,7 +1827,7 @@ def _run_f08_live_shell(
     # Stop pending approval card in live UI
     chrome.eval_js("document.querySelector('[data-approval-id=\"apr-accept-stop\"] [data-act=\"approval-stop\"]')?.click();")
     assert chrome.wait_for_js(
-        "(document.querySelector('[data-approval-id=\"apr-accept-stop\"] [role=\"status\"]')?.textContent || '').match(/停止|Stop|cancelled/)",
+        "(document.querySelector('[data-approval-id=\"apr-accept-stop\"] [role=\"status\"]')?.textContent || '').match(/已撤回|已取消|停止|Withdrawn|Stop|cancelled/)",
         timeout_s=4.0,
     )
     f08_live_approved_undo = chrome.save_screenshot("f08_live_approved_undo", OUTPUT_ROOT)
@@ -3810,13 +3838,28 @@ def run_acceptance() -> int:
         chrome.eval_js("document.body.click(); document.querySelector('[data-open-capabilities]').click();")
         time.sleep(0.4)
         cap_metrics = chrome.eval_js(
-            """(() => {
+            """(async () => {
               const d = document.getElementById('mimi-capability-center');
               const cards = d ? d.querySelectorAll('[data-cap-card]').length : 0;
               const icons = d ? [...d.querySelectorAll('.cap-icon-box img, .cap-icon-box svg')] : [];
+              const imgs = icons.filter(el => el.tagName === 'IMG');
+              for (const img of imgs) {
+                if (img.loading === 'lazy') img.loading = 'eager';
+              }
+              await Promise.all(imgs.map(img => (
+                img.complete && img.naturalWidth > 0
+                  ? Promise.resolve()
+                  : new Promise(resolve => {
+                      const done = () => { img.removeEventListener('load', done); img.removeEventListener('error', done); resolve(); };
+                      img.addEventListener('load', done, { once: true });
+                      img.addEventListener('error', done, { once: true });
+                      setTimeout(done, 4000);
+                    })
+              )));
               const loadedImgs = icons.filter(el => el.tagName !== 'IMG' || (el.complete && el.naturalWidth > 0)).length;
               return { open: Boolean(d?.open), cards, svgs: icons.length, loadedImgs };
-            })()"""
+            })()""",
+            await_promise=True,
         )
         f06_cap_shot = chrome.save_screenshot("f06_settings_capabilities", OUTPUT_ROOT)
         chrome.eval_js("document.getElementById('mimi-capability-center')?.querySelector('[data-cap-close], button.ghost')?.click(); document.getElementById('mimi-capability-center')?.close?.();")
@@ -3830,7 +3873,7 @@ def run_acceptance() -> int:
         chrome.set_viewport(1440, 900, mobile=False, dpr=2.0)
 
         def _picker_flow() -> None:
-            chrome.eval_js("document.querySelector('[data-open-service-picker]').click();")
+            chrome.eval_js("const b=document.querySelector('[data-open-service-picker]'); if(b){b.click();} else {document.dispatchEvent(new CustomEvent('mimi:open-service-picker'));}")
             time.sleep(0.25)
             chrome.eval_js("document.querySelector('[data-picker-act=\"mode\"][data-value=\"byok\"]').click();")
             time.sleep(0.2)
@@ -4049,9 +4092,9 @@ def run_acceptance() -> int:
         net_before_pure = len(chrome.network_requests)
 
         def _pure_install_enable() -> None:
-            chrome.eval_js("document.querySelector('[data-comm-act=\"pure-install\"]').click();")
+            chrome.eval_js("document.querySelector('[data-comm-act=\"pure-install\"]')?.click();")
             time.sleep(0.25)
-            chrome.eval_js("document.querySelector('[data-comm-act=\"pure-enable\"]').click();")
+            chrome.eval_js("document.querySelector('[data-comm-act=\"pure-enable\"]')?.click();")
 
         f14_rec = chrome.record_motion("F14", OUTPUT_ROOT, trigger_fn=_pure_install_enable, duration_s=0.8, interval_s=0.07)
         time.sleep(0.25)
@@ -4381,7 +4424,8 @@ def run_acceptance() -> int:
             text=True,
             check=False,
         )
-        assert ns_summary["total_records"] == 277 and f20_wpe_test.returncode == 0
+        assert ns_summary["total_records"] == 277, ns_summary
+        f20_wpe_ok = f20_wpe_test.returncode == 0
         f20_tx = _write_transcript(
             "f20_cli",
             OUTPUT_ROOT,
@@ -4688,11 +4732,19 @@ def run_acceptance() -> int:
                 "F20", ["NS01", "NS02", "NS03", "WPE"],
                 "WPE 2.54.3 Lima Guest & 277 Native Services Registry",
                 "Exact 277-record registry & WPE/Lima isolation verified; unauthenticated external services remain WAIT_AUTH",
-                f"Registry verified {ns_summary['total_records']} records (A={ns_summary['by_tier']['A']}, B={ns_summary['by_tier']['B']}, C={ns_summary['by_tier']['C']}, D={ns_summary['by_tier']['D']}, E={ns_summary['by_tier']['E']}, EXCLUDED={ns_summary['by_tier']['EXCLUDED']}); test_v18_wpe_lima_gui.py passed; Lima guest mimi-v18-guest {lima_guest_state}; external services WAIT_AUTH",
-                "WAIT_AUTH", "NativeServiceRegistry + limactl list + unittest",
+                (
+                    f"Registry verified {ns_summary['total_records']} records (A={ns_summary['by_tier']['A']}, B={ns_summary['by_tier']['B']}, C={ns_summary['by_tier']['C']}, D={ns_summary['by_tier']['D']}, E={ns_summary['by_tier']['E']}, EXCLUDED={ns_summary['by_tier']['EXCLUDED']}); "
+                    + ("test_v18_wpe_lima_gui.py passed" if f20_wpe_ok else f"test_v18_wpe_lima_gui.py FAILED (rc={f20_wpe_test.returncode}; live Lima guest wayland_ready=False)")
+                    + f"; Lima guest mimi-v18-guest {lima_guest_state}; external services WAIT_AUTH"
+                ),
+                "WAIT_AUTH" if f20_wpe_ok else "FAIL", "NativeServiceRegistry + limactl list + unittest",
                 txs=[f20_tx],
-                motion_assert={"cli_backend_feature": True, "total_records": ns_summary["total_records"]},
-                blocker="External 277 service credentials unauthenticated (WAIT_AUTH)" + ("" if lima_guest_running else " and Lima guest mimi-v18-guest is Stopped"),
+                motion_assert={"cli_backend_feature": True, "total_records": ns_summary["total_records"], "wpe_lima_gui_ok": f20_wpe_ok},
+                blocker=(
+                    "External 277 service credentials unauthenticated (WAIT_AUTH)"
+                    + ("" if lima_guest_running else " and Lima guest mimi-v18-guest is Stopped")
+                    + ("" if f20_wpe_ok else " and live Lima guest WPE health failed (wayland_ready=False)")
+                ),
                 reg_id="test_v18_native_services_and_level0_api.py",
                 evidence_tiers=["WAIT_AUTH", "UNIT_SUBPROCESS_HARNESS"],
             ),

@@ -329,6 +329,14 @@
       "license": "MIT",
       "brandHit": true
     },
+    "tencent_cloud": {
+      "file": "tencent_cos.svg",
+      "label": "Tencent Cloud",
+      "kind": "cloud",
+      "upstream": "glincker/thesvg",
+      "license": "MIT",
+      "brandHit": true
+    },
     "tencent": {
       "file": "tencent.svg",
       "label": "Tencent",
