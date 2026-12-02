@@ -200,6 +200,10 @@ function markEndpointsDirty() {
   endpointsDirty = true;
 }
 
+function nativeBeamActive(doc) {
+  return doc.documentElement?.dataset?.nativeBeamActive === 'true';
+}
+
 function attachGlobalListeners(view, doc) {
   if (listenersAttached) return;
   schedulerView = view;
@@ -239,7 +243,8 @@ function tickFrame(nowTs) {
   // Phase 1: Batched DOM READ (endpoints + viewport + theme)
   const reads = [];
   for (const flight of flights) {
-    if (!flight.from.isConnected || !flight.to.isConnected || !flight.el.isConnected || flight.doc.hidden) {
+    if (!flight.from.isConnected || !flight.to.isConnected || !flight.el.isConnected ||
+        flight.doc.hidden || nativeBeamActive(flight.doc)) {
       reads.push({ flight, invalid: true });
       continue;
     }
@@ -417,6 +422,7 @@ export function beam(from, to, delay = 0, signal, options = {}) {
       });
     } catch {}
   }
+  if (nativeShellOwnsOverlay || nativeBeamActive(doc)) return null;
 
   const instancePrefix = `mimi-v41-beam-${++instanceSeq}`;
   const svg = createSvgNode(doc, 'svg', {
@@ -429,10 +435,6 @@ export function beam(from, to, delay = 0, signal, options = {}) {
     viewBox: `0 0 ${vw} ${vh}`,
   });
   if (dedupeKey) svg.dataset.beamKey = dedupeKey;
-  if (nativeShellOwnsOverlay) {
-    svg.dataset.nativeShellDelegated = 'true';
-    if (svg.style) svg.style.display = 'none';
-  }
 
   const defs = createSvgNode(doc, 'defs', {}, svg);
   const packetGroup = createSvgNode(doc, 'g', { 'data-beam-packet': 'v4.1' }, svg);
@@ -477,7 +479,7 @@ export function beam(from, to, delay = 0, signal, options = {}) {
   const preference = () => { if (media.matches) cleanup(); };
   const visibility = () => { if (doc.hidden) cleanup(); };
   const observer = new view.MutationObserver(() => {
-    if (!from.isConnected || !to.isConnected || !svg.isConnected) cleanup();
+    if (!from.isConnected || !to.isConnected || !svg.isConnected || nativeBeamActive(doc)) cleanup();
   });
 
   const cleanup = () => {
@@ -501,6 +503,9 @@ export function beam(from, to, delay = 0, signal, options = {}) {
   signal?.addEventListener('abort', cleanup, { once: true });
   doc.body.append(svg);
   observer.observe(doc.body, { childList: true, subtree: true });
+  if (doc.documentElement) {
+    observer.observe(doc.documentElement, { attributes: true, attributeFilter: ['data-native-beam-active'] });
+  }
 
   timer = view.setTimeout(cleanup, delay + durationMs + 350);
   endpointsDirty = true;

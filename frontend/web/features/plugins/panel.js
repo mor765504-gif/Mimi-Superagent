@@ -31,8 +31,8 @@ function connectorDisplayKey(availability, connState) {
 function renderInstalledPluginCard(plugin, state, say, en, theme) {
   const badge = plugin.badge;
   const badgeLabel = en ? badge.label_en : badge.label_zh;
-  const pkgLabel = en ? badge.package_label_en : `${badge.package_label_zh} (${badge.package_state})`;
-  const rtLabel = en ? badge.runtime_label_en : `${badge.runtime_label_zh} (${badge.runtime_state})`;
+  const pkgLabel = en ? badge.package_label_en : badge.package_label_zh;
+  const rtLabel = en ? badge.runtime_label_en : badge.runtime_label_zh;
   const iconHtml = renderIconHTML(plugin, { size: 20, theme });
   const pendingOp = state.pendingByPlugin.get(plugin.plugin_id) || null;
   const localErr = state.localErrors.get(plugin.plugin_id) || null;
@@ -41,7 +41,7 @@ function renderInstalledPluginCard(plugin, state, say, en, theme) {
   const lastToolOutput = state.lastToolOutputs.get(plugin.plugin_id) || null;
 
   const flagsHtml = badge.projection_flags.map(flag => (
-    `<span class="plg-flag" data-projection-flag="${esc(flag)}">${esc(flag === 'incompatible' ? say('不兼容 (incompatible)', 'incompatible') : say('已撤权 (revoked)', 'revoked'))}</span>`
+    `<span class="plg-flag" data-projection-flag="${esc(flag)}">${esc(flag === 'incompatible' ? say('不兼容', 'Incompatible') : say('已撤权', 'Revoked'))}</span>`
   )).join('');
 
   const callableSet = new Set(plugin.callable_capabilities || []);
@@ -79,7 +79,7 @@ function renderInstalledPluginCard(plugin, state, say, en, theme) {
         <span class="cap-icon-box" aria-hidden="true">${iconHtml}</span>
         <div class="plg-ident-text">
           <b class="plg-title">${esc(plugin.name)}</b>
-          <span class="plg-sub">${esc(plugin.plugin_id)} · v${esc(plugin.version)} · gen #${esc(plugin.generation)}</span>
+          <span class="plg-sub">${esc(plugin.plugin_id)} · v${esc(plugin.version)}</span>
         </div>
       </div>
       <span class="plg-badge" data-tone="${esc(badge.tone)}" data-badge-state="${esc(badge.state)}">${esc(badgeLabel)}</span>
@@ -87,8 +87,8 @@ function renderInstalledPluginCard(plugin, state, say, en, theme) {
 
     <div class="plg-meta-pills">
       <span class="plg-meta-pill" data-meta-kind="runtime-kind"><code>${esc(plugin.runtime_kind)}</code></span>
-      <span class="plg-meta-pill" data-meta-kind="package-state">${esc(say('包态', 'Pkg'))}: <code>${esc(pkgLabel)}</code></span>
-      <span class="plg-meta-pill" data-meta-kind="runtime-state">${esc(say('运行态', 'Runtime'))}: <code>${esc(rtLabel)}</code></span>
+      <span class="plg-meta-pill" data-meta-kind="package-state">${esc(say('安装状态', 'Package'))}: <code>${esc(pkgLabel)}</code></span>
+      <span class="plg-meta-pill" data-meta-kind="runtime-state">${esc(say('运行状态', 'Status'))}: <code>${esc(rtLabel)}</code></span>
       ${plugin.active_grant ? `<span class="plg-meta-pill ok" data-meta-kind="grant">${esc(say('已授权', 'Granted'))}: <code>${esc(plugin.granted_scopes.join(',') || 'scoped')}</code></span>` : `<span class="plg-meta-pill" data-meta-kind="grant">${esc(say('未授权', 'No active grant'))}</span>`}
       ${plugin.selected_credential_ref ? `<span class="plg-meta-pill" data-meta-kind="cred-ref">ref: <code>${esc(plugin.selected_credential_ref)}</code></span>` : ''}
       ${flagsHtml}
@@ -107,14 +107,14 @@ function renderInstalledPluginCard(plugin, state, say, en, theme) {
     ${toolsHtml}
 
     ${lastToolOutput ? `<div class="plg-inline-result" data-plugin-last-result="${esc(plugin.plugin_id)}">
-      <span>${esc(say('最近工具回读：', 'Last tool readback:'))}</span>
+      <span>${esc(say('最近测试结果：', 'Latest tool output:'))}</span>
       <code>${esc(lastToolOutput)}</code>
     </div>` : ''}
 
     ${effectiveErr ? `<div class="plg-error-bar" role="alert" data-plugin-error="${esc(plugin.plugin_id)}">
       <span>${esc(effectiveErr)}</span>
       <div class="plg-error-actions">
-        <button type="button" class="plg-btn mini" data-plugin-act="retry" data-plugin-id="${esc(plugin.plugin_id)}" ${pendingOp ? 'disabled' : ''}>${esc(say('重试核验', 'Retry / Probe'))}</button>
+        <button type="button" class="plg-btn mini" data-plugin-act="retry" data-plugin-id="${esc(plugin.plugin_id)}" ${pendingOp ? 'disabled' : ''}>${esc(say('重试检查', 'Retry check'))}</button>
         <button type="button" class="plg-btn mini ghost" data-plugin-act="clear-error" data-plugin-id="${esc(plugin.plugin_id)}">${esc(say('清除提示', 'Clear Error'))}</button>
       </div>
     </div>` : ''}
@@ -127,7 +127,7 @@ function renderInstalledPluginCard(plugin, state, say, en, theme) {
       ${plugin.enabled
         ? `<button type="button" class="plg-btn" data-plugin-act="disable" data-plugin-id="${esc(plugin.plugin_id)}" ${pendingOp ? 'disabled' : ''}>${esc(say('停用', 'Disable'))}</button>`
         : `<button type="button" class="plg-btn primary" data-plugin-act="enable" data-plugin-id="${esc(plugin.plugin_id)}" ${(pendingOp || !plugin.compatibility.compatible) ? 'disabled' : ''}>${esc(say('启用', 'Enable'))}</button>`}
-      <button type="button" class="plg-btn" data-plugin-act="probe" data-plugin-id="${esc(plugin.plugin_id)}" ${pendingOp ? 'disabled' : ''}>${esc(say('健康探测', 'Probe'))}</button>
+      <button type="button" class="plg-btn" data-plugin-act="probe" data-plugin-id="${esc(plugin.plugin_id)}" ${pendingOp ? 'disabled' : ''}>${esc(say('检查状态', 'Check status'))}</button>
       ${plugin.capabilities.length ? `<button type="button" class="plg-btn" data-plugin-act="run-tool" data-plugin-id="${esc(plugin.plugin_id)}" ${pendingOp ? 'disabled' : ''}>${esc(say('测试工具', 'Run Tool Test'))}</button>` : ''}
       ${hasUpdate ? `<button type="button" class="plg-btn" data-plugin-act="update" data-plugin-id="${esc(plugin.plugin_id)}" data-target-version="${esc(plugin.available_version)}" ${pendingOp ? 'disabled' : ''}>${esc(say(`升级 v${plugin.available_version}`, `Update v${plugin.available_version}`))}</button>` : ''}
       ${hasRollback ? `<button type="button" class="plg-btn" data-plugin-act="rollback" data-plugin-id="${esc(plugin.plugin_id)}" data-target-version="${esc(plugin.rollback_version)}" ${pendingOp ? 'disabled' : ''}>${esc(say(`回滚 v${plugin.rollback_version}`, `Rollback v${plugin.rollback_version}`))}</button>` : ''}
@@ -191,7 +191,7 @@ function renderMarketCard(entry, state, say, en, theme) {
       <span class="plg-meta-pill"><code>${esc(entry.source_kind)}</code></span>
       ${compat.engines_dsh ? `<span class="plg-meta-pill">dsh: <code>${esc(compat.engines_dsh)}</code></span>` : ''}
       ${entry.requires_build_script ? `<span class="plg-meta-pill warn">${esc(say('含构建脚本', 'Build script'))}</span>` : ''}
-      ${installed ? `<span class="plg-meta-pill" data-canonical-installed="true">${esc(say(`已装 v${installed.version} (${installed.badge.state})`, `Installed v${installed.version} (${installed.badge.state})`))}</span>` : ''}
+      ${installed ? `<span class="plg-meta-pill" data-canonical-installed="true">${esc(say(`已安装 v${installed.version}`, `Installed v${installed.version}`))}</span>` : ''}
     </div>
 
     ${entry.description ? `<p class="plg-desc">${esc(entry.description)}</p>` : ''}
@@ -238,7 +238,7 @@ export function renderPluginManagementHTML(state, { say, en, theme = 'light', sh
           <span><code>${esc(market.market_state)}</code>${market.message ? ` · ${esc(market.message)}` : ''}</span>
         </div>`
       : `<div class="plg-market-banner" data-market-state="idle" data-tone="outline">
-          <span>${esc(say('输入受控 DSH format-1 市场索引地址并发起检索；发现过程绝不执行插件代码。', 'Query an approved DSH format-1 market index; discovery never executes plugin code.'))}</span>
+          <span>${esc(say('输入受控插件市场索引地址进行搜索；仅浏览目录，不会运行插件代码。', 'Search an approved plugin market index. Browsing never runs plugin code.'))}</span>
         </div>`;
 
     const marketCardsHtml = market?.entries?.length
@@ -251,7 +251,7 @@ export function renderPluginManagementHTML(state, { say, en, theme = 'light', sh
 
     bodyHtml = `<section class="plg-pane" data-plugin-pane="discover" aria-label="${esc(say('插件市场发现', 'Plugin Market Discovery'))}">
       <div class="plg-discover-bar">
-        <input type="url" class="plg-input" data-discover-index-url placeholder="${esc(say('市场索引 URL (format-1 index.json)', 'Market index URL (format-1 index.json)'))}" value="${esc(state.discoverIndexUrl)}">
+        <input type="url" class="plg-input" data-discover-index-url placeholder="${esc(say('输入插件市场索引地址', 'Enter plugin market index URL'))}" value="${esc(state.discoverIndexUrl)}">
         <input type="search" class="plg-input" data-discover-query placeholder="${esc(say('搜索插件名 / 能力关键词…', 'Search plugins or capabilities…'))}" value="${esc(state.discoverQuery)}">
         <button type="button" class="plg-btn primary" data-plugin-act="discover-submit" ${state.discoverLoading ? 'disabled' : ''}>
           ${esc(state.discoverLoading ? say('检索中…', 'Searching…') : say('检索市场', 'Discover'))}

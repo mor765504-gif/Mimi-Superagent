@@ -554,6 +554,31 @@ class BridgeTest(unittest.TestCase):
                 request('POST','/api/features/workshop_accept/dispatch',dict(accept,request_key='unverified-rule',expected_revision=view['expected_revision'],base_sha=view['base_sha'],candidate_sha=view['candidate_sha'],acceptance_refs=view['acceptance_refs']))
             self.assertFalse(runtime.store.get('results',native_result['result_id'])['verified'])
             with self.assertRaises(Exception): request('POST','/api/features/workshop_redo/collect',body)
+            runtime.record_native_event(dict(
+                event_id='sup-defensive-1',
+                attempt_id=a['attempt_id'],
+                native_ref=a['native_ref'],
+                native_seq=9,
+                kind='suspected_defensive_construction',
+                claim='Swallowed exceptions in diff',
+                evidence_ref='diff:fix-r7',
+            ))
+            runtime.record_native_event(dict(
+                event_id='sup-fake-1',
+                attempt_id=a['attempt_id'],
+                native_ref=a['native_ref'],
+                native_seq=10,
+                kind='supervisor_flag',
+                flag_kind='suspected_fake_acceptance',
+                claim='Stale junit log cited',
+                evidence_ref='report.md',
+            ))
+            flags_payload = request('GET','/api/features/workshop_flags/incidents')
+            flag_kinds = {i['incident_id']: i['kind'] for i in flags_payload['incidents']}
+            self.assertEqual(flag_kinds.get('native-event:sup-defensive-1'), 'suspected_defensive_construction')
+            self.assertEqual(flag_kinds.get('native-event:sup-fake-1'), 'suspected_fake_acceptance')
+            self.assertGreaterEqual(len(flags_payload.get('decision_log', [])), 2)
+            self.assertIn('decision_log', app.services['workshop_control'].call('snapshot', {'repo_id': 'local'}, auth))
             c1.revoke(port,route['route_id'],route['revision'])
             self.assertEqual(request('GET','/api/features/workshop_redo/tasks')['tasks'],[])
             with self.assertRaises(WorkshopError):

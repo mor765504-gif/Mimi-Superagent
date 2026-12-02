@@ -375,7 +375,9 @@ class CommercialPaymentService:
 
             now_dt, now_iso = self._now()
             expires_at = (now_dt + timedelta(seconds=ttl_seconds)).isoformat()
-            order_id = f"ord-{uuid.uuid4().hex[:14]}"
+            # Split with '_' (outside _PAN_DIGITS_RE separator set [ -]) so 13-19 digit PAN regex never matches.
+            order_hex = uuid.uuid4().hex
+            order_id = f"ord-{order_hex[:8]}_{order_hex[8:14]}"
             self.conn.execute(
                 """
                 INSERT INTO billing_orders (
@@ -565,7 +567,8 @@ class CommercialPaymentService:
             metadata={"provider": provider, "source": source},
         )
 
-        receipt_id = f"rcpt-{uuid.uuid4().hex[:14]}"
+        receipt_hex = uuid.uuid4().hex
+        receipt_id = f"rcpt-{receipt_hex[:8]}_{receipt_hex[8:14]}"
         eff_prov_ref = provider_order_ref or order_row[10]
         self.conn.execute(
             """

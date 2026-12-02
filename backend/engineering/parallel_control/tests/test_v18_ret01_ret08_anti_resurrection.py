@@ -343,6 +343,38 @@ class SixtyNineGateDiskReceiptsTests(unittest.TestCase):
             self.assertEqual(report_all_pass['status_counts'], {'PASS': 69})
 
 
+class C01FrontendEvidenceGuardTests(unittest.TestCase):
+    def test_retired_frontend_evidence_resurrection_and_budget_are_blocked(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            _populate_clean_repo(repo)
+            clean = rg.audit_retirement_invariants(repo, require_retired_dirs_removed=True)
+            self.assertTrue(clean['checks']['frontend_evidence_hygiene']['ok'])
+
+            # Resurrecting a retired evidence directory must fail strictly
+            resurrected = repo / 'frontend' / 'tests' / 'features' / 'gu_renderer' / 'evidence' / 'shot.png'
+            resurrected.parent.mkdir(parents=True, exist_ok=True)
+            resurrected.write_bytes(b'png-bytes')
+            bad = rg.audit_retirement_invariants(repo, require_retired_dirs_removed=True)
+            self.assertFalse(bad['ok'])
+            self.assertIn(
+                'RETIRED_EVIDENCE_DIR_RESURRECTED:frontend/tests/features/gu_renderer/evidence',
+                bad['violations'],
+            )
+            resurrected.unlink()
+
+            # Undeclared new evidence directory must also be caught
+            extra = repo / 'frontend' / 'tests' / 'features' / 'new_feature' / 'evidence' / 'dump.png'
+            extra.parent.mkdir(parents=True, exist_ok=True)
+            extra.write_bytes(b'dump')
+            bad_new = rg.audit_retirement_invariants(repo, require_retired_dirs_removed=True)
+            self.assertFalse(bad_new['ok'])
+            self.assertIn(
+                'UNDECLARED_FRONTEND_EVIDENCE_DIR:frontend/tests/features/new_feature/evidence',
+                bad_new['violations'],
+            )
+
+
 FortyGateDiskReceiptsTests = SixtyNineGateDiskReceiptsTests
 
 

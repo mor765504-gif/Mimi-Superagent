@@ -1,5 +1,0 @@
-{
-  "message": "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n+ actual - expected\n\n+ 'original goal'\n- ''\n",
-  "body": "工坊\n秘秘\n工坊\n秘秘小组\n做事\n秘秘 · 维修\n尚未连接\n学习\n秘秘 · 刷站\n尚未连接\n秘秘 · 文献\n尚未连接\n部门\n组织图\n财务\n尚未连接\n法务\n尚未连接\n网安\n尚未连接\n调研\n尚未连接\n工坊\n总控\n尚未连接\nWorker 尚未连接\n状态不可用\nU18 隔离验证\n总控\n尚未连接\n详情\n秘秘\n会话尚未连接\n发消息\noriginal goal\ntask · runner\nRUNNING\n收结果\n按原任务重派\n\n旧尝试确认退出并释放资源后，才会启动新尝试。\n\n换思路重派\n新的任务目标与思路\n\n保留原任务的依赖、范围和验收条件，以新思路创建关联任务；旧尝试和证据仍可查看。\n\n取消编辑\n确认新思路并重派\n依赖\n\n无执行依赖\n\n经过\nregister_task · #1\n10/26/2026, 4:00:35 AM（记录时间）\ntransition → READY · #2\n10/26/2026, 4:00:35 AM（记录时间）\nclaim · #3\n10/26/2026, 4:00:35 AM（记录时间）\ntransition → STARTING · #4\n10/26/2026, 4:00:35 AM（记录时间）\ntransition → RUNNING · #5\n10/26/2026, 4:00:36 AM（记录时间）\nattempt-d512473b0583415597a2ee31a9115606 · generation 1 · RUNNING\n\nPID 67652 · 727dcf855f254347aa78a84ce27c306c\n\n本地应用 · 等待功能服务连接",
-  "errors": []
-}

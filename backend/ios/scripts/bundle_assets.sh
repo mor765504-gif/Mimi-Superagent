@@ -4,6 +4,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IOS_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="$(cd "${IOS_DIR}/.." && pwd)"
+# The private paired release stores iOS under backend/, beside the shared frontend.
+if [[ ! -f "${REPO_ROOT}/frontend/index.html" && "$(basename "${REPO_ROOT}")" == "backend" ]]; then
+  REPO_ROOT="$(cd "${REPO_ROOT}/.." && pwd)"
+fi
 FRONTEND_DIR="${REPO_ROOT}/frontend"
 PRE_STAGED_DIR="${IOS_DIR}/WebAssets"
 DEST_DIR="${1:-${TARGET_BUILD_DIR:+${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/WebAssets}}"

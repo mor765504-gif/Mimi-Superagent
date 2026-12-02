@@ -395,3 +395,91 @@ test('W09 responsive layout (1280px desktop & 390px narrow mobile), OLED dark th
     assert.equal(/\bfrom\s+['"][^'"]*runtime\/plugin-host/.test(src), false, `Out-of-web-root import in browser module: ${filePath}`);
   }
 });
+
+test('C05 regression: Capability Center DOM renders READY badge and Run Tool invocation entry for real Python PluginGateway wire shape', async () => {
+  const dom = createTestDom({ lang: 'en', theme: 'light', viewportWidth: 1280 });
+  const invoked = [];
+  // Exact JSON payload emitted by Python `adapters/plugin_gateway/gateway.py` (`/catalog` & `/status`)
+  const pythonGatewayEntry = {
+    plugin_id: 'mcp.app-notes',
+    installation_id: 'inst-py-1',
+    version: '1.0.0',
+    active_version: '1.0.0',
+    rollback_version: null,
+    generation: 2,
+    runtime_kind: 'mcp',
+    source_kind: 'local',
+    compatibility_class: 'standard_mcp',
+    compatible: true,
+    package_state: 'installed_disabled',
+    runtime_state: 'ready',
+    enabled: true,
+    active_grant: true,
+    healthy_probe: true,
+    projection_flags: [],
+    raw_provider_id: 'mcp',
+    raw_server_id: 'mcp.app-notes',
+    callable_capability_count: 1,
+    callable_capabilities: ['echo'],
+    resource_count: 0,
+    probe_observed_at: '2026-12-01T12:00:00Z',
+    installed: true,
+    capabilities: [
+      {
+        plugin_id: 'mcp.app-notes',
+        installation_id: 'inst-py-1',
+        version: '1.0.0',
+        generation: 2,
+        runtime_kind: 'mcp',
+        raw_provider_id: 'mcp',
+        raw_server_id: 'mcp.app-notes',
+        raw_tool_name: 'echo',
+        kind: 'tool',
+        input_schema: { type: 'object' },
+        description: 'Echo text',
+        mutating: false,
+      },
+    ],
+  };
+
+  const http = async (url, opts = {}) => {
+    if (url === '/api/features/plugins/catalog') return { contract_version: 'v17p-plugin-contract/1', plugins: [pythonGatewayEntry], capabilities: pythonGatewayEntry.capabilities };
+    if (url === '/api/features/plugins/status') return { contract_version: 'v17p-plugin-contract/1', plugins: [pythonGatewayEntry] };
+    if (url === '/api/features/plugins/ext-apps/catalog') return { items: [], categories: [] };
+    if (url === '/api/features/plugins/invoke') {
+      invoked.push(opts.body);
+      return { ok: true, result: { echoed: opts.body.arguments?.text || 'ok' } };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const view = mountPluginManagementView(
+    { root: dom.root, http, on: () => () => {}, emit: () => {}, ui: { toast() {} } },
+    dom.pluginSlot,
+    { preset: 'cn' },
+  );
+  await flush();
+  try {
+    const card = dom.pluginSlot.querySelector('[data-plugin-card="mcp.app-notes"]');
+    assert.ok(card, 'Installed MCP plugin card must render');
+    assert.equal(card.getAttribute('data-ready'), 'true', 'Backend-ready MCP plugin must render data-ready=true');
+    assert.equal(card.getAttribute('data-plugin-badge'), 'READY');
+    const toolPill = card.querySelector('[data-tool-callable="true"]');
+    assert.ok(toolPill, 'Callable tool pill must render for raw_tool_name');
+    const runToolBtn = card.querySelector('[data-plugin-act="run-tool"]');
+    assert.ok(runToolBtn, 'Run Tool Test button must be visible when backend MCP plugin is ready');
+
+    // Open Run Tool modal and confirm invocation dispatches tool_name='echo'
+    runToolBtn.click();
+    await flush();
+    const confirmBtn = dom.pluginSlot.querySelector('[data-plugin-act="confirm-invoke"]');
+    assert.ok(confirmBtn && !confirmBtn.disabled, 'Confirm invoke button must be enabled for ready tool');
+    confirmBtn.click();
+    await flush();
+    assert.equal(invoked.length, 1);
+    assert.equal(invoked[0].plugin_id, 'mcp.app-notes');
+    assert.equal(invoked[0].tool_name, 'echo');
+  } finally {
+    view.dispose();
+  }
+});

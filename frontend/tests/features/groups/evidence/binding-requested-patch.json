@@ -1,9 +1,0 @@
-{
-  "status": "PASS",
-  "stage": "actual_u01_session_group_binding_regression",
-  "exit_status": 0,
-  "source_mode": "requested-patch",
-  "expected": "group_id omission is rejected before any native admission",
-  "actual": "test_group_id_cannot_be_omitted (test_u01_consumer.ConsumerTests.test_group_id_cannot_be_omitted) ... ok\n\n----------------------------------------------------------------------\nRan 1 test in 1.469s\n\nOK\nsource_mode=requested-patch\n",
-  "evidence_level": "actual U01 consumer + U02/Core; native HTTP fixture; requested patch is temporary only"
-}

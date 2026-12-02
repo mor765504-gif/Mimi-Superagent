@@ -12,6 +12,7 @@ import shlex
 import struct
 import subprocess
 import time
+import uuid
 from typing import Any, Awaitable, Callable, Mapping, Protocol, Sequence
 import zlib
 
@@ -766,6 +767,7 @@ class WPENativeDriver:
 
     async def navigate(self, url: str, *, action_id: str | None = None) -> None:
         self._require_confirmed()
+        action_id = action_id or 'act_' + uuid.uuid4().hex
         if not isinstance(url, str) or not url.strip():
             raise ValueError('invalid URL')
         try:
@@ -775,7 +777,8 @@ class WPENativeDriver:
             self._unknown = True
             self._pointer.mark_paused(
                 reason_state='paused',
-                clear_confirmed=True,
+                action_id=action_id,
+                source_kind='unconfirmed_execution',
                 scene_generation=self._scene_generation,
                 window_generation=self._window_generation,
             )
@@ -793,7 +796,8 @@ class WPENativeDriver:
             self._unknown = True
             self._pointer.mark_paused(
                 reason_state='paused',
-                clear_confirmed=True,
+                action_id=action_id,
+                source_kind='unconfirmed_execution',
                 scene_generation=self._scene_generation,
                 window_generation=self._window_generation,
             )
@@ -830,18 +834,36 @@ class WPENativeDriver:
             raise ValueError('invalid coordinates')
         return float(x), float(y)
 
+    @staticmethod
+    def _check_input_ack(result):
+        if isinstance(result, Mapping) and (
+            result.get('confirmed', True) is not True or result.get('ok', True) is not True
+            or result.get('status', 'CONFIRMED') != 'CONFIRMED' or result.get('error')
+        ):
+            raise RuntimeError('input unconfirmed')
+
+    @classmethod
+    def _executed_xy(cls, result, x, y):
+        cls._check_input_ack(result)
+        if isinstance(result, Mapping) and 'executed_xy' in result:
+            return cls._validate_xy(*result['executed_xy'])
+        return x, y
+
     async def move(self, x: float, y: float, *, action_id: str | None = None) -> None:
         self._require_confirmed()
+        action_id = action_id or 'act_' + uuid.uuid4().hex
         nx, ny = self._validate_xy(x, y)
         try:
             mover = getattr(self._backend, 'move', None)
-            if callable(mover):
-                await mover(nx, ny)
+            if not callable(mover):
+                raise RuntimeError('move backend unavailable')
+            nx, ny = self._executed_xy(await mover(nx, ny), nx, ny)
         except Exception as exc:
             self._unknown = True
             self._pointer.mark_paused(
                 reason_state='paused',
-                clear_confirmed=True,
+                action_id=action_id,
+                source_kind='unconfirmed_execution',
                 scene_generation=self._scene_generation,
                 window_generation=self._window_generation,
             )
@@ -860,16 +882,19 @@ class WPENativeDriver:
 
     async def mouse_down(self, x: float, y: float, *, button: str = 'left', action_id: str | None = None) -> None:
         self._require_confirmed()
+        action_id = action_id or 'act_' + uuid.uuid4().hex
         nx, ny = self._validate_xy(x, y)
         try:
             down_fn = getattr(self._backend, 'mouse_down', None)
-            if callable(down_fn):
-                await down_fn(nx, ny, button=button)
+            if not callable(down_fn):
+                raise RuntimeError('mouse_down backend unavailable')
+            nx, ny = self._executed_xy(await down_fn(nx, ny, button=button), nx, ny)
         except Exception as exc:
             self._unknown = True
             self._pointer.mark_paused(
                 reason_state='paused',
-                clear_confirmed=True,
+                action_id=action_id,
+                source_kind='unconfirmed_execution',
                 scene_generation=self._scene_generation,
                 window_generation=self._window_generation,
             )
@@ -889,16 +914,19 @@ class WPENativeDriver:
 
     async def mouse_up(self, x: float, y: float, *, button: str = 'left', action_id: str | None = None) -> None:
         self._require_confirmed()
+        action_id = action_id or 'act_' + uuid.uuid4().hex
         nx, ny = self._validate_xy(x, y)
         try:
             up_fn = getattr(self._backend, 'mouse_up', None)
-            if callable(up_fn):
-                await up_fn(nx, ny, button=button)
+            if not callable(up_fn):
+                raise RuntimeError('mouse_up backend unavailable')
+            nx, ny = self._executed_xy(await up_fn(nx, ny, button=button), nx, ny)
         except Exception as exc:
             self._unknown = True
             self._pointer.mark_paused(
                 reason_state='paused',
-                clear_confirmed=True,
+                action_id=action_id,
+                source_kind='unconfirmed_execution',
                 scene_generation=self._scene_generation,
                 window_generation=self._window_generation,
             )
@@ -918,77 +946,65 @@ class WPENativeDriver:
 
     async def drag(self, x1: float, y1: float, x2: float, y2: float, *, action_id: str | None = None) -> None:
         self._require_confirmed()
+        action_id = action_id or 'act_' + uuid.uuid4().hex
         sx, sy = self._validate_xy(x1, y1)
         ex, ey = self._validate_xy(x2, y2)
+        drag_fn = getattr(self._backend, 'drag', None)
         try:
-            drag_fn = getattr(self._backend, 'drag', None)
             if callable(drag_fn):
-                await drag_fn(sx, sy, ex, ey)
+                result = await drag_fn(sx, sy, ex, ey)
+                self._check_input_ack(result)
+                if isinstance(result, Mapping) and 'executed_start' in result:
+                    sx, sy = self._validate_xy(*result['executed_start'])
+                    ex, ey = self._validate_xy(*result['executed_end'])
+                origin = {'x': sx, 'y': sy}
+                # A single native RPC acknowledges both endpoints on the host clock.
+                # WebDriver does not report intermediate motion or per-step times.
+                self._scene_generation += 1
+                acknowledged_ms = time.monotonic_ns() / 1_000_000.0
+                self._pointer.record(
+                    'drag_start', sx, sy, button_down=True, drag_origin=origin,
+                    action_id=action_id, scene_generation=self._scene_generation,
+                    monotonic_ms=acknowledged_ms,
+                )
             else:
-                down_fn = getattr(self._backend, 'mouse_down', None)
-                move_fn = getattr(self._backend, 'move', None)
-                up_fn = getattr(self._backend, 'mouse_up', None)
-                if callable(down_fn):
-                    await down_fn(sx, sy)
-                if callable(move_fn):
-                    await move_fn((sx + ex) / 2.0, (sy + ey) / 2.0)
-                    await move_fn(ex, ey)
-                if callable(up_fn):
-                    await up_fn(ex, ey)
+                down_fn = self._backend.mouse_down
+                move_fn = self._backend.move
+                up_fn = self._backend.mouse_up
+                requested_start = (sx, sy)
+                sx, sy = self._executed_xy(await down_fn(sx, sy), sx, sy)
+                origin = {'x': sx, 'y': sy}
+                self._pointer.record(
+                    'drag_start', sx, sy, button_down=True, drag_origin=origin, action_id=action_id,
+                )
+                for x, y in (((requested_start[0] + ex) / 2, (requested_start[1] + ey) / 2), (ex, ey)):
+                    x, y = self._executed_xy(await move_fn(x, y), x, y)
+                    self._pointer.record('drag_move', x, y, action_id=action_id)
+                ex, ey = self._executed_xy(await up_fn(ex, ey), ex, ey)
+                self._scene_generation += 1
+                acknowledged_ms = time.monotonic_ns() / 1_000_000.0
         except Exception as exc:
             self._unknown = True
-            self._pointer.mark_paused(
-                reason_state='paused',
-                clear_confirmed=True,
-                scene_generation=self._scene_generation,
-                window_generation=self._window_generation,
-            )
+            self._pointer.mark_paused(action_id=action_id, source_kind='unconfirmed_execution')
             raise EnvironmentTransportError(503, 'COMMIT_UNKNOWN', f'drag unconfirmed: {exc}') from exc
-        self._scene_generation += 1
         self._pointer.record(
-            'drag_start',
-            sx,
-            sy,
-            button_down=True,
-            drag_origin={'x': sx, 'y': sy},
-            action_id=action_id,
-            confirmed=True,
-            scene_generation=self._scene_generation,
-            window_generation=self._window_generation,
-        )
-        self._pointer.record(
-            'drag_move',
-            (sx + ex) / 2.0,
-            (sy + ey) / 2.0,
-            button_down=True,
-            drag_origin={'x': sx, 'y': sy},
-            action_id=action_id,
-            confirmed=True,
-            scene_generation=self._scene_generation,
-            window_generation=self._window_generation,
-        )
-        self._pointer.record(
-            'drag_end',
-            ex,
-            ey,
-            button_down=False,
-            drag_origin={'x': sx, 'y': sy},
-            action_id=action_id,
-            confirmed=True,
-            scene_generation=self._scene_generation,
-            window_generation=self._window_generation,
+            'drag_end', ex, ey, button_down=False, drag_origin=origin,
+            action_id=action_id, scene_generation=self._scene_generation,
+            monotonic_ms=acknowledged_ms,
         )
 
     async def click(self, x: float, y: float, *, action_id: str | None = None) -> None:
         self._require_confirmed()
+        action_id = action_id or 'act_' + uuid.uuid4().hex
         nx, ny = self._validate_xy(x, y)
         try:
-            await self._backend.click(nx, ny)
+            nx, ny = self._executed_xy(await self._backend.click(nx, ny), nx, ny)
         except Exception as exc:
             self._unknown = True
             self._pointer.mark_paused(
                 reason_state='paused',
-                clear_confirmed=True,
+                action_id=action_id,
+                source_kind='unconfirmed_execution',
                 scene_generation=self._scene_generation,
                 window_generation=self._window_generation,
             )
@@ -1006,8 +1022,13 @@ class WPENativeDriver:
             window_generation=self._window_generation,
         )
 
-    def mark_pointer_stationary(self) -> dict[str, Any]:
+    @property
+    def pointer_tracker(self) -> PointerTelemetryTracker:
+        return self._pointer
+
+    def mark_pointer_stationary(self, *, action_id=None) -> dict[str, Any]:
         return self._pointer.mark_stationary(
+            action_id=action_id or 'act_' + uuid.uuid4().hex,
             scene_generation=self._scene_generation,
             window_generation=self._window_generation,
         )
@@ -1017,6 +1038,7 @@ class WPENativeDriver:
 
     async def key(self, key: str, *, action_id: str | None = None) -> None:
         self._require_confirmed()
+        action_id = action_id or 'act_' + uuid.uuid4().hex
         if not isinstance(key, str) or not key or len(key) > 128 or '\x00' in key:
             raise ValueError('invalid key')
         try:
@@ -1024,7 +1046,7 @@ class WPENativeDriver:
         except InputRejected:
             raise EnvironmentTransportError(400, 'WPE_OPERATION_UNSUPPORTED', 'unsupported key') from None
         try:
-            await self._backend.key(key)
+            self._check_input_ack(await self._backend.key(key))
         except Exception as exc:
             if (isinstance(exc, EnvironmentTransportError) and exc.status == 400
                     and exc.code == 'WPE_OPERATION_UNSUPPORTED'):
@@ -1033,7 +1055,8 @@ class WPENativeDriver:
             self._unknown = True
             self._pointer.mark_paused(
                 reason_state='paused',
-                clear_confirmed=True,
+                action_id=action_id,
+                source_kind='unconfirmed_execution',
                 scene_generation=self._scene_generation,
                 window_generation=self._window_generation,
             )
@@ -1054,10 +1077,11 @@ class WPENativeDriver:
 
     async def type_text(self, text: str, *, action_id: str | None = None) -> None:
         self._require_confirmed()
+        action_id = action_id or 'act_' + uuid.uuid4().hex
         if not isinstance(text, str) or '\x00' in text or len(text) > 100_000:
             raise ValueError('invalid text')
         try:
-            await self._backend.type_text(text)
+            self._check_input_ack(await self._backend.type_text(text))
         except Exception as exc:
             if (isinstance(exc, EnvironmentTransportError) and exc.status == 400
                     and exc.code == 'WPE_OPERATION_UNSUPPORTED'):
@@ -1065,7 +1089,8 @@ class WPENativeDriver:
             self._unknown = True
             self._pointer.mark_paused(
                 reason_state='paused',
-                clear_confirmed=True,
+                action_id=action_id,
+                source_kind='unconfirmed_execution',
                 scene_generation=self._scene_generation,
                 window_generation=self._window_generation,
             )
@@ -1086,10 +1111,11 @@ class WPENativeDriver:
 
     async def scroll(self, dx: int, dy: int, *, action_id: str | None = None) -> None:
         self._require_confirmed()
+        action_id = action_id or 'act_' + uuid.uuid4().hex
         if type(dx) is not int or type(dy) is not int or abs(dx) > 1_000_000 or abs(dy) > 1_000_000:
             raise ValueError('invalid scroll delta')
         try:
-            await self._backend.scroll(dx, dy)
+            self._check_input_ack(await self._backend.scroll(dx, dy))
         except Exception as exc:
             if (isinstance(exc, EnvironmentTransportError) and exc.status == 400
                     and exc.code == 'WPE_OPERATION_UNSUPPORTED'):
@@ -1097,7 +1123,8 @@ class WPENativeDriver:
             self._unknown = True
             self._pointer.mark_paused(
                 reason_state='paused',
-                clear_confirmed=True,
+                action_id=action_id,
+                source_kind='unconfirmed_execution',
                 scene_generation=self._scene_generation,
                 window_generation=self._window_generation,
             )
@@ -1161,9 +1188,10 @@ class WPENativeDriver:
         if self._closed:
             return
         self._closing = True
+        action_id = 'close_' + uuid.uuid4().hex
         self._pointer.mark_paused(
             reason_state='disconnected',
-            clear_confirmed=True,
+            action_id=action_id,
             scene_generation=self._scene_generation,
             window_generation=self._window_generation,
         )
@@ -1172,5 +1200,9 @@ class WPENativeDriver:
                 await self._transport.close_browser(self.environment, self._instance_ref)
             else:
                 await self._backend.close()
+            self._pointer.mark_paused(
+                reason_state='disconnected', action_id=action_id, confirmed=True,
+                source_kind='observed_execution',
+            )
         finally:
             self._closed = True

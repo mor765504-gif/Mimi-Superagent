@@ -124,13 +124,28 @@ def discover(home):
     return result
 
 
+def _load_cua_driver_bundle():
+    import importlib.util
+    mac_parent = Path(__file__).resolve().parent.parent
+    for rel in (
+        'Mimi.app/Contents/Resources/source/backend/deploy/mimi_cli/cua_driver_bundle.py',
+        'Mimi.app/Contents/Resources/source/deploy/mimi_cli/cua_driver_bundle.py',
+        'backend/deploy/mimi_cli/cua_driver_bundle.py',
+        'deploy/mimi_cli/cua_driver_bundle.py',
+    ):
+        cand = mac_parent / rel
+        if cand.is_file():
+            spec = importlib.util.spec_from_file_location('mimi_cua_driver_bundle', cand)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+    raise FileNotFoundError('cua_driver_bundle_module_missing')
+
+
 def install_cua_driver(home, *, archive=None, expected_sha256=None, allow_unsigned_test=False):
     check_dirs(home)
-    repo_root = Path(__file__).resolve().parent.parent
-    if str(repo_root) not in sys.path:
-        sys.path.insert(0, str(repo_root))
-    from deploy.mimi_cli.cua_driver_bundle import install_bundle
-    installed = install_bundle(
+    cua_mod = _load_cua_driver_bundle()
+    installed = cua_mod.install_bundle(
         home/'runtime',
         archive_path=Path(archive) if archive else None,
         expected_sha256=expected_sha256,

@@ -3,6 +3,7 @@ import base64
 import binascii
 import inspect
 import ipaddress
+import json
 import math
 import re
 import socket
@@ -73,6 +74,80 @@ def valid_pointer(v):
     if ptr['action_id'] is not None and not text(ptr['action_id']):
         return False
     return True
+
+_MAX_SAFE_INTEGER = 9007199254740991
+_BATCH_EVENT_FIELDS = {'seq','monotonic_ms','timestamp_ms','scene_generation','window_generation','source_kind'}
+_BATCH_EXTRA_FIELDS = {'monotonic_ms','dropped_move_count','events'}
+
+
+def _cursor(value, minimum=0, maximum=_MAX_SAFE_INTEGER):
+    return type(value) is int and minimum <= value <= maximum
+
+
+def valid_pointer_batch(batch, *, handle, generation, since_seq):
+    if type(batch) is not dict or batch.get('version') != 'browser-pointer-batch/1':
+        return False
+    latest = {k: v for k, v in batch.items() if k not in _BATCH_EXTRA_FIELDS}
+    latest['version'] = 'browser-pointer/1'
+    if (not valid_pointer(latest) or latest['handle'] != handle or latest['generation'] != generation
+            or not _cursor(latest['event_seq'], since_seq) or not _cursor(latest['timestamp_ms'])):
+        return False
+    if (not _finite_num(batch.get('monotonic_ms')) or batch['monotonic_ms'] < 0
+            or not _cursor(batch.get('dropped_move_count')) or type(batch.get('events')) is not list
+            or len(batch['events']) > 256):
+        return False
+    previous_seq, previous_time = since_seq, 0
+    for event in batch['events']:
+        if type(event) is not dict or not _BATCH_EVENT_FIELDS.issubset(event):
+            return False
+        if (not _cursor(event['seq'], previous_seq + 1, latest['event_seq'])
+                or not _cursor(event['timestamp_ms']) or not _cursor(event['scene_generation'])
+                or not _cursor(event['window_generation']) or not _finite_num(event['monotonic_ms'])
+                or not previous_time <= event['monotonic_ms'] <= batch['monotonic_ms']
+                or event['source_kind'] not in ('observed_execution', 'lifecycle', 'unconfirmed_execution')):
+            return False
+        sample = {k: v for k, v in event.items() if k not in _BATCH_EVENT_FIELDS}
+        if not valid_pointer({**latest, 'pointer': sample}):
+            return False
+        previous_seq, previous_time = event['seq'], event['monotonic_ms']
+    return not batch['events'] or previous_seq == latest['event_seq']
+
+
+def _pointer_request(body):
+    if (type(body) is not dict or set(body) != {'handle', 'generation', 'since_seq'}
+            or type(body['handle']) is not str or not re.fullmatch(r'[0-9a-f]{32}', body['handle'])
+            or not _cursor(body['generation'], 1) or not _cursor(body['since_seq'])):
+        bad()
+    return body
+
+
+def _pointer_query(query):
+    if not {'handle','generation'} <= set(query) <= {'handle','generation','since_seq','max_events','timeout_s'}:
+        bad()
+    if any(type(values) is not list or len(values) != 1 or type(values[0]) is not str
+           for values in query.values()):
+        bad()
+    values = {k: v[0] for k, v in query.items()}
+
+    def integer(key, default=None):
+        value = values.get(key)
+        if value is None:
+            return default
+        if not re.fullmatch(r'[0-9]{1,16}', value):
+            bad()
+        return int(value)
+
+    body = _pointer_request(dict(handle=values['handle'], generation=integer('generation'),
+                                 since_seq=integer('since_seq', 0)))
+    maximum = integer('max_events', 1024)
+    timeout = values.get('timeout_s', '30')
+    if not _cursor(maximum, 1, 1024) or not re.fullmatch(r'[0-9]{1,2}(?:\.[0-9]{1,3})?', timeout):
+        bad()
+    timeout = float(timeout)
+    if not 0 < timeout <= 60:
+        bad()
+    return body, maximum, timeout
+
 
 def _build_pointer_from_service(service, b, auth):
     st=service.call('status',{'handle':b['handle']},deepcopy(auth))
@@ -332,7 +407,7 @@ def register(app):
         auth=_require_auth(request)
         b=request.json
         if request.query or type(b) is not dict: bad()
-        keys={'context':{'session_id'},'open':{'session_id'},'status':{'handle'},'frame':{'handle','generation'},'takeover':{'handle','generation'},'release':{'handle','generation'},'renew':{'handle','generation'},'pointer':{'handle','generation'},'disconnect':{'handle','generation'}}
+        keys={'context':{'session_id'},'open':{'session_id'},'status':{'handle'},'frame':{'handle','generation'},'takeover':{'handle','generation'},'release':{'handle','generation'},'renew':{'handle','generation'},'pointer':{'handle','generation'},'navigate':{'handle','generation','url'},'disconnect':{'handle','generation'}}
         if op=='input':
             kind=b.get('kind')
             if kind=='click': expected={'handle','generation','kind','x','y'}
@@ -348,6 +423,8 @@ def register(app):
         else:
             if not text(b['handle']): bad()
             if 'generation' in b and (type(b['generation']) is not int or not 1<=b['generation']<=9007199254740991): bad()
+        if op=='navigate':
+            _validate_navigate_url(b['url'])
         if op=='input':
             if b['kind']=='key' and (type(b['key']) is not str or not b['key'] or len(b['key'])>128 or '\0' in b['key']): bad()
             if b['kind']=='type_text' and (type(b['text']) is not str or not b['text'] or len(b['text'])>4096 or '\0' in b['text']): bad()
@@ -371,13 +448,109 @@ def register(app):
         if valid and op not in ('context','open','disconnect'):
             st=result['state'] if op=='frame' else result
             valid=st['handle']==b['handle']
-            if valid and op in ('frame','input','renew'): valid=st['generation']==b['generation']
+            if valid and op in ('frame','input','navigate','renew'): valid=st['generation']==b['generation']
             if valid and op in ('takeover','release') and st['status']=='confirmed': valid=st['generation']==b['generation']+1
             if valid and op=='frame': valid=st['status']=='confirmed'
         if not valid: raise ApiError(503,'BROWSER_UNKNOWN','Invalid browser service response')
         return result
     for op in ('context','open','status','frame','takeover','release','renew','input','pointer','disconnect'):
         app.route('POST','/api/features/browser_runtime/'+op)(lambda request,op=op:run(request,op))
+
+    def pointer_host(operation):
+        service = app.services.get('browser_runtime')
+        fn = getattr(getattr(service, 'service', service), operation, None)
+        if not callable(fn):
+            raise ApiError(503, 'BROWSER_UNAVAILABLE', 'Browser service unavailable')
+        return fn
+
+    def checked_batch(batch, body, cursor):
+        try:
+            valid = valid_pointer_batch(
+                batch, handle=body['handle'], generation=body['generation'], since_seq=cursor,
+            )
+        except (TypeError, ValueError, OverflowError):
+            valid = False
+        if not valid:
+            raise ApiError(503, 'BROWSER_UNKNOWN', 'Invalid browser service response')
+        return batch
+
+    def pointer_events(request):
+        auth = _require_auth(request)
+        if request.query:
+            bad()
+        body = _pointer_request(request.json)
+        try:
+            batch = pointer_host('get_pointer_events')(**body, identity=deepcopy(auth))
+        except ApiError:
+            raise
+        except Exception as exc:
+            _raise_typed(exc, 'Browser pointer events unavailable')
+        return checked_batch(batch, body, body['since_seq'])
+
+    def pointer_stream(request):
+        from server.app import Response
+
+        auth = _require_auth(request)
+        body, maximum, timeout = _pointer_query(request.query)
+        try:
+            initial, subscription, read, terminal = pointer_host('subscribe_pointer')(
+                **body, identity=deepcopy(auth),
+            )
+        except ApiError:
+            raise
+        except Exception as exc:
+            _raise_typed(exc, 'Browser pointer stream unavailable')
+
+        try:
+            checked_batch(initial, body, body['since_seq'])
+        except BaseException:
+            subscription.close()
+            raise
+
+        def stream():
+            cursor = body['since_seq']
+            deadline = time.monotonic() + timeout
+            batch = initial
+            emitted = 0
+            try:
+                while True:
+                    if batch is not None:
+                        yield ('event: pointer\ndata: ' + json.dumps(batch, separators=(',', ':')) + '\n\n').encode()
+                        cursor = batch['event_seq']
+                        if (terminal(batch) or not batch['connected'] or batch['owner'] != 'agent'
+                                or batch['pointer']['state'] in ('paused', 'disconnected')):
+                            return
+                        emitted += bool(batch['events'])
+                        if emitted >= maximum or time.monotonic() >= deadline:
+                            yield b': end\n\n'
+                            return
+                        # Drain immediately after a full page, before waiting for a new event.
+                        if len(batch['events']) == 256:
+                            batch = checked_batch(read(cursor), body, cursor)
+                            if batch['events']:
+                                continue
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        yield b': end\n\n'
+                        return
+                    if subscription.closed:
+                        return
+                    changed = subscription.wait(min(remaining, 1.0))
+                    fresh = checked_batch(read(cursor), body, cursor)
+                    batch = fresh if changed or fresh['events'] else None
+                    if batch is None and time.monotonic() < deadline:
+                        yield b': heartbeat\n\n'
+            except Exception as exc:
+                if isinstance(exc, ApiError) or getattr(exc, 'status', None) in (401, 403, 409, 410, 503):
+                    return
+                raise
+            finally:
+                subscription.close()
+
+        return Response(stream(), 'text/event-stream; charset=utf-8')
+
+    app.route('POST', '/api/features/browser_runtime/pointer/events')(pointer_events)
+    app.route('GET', '/api/features/browser_runtime/pointer/stream')(pointer_stream)
 
     def run_handoff(request, action):
         auth=_require_auth(request)
@@ -574,10 +747,16 @@ def register(app):
             'url': after_url or nav_url,
         }
 
+    def dispatch_navigate(request):
+        b = request.json
+        if type(b) is dict and 'handle' in b:
+            return run(request, 'navigate')
+        return run_navigate(request)
+
     app.route('POST','/api/features/browser_runtime/handoff/request')(lambda request:run_handoff(request,'handoff_request'))
     app.route('POST','/api/features/browser_runtime/handoff/status')(lambda request:run_handoff(request,'handoff_status'))
     app.route('POST','/api/features/browser_runtime/handoff/resume')(lambda request:run_handoff(request,'handoff_resume'))
     app.route('POST','/api/features/browser_runtime/handoff/cancel')(lambda request:run_handoff(request,'handoff_cancel'))
     app.route('POST','/api/features/browser_runtime/downloads')(run_downloads)
-    app.route('POST','/api/features/browser_runtime/navigate')(run_navigate)
+    app.route('POST','/api/features/browser_runtime/navigate')(dispatch_navigate)
     app.route('POST','/api/features/browser_runtime/map-preview')(run_map_preview)

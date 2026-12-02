@@ -22,7 +22,7 @@
   },
   "release_mapping": {
     "repository": "mor765504-gif/assisthub",
-    "source_commit": "2fb0d0def97470f894fa131d403a3a989f44ea3e",
+    "source_commit": "bb95033eac47aa697ca14299af7550ca37e496f9",
     "layout": "paired",
     "visibility": "private",
     "path_mapping": {
@@ -34,8 +34,8 @@
     "scope": "private rebuild, tests, deploy, migrate and maintenance source; unrelated consolidated projects excluded",
     "integration_baseline": "5d06e86955171b6d4254a4aa046f183281f73ace",
     "production": "UNVERIFIED; source mapping is not deployment",
-    "previous_source_commit": "033929225510e790ae5ef9483e5ca9d4d386c3f0",
-    "promotion": "sync(paired): sync v18/plan-int@2fb0d0de (SPA map settle + VNext18 convergence)",
+    "previous_source_commit": "2fb0d0def97470f894fa131d403a3a989f44ea3e",
+    "promotion": "sync(paired): sync v18/plan-int@bb95033ea (L01-L11 convergence, PR497 A+B, Workshop PDF, GenUI DSH + payment PNGs, HTMLCollection motion fix, SBOM)",
     "scope_policy": "docs/SOURCE-PROMOTION.md",
     "excluded_source_paths": [
       "docs/reports/2026-11-11-audit/repository-index.json",

@@ -3059,6 +3059,14 @@ final class MimiSidebarRestoreButton: NSView {
 /// 128 arc-length samples, 64 contour subdivisions per side, cubic Catmull-Rom closed paths,
 /// 48 continuous optical shells + 2 Gaussian-blurred halos (3.22 / 1.28 pt) + 1 lower-edge caustic (0.4 pt).
 final class MimiNativeBeamOverlayView: NSView {
+    private final class DisplayLinkTarget: NSObject {
+        weak var overlay: MimiNativeBeamOverlayView?
+
+        @objc func advance(_ link: CADisplayLink) {
+            overlay?.tick()
+        }
+    }
+
     private struct OpticalPalette {
         let edge: (CGFloat, CGFloat, CGFloat)
         let mid: (CGFloat, CGFloat, CGFloat)
@@ -3139,7 +3147,14 @@ final class MimiNativeBeamOverlayView: NSView {
         return specs
     }()
 
-    private var timer: Timer?
+    private var displayLink: CADisplayLink?
+    private lazy var displayLinkTarget: DisplayLinkTarget = {
+        let target = DisplayLinkTarget()
+        target.overlay = self
+        return target
+    }()
+    private var fallbackTimer: Timer?
+    var onDisplayStateChange: ((Bool, Int?) -> Void)?
     private var nextBeamId: Int = 1
     private var beams: [BeamArc] = []
 
@@ -3157,10 +3172,71 @@ final class MimiNativeBeamOverlayView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        let center = NotificationCenter.default
+        center.removeObserver(self, name: NSWindow.didChangeScreenNotification, object: nil)
+        center.removeObserver(self, name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        guard let window else {
+            clearBeam()
+            return
+        }
+        center.addObserver(self, selector: #selector(screenChanged(_:)),
+                           name: NSWindow.didChangeScreenNotification, object: window)
+        center.addObserver(self, selector: #selector(screenChanged(_:)),
+                           name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        screenChanged(nil)
+    }
+
+    @objc private func screenChanged(_ notification: Notification?) {
+        // NSView's link follows the hosting display and its supported cadence.
+        // Refresh the older timer fallback when the display or mode changes.
+        if fallbackTimer != nil {
+            stopCadence()
+        }
+        if !beams.isEmpty {
+            startCadence()
+        }
+        publishDisplayState()
+    }
+
+    private var nominalRefreshHz: Int? {
+        if #available(macOS 12.0, *), let hz = window?.screen?.maximumFramesPerSecond, hz > 0 {
+            return hz
+        }
+        return nil
+    }
+
+    private func publishDisplayState() {
+        onDisplayStateChange?(!beams.isEmpty && window != nil, nominalRefreshHz)
+    }
+
+    private func startCadence() {
+        guard displayLink == nil, fallbackTimer == nil, window != nil else { return }
+        if #available(macOS 14.0, *) {
+            let link = self.displayLink(target: displayLinkTarget, selector: #selector(DisplayLinkTarget.advance(_:)))
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+        } else {
+            let timer = Timer(timeInterval: 1.0 / Double(nominalRefreshHz ?? 60), repeats: true) { [weak self] _ in
+                self?.tick()
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            fallbackTimer = timer
+        }
+    }
+
+    private func stopCadence() {
+        displayLink?.invalidate()
+        displayLink = nil
+        fallbackTimer?.invalidate()
+        fallbackTimer = nil
+    }
+
     func clearBeam() {
-        timer?.invalidate()
-        timer = nil
+        stopCadence()
         beams.removeAll()
+        publishDisplayState()
         needsDisplay = true
     }
 
@@ -3339,13 +3415,8 @@ final class MimiNativeBeamOverlayView: NSView {
             "timestamp": Date().timeIntervalSince1970
         ]
 
-        if timer == nil {
-            let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-                self?.tick()
-            }
-            RunLoop.main.add(t, forMode: .common)
-            timer = t
-        }
+        startCadence()
+        if activeCount == 0 { publishDisplayState() }
         needsDisplay = true
     }
 
@@ -3353,8 +3424,8 @@ final class MimiNativeBeamOverlayView: NSView {
         let now = CACurrentMediaTime()
         beams.removeAll { now - $0.startTime >= $0.duration }
         if beams.isEmpty {
-            timer?.invalidate()
-            timer = nil
+            stopCadence()
+            publishDisplayState()
         }
         needsDisplay = true
     }
@@ -4426,6 +4497,20 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         restoreSidebarButton = MimiSidebarRestoreButton(frame: .zero)
         restoreSidebarButton.isHidden = true
         beamOverlay = MimiNativeBeamOverlayView(frame: .zero)
+        beamOverlay.onDisplayStateChange = { [weak self] active, nominalHz in
+            guard let self, let web = self.web, self.isAllowedWebURL(web.url) else { return }
+            let activeValue = active ? "true" : "false"
+            let refreshStatement = nominalHz.map { "data.displayNominalRefreshHz = '\($0)';" }
+                ?? "delete data.displayNominalRefreshHz;"
+            web.evaluateJavaScript("""
+                (() => {
+                    const data = document.documentElement?.dataset;
+                    if (!data) return;
+                    data.nativeBeamActive = '\(activeValue)';
+                    \(refreshStatement)
+                })();
+                """)
+        }
 
         rootView.addSubview(restoreSidebarButton)
         rootView.addSubview(beamOverlay)

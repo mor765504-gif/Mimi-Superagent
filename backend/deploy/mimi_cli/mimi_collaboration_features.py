@@ -833,6 +833,8 @@ class WorkshopCollaborationHub:
             raise WorkshopCollaborationError(403, 'WORKSHOP_FORBIDDEN', 'Scope is not authorized')
         return principal, profile
 
+    _UNSET = object()
+
     def register_group(
         self,
         identity,
@@ -841,25 +843,25 @@ class WorkshopCollaborationHub:
         session_id,
         name=None,
         members=(),
-        muted=False,
-        dnd=False,
-        stop_forwarding=False,
-        reply_in_group_only=False,
+        muted=None,
+        dnd=None,
+        stop_forwarding=None,
+        reply_in_group_only=None,
         allow_everyone=None,
         hop_budget=None,
     ):
         principal, profile = self._check_scope(identity)
         if not isinstance(group_id, str) or not group_id.strip() or not isinstance(session_id, str) or not session_id.strip():
             raise WorkshopCollaborationError(400, 'INVALID_INPUT', 'group_id and session_id are required')
-        record = {
+        base_record = {
             'group_id': group_id.strip(),
             'session_id': session_id.strip(),
             'name': (name or group_id).strip(),
             'members': sorted(set(str(m) for m in members if isinstance(m, str) and m.strip())),
-            'muted': bool(muted),
-            'dnd': bool(dnd),
-            'stop_forwarding': bool(stop_forwarding),
-            'reply_in_group_only': bool(reply_in_group_only),
+            'muted': False if muted is None else bool(muted),
+            'dnd': False if dnd is None else bool(dnd),
+            'stop_forwarding': False if stop_forwarding is None else bool(stop_forwarding),
+            'reply_in_group_only': False if reply_in_group_only is None else bool(reply_in_group_only),
             'allow_everyone': self.allow_everyone if allow_everyone is None else bool(allow_everyone),
             'hop_budget': self.default_hop_budget if hop_budget is None else int(hop_budget),
             'revision': 1,
@@ -867,12 +869,19 @@ class WorkshopCollaborationHub:
             'profile': profile,
         }
         def apply(db):
+            record = dict(base_record)
             old = db.execute('SELECT data FROM collab_groups WHERE group_id=?', (record['group_id'],)).fetchone()
             if old:
                 prev = _json.loads(old[0])
                 if (prev['principal'], prev['profile']) != (principal, profile):
                     raise WorkshopCollaborationError(403, 'GROUP_FORBIDDEN', 'Group belongs to another principal or profile')
                 record['revision'] = prev.get('revision', 1)
+                if muted is None: record['muted'] = bool(prev.get('muted', False))
+                if dnd is None: record['dnd'] = bool(prev.get('dnd', False))
+                if stop_forwarding is None: record['stop_forwarding'] = bool(prev.get('stop_forwarding', False))
+                if reply_in_group_only is None: record['reply_in_group_only'] = bool(prev.get('reply_in_group_only', False))
+                if allow_everyone is None and 'allow_everyone' in prev: record['allow_everyone'] = bool(prev['allow_everyone'])
+                if hop_budget is None and 'hop_budget' in prev: record['hop_budget'] = int(prev['hop_budget'])
             db.execute(
                 'INSERT INTO collab_groups VALUES (?,?,?,?,?) ON CONFLICT(group_id) DO UPDATE SET session_id=excluded.session_id, data=excluded.data',
                 (record['group_id'], record['session_id'], principal, profile, self._canonical(record)),
@@ -888,36 +897,43 @@ class WorkshopCollaborationHub:
         session_id,
         group_id=None,
         seat_id=None,
-        private=False,
-        muted=False,
-        dnd=False,
-        stop_forwarding=False,
-        active_turn_id=None,
-        steer_supported=False,
+        private=None,
+        muted=None,
+        dnd=None,
+        stop_forwarding=None,
+        active_turn_id=_UNSET,
+        steer_supported=None,
     ):
         principal, profile = self._check_scope(identity)
         if not isinstance(window_id, str) or not window_id.strip() or not isinstance(session_id, str) or not session_id.strip():
             raise WorkshopCollaborationError(400, 'INVALID_INPUT', 'window_id and session_id are required')
-        record = {
+        base_record = {
             'window_id': window_id.strip(),
             'session_id': session_id.strip(),
             'group_id': group_id.strip() if isinstance(group_id, str) and group_id.strip() else None,
             'seat_id': seat_id.strip() if isinstance(seat_id, str) and seat_id.strip() else None,
-            'private': bool(private),
-            'muted': bool(muted),
-            'dnd': bool(dnd),
-            'stop_forwarding': bool(stop_forwarding),
-            'active_turn_id': active_turn_id,
-            'steer_supported': bool(steer_supported),
+            'private': False if private is None else bool(private),
+            'muted': False if muted is None else bool(muted),
+            'dnd': False if dnd is None else bool(dnd),
+            'stop_forwarding': False if stop_forwarding is None else bool(stop_forwarding),
+            'active_turn_id': None if active_turn_id is self._UNSET else active_turn_id,
+            'steer_supported': False if steer_supported is None else bool(steer_supported),
             'principal': principal,
             'profile': profile,
         }
         def apply(db):
+            record = dict(base_record)
             old = db.execute('SELECT data FROM collab_windows WHERE window_id=?', (record['window_id'],)).fetchone()
             if old:
                 prev = _json.loads(old[0])
                 if (prev['principal'], prev['profile']) != (principal, profile):
                     raise WorkshopCollaborationError(403, 'WINDOW_FORBIDDEN', 'Window belongs to another principal or profile')
+                if private is None: record['private'] = bool(prev.get('private', False))
+                if muted is None: record['muted'] = bool(prev.get('muted', False))
+                if dnd is None: record['dnd'] = bool(prev.get('dnd', False))
+                if stop_forwarding is None: record['stop_forwarding'] = bool(prev.get('stop_forwarding', False))
+                if active_turn_id is self._UNSET: record['active_turn_id'] = prev.get('active_turn_id')
+                if steer_supported is None: record['steer_supported'] = bool(prev.get('steer_supported', False))
             db.execute(
                 'INSERT INTO collab_windows VALUES (?,?,?,?,?,?,?) ON CONFLICT(window_id) DO UPDATE SET session_id=excluded.session_id, group_id=excluded.group_id, seat_id=excluded.seat_id, data=excluded.data',
                 (record['window_id'], record['session_id'], record['group_id'], record['seat_id'], principal, profile, self._canonical(record)),

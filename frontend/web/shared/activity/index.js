@@ -26,8 +26,9 @@ import {
 } from './sanitize.js';
 import { getCachedSiteFavicon, enqueueSiteFaviconResolution } from '../icons/site-favicon-client.js';
 import { websiteHostname } from '../icons/site-identity.js';
+import { renderChatWorkingRow, CHAT_WORKING_MOTION } from './chat-working-row.js';
 
-export { ACTIVITY_STATUSES, normalizeStatus, getStatusLabel, formatElapsed, extractVisibleSummaryText };
+export { ACTIVITY_STATUSES, normalizeStatus, getStatusLabel, formatElapsed, extractVisibleSummaryText, renderChatWorkingRow, CHAT_WORKING_MOTION };
 
 export const MOTION_DEFAULTS = Object.freeze({
   clickMs: 150,       // 120-180ms
@@ -1081,6 +1082,9 @@ export function renderActivity(activity, container, options = {}) {
  * and destroys removed cards cleanly with zero timer leaks.
  */
 export function renderActivityGroup(activities, container, options = {}) {
+  if (options?.presentation === 'chat_working_row') {
+    return renderChatWorkingRow(activities, container, options);
+  }
   const doc = getDoc(container, options);
   const lang = resolveLang(options.locale, doc);
   const t = COPY[lang] || COPY.zh;

@@ -1,8 +1,13 @@
 import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+
+_MAC_DIR = str(Path(__file__).resolve().parent)
+if _MAC_DIR not in sys.path:
+    sys.path.insert(0, _MAC_DIR)
 import tools
 
 class ToolTests(unittest.TestCase):
@@ -70,4 +75,37 @@ class ToolTests(unittest.TestCase):
             self.assertIn('limactl',result['tools'])
             self.assertEqual(result['tools']['limactl']['path'],str(lima.resolve()))
             self.assertNotIn('limactl',result['optional_missing'])
+
+    def test_cua_driver_bundle_resolution_in_paired_and_packaged_release_layouts(self):
+        import importlib.util
+        import shutil
+        src_mac = Path(__file__).resolve().parent
+        src_cua = src_mac.parent / 'deploy/mimi_cli/cua_driver_bundle.py'
+        for layout_name, cua_rel in (
+            ('paired_repo', Path('backend/deploy/mimi_cli/cua_driver_bundle.py')),
+            ('packaged_app', Path('Mimi.app/Contents/Resources/source/backend/deploy/mimi_cli/cua_driver_bundle.py')),
+        ):
+            with self.subTest(layout=layout_name), tempfile.TemporaryDirectory() as t:
+                root = Path(t)
+                mac_dir = root / 'mac'; mac_dir.mkdir(parents=True)
+                shutil.copy2(src_mac / 'tools.py', mac_dir / 'tools.py')
+                shutil.copy2(src_mac / 'install.py', mac_dir / 'install.py')
+                dst_cua = root / cua_rel
+                dst_cua.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src_cua, dst_cua)
+                self.assertFalse((root / 'deploy').exists())
+
+                spec_t = importlib.util.spec_from_file_location(f'mimi_tools_{layout_name}', mac_dir / 'tools.py')
+                mod_t = importlib.util.module_from_spec(spec_t)
+                spec_t.loader.exec_module(mod_t)
+                cua_mod = mod_t._load_cua_driver_bundle()
+                self.assertEqual(cua_mod.PINNED_VERSION, '0.62.1')
+
+                spec_i = importlib.util.spec_from_file_location(f'mimi_install_{layout_name}', mac_dir / 'install.py')
+                mod_i = importlib.util.module_from_spec(spec_i)
+                spec_i.loader.exec_module(mod_i)
+                home = root / 'home'
+                (home / 'runtime/cua-driver/daemons').mkdir(parents=True)
+                stopped = mod_i.stop_managed_cua_before_swap(home)
+                self.assertIsInstance(stopped, dict)
 if __name__=='__main__':unittest.main()

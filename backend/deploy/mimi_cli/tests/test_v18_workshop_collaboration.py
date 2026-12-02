@@ -380,6 +380,115 @@ class WorkshopCollaborationTests(unittest.TestCase):
                 conn.close()
                 core.close()
 
+    def test_stop_forwarding_flag_survives_subsequent_group_and_window_registration(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            core = CoreStore(root / 'core.sqlite3', root / 'blobs')
+            auth = {
+                'authenticated': True,
+                'principal': 'owner',
+                'profile': 'default',
+                'allowed_sessions': [],
+                'allowed_seats': ['seat-a', 'seat-b'],
+            }
+            hub = WorkshopCollaborationHub(journal_path=root / 'collab.sqlite3', scope=('owner', 'default'))
+            try:
+                groups_core = GroupsService(core)
+                app = App(services={
+                    'workshop_collaboration': hub,
+                    'groups': {'core': groups_core, 'sessions': SimpleNamespace(
+                        provision=lambda item, request_key=None: {'id': item['session_id']},
+                        rename=lambda sid, name: {'id': sid, 'title': name},
+                        delete=lambda sid, request_key=None: {'id': sid, 'deleted': True},
+                        messages=lambda sid: {'session_id': sid, 'data': []},
+                    ), 'seats': lambda _: {'contract_version': 'seats.v1', 'seats': [
+                        {'seat_id': 'seat-a', 'name': 'A', 'status': 'active'},
+                        {'seat_id': 'seat-b', 'name': 'B', 'status': 'active'},
+                    ]}},
+                    'target_role': {'authorize_session': lambda identity, s: True},
+                })
+                app.set_auth_provider(lambda _: auth)
+                register_groups(app)
+                register_target_role(app)
+
+                _, g1_resp = app.handle(Request('POST', '/api/features/groups/items', {}, {}, {'name': 'G1', 'members': ['seat-a'], 'request_key': 'sf-g1'}))
+                _, g2_resp = app.handle(Request('POST', '/api/features/groups/items', {}, {}, {'name': 'G2', 'members': ['seat-b'], 'request_key': 'sf-g2'}))
+                g1, g2 = g1_resp['item'], g2_resp['item']
+                hub.register_grant(
+                    auth,
+                    grant_id='g-sf-route',
+                    allowed_groups=[g1['resource_id'], g2['resource_id']],
+                    allowed_sessions=[g1['session_id'], g2['session_id']],
+                )
+
+                # 1. Enable stop_forwarding on G1 via PATCH /flags
+                st_flag, flag_res = app.handle(Request(
+                    'PATCH',
+                    f"/api/features/groups/items/{g1['resource_id']}/flags",
+                    {},
+                    {},
+                    {'stop_forwarding': True, 'reply_in_group_only': True},
+                ))
+                self.assertEqual(st_flag, 200)
+                self.assertTrue(flag_res['group']['stop_forwarding'])
+                self.assertTrue(flag_res['group']['reply_in_group_only'])
+
+                # 2. Subsequent GET /collab calls hub.register_group -> must NOT wipe stop_forwarding
+                st_collab, _ = app.handle(Request('GET', f"/api/features/groups/items/{g1['resource_id']}/collab", {}, {}, None))
+                self.assertEqual(st_collab, 200)
+
+                # 3. Updating another flag (muted=True) also calls hub.register_group -> must preserve stop_forwarding
+                st_mute, mute_res = app.handle(Request(
+                    'PATCH',
+                    f"/api/features/groups/items/{g1['resource_id']}/flags",
+                    {},
+                    {},
+                    {'muted': True},
+                ))
+                self.assertEqual(st_mute, 200)
+                self.assertTrue(mute_res['group']['muted'])
+                self.assertTrue(mute_res['group']['stop_forwarding'], 'PATCH /flags(muted) must preserve stop_forwarding')
+                self.assertTrue(mute_res['group']['reply_in_group_only'])
+
+                # 4. Subsequent POST /discuss calls hub.register_group -> must keep stop_forwarding enforced
+                st_disc, disc = app.handle(Request(
+                    'POST',
+                    f"/api/features/groups/items/{g1['resource_id']}/discuss",
+                    {},
+                    {},
+                    {'text': 'Follow up @seat-a', 'sender_seat': 'user'},
+                ))
+                self.assertEqual(st_disc, 200)
+                self.assertEqual(disc['selected_speakers'], [])
+                self.assertEqual(disc['stop_reason'], 'STOP_FORWARDING')
+
+                # 5. Cross-group handoff from G1 must still be blocked by stop_forwarding
+                from server.shared.transport import ApiError
+                with self.assertRaises(ApiError) as ctx_ho:
+                    app.handle(Request('POST', '/api/features/target_role/handoffs', {}, {}, {
+                        'source_session_id': g1['session_id'],
+                        'target_session_id': g2['session_id'],
+                        'source_group_id': g1['resource_id'],
+                        'target_group_id': g2['resource_id'],
+                        'grant_ref': 'g-sf-route',
+                        'revision': 1,
+                        'body': 'Must be blocked after re-registration',
+                    }))
+                self.assertEqual(ctx_ho.exception.status, 409)
+                self.assertEqual(ctx_ho.exception.code, 'STOP_FORWARDING')
+
+                # 6. Window re-registration must also preserve stop_forwarding unless explicitly overridden
+                hub.register_window(auth, window_id='win-sf', session_id=g1['session_id'], group_id=g1['resource_id'], seat_id='seat-a')
+                hub.set_flags(auth, window_id='win-sf', stop_forwarding=True, muted=True)
+                win_after = hub.register_window(auth, window_id='win-sf', session_id=g1['session_id'], group_id=g1['resource_id'], seat_id='seat-a')
+                self.assertTrue(win_after['stop_forwarding'])
+                self.assertTrue(win_after['muted'])
+                win_cleared = hub.register_window(auth, window_id='win-sf', session_id=g1['session_id'], group_id=g1['resource_id'], seat_id='seat-a', stop_forwarding=False)
+                self.assertFalse(win_cleared['stop_forwarding'])
+                self.assertTrue(win_cleared['muted'])
+            finally:
+                core.close()
+
 
 if __name__ == '__main__':
     unittest.main()

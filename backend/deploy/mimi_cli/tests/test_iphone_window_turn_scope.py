@@ -233,8 +233,10 @@ def legacy_conversation_source():
     start = canonical.index('    # Host-only selection service')
     end = canonical.index('    with operation_scope(binding), memory_evidence_scope', start)
     legacy = canonical[:start] + canonical[end:]
-    legacy = legacy.replace('    with operation_scope(binding), memory_evidence_scope(agent, binding), _media_cm, desktop_cm:',
-                            '    with memory_evidence_scope(agent, binding), _media_cm:')
+    legacy = legacy.replace(
+        '    with operation_scope(binding), memory_evidence_scope(agent, binding), _media_cm, desktop_cm, chat_app_capture(binding, turn, agent):',
+        '    with memory_evidence_scope(agent, binding), _media_cm:',
+    )
     return legacy.replace('        with gateway_turn(binding.runner, turn, agent):',
                           '        with operation_scope(binding), gateway_turn(binding.runner, turn, agent):')
 
@@ -322,6 +324,7 @@ def test_unselected_turn_masks_outer_window_scope(lane):
 def test_conversation_upgrade_preserves_unrelated_source_and_rejects_unknown():
     from deploy.mimi_cli.mimi_kernel import patch_window_conversation_source
     canonical = Path('deploy/hermes/ui26_native_turn.py').read_text()
+    assert patch_window_conversation_source(canonical) == canonical
     legacy = legacy_conversation_source()
     legacy += '\n# unrelated operator helper\ndef custom_helper():\n    return 42\n'
     upgraded = patch_window_conversation_source(legacy)
@@ -329,6 +332,37 @@ def test_conversation_upgrade_preserves_unrelated_source_and_rejects_unknown():
     assert patch_window_conversation_source(upgraded) == upgraded
     with pytest.raises(ValueError, match='unsupported_window_conversation_seam'):
         patch_window_conversation_source('# unknown helper\n')
+
+
+def test_conversation_upgrade_handles_pre_chat_app_capture_and_prior_scopes():
+    from deploy.mimi_cli.mimi_kernel import patch_window_conversation_source
+    canonical = Path('deploy/hermes/ui26_native_turn.py').read_text()
+    chat_start = canonical.index('@contextmanager\ndef chat_app_capture(')
+    conv_start = canonical.index('@contextmanager\ndef conversation(')
+    without_chat_def = canonical[:chat_start] + canonical[conv_start:]
+    pre_chat_desktop = without_chat_def.replace(
+        '    with operation_scope(binding), memory_evidence_scope(agent, binding), _media_cm, desktop_cm, chat_app_capture(binding, turn, agent):',
+        '    with operation_scope(binding), memory_evidence_scope(agent, binding), _media_cm, desktop_cm:',
+    )
+    assert patch_window_conversation_source(pre_chat_desktop) == pre_chat_desktop
+    prior_pre_chat = pre_chat_desktop.replace(
+        '    if binding is None or desktop is None:\n        agent._mimi_window_tool_guard = None\n',
+        '',
+    ).replace(
+        '    with operation_scope(binding), memory_evidence_scope(agent, binding), _media_cm, desktop_cm:',
+        '    with memory_evidence_scope(agent, binding), _media_cm, desktop_cm:',
+    ).replace(
+        '        with gateway_turn(binding.runner, turn, agent):',
+        '        with operation_scope(binding), gateway_turn(binding.runner, turn, agent):',
+    )
+    assert patch_window_conversation_source(prior_pre_chat) == pre_chat_desktop
+    with_chat_def_but_prior_scope = canonical.replace(
+        '    with operation_scope(binding), memory_evidence_scope(agent, binding), _media_cm, desktop_cm, chat_app_capture(binding, turn, agent):',
+        '    with operation_scope(binding), memory_evidence_scope(agent, binding), _media_cm, desktop_cm:',
+    )
+    assert patch_window_conversation_source(with_chat_def_but_prior_scope) == canonical
+    with pytest.raises(ValueError, match='unsupported_window_conversation_scope'):
+        patch_window_conversation_source(without_chat_def)
 
 
 def test_compression_does_not_forward_selected_window_as_unconfined(lane):

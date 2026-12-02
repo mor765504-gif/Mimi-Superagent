@@ -284,7 +284,12 @@ function showArtifact(ctx,id,item,preview) {
   if (ctx.slots['p-title']) ctx.slots['p-title'].textContent=item.name || item.material_ref.original_name;
   body.innerHTML=`<section data-u20-artifact>${preview.html}</section>`;
   if (ctx.slots['sub-back']) ctx.slots['sub-back'].hidden=false;
-  ctx.prototype.call('openPanel');
+  try {
+    if (typeof ctx.prototype.get?.('showPanelWide')==='function') ctx.prototype.call('showPanelWide');
+    else ctx.prototype.call('openPanel');
+  } catch {
+    ctx.prototype.call('openPanel');
+  }
 }
 async function preview(payload, ctx) {
   const s=state(ctx), sub=ctx.prototype.get('panelSub');

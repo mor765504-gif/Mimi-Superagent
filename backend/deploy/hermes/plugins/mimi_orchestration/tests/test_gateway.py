@@ -11,13 +11,32 @@ from pathlib import Path
 import sys
 import threading
 import time
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from mimi_orchestration.gateway import HostPolicy, dispatch_tool, gateway_turn
+
+
+def _ensure_session_identity_stub(monkeypatch):
+    """Provide minimal gateway.session_identity only when Hermes runtime is absent."""
+    try:
+        import gateway.session_identity  # noqa: F401
+        return
+    except ModuleNotFoundError:
+        pass
+    gw_pkg = ModuleType('gateway')
+    gw_pkg.__path__ = []
+    si_mod = ModuleType('gateway.session_identity')
+    si_mod.identity_of = lambda src: SimpleNamespace(
+        runtime_profile=getattr(src, 'profile', None) or 'default',
+        transport_profile=getattr(src, 'profile', None) or 'default',
+    )
+    si_mod.transport_profile_of = lambda src: getattr(src, 'profile', None) or 'default'
+    monkeypatch.setitem(sys.modules, 'gateway', gw_pkg)
+    monkeypatch.setitem(sys.modules, 'gateway.session_identity', si_mod)
 
 
 def source():
@@ -40,7 +59,8 @@ def turn_and_parent(cwd):
     return turn, parent
 
 
-def test_trusted_policy_identity_environment_and_no_model_defaults(tmp_path):
+def test_trusted_policy_identity_environment_and_no_model_defaults(tmp_path, monkeypatch):
+    _ensure_session_identity_stub(monkeypatch)
     turn, parent = turn_and_parent(tmp_path)
     policy = HostPolicy(object(), settings(tmp_path))
     ctx = policy.authorize_context(turn, parent)
@@ -69,7 +89,8 @@ def test_generated_plugin_module_shares_native_gateway_context():
         assert module.dispatch_tool is gateway.dispatch_tool
         registered=[]
         module.register(SimpleNamespace(register_tool=lambda **kw:registered.append(kw)))
-        assert len(registered)==7
+        assert len(registered)==8
+        assert {tool['name'] for tool in registered} == {'mimi_' + m for m in gateway.METHODS} | {'mimi_mcp_app_read'}
         assert all('items' in field for tool in registered for field in tool['schema']['parameters']['properties'].values() if field['type']=='array')
     finally:
         sys.modules.pop(spec.name,None)
@@ -410,7 +431,8 @@ if __name__=='__main__' and '--cold-scenario' in sys.argv:
     asyncio.run(cold_scenario())
 
 
-def test_child_scope_clears_c0_capability_without_mutating_parent(tmp_path):
+def test_child_scope_clears_c0_capability_without_mutating_parent(tmp_path, monkeypatch):
+    _ensure_session_identity_stub(monkeypatch)
     from mimi_orchestration.gateway import _TURN
     from contextvars import ContextVar
     scope=ContextVar('profile_fixture')
@@ -431,7 +453,8 @@ def test_child_scope_clears_c0_capability_without_mutating_parent(tmp_path):
         _TURN.reset(c0);scope.reset(token)
 
 
-def test_list_tasks_scoped_readonly_discovery_and_structured_status_scope_mismatch(tmp_path):
+def test_list_tasks_scoped_readonly_discovery_and_structured_status_scope_mismatch(tmp_path, monkeypatch):
+    _ensure_session_identity_stub(monkeypatch)
     import sqlite3
     from mimi_orchestration import register
     from mimi_orchestration.gateway import GatewayService

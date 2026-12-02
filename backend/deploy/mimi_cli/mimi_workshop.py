@@ -384,6 +384,11 @@ class NativeWorkshop:
                         tasks=rows, attempts=projected_attempts,
                         claims=claims, events=projected_events, links=[], runtime_console=runtime_console,
                         source='mimi_orchestration.store', observed_at=observed_at)
+        flags_obj = getattr(self, 'flags', None)
+        if flags_obj is not None and operation in ('snapshot', 'console', 'inspect'):
+            decision_log = flags_obj.decision_log(identity)
+            runtime_console['decision_log'] = decision_log
+            snapshot['decision_log'] = decision_log
         snapshot['workers'] = []
         for a in projected_attempts:
             tid = a['task_id']

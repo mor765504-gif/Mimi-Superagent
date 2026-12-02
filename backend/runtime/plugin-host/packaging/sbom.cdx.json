@@ -2,7 +2,7 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:f7c457de-db72-575c-839b-a0a26edb609e",
+  "serialNumber": "urn:uuid:5e8c715d-60af-514f-86f4-38b07477e7ab",
   "version": 1,
   "metadata": {
     "timestamp": "2026-11-27T00:00:00Z",
@@ -31,7 +31,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "a6415f6880586084be9ab433362c4a27ccaa85958690caf6e8d8bef558055047"
+          "content": "c908d5ed9fa0b91eda1f30c59fe740d0bb0b45ff6becdd2f7d7074aea573ab52"
         }
       ],
       "properties": [
@@ -53,11 +53,11 @@
         },
         {
           "name": "mimi:plugin_gateway_tree_sha256",
-          "value": "6edadd27a227945dda70eedcc3b6a32885ddfb39afcd5a22470cc891e0f56a80"
+          "value": "8a467fb5ffdb2fb6f129c3df1af08d7bcd21b00fd47c48af70eb502818c2bf68"
         },
         {
           "name": "mimi:covered_file_count",
-          "value": "98"
+          "value": "100"
         },
         {
           "name": "mimi:external_runtime_npm_dependencies",
@@ -307,7 +307,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "6edadd27a227945dda70eedcc3b6a32885ddfb39afcd5a22470cc891e0f56a80"
+          "content": "8a467fb5ffdb2fb6f129c3df1af08d7bcd21b00fd47c48af70eb502818c2bf68"
         }
       ],
       "properties": [
@@ -367,7 +367,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "cd381853626642123ccc947979689c5f7ecb52bf97f730fc8a2d50dfeb562fe1"
+          "content": "405b8b8e2ea4a798b6b623e43d3e18685e637345202e50b2c08c0a7259ab7aa6"
         }
       ],
       "properties": [
@@ -381,7 +381,7 @@
         },
         {
           "name": "mimi:bytes",
-          "value": "23497"
+          "value": "29286"
         }
       ]
     },
@@ -761,6 +761,40 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/ext_apps_catalog.py",
+      "name": "adapters/plugin_gateway/ext_apps_catalog.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/ext_apps_catalog.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5f664717f6f8dc11166e4a6390843d59774e4dba456f12fdd8fd23ec3ae4fa2d"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/ext_apps_catalog.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "25125"
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:adapters/plugin_gateway/gateway.py",
       "name": "adapters/plugin_gateway/gateway.py",
       "version": "0.1.0",
@@ -775,7 +809,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "b094565f36bfdb7dae189fae79495e89f49dd4aba01374cb02b57aac13e0a89b"
+          "content": "5ee12778b080be3fdd3c8e04d19d1f9208b80fdfbfcde1f47bda3520e616a9f1"
         }
       ],
       "properties": [
@@ -789,7 +823,7 @@
         },
         {
           "name": "mimi:bytes",
-          "value": "142451"
+          "value": "189597"
         }
       ]
     },
@@ -809,7 +843,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "87a0e99f602f9909f868a7c2f78f6d0cc13ea3a753b1343d33da69cdb25c9e19"
+          "content": "0c6eb38114da9828ed735c05fb9a3ce89fec3219fbff4389667c57a4ede86d7f"
         }
       ],
       "properties": [
@@ -823,7 +857,7 @@
         },
         {
           "name": "mimi:bytes",
-          "value": "16766"
+          "value": "17308"
         }
       ]
     },
@@ -911,7 +945,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "7b74edbbafe1e7eac2a3353b36d7d0d8c7bc2d5139c138982cbea29611697e5c"
+          "content": "5675b8e0ce67440456c2e61b1e11a44bf7317980bd5fc8dfa05f63abc1623a5c"
         }
       ],
       "properties": [
@@ -925,7 +959,7 @@
         },
         {
           "name": "mimi:bytes",
-          "value": "1896"
+          "value": "2350"
         }
       ]
     },
@@ -979,7 +1013,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "8720d6a8ad315581526aa66960c38204a5213192f11e157b9ba810cfcb7b6c1f"
+          "content": "8e607dc5af17cf0581565c94770f2f7f0bcd265974b73affdf7b66651d01e987"
         }
       ],
       "properties": [
@@ -993,7 +1027,41 @@
         },
         {
           "name": "mimi:bytes",
-          "value": "27313"
+          "value": "27360"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/mcp/parallel_audit.py",
+      "name": "adapters/plugin_gateway/mcp/parallel_audit.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/mcp/parallel_audit.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5ffa5642e25396e9f7ebdccd6ce881d4bba240d3cce362fe4f886736423679e5"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/mcp/parallel_audit.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "37733"
         }
       ]
     },
@@ -1013,7 +1081,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "565464f586028d7f9cc607bfd5309e174147bd279e9493e6574f3b16961288a6"
+          "content": "9aaa76bde1dd48e541893d0fc62b3f3c62bb478bcd67236c1bd2fa4bf35a3d44"
         }
       ],
       "properties": [
@@ -1027,7 +1095,7 @@
         },
         {
           "name": "mimi:bytes",
-          "value": "31715"
+          "value": "31899"
         }
       ]
     },
@@ -4422,6 +4490,7 @@
         "file:adapters/plugin_gateway/contracts/manifest.py",
         "file:adapters/plugin_gateway/contracts/SEAM_FREEZE.md",
         "file:adapters/plugin_gateway/contracts/store_layout.py",
+        "file:adapters/plugin_gateway/ext_apps_catalog.py",
         "file:adapters/plugin_gateway/gateway.py",
         "file:adapters/plugin_gateway/inventory.py",
         "file:adapters/plugin_gateway/ipc_bridge.py",
@@ -4429,6 +4498,7 @@
         "file:adapters/plugin_gateway/mcp/__init__.py",
         "file:adapters/plugin_gateway/mcp/manager.py",
         "file:adapters/plugin_gateway/mcp/models.py",
+        "file:adapters/plugin_gateway/mcp/parallel_audit.py",
         "file:adapters/plugin_gateway/mcp/stdio_transport.py",
         "file:adapters/plugin_gateway/mcp/streamable_http_transport.py",
         "file:adapters/plugin_gateway/projection.py",

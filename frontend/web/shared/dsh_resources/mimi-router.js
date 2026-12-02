@@ -38,9 +38,45 @@ export const MIMI_RESOURCE_KINDS = Object.freeze([
   'device',
   'connector',
   'artifact',
+  'web',
 ]);
 
 const RAW_HOST_PATH_RE = /^(?:file:\/\/\/?|~\/|[A-Za-z]:\\|\\\\[^\\]+\\|\/(?:Users|home|private|tmp|var|etc|opt|usr|System|Library|Volumes|root|mnt|srv|proc)\/)/i;
+
+export function isSafeWebUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed) || RAW_HOST_PATH_RE.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return Boolean(host)
+      && host !== 'localhost'
+      && !host.endsWith('.localhost')
+      && host !== '127.0.0.1'
+      && !host.startsWith('127.')
+      && !host.startsWith('169.254.')
+      && host !== '[::1]'
+      && host !== '::1'
+      && host !== '0.0.0.0';
+  } catch {
+    return false;
+  }
+}
+
+export function webResourceAddress(rawUrl, title = '') {
+  if (!isSafeWebUrl(rawUrl)) {
+    throw new ResourceRoutingError('RESOURCE_URL_FORBIDDEN', 'Unsafe or unsupported web URL', 403);
+  }
+  const parsed = new URL(rawUrl.trim());
+  const params = new URLSearchParams();
+  params.set('url', parsed.toString());
+  if (typeof title === 'string' && title.trim()) {
+    params.set('title', title.trim().slice(0, 120));
+  }
+  return `mimi-resource://web/${encodeURIComponent(parsed.hostname)}?${params.toString()}`;
+}
 
 export class ResourceRoutingError extends Error {
   constructor(code, message, status = 403) {
@@ -207,6 +243,19 @@ export function mountMimiResourceHost(ctx, options = {}) {
     },
   });
   tabRegistry.register({
+    kind: 'dsh-web',
+    band: 'builtin',
+    patterns: ['mimi-resource://web/**'],
+    title: (addr) => {
+      try {
+        const parsed = parseMimiResourceUri(addr);
+        return parsed.query.title || parsed.id || 'Web';
+      } catch {
+        return 'Web';
+      }
+    },
+  });
+  tabRegistry.register({
     kind: 'dsh-entity',
     band: 'builtin',
     patterns: [
@@ -220,6 +269,9 @@ export function mountMimiResourceHost(ctx, options = {}) {
     title: (addr) => {
       try {
         const parsed = parseMimiResourceUri(addr);
+        if (parsed.kind === 'artifact') {
+          return artifactRegistry.get(parsed.id)?.name || parsed.id;
+        }
         return `${parsed.kind}: ${parsed.id}`;
       } catch {
         return addr;
@@ -292,7 +344,7 @@ export function mountMimiResourceHost(ctx, options = {}) {
   });
 
   // Register non-file mimi-resource:// protocol providers
-  for (const kind of ['concept', 'paper', 'task', 'device', 'connector', 'artifact']) {
+  for (const kind of ['concept', 'paper', 'task', 'device', 'connector', 'artifact', 'web']) {
     resources.register({
       protocol: kind,
       async *open(address) {
@@ -396,6 +448,18 @@ export function mountMimiResourceHost(ctx, options = {}) {
         scopes: parsed.query.scopes ? parsed.query.scopes.split(',') : [],
       };
     }
+    if (parsed.kind === 'web') {
+      const rawWebUrl = parsed.query.url || '';
+      if (!isSafeWebUrl(rawWebUrl)) {
+        throw new ResourceRoutingError('RESOURCE_URL_FORBIDDEN', 'Unsafe or unsupported web URL', 403);
+      }
+      const parsedWeb = new URL(rawWebUrl);
+      return {
+        title: parsed.query.title || parsedWeb.hostname,
+        url: parsedWeb.toString(),
+        host: parsedWeb.hostname,
+      };
+    }
     return { title: parsed.id };
   }
 
@@ -421,6 +485,8 @@ export function mountMimiResourceHost(ctx, options = {}) {
       root.classList?.add?.('today-open');
       root.classList?.remove?.('no-panel', 'calm');
       root.dataset.dshResourceOpen = 'true';
+      root.dataset.backstageEmpty = 'false';
+      root.dataset.desktopBackstageAutoHidden = 'false';
       if (currentPreviewState.fullscreen) root.dataset.dshResourceFullscreen = 'true';
       else delete root.dataset.dshResourceFullscreen;
     } else {
@@ -448,9 +514,14 @@ export function mountMimiResourceHost(ctx, options = {}) {
         if (panelPrevSnapshot.hadCalm) root.classList.add('calm');
         else root.classList.remove('calm');
       }
+      delete root.dataset?.dshResourceOpen;
+      delete root.dataset?.dshResourceFullscreen;
       panelPrevSnapshot = null;
     } else {
       ensureDetailVisible(false);
+    }
+    if (typeof ctx?.prototype?.get === 'function' && typeof ctx.prototype.get('applyCalm') === 'function') {
+      try { ctx.prototype.call('applyCalm'); } catch {}
     }
     if (hostSnapshotBeforeOpen) {
       restoreHostViewState(root, hostSnapshotBeforeOpen);
@@ -458,15 +529,54 @@ export function mountMimiResourceHost(ctx, options = {}) {
     }
   }
 
+  function decodeBase64ToBytes(b64) {
+    if (typeof b64 !== 'string' || !b64) return null;
+    try {
+      const raw = atob(b64);
+      return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+    } catch {
+      return null;
+    }
+  }
+
   function renderEntityBody(value) {
+    if (value.kind === 'web' && value.url) {
+      const safeUrl = isSafeWebUrl(value.url) ? value.url : '';
+      if (!safeUrl) {
+        return Promise.resolve({
+          category: 'web',
+          html: `<div class="dsh-notice is-error" role="alert">${e(tr(doc, '网页地址不受支持或存在风险', 'Unsupported or unsafe web URL'))}</div>`,
+          mount: () => () => {},
+          dispose: () => {},
+        });
+      }
+      const hostLabel = value.host || new URL(safeUrl).hostname;
+      return Promise.resolve({
+        category: 'web',
+        html:
+          `<div class="dsh-web-card" data-dsh-entity="web" data-dsh-web-url="${e(safeUrl)}">` +
+          `<div class="dsh-web-header">` +
+          `<div class="dsh-web-meta"><strong class="dsh-web-title">${e(value.title || hostLabel)}</strong><span class="dsh-web-host">${e(hostLabel)}</span></div>` +
+          `<div class="dsh-web-actions">` +
+          `<button type="button" class="dsh-btn-sm" data-dsh-act="open-mimi-browser" data-url="${e(safeUrl)}">${e(tr(doc, '内置浏览器', 'Mimi Browser'))}</button>` +
+          `<a class="dsh-btn-sm" href="${e(safeUrl)}" target="_blank" rel="noopener noreferrer" data-dsh-open-external="true">${e(tr(doc, '外部打开', 'Open externally'))}</a>` +
+          `</div>` +
+          `</div>` +
+          `<iframe class="dsh-web-frame" src="${e(safeUrl)}" title="${e(value.title || hostLabel)}" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer" loading="lazy"></iframe>` +
+          `</div>`,
+        mount: () => () => {},
+        dispose: () => {},
+      });
+    }
     if (value.kind === 'artifact' && value.artifact) {
+      const artBytes = value.artifact.bytesData || decodeBase64ToBytes(value.artifact.content_base64);
       return renderDocumentPreview({
         doc,
-        name: value.artifact.name || 'artifact',
-        mime: value.artifact.mime,
-        text: value.artifact.content ?? value.artifact.text ?? null,
-        bytes: value.artifact.bytesData || null,
-        url: value.artifact.preview_url || null,
+        name: value.artifact.name || value.artifact.material_ref?.original_name || 'artifact',
+        mime: value.artifact.mime || value.artifact.material_ref?.mime,
+        text: value.artifact.content ?? value.artifact.text ?? value.artifact.result_capsule?.body ?? null,
+        bytes: artBytes,
+        url: value.artifact.preview_url || value.artifact.url || null,
         viewMode: currentPreviewState.viewMode,
         page: currentPreviewState.page,
         zoom: currentPreviewState.zoom,
@@ -625,7 +735,7 @@ export function mountMimiResourceHost(ctx, options = {}) {
 
     const toolbarHtml =
       `<div class="dsh-doc-toolbar">` +
-      `<span class="dsh-path-label" title="${e(address)}">${e(snap.value?.path || address)}</span>` +
+      `<span class="dsh-path-label" title="${e(address)}">${e(snap.value?.path || snap.value?.url || address)}</span>` +
       `<div class="dsh-toolbar-actions">` +
       modeButtons +
       wrapBtn +
@@ -662,7 +772,10 @@ export function mountMimiResourceHost(ctx, options = {}) {
   }
 
   async function openResource(rawUri, opts = {}) {
-    const parsed = parseMimiResourceUri(rawUri);
+    const targetUri = typeof rawUri === 'string' && /^https?:\/\//i.test(rawUri.trim())
+      ? webResourceAddress(rawUri.trim(), opts.title || '')
+      : rawUri;
+    const parsed = parseMimiResourceUri(targetUri);
     const sid = authorizeSession(ctx, parsed.sessionId || opts.sessionId, activeSessionId);
     if (sid && sidebarRight.mounted.getSnapshot() !== sid) {
       sidebarRight.mountSession(sid);
@@ -678,7 +791,7 @@ export function mountMimiResourceHost(ctx, options = {}) {
     };
     const canonicalUri = parsed.kind === 'file' && parsed.scope === 'session'
       ? sessionFileAddress(sid, parsed.path)
-      : rawUri;
+      : targetUri;
 
     currentTabUnsub?.();
     const source = resources.source(canonicalUri);
@@ -745,6 +858,13 @@ export function mountMimiResourceHost(ctx, options = {}) {
       else if (act === 'toggle-wrap') { currentPreviewState.wrap = !currentPreviewState.wrap; void renderViewport(); }
       else if (act === 'fullscreen') { currentPreviewState.fullscreen = !currentPreviewState.fullscreen; void renderViewport(); }
       else if (act === 'quicklook' && address) triggerQuickLook(address);
+      else if (act === 'open-mimi-browser' && isSafeWebUrl(actBtn.dataset.url)) {
+        ctx?.emit?.('browser:action-receipt', {
+          action: 'map_open_browser',
+          url: actBtn.dataset.url,
+          session_id: activeSessionId || '',
+        });
+      }
       else if (act === 'toggle-nav') {
         navigatorOpen = !navigatorOpen;
         if (navigatorOpen && activeSessionId) {
@@ -800,6 +920,31 @@ export function mountMimiResourceHost(ctx, options = {}) {
         void openResource(href).catch((err) => {
           ctx?.ui?.toast?.(err.message);
         });
+        return;
+      }
+    }
+
+    // Intercept web links inside chat or detail panel so they open in DSH right pane alongside chat
+    // instead of spawning an external browser window by default.
+    const webAnchor = target.closest('a[href]');
+    if (
+      webAnchor
+      && !ev.metaKey && !ev.ctrlKey && !ev.shiftKey && !ev.altKey
+      && !webAnchor.hasAttribute('download')
+      && !webAnchor.closest('dialog, [data-dsh-open-external], [data-map-deep-link], [data-delivery-source-link], [data-cloud-referral-link], [data-auth-external]')
+      && !webAnchor.hasAttribute('data-dsh-open-external')
+      && !webAnchor.hasAttribute('data-map-deep-link')
+      && !webAnchor.hasAttribute('data-delivery-source-link')
+      && !webAnchor.hasAttribute('data-cloud-referral-link')
+      && !webAnchor.hasAttribute('data-auth-external')
+      && webAnchor.closest('#thread, #p-body')
+    ) {
+      const href = webAnchor.getAttribute('href') || '';
+      if (isSafeWebUrl(href)) {
+        ev.preventDefault?.();
+        void openResource(href, { title: webAnchor.textContent?.trim() || '' }).catch((err) => {
+          ctx?.ui?.toast?.(err.message);
+        });
       }
     }
   };
@@ -839,13 +984,17 @@ export function mountMimiResourceHost(ctx, options = {}) {
     unsubs.push(ctx.on('mimi:artifact-preview', (detail) => {
       if (!detail || detail.inlineOnly) return;
       const uri = registerArtifact(detail);
-      if (uri && detail.openInSidebar) void openResource(uri).catch(() => {});
+      const shouldOpen = detail.openInSidebar !== false && Boolean(root?.querySelector?.('#p-body'));
+      if (uri && shouldOpen) void openResource(uri, { sessionId: detail.session_id }).catch(() => {});
     }));
     unsubs.push(ctx.on('mimi:sources-open', (detail) => {
-      if (!detail?.focus_ref && !detail?.refs?.[0]) return;
-      const ref = detail.focus_ref || detail.refs[0];
+      if (!detail) return;
+      const ref = detail.focus_ref || detail.refs?.[0] || '';
+      const candidateUrl = detail.url || detail.source_url || (typeof ref === 'string' && /^https?:\/\//i.test(ref) ? ref : '');
       if (typeof ref === 'string' && (ref.startsWith('mimi-resource://') || ref.startsWith('dsh-resource://'))) {
         void openResource(ref, { sessionId: detail.session_id }).catch((err) => ctx?.ui?.toast?.(err.message));
+      } else if (isSafeWebUrl(candidateUrl)) {
+        void openResource(candidateUrl, { sessionId: detail.session_id, title: detail.title || '' }).catch((err) => ctx?.ui?.toast?.(err.message));
       }
     }));
   }

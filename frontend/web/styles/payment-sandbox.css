@@ -252,15 +252,18 @@
   flex: none;
 }
 
+.gu-card-brand-badge .gu-card-brand-img,
 .gu-card-brand-badge .gu-card-brand-svg {
   display: block;
   width: 34px;
   height: 22px;
   flex: none;
   border-radius: 4px;
+  object-fit: contain;
   overflow: hidden;
 }
 
+.gu-card-brand-badge.is-compact .gu-card-brand-img,
 .gu-card-brand-badge.is-compact .gu-card-brand-svg {
   width: 30px;
   height: 19px;

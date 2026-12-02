@@ -56,36 +56,77 @@ export function applyFaviconToElement(target, host, resolved) {
   if (!target || !resolved?.cached_favicon_url) return false;
   const safe = safeSiteFavicon(resolved.cached_favicon_url, host, resolved.favicon_host);
   if (!safe) return false;
-  const img = target.tagName === 'IMG' ? target : target.querySelector?.('img');
-  if (!img) return false;
-  const prevSrc = img.getAttribute?.('src');
-  if (prevSrc === safe) return true;
-  img.setAttribute?.('src', safe);
-  img.setAttribute?.('data-icon-id', host);
-  img.setAttribute?.('data-icon-source', 'cached_favicon');
-  img.setAttribute?.('data-brand-hit', 'true');
-  img.setAttribute?.('data-generic-fallback', 'false');
-  img.setAttribute?.('data-brand-color', 'true');
-  img.removeAttribute?.('data-icon-monochrome');
-  if (target !== img) {
-    target.setAttribute?.('data-icon-source', 'cached_favicon');
-    target.setAttribute?.('data-brand-color', 'true');
-    target.removeAttribute?.('data-icon-monochrome');
+  const isSlot = target.tagName !== 'IMG' && (target.classList?.contains?.('cwr-fav-slot') || target.getAttribute?.('data-site-favicon-host') === host);
+  let img = target.tagName === 'IMG' ? target : target.querySelector?.('img');
+
+  const commitIntoSlot = () => {
+    if (target.dataset?.cwrDisposed === 'true') return false;
+    if (!img && isSlot && target.ownerDocument?.createElement) {
+      img = target.ownerDocument.createElement('img');
+      img.className = 'cwr-fav-img';
+      img.setAttribute('alt', '');
+      img.setAttribute('width', '16');
+      img.setAttribute('height', '16');
+      img.setAttribute('decoding', 'async');
+      img.setAttribute('aria-hidden', 'true');
+      target.innerHTML = '';
+      target.append(img);
+    }
+    if (!img) return false;
+    const prevSrc = img.getAttribute?.('src');
+    if (prevSrc === safe) return true;
+    img.setAttribute?.('src', safe);
+    img.setAttribute?.('data-icon-id', host);
+    img.setAttribute?.('data-icon-source', 'cached_favicon');
+    img.setAttribute?.('data-brand-hit', 'true');
+    img.setAttribute?.('data-generic-fallback', 'false');
+    img.setAttribute?.('data-brand-color', 'true');
+    img.removeAttribute?.('data-icon-monochrome');
+    if (target !== img) {
+      target.setAttribute?.('data-icon-source', 'cached_favicon');
+      target.setAttribute?.('data-brand-color', 'true');
+      target.setAttribute?.('data-cwr-bitmap-src', safe);
+      target.setAttribute?.('data-cwr-loaded', 'true');
+      target.removeAttribute?.('data-icon-monochrome');
+    }
+    if (typeof img.addEventListener === 'function' && img.dataset?.siteFaviconFallbackBound !== 'true') {
+      if (img.dataset) img.dataset.siteFaviconFallbackBound = 'true';
+      img.addEventListener('error', () => {
+        if (img.getAttribute?.('src') !== FALLBACK_GLOBE_SRC) {
+          img.setAttribute('src', FALLBACK_GLOBE_SRC);
+          img.setAttribute('data-icon-source', 'system_fallback');
+          img.setAttribute('data-brand-hit', 'false');
+          img.setAttribute('data-generic-fallback', 'true');
+          img.setAttribute('data-brand-color', 'false');
+          img.setAttribute('data-icon-monochrome', 'true');
+        }
+      }, { once: true });
+    }
+    return true;
+  };
+
+  if (!img && !isSlot) return false;
+
+  // Decode off-DOM before replacing a fixed placeholder slot so failed decodes never flash broken images.
+  const view = target.ownerDocument?.defaultView || globalThis;
+  if (isSlot && typeof view?.Image === 'function') {
+    try {
+      const pre = new view.Image();
+      pre.onload = () => {
+        if (typeof pre.decode === 'function') {
+          pre.decode().then(() => { commitIntoSlot(); }, () => { target.setAttribute?.('data-cwr-decode-failed', 'true'); });
+        } else {
+          commitIntoSlot();
+        }
+      };
+      pre.onerror = () => { target.setAttribute?.('data-cwr-decode-failed', 'true'); };
+      pre.src = safe;
+      return true;
+    } catch {
+      return commitIntoSlot();
+    }
   }
-  if (typeof img.addEventListener === 'function' && img.dataset?.siteFaviconFallbackBound !== 'true') {
-    if (img.dataset) img.dataset.siteFaviconFallbackBound = 'true';
-    img.addEventListener('error', () => {
-      if (img.getAttribute?.('src') !== FALLBACK_GLOBE_SRC) {
-        img.setAttribute('src', FALLBACK_GLOBE_SRC);
-        img.setAttribute('data-icon-source', 'system_fallback');
-        img.setAttribute('data-brand-hit', 'false');
-        img.setAttribute('data-generic-fallback', 'true');
-        img.setAttribute('data-brand-color', 'false');
-        img.setAttribute('data-icon-monochrome', 'true');
-      }
-    }, { once: true });
-  }
-  return true;
+  return commitIntoSlot();
 }
 
 function applyResolvedToWaitingTargets(host, resolved, targets) {
@@ -167,7 +208,7 @@ async function flushBatch() {
   }
 }
 
-export function enqueueSiteFaviconResolution(items, { doc, root, fetchFn, sessionId } = {}) {
+export function enqueueSiteFaviconResolution(items, { doc, root, fetchFn, sessionId, preferBitmap = false } = {}) {
   if (!Array.isArray(items) || items.length === 0) return false;
   if (!canRunNetworkFetch(fetchFn)) return false;
 
@@ -179,7 +220,7 @@ export function enqueueSiteFaviconResolution(items, { doc, root, fetchFn, sessio
     if (!raw || typeof raw !== 'object') continue;
     const url = typeof raw.source_url === 'string' ? raw.source_url : (typeof raw.url === 'string' ? raw.url : '');
     const host = websiteHostname(url) || websiteHostname(raw.host || raw.domain || '', { domainOnly: true });
-    if (!host || brandForWebsite(host)) continue;
+    if (!host || (!preferBitmap && brandForWebsite(host))) continue;
 
     const existingSafe = safeSiteFavicon(raw.cached_favicon_url, host, raw.favicon_host);
     if (existingSafe) continue;

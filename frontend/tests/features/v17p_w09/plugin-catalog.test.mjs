@@ -303,3 +303,80 @@ test('W09 unified catalog preserves existing CN Tencent priority and Global shar
   assert.notEqual(gmail.connection.receipt_ref, cal.connection.receipt_ref);
   assert.equal(resolveProviderAvailability({ enabled: true, official_mcp_verified: false, auth_state: 'AUTHORIZED' }), 'UNVERIFIED');
 });
+
+test('C05 regression: real Python PluginGateway /catalog and /status payload with raw_tool_name projects READY and callable capabilities', () => {
+  // Exact wire shape returned by adapters/plugin_gateway/inventory.py CatalogPluginEntry.to_dict()
+  // and gateway.py _plugin_status_dict() for a probed, granted, enabled ready MCP plugin.
+  const realGatewayStatusPayload = {
+    plugin_id: 'mcp.app-notes',
+    installation_id: 'inst-1',
+    version: '1.0.0',
+    active_version: '1.0.0',
+    rollback_version: null,
+    generation: 1,
+    runtime_kind: 'mcp',
+    source_kind: 'local',
+    compatibility_class: 'standard_mcp',
+    compatible: true,
+    package_state: 'installed_disabled',
+    runtime_state: 'ready',
+    enabled: true,
+    active_grant: true,
+    healthy_probe: true,
+    projection_flags: [],
+    raw_provider_id: 'mcp',
+    raw_server_id: 'mcp.app-notes',
+    callable_capability_count: 1,
+    callable_capabilities: ['notes.create'],
+    resource_count: 0,
+    probe_observed_at: '2026-12-01T12:00:00Z',
+    installed: true,
+    grants: [
+      {
+        grant_id: 'grant-1',
+        generation: 1,
+        raw_provider_id: 'mcp',
+        raw_server_id: 'mcp.app-notes',
+        raw_tool_name: 'notes.create',
+        scopes: ['tool.invoke'],
+        expires_at: '2026-12-01T13:00:00Z',
+        revoked: false,
+      },
+    ],
+    capabilities: [
+      {
+        plugin_id: 'mcp.app-notes',
+        installation_id: 'inst-1',
+        version: '1.0.0',
+        generation: 1,
+        runtime_kind: 'mcp',
+        raw_provider_id: 'mcp',
+        raw_server_id: 'mcp.app-notes',
+        raw_tool_name: 'notes.create',
+        kind: 'tool',
+        input_schema: { type: 'object' },
+        description: 'Create note',
+        mutating: false,
+      },
+    ],
+  };
+
+  const entry = normalizePluginEntry(realGatewayStatusPayload);
+  assert.ok(entry, 'Normalized entry must exist');
+  assert.equal(entry.capabilities.length, 1, 'Capability with raw_tool_name must not be dropped');
+  assert.equal(entry.capabilities[0].raw_name, 'notes.create');
+  assert.equal(entry.healthy_probe, true);
+  assert.deepEqual(entry.callable_capabilities, ['notes.create']);
+  assert.equal(entry.badge.state, 'READY', 'Backend-ready MCP plugin must project READY badge');
+  assert.equal(entry.badge.is_ready, true);
+
+  // Fail-closed negative check: without healthy_probe=true, runtime_state='ready' must still downgrade to DEGRADED
+  const unprobed = normalizePluginEntry({
+    ...realGatewayStatusPayload,
+    healthy_probe: false,
+    probe_observed_at: null,
+    callable_capabilities: [],
+  });
+  assert.equal(unprobed.badge.is_ready, false);
+  assert.equal(unprobed.badge.state, 'DEGRADED');
+});

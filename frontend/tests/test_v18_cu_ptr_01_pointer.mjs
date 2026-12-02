@@ -174,23 +174,26 @@ function makePointerPayload({
   };
 }
 
-test('CU-PTR-01 V4.2 shares unified optical core without importing workshop/* and locks FROZEN_V42_AUTHORITY', () => {
+test('CU-PTR-01 V4.5 Sweep 05 shares optical conventions without importing workshop/* and locks FROZEN_SWEEP05_AUTHORITY', () => {
   const beamSrc = fs.readFileSync(path.resolve(__dirname, '../web/shared/browser_runtime/pointer-beam.js'), 'utf8');
   const previewSrc = fs.readFileSync(path.resolve(__dirname, '../web/shared/browser_runtime/preview.js'), 'utf8');
   assert.doesNotMatch(beamSrc, /from\s+['"][^'"]*workshop/i);
   assert.doesNotMatch(beamSrc, /\b900ms\b|\b72x5\b|72×5/);
   assert.doesNotMatch(previewSrc, /from\s+['"][^'"]*workshop/i);
 
-  assert.equal(CALIBRATION_STATUS, 'FROZEN_V42_AUTHORITY');
-  assert.equal(WAITING_USER_CONFIRMATION, false);
-  assert.equal(OPTICAL_MODEL, 'v4.2');
-  assert.equal(POINTER_AUTHORITY_CONFIG.shell_count, 48);
-  assert.equal(POINTER_AUTHORITY_CONFIG.halo_count, 2);
-  assert.equal(POINTER_AUTHORITY_CONFIG.caustic_count, 1);
+  assert.equal(CALIBRATION_STATUS, 'FROZEN_SWEEP05_AUTHORITY');
+  assert.equal(WAITING_USER_CONFIRMATION, true);
+  assert.equal(OPTICAL_MODEL, 'v4.5-continuous-sweep-05');
+  assert.equal(POINTER_AUTHORITY_CONFIG.light_surface_status, 'WAIT_USER_VISUAL_CONFIRM');
+  assert.equal(POINTER_AUTHORITY_CONFIG.position_lag_ms, 0);
+  assert.equal(POINTER_AUTHORITY_CONFIG.orientation_lag_ms, 0);
+  assert.equal(POINTER_AUTHORITY_CONFIG.idle_timeout_ms, 25);
+  assert.equal(POINTER_AUTHORITY_CONFIG.click_ref_ms, 170);
+  assert.equal(POINTER_AUTHORITY_CONFIG.click_tighten_ratio, 0.18);
   assert.equal(POINTER_AUTHORITY_CONFIG.rest_diameter_px, 6.5);
   assert.equal(POINTER_AUTHORITY_CONFIG.separate_focus_dot, false);
   assert.equal(POINTER_AUTHORITY_CONFIG.click_ring_or_ripple, false);
-  assert.equal(POINTER_PRESETS['v4.2'].calibration_status, 'FROZEN_V42_AUTHORITY');
+  assert.equal(POINTER_PRESETS['v4.5-continuous-sweep-05'].calibration_status, 'FROZEN_SWEEP05_AUTHORITY');
 });
 
 test('port.pointer strictly validates browser-pointer/1 schema and cursor suppression invariants', async () => {
@@ -212,7 +215,7 @@ test('port.pointer strictly validates browser-pointer/1 schema and cursor suppre
   await assert.rejects(() => port.pointer('h-cu-1', 1), /无效/);
 });
 
-test('CU-PTR-01 V4.2 all 8 states, 51-layer SVG, DPR/resize mapping, generation fence & zero history replay', async () => {
+test('CU-PTR-01 V4.5 Sweep 05 all 8 states, Canvas overlay, DPR/resize mapping, generation fence & zero history replay', async () => {
   const f = makeOverlayFixture({ dpr: 2, rect: { left: 20, top: 40, width: 640, height: 400 } });
   const img = f.doc.createElement('img');
   f.root.append(img);
@@ -224,33 +227,42 @@ test('CU-PTR-01 V4.2 all 8 states, 51-layer SVG, DPR/resize mapping, generation 
     doc: f.doc,
   });
 
-  assert.equal(overlay.svg.tagName, 'SVG');
-  assert.equal(overlay.svg.style.pointerEvents, 'none');
-  assert.equal(overlay.svg.attributes['aria-hidden'], 'true');
-  assert.equal(overlay.svg.attributes['data-optical-model'], 'v4.2');
-  assert.equal(overlay.svg.querySelectorAll('path').length, 51);
-  assert.equal(overlay.svg.querySelectorAll('circle').length, 0);
+  assert.equal(overlay.canvas.tagName, 'CANVAS');
+  assert.equal(overlay.svg, overlay.canvas);
+  assert.equal(overlay.canvas.style.pointerEvents, 'none');
+  assert.equal(overlay.canvas.attributes['aria-hidden'], 'true');
+  assert.equal(overlay.canvas.attributes['data-optical-model'], 'v4.5-continuous-sweep-05');
+  assert.equal(overlay.canvas.querySelectorAll('path').length, 0);
+  assert.equal(overlay.canvas.querySelectorAll('circle').length, 0);
 
   // Coordinate mapping check: guest (640, 400) on 1280x800 -> overlay (320, 200) on 640x400
   assert.deepEqual(mapGuestToCanvas(640, 400, { width: 640, height: 400 }, { width: 1280, height: 800 }), { x: 320, y: 200 });
 
-  // 1. agent_move: continuous V4.2 ribbon tracks real coords & suppresses ordinary guest cursor (NO focus dot)
+  // 1. agent_move: V4.5 sweep field tracks real coords with zero lag & suppresses ordinary guest cursor (NO focus dot)
   overlay.update(makePointerPayload({ event_seq: 1, x: 200, y: 120, state: 'move' }));
   f.advanceMs(30);
   overlay.update(makePointerPayload({ event_seq: 2, x: 640, y: 400, state: 'move' }));
-  for (let i = 0; i < 6; i++) f.flushRaf(16);
   let diag = overlay.getDiagnostics();
   assert.equal(diag.visible, true);
   assert.equal(diag.cursorSuppressed, true);
   assert.equal(img.style.cursor, 'none');
-  assert.ok(diag.q > 0.3, `Expected V4.2 ribbon expansion during move, got q=${diag.q}`);
+  assert.equal(diag.positionLagMs, 0);
+  assert.equal(diag.orientationLagMs, 0);
+  assert.ok(diag.q > 0.3, `Expected V4.5 Sweep 05 expansion during move, got q=${diag.q}`);
   assert.equal(diag.hasFocusDot, false);
+  for (let i = 0; i < 6; i++) f.flushRaf(16);
+  diag = overlay.getDiagnostics();
+  assert.equal(diag.idleContinuousCallbacks, 0);
 
-  // Resize + DPR change dynamically updates SVG viewBox and keeps hotspot locked
+  // Resize + DPR change dynamically updates canvas backing store & CSS dimensions and keeps hotspot locked
   img._rect = { left: 10, top: 10, width: 320, height: 200 };
   f.win.devicePixelRatio = 1;
   f.resizeObservers[0].trigger();
-  assert.equal(overlay.svg.attributes.viewBox, '0 0 320 200');
+  assert.equal(overlay.canvas.width, 320);
+  assert.equal(overlay.canvas.height, 200);
+  assert.equal(overlay.canvas.style.width, '320px');
+  assert.equal(overlay.canvas.style.height, '200px');
+  assert.equal(overlay.getDiagnostics().dpr, 1);
 
   // 2. agent_click_or_drag: unconfirmed click creates no tighten; confirmed click tightens same body (NO ring/ripple)
   f.advanceMs(70);
@@ -325,14 +337,14 @@ test('CU-PTR-01 V4.2 all 8 states, 51-layer SVG, DPR/resize mapping, generation 
   assert.equal(diag.hasClickPulse, false);
   assert.equal(f.rafQueue.length, 0);
 
-  // 8. normal_and_performance_modes: preserves FULL 48 shells + 2 halos + 1 caustic without degradation
+  // 8. normal_and_performance_modes: preserves FULL Sweep 05 fidelity without degradation
   f.setReducedMotion(false);
   f.advanceMs(100);
   overlay.update(makePointerPayload({ generation: 3, event_seq: 11, owner: 'agent', mode: 'performance', x: 400, y: 300, state: 'move' }));
   diag = overlay.getDiagnostics();
   assert.equal(diag.mode, 'performance');
-  assert.equal(diag.targetFps, 60);
-  assert.equal(diag.shellCount, 48);
+  assert.equal(diag.targetFps, null);
+  assert.equal(diag.opticalModel, 'v4.5-continuous-sweep-05');
   assert.equal(diag.degraded, false);
   assert.deepEqual(diag.guestPos, { x: 400, y: 300 });
 
@@ -366,11 +378,11 @@ test('mountBrowser integrates V4.2 SVG pointer polling & takeover clearing clean
   };
 
   const dispose = mountBrowser(f.root, { port });
-  const [heading, open, , , take, release, , , , img, overlaySvg, more] = f.root.children;
+  const [heading, open, , , take, release, , , , img, overlayCanvas, more] = f.root.children;
   assert.equal(heading.className, 'brw-heading');
   assert.equal(img.tagName, 'IMG');
   assert.equal(img.className, 'brw-canvas');
-  assert.equal(overlaySvg.tagName, 'SVG');
+  assert.equal(overlayCanvas.tagName, 'CANVAS');
   assert.equal(more.className, 'brw-btn-more');
   assert.equal(more.textContent, '···');
   assert.equal(f.root.attributes['data-brw-state'], 'closed');
@@ -452,8 +464,9 @@ test('startBrowserProducer forwards guarded.pointer through mountBrowser to V4.2
   assert.equal(pointerCalls >= 1, true);
   const diag = f.root.__mimiPointerOverlay.getDiagnostics();
   assert.equal(diag.visible, true);
-  assert.equal(diag.opticalModel, 'v4.2');
-  assert.equal(diag.totalLayerCount, 51);
+  assert.equal(diag.opticalModel, 'v4.5-continuous-sweep-05');
+  assert.equal(diag.positionLagMs, 0);
+  assert.equal(diag.orientationLagMs, 0);
   assert.equal(diag.hasFocusDot, false);
   assert.equal(diag.hasClickRing, false);
   assert.deepEqual(diag.guestPos, { x: 320, y: 200 });

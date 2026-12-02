@@ -287,7 +287,7 @@ export function mountPluginManagementView(ctx, container, options = {}) {
       recomputeCatalogProjection(merged);
       return merged;
     } catch (err) {
-      state.bannerError = extractErrorMessage(err, say('插件目录状态回读失败', 'Failed to read plugin inventory'));
+      state.bannerError = extractErrorMessage(err, say('暂时无法加载插件列表', 'Failed to read plugin inventory'));
       throw err;
     } finally {
       state.loading = false;

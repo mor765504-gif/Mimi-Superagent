@@ -824,11 +824,13 @@ def test_e2e_multi_agent_duplicate_stop_and_stale_resume_fail_closed(tmp_path, m
             'reason': 'pause',
         })
         assert ok_stop['outcome'] == 'ACCEPTED'
+        solo_att_id = store.get('tasks', tid)['current_attempt']
         _wait_until(
-            lambda: len(bridge.stops) == 1,
+            lambda: solo_att_id in bridge.stops,
             f'stop requested (errors={rt._loop_errors}, actions={store.all("actions")})',
             timeout=3.0,
         )
+        assert set(bridge.stops) == {solo_att_id}
         early_resume = call_as(turn_a, parent_a, 'mimi_resume_task', {
             'request_id': 'early-resume',
             'task_id': tid,

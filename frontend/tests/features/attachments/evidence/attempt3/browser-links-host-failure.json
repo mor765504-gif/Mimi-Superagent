@@ -1,8 +1,0 @@
-{
-  "status": "FAIL",
-  "checks": [],
-  "requests": [],
-  "network": [],
-  "exceptions": [],
-  "error": "Error: Timed out: isolated host\n    at until (file:///Users/run176504/Documents/Codex/ui26/U09/tests/features/attachments/browser-links-check.mjs:31:8)\n    at async file:///Users/run176504/Documents/Codex/ui26/U09/tests/features/attachments/browser-links-check.mjs:45:2"
-}

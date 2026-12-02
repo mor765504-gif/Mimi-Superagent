@@ -5,6 +5,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IOS_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="$(cd "${IOS_DIR}/.." && pwd)"
+if [[ ! -f "${REPO_ROOT}/frontend/index.html" && "$(basename "${REPO_ROOT}")" == "backend" ]]; then
+  REPO_ROOT="$(cd "${REPO_ROOT}/.." && pwd)"
+fi
 
 echo "=== Mimi iOS Xcode Cloud Post-Clone ==="
 echo "Xcode / SDK Check:"

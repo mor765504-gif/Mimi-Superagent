@@ -1,4 +1,5 @@
 import {translator} from '../i18n.js';
+import {drainPointerEvents} from './port.js';
 import {mountPointerOverlay} from './pointer-beam.js';
 const uiError=key=>Object.assign(Error(key),{browserCopyKey:key});
 const NAMED_KEYS=new Set(['Enter','Return','Tab','Backspace','Escape','Delete','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','PageUp','PageDown','Space','Plus']);
@@ -21,7 +22,7 @@ export function openBrowserPreview(container) {
  return false;
 }
 export function mountBrowser(root,{port,onControlChange=null,pointerOptions={}}) {
- const doc=root.ownerDocument,win=doc.defaultView;let disposed=false,epoch=0,state=null,viewport=null,url=null,timer=null,pointerTimer=null,autoRefreshTimer=null,pointerInFlight=false,frameInFlight=false,busy=false,moreOpen=false;
+ const doc=root.ownerDocument,win=doc.defaultView;let disposed=false,epoch=0,state=null,viewport=null,url=null,timer=null,autoRefreshTimer=null,frameInFlight=false,busy=false,moreOpen=false;
  const settleTimers=new Set();
  const autoRefreshMs=pointerOptions.autoRefreshMs===0?0:(Number(pointerOptions.autoRefreshMs)>0?Number(pointerOptions.autoRefreshMs):2000);
  const heading=doc.createElement('p'),open=doc.createElement('button'),close=doc.createElement('button'),refresh=doc.createElement('button'),take=doc.createElement('button'),release=doc.createElement('button'),check=doc.createElement('button'),input=doc.createElement('input'),key=doc.createElement('button'),img=doc.createElement('img'),more=doc.createElement('button');
@@ -47,37 +48,96 @@ export function mountBrowser(root,{port,onControlChange=null,pointerOptions={}})
  const onImgLoad=()=>pointerOverlay.syncBounds();
  img.addEventListener?.('load',onImgLoad);
  const notifyControl=next=>{if(typeof onControlChange==='function'){try{onControlChange(next?{control:next.control,status:next.status,generation:next.generation,human_takeover_active:next.control!=='agent'}:{control:'agent',status:'closed',generation:null,human_takeover_active:false})}catch{}}};
- let pointerFrameFence=null;
- const stopPointerTimer=()=>{if(pointerTimer!==null){win.clearInterval(pointerTimer);pointerTimer=null}};
- async function syncPointer(token,s){
-  if(disposed||token!==epoch||!s||s.status!=='confirmed'||s.control!=='agent'){pointerOverlay.clear(s?.status==='closed'?'disconnected':'paused');return;}
-  if(typeof port.pointer!=='function'||pointerInFlight)return;
-  pointerInFlight=true;
-  try{
-   const p=await port.pointer(s.handle,s.generation);
-   if(disposed||token!==epoch||!state||state.handle!==s.handle||state.generation!==s.generation||state.status!=='confirmed'||state.control!=='agent'){pointerOverlay.clear('paused');return;}
-   if(p.handle!==state.handle||p.generation!==state.generation||p.owner!=='agent'||!p.connected){pointerOverlay.clear(p.connected?'paused':'disconnected');return;}
-   pointerOverlay.update(p,{expectedHandle:state.handle,expectedGeneration:state.generation});
-   const sameSource=pointerFrameFence?.handle===p.handle&&pointerFrameFence.generation===p.generation;
-   const sceneGen=Number.isSafeInteger(p.scene_generation)?p.scene_generation:null;
-   // The first snapshot in a generation can contain history. Never replay it.
-   if(!sameSource){
-    pointerFrameFence={handle:p.handle,generation:p.generation,seq:p.event_seq,scene:sceneGen};
-    return;
+ let pointerFrameFence=null,pointerFeed=null;
+ function stopPointerFeed(reason){
+  const feed=pointerFeed;
+  pointerFeed=null;
+  pointerFrameFence=null;
+  feed?.controller.abort();
+  feed?.stop?.();
+  if(reason)pointerOverlay.clear(reason);
+ }
+ function samePointerSource(feed) {
+  return !disposed && pointerFeed===feed && feed.token===epoch && state?.handle===feed.handle &&
+    state.generation===feed.generation && state.status==='confirmed' && state.control==='agent';
+ }
+ function flushPointerFrame() {
+  const feed=pointerFeed;
+  if(!feed||!samePointerSource(feed)||!pointerFrameFence?.pending||busy||frameInFlight)return;
+  pointerFrameFence.pending=false;
+  void frame(feed.token,state,()=>samePointerSource(feed)&&!busy).catch(()=>{
+   if(samePointerSource(feed))pointerOverlay.clear('paused');
+  });
+ }
+ function acceptPointer(batch,feed) {
+  if(!samePointerSource(feed))return;
+  if(batch.handle!==state.handle||batch.generation!==state.generation||batch.owner!=='agent'||!batch.connected
+     ||['paused','disconnected'].includes(batch.pointer?.state)){
+   stopPointerFeed(batch.connected?'paused':'disconnected');
+   return;
+  }
+  const fence={expectedHandle:state.handle,expectedGeneration:state.generation};
+  if(Array.isArray(batch.events)&&typeof pointerOverlay.ingestEvents==='function')pointerOverlay.ingestEvents(batch,fence);
+  else pointerOverlay.update(batch,fence);
+  const events=batch.events??[{
+   ...batch.pointer,seq:batch.event_seq,scene_generation:batch.scene_generation,
+  }];
+  if(!pointerFrameFence){
+   // The initial latest-only snapshot may include a historical click.
+   pointerFrameFence={seq:batch.events?0:batch.event_seq,
+     scene:events[0]?.scene_generation??batch.scene_generation,pending:false};
+  }
+  for(const event of events){
+   if(event.seq<=pointerFrameFence.seq)continue;
+   if(event.scene_generation>pointerFrameFence.scene||
+      (event.state==='click'&&event.confirmed===true))pointerFrameFence.pending=true;
+   pointerFrameFence.seq=event.seq;
+   pointerFrameFence.scene=event.scene_generation;
+  }
+  // An empty baseline has no action to replay, but establishes the scene fence.
+  if(!events.length && batch.event_seq>pointerFrameFence.seq){
+   pointerFrameFence.seq=batch.event_seq;
+   pointerFrameFence.scene=batch.scene_generation;
+  }
+  flushPointerFrame();
+ }
+ function syncPointer(token,next) {
+  if(!next||next.status!=='confirmed'||next.control!=='agent'){
+   stopPointerFeed(next?.status==='closed'?'disconnected':'paused');
+   return;
+  }
+  if(pointerFeed?.handle===next.handle&&pointerFeed.generation===next.generation)return;
+  stopPointerFeed();
+  const feed={token,handle:next.handle,generation:next.generation,controller:new AbortController(),stop:null};
+  pointerFeed=feed;
+  const onBatch=batch=>acceptPointer(batch,feed);
+  const onError=error=>{if(samePointerSource(feed)){
+   stopPointerFeed(error?.status===410?'disconnected':'paused');
+  }};
+  const options={sinceSeq:0,onBatch,onError,signal:feed.controller.signal};
+  if(typeof port.subscribePointer==='function'){
+   const stop=port.subscribePointer(feed.handle,feed.generation,options);
+   if(typeof stop==='function'){
+    if(feed.controller.signal.aborted)stop();
+    else feed.stop=stop;
    }
-   // Never advance fences while busy (e.g. during 10.5s renew); defer until next non-busy poll.
-   if(busy)return;
-   const newEvent=p.event_seq>pointerFrameFence.seq;
-   const sceneAdvanced=sceneGen!==null&&pointerFrameFence.scene!==null&&sceneGen>pointerFrameFence.scene;
-   if(newEvent||sceneAdvanced){
-    pointerFrameFence={handle:p.handle,generation:p.generation,seq:Math.max(pointerFrameFence.seq,p.event_seq),scene:sceneGen??pointerFrameFence.scene};
-   }
-   if(sceneAdvanced||(newEvent&&p.pointer?.state==='click'&&p.pointer.confirmed===true)){
-    await frame(token,s,()=>!busy&&state?.status==='confirmed'&&state.control==='agent');
-   }
-
-  }catch{if(!disposed&&token===epoch)pointerOverlay.clear('paused');}
-  finally{pointerInFlight=false;}
+  }else if(typeof port.pointerEvents==='function'){
+   void drainPointerEvents((seq,signal)=>port.pointerEvents(feed.handle,feed.generation,seq,signal),
+     {...options,pollMs:Number(pointerOptions.pollMs)||100});
+  }else if(typeof port.pointer==='function'){
+   // Older test ports only implement the legacy snapshot.
+   let inFlight=false;
+   const poll=async()=>{
+    if(inFlight||!samePointerSource(feed))return;
+    inFlight=true;
+    try{onBatch(await port.pointer(feed.handle,feed.generation));}
+    catch(error){onError(error);}
+    finally{inFlight=false;}
+   };
+   const id=win.setInterval(poll,Number(pointerOptions.pollMs)||66);
+   feed.stop=()=>win.clearInterval(id);
+   void poll();
+  }
  }
  function draw(message,detail=''){currentMessage=message||'';currentDetail=detail;heading.textContent=currentMessage ? (state?.status==='unknown'?t('unknown')+' · ':'')+t(currentMessage)+(currentDetail?' · '+t('detail')+': '+currentDetail:'') : (state?`${t('browser')} ${t(state.status==='closed'?'stateClosed':state.status)} · ${t(state.control)} · ${t('generation')} ${state.generation}`:t('closed'));const active=!!state;setRootData('brwState',!state?'closed':(state.control==='self'?'self':'agent'));open.disabled=active||busy;close.disabled=!active;refresh.disabled=!active||busy||state.status!=='confirmed';take.disabled=!active||busy||state.status!=='confirmed'||state.control==='self';release.disabled=!active||busy||state.status!=='confirmed'||state.control!=='self';check.disabled=!active||busy;input.disabled=key.disabled=!active||busy||state.status!=='confirmed'||state.control!=='self';}
  function onLanguage(){for(const [el,k] of [[open,'open'],[close,'close'],[refresh,'refresh'],[take,'take'],[release,'release'],[check,'check'],[key,'key']])el.textContent=t(k);input.setAttribute('aria-label',t('input'));more.setAttribute('aria-label',t('more'));img.alt=t('image');draw(currentMessage,currentDetail);}
@@ -86,13 +146,13 @@ export function mountBrowser(root,{port,onControlChange=null,pointerOptions={}})
  const sameViewport=v=>!!viewport && v?.width===viewport.width && v?.height===viewport.height;
  const clearSettleTimers=()=>{if(typeof win.clearTimeout==='function'){for(const id of settleTimers)win.clearTimeout(id);}settleTimers.clear();};
  const stopAutoRefreshTimer=()=>{if(autoRefreshTimer!==null){win.clearTimeout?.(autoRefreshTimer);autoRefreshTimer=null;}};
- function stop(){epoch++;pointerFrameFence=null;if(timer!==null){win.clearInterval(timer);timer=null}stopPointerTimer();stopAutoRefreshTimer();clearSettleTimers();pointerOverlay.clear('disconnected');const old=state;state=null;viewport=null;busy=false;clearImage();draw();notifyControl(null);if(old)void port.disconnect(old.handle,old.generation).catch(()=>{});}
- async function frame(token,s,canPresent=()=>true){frameInFlight=true;try{const r=await port.frame(s.handle,s.generation);if(disposed||token!==epoch||!state||state.handle!==s.handle||state.generation!==s.generation||!canPresent())return;if(r.state.handle!==s.handle||r.state.generation!==s.generation||r.state.control!==s.control||r.state.status!=='confirmed'||!sameViewport(s.viewport)||!sameViewport(r.state.viewport))throw uiError('浏览器帧已失效');clearImage();url=win.URL.createObjectURL(new win.Blob([r.bytes],{type:'image/png'}));img.src=url;pointerOverlay.syncBounds();}finally{frameInFlight=false;}}
- async function pullFrameSafe(token,s){if(disposed||token!==epoch||!state||state.handle!==s.handle||state.generation!==s.generation||state.status!=='confirmed'||busy||frameInFlight)return;try{await frame(token,s,()=>!busy&&state?.status==='confirmed');}catch(e){if(e?.browserCopyKey&&!disposed&&token===epoch&&state?.handle===s.handle&&state?.generation===s.generation){clearImage();pointerOverlay.clear('paused');state={...state,status:'unknown'};draw(e.browserCopyKey,'');}}}
+ function stop(){epoch++;pointerFrameFence=null;if(timer!==null){win.clearInterval(timer);timer=null}stopPointerFeed();stopAutoRefreshTimer();clearSettleTimers();pointerOverlay.clear('disconnected');const old=state;state=null;viewport=null;busy=false;clearImage();draw();notifyControl(null);if(old)void port.disconnect(old.handle,old.generation).catch(()=>{});}
+ async function frame(token,s,canPresent=()=>true){frameInFlight=true;try{const r=await port.frame(s.handle,s.generation);if(disposed||token!==epoch||!state||state.handle!==s.handle||state.generation!==s.generation||!canPresent())return;if(r.state.handle!==s.handle||r.state.generation!==s.generation||r.state.control!==s.control||r.state.status!=='confirmed'||!sameViewport(s.viewport)||!sameViewport(r.state.viewport))throw uiError('浏览器帧已失效');clearImage();url=win.URL.createObjectURL(new win.Blob([r.bytes],{type:'image/png'}));img.src=url;pointerOverlay.syncBounds();}finally{frameInFlight=false;queueMicrotask(flushPointerFrame);}}
+ async function pullFrameSafe(token,s){if(disposed||token!==epoch||!state||state.handle!==s.handle||state.generation!==s.generation||state.status!=='confirmed'||busy||frameInFlight)return;try{await frame(token,s,()=>!busy&&state?.status==='confirmed');}catch(e){if(e?.browserCopyKey&&!disposed&&token===epoch&&state?.handle===s.handle&&state?.generation===s.generation){clearImage();stopPointerFeed('paused');state={...state,status:'unknown'};draw(e.browserCopyKey,'');}}}
  function scheduleSettlePulls(token,s){clearSettleTimers();if(typeof win.setTimeout!=='function'||disposed||token!==epoch||!s||s.status!=='confirmed')return;for(const delay of [650,1600]){const id=win.setTimeout(()=>{settleTimers.delete(id);void pullFrameSafe(token,s);},delay);settleTimers.add(id);}}
  function scheduleAutoRefresh(token){stopAutoRefreshTimer();if(autoRefreshMs<=0||typeof win.setTimeout!=='function'||disposed||token!==epoch||!state)return;autoRefreshTimer=win.setTimeout(async()=>{autoRefreshTimer=null;if(disposed||token!==epoch||!state)return;if(state.status==='confirmed'&&!busy){await pullFrameSafe(token,state);}if(!disposed&&token===epoch&&state){scheduleAutoRefresh(token);}},autoRefreshMs);}
- async function action(fn,confirm=false,{settle=false}={}){if(!state||busy||disposed)return;const old=state,token=epoch;busy=true;draw();try{const next=await fn(old);if(disposed||token!==epoch||!state||state.handle!==old.handle||state.generation!==old.generation){if(next?.handle===old.handle && Number.isSafeInteger(next.generation) && next.generation>=old.generation)void port.disconnect(next.handle,next.generation).catch(()=>{});return}if(next.handle!==old.handle||next.generation<old.generation)throw uiError('浏览器状态已失效');if(!sameViewport(next.viewport)){if(next.generation>old.generation)void port.disconnect(next.handle,next.generation).catch(()=>{});throw uiError('浏览器视口已改变')}if(next.generation!==old.generation){clearImage();clearSettleTimers();pointerOverlay.clear('paused');}state=next;if(confirm && next.status==='confirmed')await frame(token,next);if(settle && next.status==='confirmed')scheduleSettlePulls(token,next);if(next.status==='confirmed'&&next.control==='agent')void syncPointer(token,next);else pointerOverlay.clear(next.status==='closed'?'disconnected':'paused');draw();notifyControl(next);}catch(e){if(!disposed&&token===epoch){stopAutoRefreshTimer();clearSettleTimers();clearImage();pointerOverlay.clear('paused');state={...old,status:'unknown'};draw(e.browserCopyKey||'浏览器状态未确认',e.browserCopyKey?'':(e.message||''))}}finally{if(!disposed&&token===epoch){busy=false;draw(currentMessage,currentDetail)}}}
- async function triggerOpen(){if(disposed||busy||state)return false;busy=true;const token=++epoch;draw('opening');let next;try{next=await port.open();if(disposed||token!==epoch){void port.disconnect(next.handle,next.generation).catch(()=>{});return false;}state=next;viewport={...next.viewport};timer=win.setInterval(()=>{if(state&&state.status==='confirmed'&&!busy&&!disposed)void action(s=>port.renew(s.handle,s.generation))},10500);if(typeof port.pointer==='function'){pointerTimer=win.setInterval(()=>{if(state&&state.status==='confirmed'&&state.control==='agent'&&!busy&&!disposed)void syncPointer(epoch,state)},Number(pointerOptions.pollMs)||66);}if(next.status==='confirmed'){await frame(token,next);if(next.control==='agent')void syncPointer(token,next);else pointerOverlay.clear('paused');}scheduleAutoRefresh(token);draw();notifyControl(next);return true;}catch(e){if(!disposed&&token===epoch){if(next)void port.disconnect(next.handle,next.generation).catch(()=>{});if(timer!==null){win.clearInterval(timer);timer=null}stopPointerTimer();stopAutoRefreshTimer();clearSettleTimers();pointerOverlay.clear('disconnected');state=null;viewport=null;clearImage();draw(e.browserCopyKey||'浏览器不可用',e.browserCopyKey?'':(e.message||''))}return false;}finally{if(!disposed&&token===epoch){busy=false;draw(currentMessage,currentDetail)}}}
+ async function action(fn,confirm=false,{settle=false}={}){if(!state||busy||disposed)return;const old=state,token=epoch;busy=true;draw();try{const next=await fn(old);if(disposed||token!==epoch||!state||state.handle!==old.handle||state.generation!==old.generation){if(next?.handle===old.handle && Number.isSafeInteger(next.generation) && next.generation>=old.generation)void port.disconnect(next.handle,next.generation).catch(()=>{});return}if(next.handle!==old.handle||next.generation<old.generation)throw uiError('浏览器状态已失效');if(!sameViewport(next.viewport)){if(next.generation>old.generation)void port.disconnect(next.handle,next.generation).catch(()=>{});throw uiError('浏览器视口已改变')}if(next.generation!==old.generation){clearImage();clearSettleTimers();stopPointerFeed('paused');}state=next;syncPointer(token,next);if(confirm && next.status==='confirmed')await frame(token,next);if(settle && next.status==='confirmed')scheduleSettlePulls(token,next);draw();notifyControl(next);}catch(e){if(!disposed&&token===epoch){stopAutoRefreshTimer();clearSettleTimers();clearImage();stopPointerFeed('paused');state={...old,status:'unknown'};draw(e.browserCopyKey||'浏览器状态未确认',e.browserCopyKey?'':(e.message||''))}}finally{if(!disposed&&token===epoch){busy=false;draw(currentMessage,currentDetail);flushPointerFrame()}}}
+ async function triggerOpen(){if(disposed||busy||state)return false;busy=true;const token=++epoch;draw('opening');let next;try{next=await port.open();if(disposed||token!==epoch){void port.disconnect(next.handle,next.generation).catch(()=>{});return false;}state=next;viewport={...next.viewport};timer=win.setInterval(()=>{if(state&&state.status==='confirmed'&&!busy&&!disposed)void action(s=>port.renew(s.handle,s.generation))},10500);syncPointer(token,next);if(next.status==='confirmed')await frame(token,next);scheduleAutoRefresh(token);draw();notifyControl(next);return true;}catch(e){if(!disposed&&token===epoch){if(next)void port.disconnect(next.handle,next.generation).catch(()=>{});if(timer!==null){win.clearInterval(timer);timer=null}stopPointerFeed();stopAutoRefreshTimer();clearSettleTimers();pointerOverlay.clear('disconnected');state=null;viewport=null;clearImage();draw(e.browserCopyKey||'浏览器不可用',e.browserCopyKey?'':(e.message||''))}return false;}finally{if(!disposed&&token===epoch){busy=false;draw(currentMessage,currentDetail);flushPointerFrame()}}}
  open.addEventListener('click',()=>{void triggerOpen();});
  root.__mimiBrowserOpen=triggerOpen;
  more.addEventListener('click',()=>{if(disposed)return;moreOpen=!moreOpen;setRootData('brwMore',moreOpen?'true':'false');more.setAttribute('aria-expanded',moreOpen?'true':'false');});

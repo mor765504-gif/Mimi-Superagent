@@ -117,3 +117,14 @@ test('hold sends real task id, reason, resume rule and observed revision', async
   assert.equal(body.expected_revision, 4); assert.ok(body.request_key);
   assert.equal(body.attempt_id, undefined); assert.equal(body.process_ref, undefined);
 });
+
+test('failed, blocked, and waiting_reason workers project into stuck filter instead of done/unknown', () => {
+  const failedSnap = snapshot('FAILED');
+  failedSnap.workers[0].quiet = true;
+  assert.equal(projectWorkers(failedSnap)[0].st, 'stuck');
+  const blockedSnap = snapshot('BLOCKED');
+  assert.equal(projectWorkers(blockedSnap)[0].st, 'stuck');
+  const waitEnvSnap = snapshot('RESERVED');
+  waitEnvSnap.tasks[0].waiting_reason = 'WAIT_ENVIRONMENT';
+  assert.equal(projectWorkers(waitEnvSnap)[0].st, 'stuck');
+});

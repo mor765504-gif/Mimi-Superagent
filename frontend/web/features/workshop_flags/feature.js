@@ -24,7 +24,7 @@ export function flagHTML(item, state, doc) {
   const recovery = redoDecisions(item).filter(d=>d.action==='redo' && unresolved(item.effects?.[d.decision_ref]));
   const expanded = state.expanded.has(item.incident_id);
   const evidence = (item.evidence || []).length ? item.evidence.map(e => `${e.evidence_id} · ${e.outcome} · ${(e.output_refs || []).join(' · ')}`) : (item.evidence_refs || []).filter(Boolean);
-  const kinds={result_unverified:['结果未验证','Result unverified'],result_invalid:['结果无效','Result invalid'],execution_error:['执行错误','Execution error'],input_missed:['输入未送达','Input missed']};
+  const kinds={result_unverified:['结果未验证','Result unverified'],result_invalid:['结果无效','Result invalid'],execution_error:['执行错误','Execution error'],input_missed:['输入未送达','Input missed'],suspected_defensive_construction:['疑似防御性施工','Suspected defensive construction'],defensive_construction:['疑似防御性施工','Suspected defensive construction'],suspected_fake_acceptance:['疑似假验收','Suspected fake acceptance'],fake_acceptance:['疑似假验收','Suspected fake acceptance'],supervisor_flag:['督工疑点','Supervisor concern']};
   const claims={'Native result remains unverified':['原生结果尚未验证','Native result remains unverified'],'Native result is invalid':['原生结果无效','Native result is invalid']};
   const kind=kinds[item.kind]?t(...kinds[item.kind]):item.kind, claim=claims[item.claim]?t(...claims[item.claim]):item.claim;
   return `<div class="flag" style="overflow-wrap:anywhere" data-u21-incident="${id}"><span class="k">${escape(kind)}</span>`+
@@ -49,15 +49,16 @@ function paint(ctx, localeOnly=false) {
   const body = ctx.slots['p-body'] || ctx.root.querySelector('#p-body');
   if (!body) return;
   const doc=body.ownerDocument,t=(zh,en)=>text(doc,zh,en);
-  const html=`<div class="d-h">${t('督工的疑点','Supervisor concerns')} · ${s.items.filter(i=>!i.current||i.current.action==='correct').length}</div>`+(s.loadError?`<p class="ro" role="alert">${escape(errorText(s.loadError,doc))}</p>`:'')+(s.items.map(i=>flagHTML(i,s,doc)).join('') || (!s.loadError?`<p class="ro">${t('督工没发现问题。','No concerns found.')}</p>`:''));
+  const logHtml=s.decisionLog?.length?`<details data-u21-decision-log><summary>${t('总控决策记录','Coordinator decision log')} · ${s.decisionLog.length}</summary><ul>${s.decisionLog.map(d=>`<li>${escape(actionText(d.action,doc))} · ${escape(d.task_id || d.incident_id)} · <code>${escape(d.decision_ref)}</code> · v${escape(d.version)}${d.reason?` · ${escape(d.reason)}`:''}</li>`).join('')}</ul></details>`:'';
+  const html=`<div class="d-h">${t('督工的疑点','Supervisor concerns')} · ${s.items.filter(i=>!i.current||i.current.action==='correct').length}</div>`+(s.loadError?`<p class="ro" role="alert">${escape(errorText(s.loadError,doc))}</p>`:'')+(s.items.map(i=>flagHTML(i,s,doc)).join('') || (!s.loadError?`<p class="ro">${t('督工没发现问题。','No concerns found.')}</p>`:''))+logHtml;
   if(localeOnly){const existing=body.querySelector('[data-u21="flags"]');if(existing)updateCopy(existing,html);return;}
   // Remove only U21's original flags, never worker controls or other owner views.
   const headings = [...body.querySelectorAll('.d-h')];
-  const oldHeading = headings.find(n=>n.textContent.startsWith('督工的疑点'));
-  const anchor = headings.find(n=>n.textContent === '全部 worker');
+  const oldHeading = headings.find(n=>n.textContent.startsWith('督工的疑点')||n.textContent.startsWith('Supervisor concerns'));
+  const anchor = headings.find(n=>n.textContent === '全部 worker' || n.textContent === 'All workers');
   body.querySelectorAll('[data-u21],.flag,.flagdone').forEach(n=>n.remove());
   oldHeading?.remove();
-  [...body.querySelectorAll('p.ro')].filter(n=>n.textContent==='督工没发现问题。').forEach(n=>n.remove());
+  [...body.querySelectorAll('p.ro')].filter(n=>n.textContent==='督工没发现问题。'||n.textContent==='No concerns found.').forEach(n=>n.remove());
   const section = body.ownerDocument.createElement('section');
   section.dataset.u21 = 'flags';
   section.innerHTML = html;
@@ -71,6 +72,7 @@ async function refresh(ctx) {
     if (!Array.isArray(result.incidents)) throw known(ctx,'疑点数据格式无效','Invalid concern data');
     if (s.disposed || epoch !== s.loadEpoch) return;
     s.items = result.incidents;
+    s.decisionLog = Array.isArray(result.decision_log) ? result.decision_log : [];
     s.loadError = null;
     ctx.prototype.set('FLAGS', s.items.map(i=>({id:i.incident_id, st:i.current?.action==='correct'?null:i.current?.action || null,
       kind:i.kind,pkg:i.task_id || '',worker:i.attempt_id || '',claim:i.claim,ev:(i.evidence_refs||[])})));
@@ -138,7 +140,7 @@ export default {
     const storage=ctx.auth?.principal && ctx.auth?.profile ? globalThis.sessionStorage : null;
     const storageKey=`ui26.u21.${ctx.auth?.principal}.${ctx.auth?.profile}`;
     let persisted={};try{persisted=JSON.parse(storage?.getItem(storageKey)||'{}');}catch{}
-    const state = {items:[],expanded:new Set(),errors:new Map(),inflight:new Map(),requests:new Map(Array.isArray(persisted.requests)?persisted.requests:[]),uncertain:new Set(Array.isArray(persisted.uncertain)?persisted.uncertain:[]),loadError:null,loadEpoch:0,disposed:false};
+    const state = {items:[],decisionLog:[],expanded:new Set(),errors:new Map(),inflight:new Map(),requests:new Map(Array.isArray(persisted.requests)?persisted.requests:[]),uncertain:new Set(Array.isArray(persisted.uncertain)?persisted.uncertain:[]),loadError:null,loadEpoch:0,disposed:false};
     state.save=()=>{try{storage?.setItem(storageKey,JSON.stringify({requests:[...state.requests],uncertain:[...state.uncertain]}));}catch{}};
     states.set(ctx,state);
     const doc=ctx.root?.ownerDocument;const onLanguage=()=>queueMicrotask(()=>{if(!state.disposed)paint(ctx);});doc?.addEventListener?.('mimi:language',onLanguage);

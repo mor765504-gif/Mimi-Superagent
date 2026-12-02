@@ -184,7 +184,14 @@ def _cua_driver_bundle_module(source=None):
         src = Path(source)
         candidates.append(src / 'backend/deploy/mimi_cli/cua_driver_bundle.py')
         candidates.append(src / 'deploy/mimi_cli/cua_driver_bundle.py')
-    candidates.append(MAC.parent / 'deploy/mimi_cli/cua_driver_bundle.py')
+    # Support packaged macOS release (<pkg>/Mimi.app/Contents/Resources/source/...),
+    # paired release repository (<repo>/backend/deploy/...), and canonical checkout (<repo>/deploy/...).
+    candidates.extend([
+        MAC.parent / 'Mimi.app/Contents/Resources/source/backend/deploy/mimi_cli/cua_driver_bundle.py',
+        MAC.parent / 'Mimi.app/Contents/Resources/source/deploy/mimi_cli/cua_driver_bundle.py',
+        MAC.parent / 'backend/deploy/mimi_cli/cua_driver_bundle.py',
+        MAC.parent / 'deploy/mimi_cli/cua_driver_bundle.py',
+    ])
     for path in candidates:
         if path.is_file():
             import importlib.util

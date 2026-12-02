@@ -1207,6 +1207,27 @@ class TestW06UnifiedPluginGateway(unittest.TestCase):
         self.assertEqual(st_code, 200)
         self.assertTrue(probe_resp["ready"])
 
+        # C05 regression: /catalog and /status MUST project truthful readiness evidence
+        # (`healthy_probe=True`, `probe_observed_at`, non-empty `callable_capabilities`, and `capabilities`)
+        # so Capability Center UI does not downgrade a ready MCP plugin to DEGRADED or hide tool invocation.
+        st_code, cat_resp = app.handle(Request("GET", "/api/features/plugins/catalog", {}, {}))
+        self.assertEqual(st_code, 200)
+        cat_entry = next(p for p in cat_resp["plugins"] if p["plugin_id"] == "mcp.app-notes")
+        self.assertEqual(cat_entry["runtime_state"], "ready")
+        self.assertTrue(cat_entry.get("healthy_probe"), "READY plugin /catalog must emit healthy_probe=True")
+        self.assertTrue(cat_entry.get("probe_observed_at"))
+        self.assertIn("echo", cat_entry.get("callable_capabilities", []))
+
+        st_code, st_resp = app.handle(
+            Request("GET", "/api/features/plugins/status", {"plugin_id": ["mcp.app-notes"]}, {})
+        )
+        self.assertEqual(st_code, 200)
+        st_plugin = st_resp["plugin"]
+        self.assertEqual(st_plugin["runtime_state"], "ready")
+        self.assertTrue(st_plugin.get("healthy_probe"), "READY plugin /status must emit healthy_probe=True")
+        self.assertIn("echo", st_plugin.get("callable_capabilities", []))
+        self.assertTrue(any(c.get("raw_tool_name") == "echo" for c in st_plugin.get("capabilities", [])))
+
         # MCP Apps Broker: ui/initialize -> ui/action -> ui/tool_result -> forbidden attempts -> revoke denial!
         st_code, init_resp = app.handle(
             Request(
@@ -1316,6 +1337,14 @@ class TestW06UnifiedPluginGateway(unittest.TestCase):
             Request("POST", "/api/features/plugins/revoke", {}, {}, json={"plugin_id": "mcp.app-notes"})
         )
         self.assertEqual(st_code, 200)
+
+        # C05 negative check: post-revoke /status MUST fail closed (healthy_probe=False, callable_capabilities=[])
+        st_code, post_rev_st = app.handle(
+            Request("GET", "/api/features/plugins/status", {"plugin_id": ["mcp.app-notes"]}, {})
+        )
+        self.assertEqual(st_code, 200)
+        self.assertFalse(post_rev_st["plugin"]["healthy_probe"])
+        self.assertEqual(post_rev_st["plugin"]["callable_capabilities"], [])
 
         with self.assertRaises(ApiError) as ctx_rev:
             app.handle(

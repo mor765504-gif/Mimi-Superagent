@@ -329,12 +329,14 @@ test('4. V4.2 Precomputed fixed-topology morph: q=0 exact 6.5px circle, q=1 asym
   }
 });
 
-test('5. V4.2 Computer Use Pointer enforces zero focus dot, continuous morph, self-tighten click (no ring), takeover & multi-session isolation', () => {
-  assert.equal(CALIBRATION_STATUS, 'FROZEN_V42_AUTHORITY');
-  assert.equal(WAITING_USER_CONFIRMATION, false);
-  assert.equal(OPTICAL_MODEL, 'v4.2');
+test('5. V4.5 Sweep 05 Computer Use Pointer enforces zero focus dot, zero position/orientation lag, self-tighten click (no ring), takeover & multi-session isolation', () => {
+  assert.equal(CALIBRATION_STATUS, 'FROZEN_SWEEP05_AUTHORITY');
+  assert.equal(WAITING_USER_CONFIRMATION, true);
+  assert.equal(OPTICAL_MODEL, 'v4.5-continuous-sweep-05');
   assert.equal(POINTER_AUTHORITY_CONFIG.separate_focus_dot, false);
   assert.equal(POINTER_AUTHORITY_CONFIG.click_ring_or_ripple, false);
+  assert.equal(POINTER_AUTHORITY_CONFIG.position_lag_ms, 0);
+  assert.equal(POINTER_AUTHORITY_CONFIG.orientation_lag_ms, 0);
 
   const env = makeSvgDomEnv({ theme: 'dark', colorTheme: 'quiet-violet', dpr: 2 });
   const root1 = env.doc.createElement('div');
@@ -352,14 +354,13 @@ test('5. V4.2 Computer Use Pointer enforces zero focus dot, continuous morph, se
   const ov1 = mountPointerOverlay({ root: root1, img: img1, win: env.win, doc: env.doc });
   const ov2 = mountPointerOverlay({ root: root2, img: img2, win: env.win, doc: env.doc });
 
-  // Fixed 51-layer SVG structure, ZERO <circle> focus dots or click rings
-  assert.equal(ov1.svg.querySelectorAll('path').length, 51);
-  assert.equal(ov1.svg.querySelectorAll('path[data-optical-layer="shell"]').length, 48);
-  assert.equal(ov1.svg.querySelectorAll('circle').length, 0);
+  // Analytic Canvas overlay, ZERO <path> or <circle> focus dots or click rings
+  assert.equal(ov1.canvas.tagName, 'CANVAS');
+  assert.equal(ov1.canvas.querySelectorAll('path').length, 0);
+  assert.equal(ov1.canvas.querySelectorAll('circle').length, 0);
 
-  // Multi-session SVG ID isolation
-  const ids = [...ov1.svg.querySelectorAll('[id]'), ...ov2.svg.querySelectorAll('[id]')].map(e => e.getAttribute('id'));
-  assert.equal(new Set(ids).size, ids.length, 'Multiple pointer sessions must have zero SVG ID collisions');
+  // Multi-session instance prefix isolation
+  assert.notEqual(ov1.canvas.getAttribute('data-instance-prefix'), ov2.canvas.getAttribute('data-instance-prefix'));
 
   const mk = (overrides = {}) => ({
     version: 'browser-pointer/1',
@@ -382,30 +383,24 @@ test('5. V4.2 Computer Use Pointer enforces zero focus dot, continuous morph, se
   ov1.update(mk({ event_seq: 1, pointer: { x: 200, y: 200, state: 'move', button_down: false, drag_origin: null, action_id: 'a1', confirmed: true } }));
   assert.equal(ov1.getDiagnostics().q, 0);
 
-  // Subsequent movement expands q continuously toward 1 without any focus dot
+  // Subsequent movement expands q immediately with zero lag and without any focus dot
   env.advance(20);
   ov1.update(mk({ event_seq: 2, pointer: { x: 640, y: 400, state: 'move', button_down: false, drag_origin: null, action_id: 'a2', confirmed: true } }));
-  const qTrace = [];
-  for (let i = 0; i < 12; i++) {
-    env.stepRaf(16);
-    qTrace.push(ov1.getDiagnostics().q);
-  }
-  assert.ok(qTrace[qTrace.length - 1] > 0.75, `Expected continuous expansion toward 1, got ${qTrace.join(',')}`);
-  assert.equal(ov1.svg.querySelectorAll('circle').length, 0, 'Moving state must have ZERO focus dot');
+  const moveDiag = ov1.getDiagnostics();
+  assert.ok(moveDiag.q > 0.75, `Expected immediate expansion toward 1, got ${moveDiag.q}`);
+  assert.equal(moveDiag.positionLagMs, 0);
+  assert.equal(moveDiag.orientationLagMs, 0);
+  assert.equal(moveDiag.hasFocusDot, false);
+  env.stepRaf(16);
+  assert.ok(ov1.getDiagnostics().q > 0.75);
+  assert.equal(ov1.canvas.querySelectorAll('circle').length, 0, 'Moving state must have ZERO focus dot');
 
-  // Stop -> contracts continuously to q=0 and stops idle rAF at exact hotspot
+  // Stop -> settles immediately to q=0 rest dot and stops idle rAF at exact hotspot
   ov1.update(mk({ event_seq: 3, pointer: { x: 640, y: 400, state: 'stationary', button_down: false, drag_origin: null, action_id: 'a3', confirmed: true } }));
-  let sawIntermediate = false;
-  for (let i = 0; i < 60; i++) {
-    if (!env.pendingRafs()) break;
-    env.stepRaf(16);
-    const curQ = ov1.getDiagnostics().q;
-    if (curQ > 0.05 && curQ < 0.7) sawIntermediate = true;
-  }
-  assert.ok(sawIntermediate, 'Contraction must pass smoothly through intermediate q states, never threshold-swap');
   const restDiag = ov1.getDiagnostics();
   assert.equal(restDiag.q, 0);
   assert.equal(restDiag.rafActive, false);
+  assert.equal(restDiag.idleContinuousCallbacks, 0);
   assert.deepEqual(restDiag.overlayPos, mapGuestToOverlay(640, 400, { width: 640, height: 400 }, { width: 1280, height: 800 }));
 
   // Unconfirmed click -> ZERO pulse
@@ -417,14 +412,14 @@ test('5. V4.2 Computer Use Pointer enforces zero focus dot, continuous morph, se
   env.stepRaf(85); // midpoint of 170ms click tighten -> sin^2(pi/2) = 1 -> scale = 0.82
   const clickDiag = ov1.getDiagnostics();
   assert.ok(clickDiag.scale < 0.86, `Expected self-tightening scale ~0.82 at peak, got ${clickDiag.scale}`);
-  assert.equal(ov1.svg.querySelectorAll('circle').length, 0, 'Click must NOT add rings or ripples');
-  assert.equal(ov1.svg.querySelectorAll('path').length, 51, 'Click must keep exact 51 optical paths');
+  assert.equal(clickDiag.hasClickRing, false, 'Click must NOT add rings or ripples');
+  assert.equal(ov1.canvas.querySelectorAll('circle').length, 0, 'Click must NOT add rings or ripples');
 
-  // Performance mode preserves FULL 48 shells + 2 halos + 1 caustic
+  // Performance mode preserves FULL Sweep 05 fidelity without degradation
   ov1.update(mk({ event_seq: 6, mode: 'performance', pointer: { x: 700, y: 420, state: 'move', button_down: false, drag_origin: null, action_id: 'pm-1', confirmed: true } }));
   const perfDiag = ov1.getDiagnostics();
   assert.equal(perfDiag.mode, 'performance');
-  assert.equal(perfDiag.shellCount, 48);
+  assert.equal(perfDiag.opticalModel, 'v4.5-continuous-sweep-05');
   assert.equal(perfDiag.degraded, false);
 
   // Human takeover clears immediately and restores native cursor

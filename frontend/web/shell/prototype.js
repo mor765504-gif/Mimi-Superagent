@@ -8,6 +8,7 @@ import { sanitizeUserText } from '../shared/i18n.js';
 import { laneOf as sharedLaneOf, taskStateMeta as sharedTaskStateMeta } from '../shared/workshop/tasks.js';
 import { FIRST_RELEASE_ASR_DEFERRED } from '../features/asr/feature.js';
 import { renderWanziAvatarHTML, normalizeWanziSpec, resolveWanziExpression } from '../shared/avatar/wanzi.js';
+import { mountMimiResourceHost, getMimiResourceController } from '../shared/dsh_resources/mimi-router.js';
 export { FIRST_RELEASE_ASR_DEFERRED };
 // Fixed research-agent-v2 6f53951dc4fe13293dab06bc362a692050f548e8.
 // Track 5 UF/IC convergence: geometric Mimi emblem + 4-layer keyed sidebar, zero dango assets.
@@ -189,9 +190,24 @@ function todayHTML(){
   goals.map(g=>{ const left=g.steps.filter(s=>!s[1]).length; return `<button class="item" data-act="goal" data-id="${g.id}">${ring(g)}<span class="t"><b>${esc(g.title)}</b><span>${left?`还差 ${left} 步 · `:'已完成 · '}${esc(g.sub)}</span></span></button>` }).join('')+
   (GOALS.length>2?`<button class="linkish" data-act="more-goals">${showAllGoals?'收起':`还有 ${GOALS.length-2} 个`}</button>`:'');
 }
+const ensureDshResourcesStylesheet=()=>{
+ if(document?.head&&typeof document.createElement==='function'&&!document.head.querySelector?.('[data-dsh-resources-css]')){
+  const link=document.createElement('link');
+  link.rel='stylesheet';
+  link.setAttribute?.('data-dsh-resources-css','true');
+  link.href='/web/shared/dsh_resources/dsh-resources.css';
+  document.head.append?.(link);
+ }
+};
+const ensureDshResourceController=()=>{
+ const appEl=$('#app');
+ if(!appEl||!$('#p-body'))return null;
+ ensureDshResourcesStylesheet();
+ return getMimiResourceController(ctx)||mountMimiResourceHost(ctx,{doc:document,root:appEl});
+};
 function mimiPanel(B){
  const k=panelSub||'';
- if(k.startsWith('feed:')){ const f=FEED.find(x=>x.id===k.slice(5)); f.unread=false; $('#p-title').textContent=f.kind;
+ if(k.startsWith('feed:')){ const f=FEED.find(x=>x.id===k.slice(5)); if(!f){ $('#p-title').textContent=L('详情','Detail'); B.innerHTML='<p class="ro">暂无内容。</p>'; return } f.unread=false; $('#p-title').textContent=f.kind;
   B.innerHTML=`<div class="d-meta">${esc(f.src)} · ${L("昨夜","Last night")} ${f.time}</div><div class="d-title">${esc(f.title)}</div><p class="d-p">${esc(f.summary)}</p><div class="d-h">要点</div><ul class="d-list">${f.points.map((p,i)=>`<li><em>${i+1}</em><span>${esc(p)}</span></li>`).join('')}</ul><div class="d-h">对你有什么用</div><p class="d-p">${esc(f.use)}</p>${f.url?`<a class="src" href="${f.url}" target="_blank" rel="noopener">在 B 站打开原视频</a>`:''}<div class="t-foot three-foot"><button data-act="rate" data-id="${f.id}" data-v="up" aria-pressed="${f.rate==='up'}">有用</button><button data-act="rate" data-id="${f.id}" data-v="down" aria-pressed="${f.rate==='down'}">没用</button><button class="primary" data-act="share" data-id="${f.id}">发到对话</button></div>`; return }
  if(k.startsWith('goal:')){ const g=GOALS.find(x=>x.id===k.slice(5)); $('#p-title').textContent='在推进的'; const left=g.steps.filter(s=>!s[1]).length;
   B.innerHTML=`<div class="g-top">${ring(g)}<div><div class="d-title" style="margin:0">${esc(g.title)}</div><div class="d-meta" style="margin:2px 0 0">${left?'还差 '+left+' 步 · ':'都完成了 · '}${esc(g.sub)}</div></div></div><div class="d-h">步骤</div>${g.steps.map((st,i)=>`<button class="step ${st[1]?'on':''}" data-act="step" data-id="${g.id}" data-i="${i}" role="checkbox" aria-checked="${!!st[1]}"><span class="chk ${st[1]?'on':''}" aria-hidden="true">${st[1]?ic('check','ico s'):''}</span><span>${esc(st[0])}</span></button>`).join('')}<form class="addstep" data-goal="${g.id}"><label class="sr" for="step-in">加一步</label><input id="step-in" placeholder="加一步，回车确认"><button type="submit">加上</button></form><div class="t-foot three-foot"><button data-act="del-goal" data-id="${g.id}">删掉</button><button class="primary" data-act="push-goal" data-id="${g.id}">让秘秘推进</button></div>`; return }
@@ -218,18 +234,19 @@ function applyCalm(){
  const app=$('#app'); if(!app) return;
  const A=app.classList, small=isSmall(), wide=isWide(), mimiView=isMimiView();
  const hasTasks=hasActiveBackstageTasks();
- const explicitOpen=Boolean(panelSub)||mimiOpen||(view==='org'&&Boolean(orgSel))||isWorkshopWorkspace();
+ const dshOpen=app.dataset?.dshResourceOpen==='true';
+ const explicitOpen=dshOpen||Boolean(panelSub)||mimiOpen||(view==='org'&&Boolean(orgSel))||isWorkshopWorkspace();
  const manual=manualBackstageByView.get(view);
  const blockedByApproval=hasOpenInlineApprovalOrAlert();
  if(!small){
-  const shouldShow=explicitOpen?(manual!=='collapsed'||Boolean(panelSub)||mimiOpen||isWorkshopWorkspace()):(hasTasks?manual!=='collapsed':manual==='expanded');
+  const shouldShow=explicitOpen?(dshOpen||manual!=='collapsed'||Boolean(panelSub)||mimiOpen||isWorkshopWorkspace()):(hasTasks?manual!=='collapsed':manual==='expanded');
   const autoHidden=!shouldShow&&!hasTasks&&!explicitOpen&&manual!=='expanded';
   app.dataset.desktopBackstageAutoHidden=autoHidden?'true':'false';
   app.dataset.backstageEmpty=autoHidden?'true':'false';
   app.dataset.desktopEmptyHome=String(mimiView&&!hasActiveThreadMessages());
   A.toggle('calm',wide&&mimiView&&!shouldShow);
   A.toggle('no-panel',!shouldShow);
-  if(!wide&&blockedByApproval&&A.contains('today-open')) A.remove('today-open');
+  if(!wide&&blockedByApproval&&A.contains('today-open')&&!dshOpen) A.remove('today-open');
   if(!shouldShow&&!wide) A.remove('today-open');
  }else{
   delete app.dataset.desktopBackstageAutoHidden;
@@ -1305,14 +1322,19 @@ function libraryRowIconHTML(it){
  return ic('file');
 }
 
+function getLibraryItems(en=document.documentElement.lang.toLowerCase().startsWith('en')){
+ if(Array.isArray(FEED)&&FEED.length) return FEED;
+ return [
+  {id:'lib-1',title:en?'Research Materials (Zotero Sync)':'研究资料（Zotero 同步）',src:en?'2 newly synced papers · Methods collection':'2 篇新增文献 · 方法课集合',time:en?'Today':'今天',mime:'text/markdown',content:en?'# Research Materials (Zotero Sync)\n\n2 newly synced papers in Methods collection.\n':'# 研究资料（Zotero 同步）\n\n方法课集合已同步 2 篇新增文献。\n'},
+  {id:'lib-2',title:'方法课笔记.pdf',src:en?'PDF document · 2.4 MB · Reliability audit notes':'PDF 文档 · 2.4 MB · 问卷信度核查批注',time:en?'Yesterday':'昨天',mime:'application/pdf',content:en?'Reliability audit notes — PDF summary preview.\n':'问卷信度核查批注（PDF 文档摘要）。\n'},
+  {id:'lib-3',title:'前端验收记录.md',src:en?'Markdown document · R3 desktop closure checklist':'Markdown 文档 · R3 对齐核查记录',time:en?'Today':'今天',mime:'text/markdown',content:'# 前端验收记录\n\n- R2 frozen layout\n- DSH right pane preview\n'},
+  {id:'lib-4',title:'meeting_note.m4a',src:en?'Audio attachment preserved (ASR deferred)':'音频附件上传保留（首发 ASR 延后）',time:'2.4 MB',mime:'audio/mp4'}
+ ];
+}
+
 function libraryEmptyHTML(){
  const en=document.documentElement.lang.toLowerCase().startsWith('en');
- const items=Array.isArray(FEED)&&FEED.length?FEED:[
-  {id:'lib-1',title:en?'Research Materials (Zotero Sync)':'研究资料（Zotero 同步）',src:en?'2 newly synced papers · Methods collection':'2 篇新增文献 · 方法课集合',time:en?'Today':'今天'},
-  {id:'lib-2',title:'方法课笔记.pdf',src:en?'PDF document · 2.4 MB · Reliability audit notes':'PDF 文档 · 2.4 MB · 问卷信度核查批注',time:en?'Yesterday':'昨天'},
-  {id:'lib-3',title:'前端验收记录.md',src:en?'Markdown document · R3 desktop closure checklist':'Markdown 文档 · R3 对齐核查记录',time:en?'Today':'今天'},
-  {id:'lib-4',title:'meeting_note.m4a',src:en?'Audio attachment preserved (ASR deferred)':'音频附件上传保留（首发 ASR 延后）',time:'2.4 MB'}
- ];
+ const items=getLibraryItems(en);
  return `<div class="device-page library-page" data-r2-library-view="true">`+
   `<h2>${en?'Library':'资料库'}</h2>`+
   `<p class="desc">${en?'Centralized view of session attachments, Zotero papers, and study notes.':'集中查看会话附件、Zotero 同步文献与研究资料。'}</p>`+
@@ -1558,6 +1580,7 @@ function runsHTML(owners){ const rs=RUNS.filter(r=>owners.includes(r.owner)); co
 function poolsHTML(){ return POOLS.map(p=>`<div class="pool"><b>${esc(p.n)}</b><span>剩 ${p.v}%</span><div class="meter ${p.v<25?'low':''}"><i style="width:${p.v}%"></i></div><small>${esc(p.note)}</small></div>`).join('') }
 function renderPanel(){
  const B=$('#p-body'); if(!B) return;
+ if($('#app')?.dataset?.dshResourceOpen==='true'&&!panelSub){ applyCalm(); scheduleSyncShellState(); return; }
  const subChanged=panelSub!==lastPanelSub; lastPanelSub=panelSub;
  const subBack=$('#sub-back'); if(subBack) subBack.hidden=!panelSub||panelSub==='settings';
  $('#panel')?.classList?.toggle('in-detail',!!panelSub&&panelSub!=='settings');
@@ -2248,6 +2271,7 @@ async function handleAction(e){
    panelSub=null; renderPanel(); openPanel(); break;
   }
   case 'panel-close': {
+   if($('#app')?.dataset?.dshResourceOpen==='true'){ await getMimiResourceController(ctx)?.closeAll?.(); }
    if(!isSmall()&&panelSub){ panelSub=null; if(document.documentElement.dataset.mimiDesktopNative==='macos') delete document.documentElement.dataset.mimiNativeSettings; renderPanel(); applyCalm(); break }
    if(!isSmall()){
     manualBackstageByView.set(view,'collapsed');
@@ -2267,7 +2291,27 @@ async function handleAction(e){
   case 'font': { FONT=id; if(id==='kai'&&!document.getElementById('kai-css')){ const l=document.createElement('link'); l.id='kai-css'; l.rel='stylesheet'; ctx.ui.toast('离线字体使用系统回退') } document.documentElement.dataset.font=id; renderPanel(); break }
   case 'del-mem': MEMORY.splice(MEMORY.findIndex(x=>x.id===id),1); renderPanel(); break;
   case 'add-mem': if(!isWide()) closePanel(); input.value='记住：'; grow(); input.focus(); input.setSelectionRange(3,3); break;
-  case 'feed': panelSub='feed:'+id; renderPanel(); showPanelWide(); renderList(); break;
+  case 'feed': {
+   const f=FEED.find(x=>x.id===id);
+   const libItem=f||getLibraryItems().find(x=>x.id===id)||null;
+   const ctrl=ensureDshResourceController();
+   const isDocItem=Boolean(libItem&&(libItem.uri||libItem.mime||/\.(?:pdf|md|txt|py|js|ts|json|yaml|yml|csv|html|htm|svg|png|jpe?g|webp|mp3|m4a|mp4|zip|docx|pptx|xlsx)$/i.test(libItem.title||'')));
+   if(ctrl&&(libItem?.uri||view==='a2'||!f||isDocItem)){
+    if(libItem?.uri){ await ctrl.openResource(libItem.uri); renderList(); break; }
+    if(libItem?.url&&!libItem?.summary){ await ctrl.openResource(libItem.url,{title:libItem.title}); renderList(); break; }
+    if(libItem){
+     const uri=ctrl.registerArtifact({
+      id:`lib:${libItem.id}`,
+      name:libItem.title||libItem.id,
+      mime:libItem.mime||(libItem.url?'text/markdown':'text/plain'),
+      content:libItem.content||libItem.summary||(libItem.points?`${libItem.title}\n\n${libItem.points.map((p,i)=>`${i+1}. ${p}`).join('\n')}`:`${libItem.title}\n${libItem.src||''}`),
+      preview_url:libItem.url||null,
+     });
+     if(uri){ await ctrl.openResource(uri); renderList(); break; }
+    }
+   }
+   panelSub='feed:'+id; renderPanel(); showPanelWide(); renderList(); break;
+  }
   case 'goal': panelSub='goal:'+id; renderPanel(); break;
   case 'new-goal': panelSub='new-goal'; renderPanel(); break;
   case 'mark-read': FEED.forEach(f=>f.unread=false); renderPanel(); break;
@@ -2308,7 +2352,16 @@ async function handleAction(e){
   case 'hold': { const t=TASKS.find(x=>x.id===id); if(t){ t.hold=true; logTo('c0','先放着 '+t.name); push(view,{who:'c0',text:`${t.name} 先放着，不再自动重试。`}); observeTaskTransitions(TASKS); } renderThread(); renderPanel(); renderList(); break }
   case 'wstop': { const t=TASKS.find(x=>x.id===id); if(t){ t.hold=true; t.stuck=false; logTo('c0','停止 '+t.name); observeTaskTransitions(TASKS); renderPanel(); renderList(); break } const w=WORKERS.find(x=>x.id===id); if(w){ w.st='done'; w.what='已停掉'; logTo('c0','停掉 '+w.pkg); panelSub='workers'; renderPanel(); renderList(); } break }
   case 'manage-members': manageMembers=!manageMembers; renderPanel(); break;
-  case 'art': panelPrev=panelSub&&!panelSub.startsWith('art:')?panelSub:null; panelSub='art:'+id; renderPanel(); openPanel(); break;
+  case 'art': {
+   const ctrl=ensureDshResourceController();
+   const artUri=b?.dataset?.mimiResource||b?.dataset?.mimiResourceUri||'';
+   if(ctrl&&artUri){ await ctrl.openResource(artUri); break; }
+   if(ctrl&&Object.hasOwn(ARTS,id)){
+    const uri=ctrl.registerArtifact({id:`proto-art:${id}`,name:id,content:ARTS[id]??''});
+    if(uri){ await ctrl.openResource(uri); break; }
+   }
+   panelPrev=panelSub&&!panelSub.startsWith('art:')?panelSub:null; panelSub='art:'+id; renderPanel(); showPanelWide(); break;
+  }
   case 'routine': { const r=ROUTINES.find(x=>x.id===id); r.on=!r.on; renderPanel(); break }
   case 'member': { const g=grp(view); if(id==='c0') break; const i=g.members.indexOf(id); i>=0?g.members.splice(i,1):g.members.push(id); renderPanel(); renderHead(); renderList(); break }
   case 'task': { const t=TASKS.find(x=>x.id===id), v=b.dataset.v;
@@ -2339,6 +2392,7 @@ async function handleAction(e){
 document.addEventListener('click',handleAction);
 const stopMascotMotion=mountMascotMotion($('#app'));
 const stopLoopMotion=mountLoopMotion($('#app'));
+ensureDshResourceController();
 // Static shell chrome is updated in place so drafts, open controls and focus survive.
 const shellChrome = [
  ['#roster','aria-label','名单','Roster'],

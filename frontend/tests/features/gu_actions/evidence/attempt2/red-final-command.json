@@ -1,9 +1,0 @@
-{
-  "command": [
-    "node",
-    "tests/features/gu_actions/run-await-control.mjs",
-    "red"
-  ],
-  "cwd": "/Users/run176504/Documents/Codex/ui26/U14",
-  "exit": 1
-}

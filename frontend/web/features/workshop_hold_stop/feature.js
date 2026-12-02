@@ -185,11 +185,12 @@ function renderRoster(ctx, state) {
   const button = ctx.root?.querySelector('.wsum');
   if (!button) return;
   const running = state.workers.filter(w => w.state === 'RUNNING').length;
+  const stuck = state.workers.filter(w => w.st === 'stuck').length;
   const unknown = state.workers.filter(w => w.state === 'UNKNOWN').length;
   const cancelling = state.workers.filter(w => w.state === 'CANCEL_REQUESTED').length;
   const title = button.querySelector('.t b'), status = button.querySelector('.s');
   if (title) title.textContent = say(`${state.workers.length} 个 worker`,`${state.workers.length} workers`);
-  if (status?.firstChild?.nodeType === 3) status.firstChild.nodeValue = say(`${running} 在跑 · ${cancelling} 取消中 · ${unknown} UNKNOWN`,`${running} running · ${cancelling} cancelling · ${unknown} UNKNOWN`);
+  if (status?.firstChild?.nodeType === 3) status.firstChild.nodeValue = say(`${running} 在跑${stuck ? ` · ${stuck} 卡住` : ''} · ${cancelling} 取消中 · ${unknown} UNKNOWN`,`${running} running${stuck ? ` · ${stuck} blocked` : ''} · ${cancelling} cancelling · ${unknown} UNKNOWN`);
   button.title = `${state.snapshot.source} · ${new Date(state.snapshot.observed_at * 1000).toLocaleString()}${state.error ? say(' · 旧观察',' · stale observation') : ''}`;
   button.querySelectorAll('.bars i').forEach((bar, i) => bar.classList.toggle('on', i < running));
 }
@@ -210,6 +211,7 @@ export default {
     const controller = createController(ctx, {repoId: ctx.root?.dataset.workshopRepoId,
       render: state => {renderFeature(ctx, state); renderRoster(ctx, state);}});
     instances.set(ctx, controller);
+    const changedOff = ctx.on('workshop:changed', () => { void controller.refresh().catch(() => {}); });
     const off = ctx.on('shell:render-panel', () => renderFeature(ctx, controller.state()));
     // Use the existing renderer and its search/filter/group interactions. U17
     // augments only its own worker detail and task controls after the shell event.
@@ -226,7 +228,7 @@ export default {
       if(binding.configured && binding.repo_id) await controller.refresh(binding.repo_id);
       else {controller.unavailable(binding.reason || 'WORKSHOP_UNCONFIGURED');ctx.emit('workshop:error', {operation:'binding',error:new Error(binding.reason || 'WORKSHOP_UNCONFIGURED')});}
     } catch (error) { controller.unavailable(error.message);ctx.emit('workshop:error', {operation: 'binding', error}); }
-    return () => {ctx.root?.ownerDocument?.removeEventListener('mimi:language',onLanguage);stopCopy();controller.dispose(); off(); snapshotOff(); observer?.disconnect(); instances.delete(ctx);};
+    return () => {ctx.root?.ownerDocument?.removeEventListener('mimi:language',onLanguage);stopCopy();controller.dispose(); changedOff(); off(); snapshotOff(); observer?.disconnect(); instances.delete(ctx);};
   },
   actions: {hold: invoke('hold'), wstop: invoke('stop'), 'workshop:resume': invoke('resume'),
     'workshop:inspect': invoke('inspect'), 'workshop:release': invoke('release'),

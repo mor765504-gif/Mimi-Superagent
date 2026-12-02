@@ -45,8 +45,7 @@ class LifecycleTest(unittest.TestCase):
  def test_stop_targets_original_run(self):
   a=self.call('stop');self.assertEqual(a['run_status'],'stopping');self.assertEqual(a['status'],'pending')
  def test_failure_is_not_success_and_irreversible_is_truthful(self):
-  def fail(args):raise RuntimeError('test failure')
-  self.service.bind_action('test-write',fail)
+  self.service.bind_action('test-write',lambda args:{'receipt_id':'fail1','status':'failed'})
   self.call(choice='once');a=self.service.execute('a1');self.assertEqual(a['status'],'failed');self.assertEqual(a['receipt']['status'],'failed')
   a=self.call('undo','undo',a['version']);self.assertEqual(a['undo']['status'],'irreversible');self.assertEqual(a['status'],'failed')
  def test_restart_never_replays_uncertain_execution(self):
@@ -72,6 +71,12 @@ class FailureBoundaryTest(unittest.TestCase):
  def test_native_success_cannot_override_failed_action_receipt(self):
   self.service.bind_action('test-write',lambda args:{'receipt_id':'failed1','status':'failed'})
   self.call(choice='once');a=self.service.execute('a1');self.assertEqual(a['status'],'failed')
+ def test_action_exception_is_unknown_and_blocks_premature_undo(self):
+  def boom(args):raise RuntimeError('test failure')
+  self.service.bind_action('test-write',boom)
+  self.call(choice='once');a=self.service.execute('a1')
+  self.assertEqual(a['status'],'unknown');self.assertEqual(a['receipt']['status'],'unknown');self.assertIsNone(a['receipt']['receipt_id'])
+  a=self.call('undo','u-unknown',a['version']);self.assertEqual(a['undo']['status'],'unknown');self.assertEqual(a['status'],'unknown')
  def test_room_and_payload_immutability(self):
   with self.assertRaises(patch.ApprovalError):
    self.service.register_pending(self.identity,approval_id='room',request_id='qr',session_id='s1',run_id='rr',message_id='mr',summary='room',allowed_choices=['once','always','deny'],deadline=120,action_kind='test-write',action_args={},room=True)

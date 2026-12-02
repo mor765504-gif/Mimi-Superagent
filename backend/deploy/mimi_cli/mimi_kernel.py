@@ -193,19 +193,25 @@ def patch_window_conversation_source(source):
     prior_block = block.replace('    if binding is None or desktop is None:\n        agent._mimi_window_tool_guard = None\n', '')
     old = '    with memory_evidence_scope(agent, binding), _media_cm:\n'
     prior = '    with memory_evidence_scope(agent, binding), _media_cm, desktop_cm:\n'
-    current = '    with operation_scope(binding), memory_evidence_scope(agent, binding), _media_cm, desktop_cm:\n'
+    base_current = '    with operation_scope(binding), memory_evidence_scope(agent, binding), _media_cm, desktop_cm:\n'
+    chat_current = (
+        '    with operation_scope(binding), memory_evidence_scope(agent, binding), '
+        '_media_cm, desktop_cm, chat_app_capture(binding, turn, agent):\n'
+    )
+    target = chat_current if 'def chat_app_capture(' in source else base_current
     if block not in source:
         if source.count(prior_block) == 1:
             source = source.replace(prior_block, block, 1)
         elif source.count(old) == 1 and 'desktop_cm' not in source:
-            source = source.replace(old, block + current, 1)
+            source = source.replace(old, block + target, 1)
         else:
             raise ValueError('unsupported_window_conversation_seam')
-    if prior in source:
-        source = source.replace(prior, current, 1)
+    for legacy_scope in (prior, base_current):
+        if legacy_scope != target and legacy_scope in source:
+            source = source.replace(legacy_scope, target)
     source = source.replace('        with operation_scope(binding), gateway_turn(binding.runner, turn, agent):',
-                            '        with gateway_turn(binding.runner, turn, agent):', 1)
-    if source.count(current) != 1 or source.count('        with gateway_turn(binding.runner, turn, agent):') != 1:
+                            '        with gateway_turn(binding.runner, turn, agent):')
+    if source.count(target) != 1 or source.count('        with gateway_turn(binding.runner, turn, agent):') != 1:
         raise ValueError('unsupported_window_conversation_scope')
     compile(source, 'ui26_native_turn.py', 'exec')
     return source

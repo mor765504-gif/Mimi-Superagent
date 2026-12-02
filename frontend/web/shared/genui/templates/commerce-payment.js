@@ -534,30 +534,10 @@ export function validateCommercePaymentBlock(block, deps = {}) {
   };
 }
 
-const CARD_BRAND_SVGS = Object.freeze({
-  visa:
-    '<svg class="gu-card-brand-svg" viewBox="0 0 38 24" width="34" height="22" aria-hidden="true" focusable="false">' +
-    '<rect x="0.5" y="0.5" width="37" height="23" rx="4" fill="#1A1F71" stroke="rgba(255,255,255,0.22)"/>' +
-    '<path d="M6.5 7.2L8.7 15.5H10.5L12.7 7.2H10.8L9.6 12.7L8.4 7.2H6.5Z" fill="#FFFFFF"/>' +
-    '<path d="M13.9 7.2H15.8V15.5H13.9V7.2Z" fill="#FFFFFF"/>' +
-    '<path d="M22.1 8.8C21.5 8.5 20.9 8.3 20.2 8.3C19.5 8.3 19.1 8.6 19.1 9.0C19.1 9.5 19.7 9.7 20.6 10.1C21.9 10.6 22.7 11.3 22.7 12.6C22.7 14.4 21.3 15.6 19.2 15.6C18.2 15.6 17.4 15.4 16.8 15.0L17.3 13.5C17.9 13.8 18.6 14.1 19.3 14.1C20.1 14.1 20.7 13.7 20.7 13.0C20.7 12.4 20.2 12.1 19.1 11.7C17.8 11.2 17.1 10.5 17.1 9.3C17.1 7.8 18.4 6.9 20.3 6.9C21.2 6.9 22.0 7.1 22.5 7.4L22.1 8.8Z" fill="#FFFFFF"/>' +
-    '<path d="M26.7 7.2L23.4 15.5H25.3L25.9 13.9H28.8L29.3 15.5H31.2L28.5 7.2H26.7ZM26.5 12.4L27.4 9.5L28.3 12.4H26.5Z" fill="#FFFFFF"/>' +
-    '<rect x="4" y="18.2" width="30" height="2" rx="1" fill="#F7B600"/>' +
-    '</svg>',
-  mastercard:
-    '<svg class="gu-card-brand-svg" viewBox="0 0 38 24" width="34" height="22" aria-hidden="true" focusable="false">' +
-    '<rect x="0.5" y="0.5" width="37" height="23" rx="4" fill="#1B1F28" stroke="rgba(255,255,255,0.18)"/>' +
-    '<circle cx="14.2" cy="12" r="6.8" fill="#EB001B"/>' +
-    '<circle cx="23.8" cy="12" r="6.8" fill="#F79E1B"/>' +
-    '<path d="M19 7.18A6.8 6.8 0 0 1 19 16.82A6.8 6.8 0 0 1 19 7.18Z" fill="#FF5F00"/>' +
-    '</svg>',
-  unionpay:
-    '<svg class="gu-card-brand-svg" viewBox="0 0 38 24" width="34" height="22" aria-hidden="true" focusable="false">' +
-    '<rect x="0.5" y="0.5" width="37" height="23" rx="4" fill="#F8FAFC" stroke="rgba(24,28,38,0.16)"/>' +
-    '<path d="M6.5 4.2H16.0L13.0 19.8H3.5Z" fill="#E21836"/>' +
-    '<path d="M15.6 4.2H25.1L22.1 19.8H12.6Z" fill="#00447C"/>' +
-    '<path d="M24.7 4.2H34.5L31.5 19.8H21.7Z" fill="#007B84"/>' +
-    '</svg>',
+const CARD_BRAND_ICONS = Object.freeze({
+  visa: '/web/assets/icons/payment/creditcard_visa.png',
+  mastercard: '/web/assets/icons/payment/creditcard_mastercard.png',
+  unionpay: '/web/assets/icons/payment/unionpay.png',
 });
 
 function formatCardBrandLabel(brand, en = language() === 'en') {
@@ -569,13 +549,14 @@ function formatCardBrandLabel(brand, en = language() === 'en') {
 }
 
 /**
- * Render a non-interactive card network SVG badge (`<span><svg>...</svg></span>`)
- * for Visa, Mastercard, or UnionPay without external URLs.
+ * Render a non-interactive card network PNG badge (`<span><img ...></span>`)
+ * served from same-origin `/web/assets/icons/payment/...` (app.py serves static
+ * files strictly under `/web/`).
  */
 export function renderCardBrandBadgeHTML(brand, opts = {}) {
   const b = String(brand || '').trim().toLowerCase();
-  const svg = CARD_BRAND_SVGS[b];
-  if (!svg) return '';
+  const iconSrc = CARD_BRAND_ICONS[b];
+  if (!iconSrc) return '';
   const en = typeof opts.en === 'boolean' ? opts.en : language() === 'en';
   const label = opts.label || formatCardBrandLabel(b, en);
   const showLabel = opts.showLabel === true;
@@ -585,7 +566,9 @@ export function renderCardBrandBadgeHTML(brand, opts = {}) {
     `gu-card-brand-${b}`,
     compact ? 'is-compact' : '',
   ].filter(Boolean).join(' ');
-  return `<span class="${cls}" data-card-brand-badge="${esc(b)}">${svg}${showLabel ? `<span class="gu-card-brand-label">${esc(label)}</span>` : ''}</span>`;
+  const width = compact ? 30 : 34;
+  const height = compact ? 19 : 22;
+  return `<span class="${cls}" data-card-brand-badge="${esc(b)}"><img class="gu-card-brand-img" src="${esc(iconSrc)}" alt="" width="${width}" height="${height}" decoding="async" draggable="false" aria-hidden="true">${showLabel ? `<span class="gu-card-brand-label">${esc(label)}</span>` : ''}</span>`;
 }
 
 function formatPaymentMethodDisplay(brand, last4) {

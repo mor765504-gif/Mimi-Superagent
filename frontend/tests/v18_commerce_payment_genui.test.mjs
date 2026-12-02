@@ -857,18 +857,24 @@ test('WP-1C payment-sandbox.css defines modal scrim, dialog, brand grid, form in
   }
 });
 
-test('WP-1C renders inline card network SVG logos across UserTakeoverGate, PaymentSandbox modal, and PaymentReceipt without external URLs', () => {
-  // 1. renderCardBrandBadgeHTML emits self-closing inline SVG inside non-interactive <span>
-  for (const [brand, colorHex] of [['visa', '#1A1F71'], ['mastercard', '#EB001B'], ['unionpay', '#E21836']]) {
+test('WP-1C renders same-origin card network PNG logos across UserTakeoverGate, PaymentSandbox modal, and PaymentReceipt without external URLs', () => {
+  // 1. renderCardBrandBadgeHTML emits same-origin <img> PNG inside non-interactive <span> (served under /web/assets/)
+  for (const [brand, fileName] of [
+    ['visa', 'creditcard_visa.png'],
+    ['mastercard', 'creditcard_mastercard.png'],
+    ['unionpay', 'unionpay.png'],
+  ]) {
+    const assetPath = resolve(new URL(`../web/assets/icons/payment/${fileName}`, import.meta.url).pathname);
+    const pngBytes = readFileSync(assetPath);
+    assert.ok(pngBytes.length > 0 && pngBytes[0] === 0x89 && pngBytes[1] === 0x50, `Expected valid PNG file at ${assetPath}`);
     const badge = renderCardBrandBadgeHTML(brand, { compact: true });
     assert.match(badge, new RegExp(`^<span[^>]+data-card-brand-badge="${brand}"`));
-    assert.match(badge, /<svg[^>]+class="gu-card-brand-svg"/);
-    assert.ok(badge.includes(colorHex), `Expected ${brand} brand color ${colorHex}`);
-    assert.doesNotMatch(badge, /https?:\/\/|<img|<button|<input/i);
+    assert.match(badge, new RegExp(`<img[^>]+class="gu-card-brand-img"[^>]+src="/web/assets/icons/payment/${fileName}"`));
+    assert.doesNotMatch(badge, /https?:\/\/|<svg|<button|<input/i);
   }
   assert.equal(renderCardBrandBadgeHTML('unknown-network'), '');
 
-  // 2. UserTakeoverGate renders all 3 card network SVG logos alongside Visa / Mastercard / 银联 UnionPay
+  // 2. UserTakeoverGate renders all 3 card network PNG logos alongside Visa / Mastercard / 银联 UnionPay
   const gate = signCommercePayload({
     type: 'UserTakeoverGate',
     order_ref: 'ord-logos-1',
@@ -892,7 +898,7 @@ test('WP-1C renders inline card network SVG logos across UserTakeoverGate, Payme
   assert.match(renderedGate.html, /class="gu-btn gu-btn-primary"/);
   assert.ok(renderedGate.html.includes('Visa / Mastercard / 银联 UnionPay'));
 
-  // 3. PaymentSandbox modal wraps dialog in .gu-ps-dialog, shows SVG logos in .gu-ps-brands, and closes cleanly on scrim click
+  // 3. PaymentSandbox modal wraps dialog in .gu-ps-dialog, shows PNG logos in .gu-ps-brands, and closes cleanly on scrim click
   const doc = createPaymentTestDom('zh-CN');
   const root = doc.createElement('div');
   doc.body.append(root);
@@ -911,7 +917,7 @@ test('WP-1C renders inline card network SVG logos across UserTakeoverGate, Payme
     for (const b of ['visa', 'mastercard', 'unionpay']) {
       const btn = dialog.querySelector(`.gu-ps-brands [data-brand-option="${b}"]`);
       assert.ok(btn, `Expected brand button ${b}`);
-      assert.ok(btn.querySelector(`[data-card-brand-badge="${b}"] svg`), `Expected SVG logo inside ${b} button`);
+      assert.ok(btn.querySelector(`[data-card-brand-badge="${b}"] img.gu-card-brand-img`), `Expected PNG img logo inside ${b} button`);
     }
     const panInput = dialog.querySelector('input[name="card_number"]');
     panInput.value = '4111111111110006';
@@ -926,7 +932,7 @@ test('WP-1C renders inline card network SVG logos across UserTakeoverGate, Payme
     controller.dispose();
   }
 
-  // 4. PaymentReceipt renders matched brand SVG logo alongside brand label + last4 with zero interactive controls
+  // 4. PaymentReceipt renders matched brand PNG logo alongside brand label + last4 with zero interactive controls
   const receipt = signCommercePayload({
     type: 'PaymentReceipt',
     receipt_id: 'rcpt-logo-1',

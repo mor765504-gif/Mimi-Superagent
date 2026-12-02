@@ -149,6 +149,7 @@ class CatalogPluginEntry:
     capabilities: list[CatalogCapabilityEntry] = field(default_factory=list)
     resources: list[dict[str, Any]] = field(default_factory=list)
     descriptor: dict[str, Any] | None = None
+    healthy_probe: bool = False
     probe_observed_at: str | None = None
     last_error: dict[str, Any] | None = None
     active_version: str | None = None
@@ -184,6 +185,17 @@ class CatalogPluginEntry:
             )
 
     def to_dict(self, *, include_capabilities: bool = True) -> dict[str, Any]:
+        callable_caps = (
+            [c.raw_tool_name for c in self.capabilities]
+            if (
+                self.enabled
+                and self.active_grant
+                and "revoked" not in self.projection_flags
+                and self.runtime_state == "ready"
+                and self.healthy_probe
+            )
+            else []
+        )
         out: dict[str, Any] = {
             "plugin_id": self.plugin_id,
             "installation_id": self.installation_id,
@@ -199,10 +211,12 @@ class CatalogPluginEntry:
             "runtime_state": self.runtime_state,
             "enabled": bool(self.enabled),
             "active_grant": bool(self.active_grant),
+            "healthy_probe": bool(self.healthy_probe),
             "projection_flags": list(self.projection_flags),
             "raw_provider_id": self.raw_provider_id,
             "raw_server_id": self.raw_server_id,
             "callable_capability_count": len(self.capabilities),
+            "callable_capabilities": callable_caps,
             "resource_count": len(self.resources),
         }
         if self.display_alias is not None:
@@ -303,6 +317,7 @@ class PluginInventory:
             if entry is not None:
                 entry.capabilities = []
                 entry.runtime_state = runtime_state
+                entry.healthy_probe = False
                 if enabled is not None:
                     entry.enabled = bool(enabled)
                 if active_grant is not None:

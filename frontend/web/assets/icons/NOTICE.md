@@ -17,3 +17,7 @@ See `manifest.json` and `import-receipt-unified-20261201.json` for exact per-ico
 ## 2026-12-01 pinned additions
 
 Seven Lobe brand SVGs and six Lucide functional SVGs were directly copied from the existing pinned upstream commits; see the two import receipts and the per-icon manifest. Complete upstream license texts are under `licenses/`. Lucide's LICENSE also includes MIT notices for Feather-derived icons. TheSVG's repository MIT license covers the codebase; brand assets may have individual licenses and trademark requirements. Check each asset's upstream metadata and brand guidelines before expanding or publishing the pack; do not infer a blanket MIT license for every brand. No complete upstream pack import is claimed here. Exact `codex` alias compatibility is retained; `codex-agent` selects the new dedicated Codex SVG. No UI or packaged-product test has been run for this import.
+
+## Payment Card Network PNGs (`payment/`)
+
+- **Elepay Payment Logos** (`elestyle/elepay-payment-logos`, commit `1d2caa44bc7782034959552f8c016e64c92953da`) — `creditcard_visa.png`, `creditcard_mastercard.png`, `unionpay.png`. No formal OSI `LICENSE` file in upstream; upstream README grants commercial use with third-party trademark disclaimer. See `payment/THIRD_PARTY_NOTICES.md` for exact SHA-256 digests and full upstream notice text.

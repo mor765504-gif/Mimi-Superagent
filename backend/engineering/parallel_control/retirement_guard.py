@@ -87,9 +87,40 @@ RETIRED_DUPLICATE_TREES: tuple[str, ...] = (
     'research',
 )
 
+RETIRED_FRONTEND_EVIDENCE_DIRS: tuple[str, ...] = (
+    'frontend/tests/features/attachments/evidence',
+    'frontend/tests/features/groups/evidence',
+    'frontend/tests/features/gu_actions/evidence',
+    'frontend/tests/features/gu_renderer/ci_fixture/evidence',
+    'frontend/tests/features/gu_renderer/evidence',
+    'frontend/tests/features/mimi_feed_source/evidence',
+    'frontend/tests/features/mimi_feed_state/evidence',
+    'frontend/tests/features/mimi_goals/evidence',
+    'frontend/tests/features/mimi_today_brief/evidence',
+    'frontend/tests/features/notifications/evidence',
+    'frontend/tests/features/org_actual/evidence',
+    'frontend/tests/features/org_formal/evidence',
+    'frontend/tests/features/preferences/c0_native_host/evidence',
+    'frontend/tests/features/preferences/evidence',
+    'frontend/tests/features/workshop_flags/evidence',
+    'frontend/tests/features/workshop_redo/evidence',
+)
+
+ALLOWED_TEST_REFERENCED_EVIDENCE_DIRS: frozenset[str] = frozenset({
+    'frontend/tests/features/asr/evidence',
+    'frontend/tests/features/chat_feedback/evidence',
+    'frontend/tests/features/mimi_tasks/evidence',
+    'frontend/tests/features/target_role/evidence',
+    'frontend/tests/features/workshop_accept/evidence',
+    'frontend/tests/features/workshop_hold_stop/evidence',
+})
+
+MAX_FRONTEND_EVIDENCE_TOTAL_BYTES: int = 15 * 1024 * 1024  # 15 MiB ceiling for remaining test-referenced fixtures
+
 BOUNDED_EXCEPTION_PREFIXES: tuple[str, ...] = (
     'docs/history/guidance-20261111/',
     'docs/history/retirement-20261129/',
+    'docs/history/retirement-20261202/',
     'evals/jeon_eval/',
 )
 
@@ -407,6 +438,43 @@ def audit_retirement_invariants(
         'ok': len(ret10_violations) == 0,
         'module': 'deploy/mimi_cli/mimi_maintenance_daemon.py',
         'violations': ret10_violations,
+    }
+
+    # 6b. C01: Retired frontend historical evidence trees must not resurrect, and active evidence stays bounded
+    ev_violations: list[str] = []
+    resurrected_ev_dirs: list[str] = []
+    if require_retired_dirs_removed:
+        for ev_rel in RETIRED_FRONTEND_EVIDENCE_DIRS:
+            ev_path = root / ev_rel
+            if ev_path.exists() and (not ev_path.is_dir() or any(ev_path.rglob('*'))):
+                resurrected_ev_dirs.append(ev_rel)
+                ev_violations.append(f'RETIRED_EVIDENCE_DIR_RESURRECTED:{ev_rel}')
+    fe_features_root = root / 'frontend' / 'tests' / 'features'
+    active_ev_bytes = 0
+    unexpected_ev_dirs: list[str] = []
+    if fe_features_root.is_dir():
+        for ev_dir in sorted(fe_features_root.rglob('evidence')):
+            if not ev_dir.is_dir():
+                continue
+            rel_ev = ev_dir.relative_to(root).as_posix()
+            dir_bytes = sum(p.stat().st_size for p in ev_dir.rglob('*') if p.is_file())
+            active_ev_bytes += dir_bytes
+            if rel_ev not in ALLOWED_TEST_REFERENCED_EVIDENCE_DIRS and rel_ev not in RETIRED_FRONTEND_EVIDENCE_DIRS and dir_bytes > 0:
+                unexpected_ev_dirs.append(rel_ev)
+                ev_violations.append(f'UNDECLARED_FRONTEND_EVIDENCE_DIR:{rel_ev}')
+    if active_ev_bytes > MAX_FRONTEND_EVIDENCE_TOTAL_BYTES:
+        ev_violations.append(
+            f'FRONTEND_EVIDENCE_BUDGET_EXCEEDED:{active_ev_bytes}>{MAX_FRONTEND_EVIDENCE_TOTAL_BYTES}'
+        )
+    violations.extend(ev_violations)
+    checks['frontend_evidence_hygiene'] = {
+        'ok': len(ev_violations) == 0,
+        'retired_dirs_checked': len(RETIRED_FRONTEND_EVIDENCE_DIRS),
+        'resurrected_dirs': resurrected_ev_dirs,
+        'unexpected_dirs': unexpected_ev_dirs,
+        'active_evidence_bytes': active_ev_bytes,
+        'max_evidence_bytes': MAX_FRONTEND_EVIDENCE_TOTAL_BYTES,
+        'violations': ev_violations,
     }
 
     # 7. Bounded legitimate exceptions inventory (never flagged as violations)

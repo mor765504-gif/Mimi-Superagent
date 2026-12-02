@@ -445,7 +445,7 @@ export function mountCapabilityCenter(ctx) {
           ctx.ui?.toast?.(mapUserError(connErr, { lang: language(doc) }));
         }
       } else {
-        ctx.ui?.toast?.(mapUserError(err, { lang: language(doc), fallbackZh: '请通过手动配置路径完成授权', fallbackEn: 'Complete setup via manual fallback path' }));
+        ctx.ui?.toast?.(mapUserError(err, { lang: language(doc), fallbackZh: '请通过手动配置完成授权', fallbackEn: 'Complete setup manually' }));
       }
     }
     render();
@@ -476,7 +476,7 @@ export function mountCapabilityCenter(ctx) {
         await refreshFromHost();
         return null;
       }
-      ctx.ui?.toast?.(mapUserError(err, { lang: language(doc), fallbackZh: '状态回读失败，请重试', fallbackEn: 'Status readback failed. Please retry.' }));
+      ctx.ui?.toast?.(mapUserError(err, { lang: language(doc), fallbackZh: '暂时无法获取最新状态，请重试', fallbackEn: 'Could not check status. Please retry.' }));
       render();
       throw err;
     }
@@ -509,10 +509,10 @@ export function mountCapabilityCenter(ctx) {
           disconnectReceipt = await ctx.dispatch('connect', { id: rowId, operation: 'disconnect' });
           disconnected = true;
         } catch (connErr) {
-          ctx.ui?.toast?.(say('撤权失败：', 'Revoke failed: ') + mapUserError(connErr, { lang: language(doc), fallbackZh: '请重试或使用手动配置路径', fallbackEn: 'please retry or use manual fallback' }));
+          ctx.ui?.toast?.(say('撤权失败：', 'Revoke failed: ') + mapUserError(connErr, { lang: language(doc), fallbackZh: '请重试或手动配置', fallbackEn: 'please retry or configure manually' }));
         }
       } else {
-        ctx.ui?.toast?.(say('撤权失败：', 'Revoke failed: ') + mapUserError(err, { lang: language(doc), fallbackZh: '请重试或使用手动配置路径', fallbackEn: 'please retry or use manual fallback' }));
+        ctx.ui?.toast?.(say('撤权失败：', 'Revoke failed: ') + mapUserError(err, { lang: language(doc), fallbackZh: '请重试或手动配置', fallbackEn: 'please retry or configure manually' }));
       }
       if (disconnected) {
         const current = disconnectReceipt?.current;

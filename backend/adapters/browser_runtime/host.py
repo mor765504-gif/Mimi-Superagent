@@ -22,7 +22,10 @@ from .engine import (
     EnvironmentTransportError,
     validate_environment_binding,
 )
-from .selkies_stream import SelkiesStreamManager, SelkiesTransportError
+from .selkies_stream import (
+    PointerTelemetryTracker, SelkiesStreamManager, SelkiesTransportError,
+    build_browser_pointer_batch,
+)
 from .takeover import AtomicSessionAuthority, HandoffCoordinator, redact_sensitive_data
 from .perception import PerceptionSnapshot, redact_sensitive_element
 
@@ -100,6 +103,13 @@ class BrowserHostService:
             raise ValueError('stale_browser_binding')
         if scope in self._bindings or any(v['authority'] is authority or v['bound'].engine is bound.engine for v in self._bindings.values()):
             raise ValueError('duplicate_browser_binding')
+        engine = bound.engine
+        tracker = getattr(getattr(engine, '_driver', engine), 'pointer_tracker', None)
+        if not isinstance(tracker, PointerTelemetryTracker):
+            tracker = PointerTelemetryTracker(
+                scene_generation=reference['generation'], window_generation=reference['generation'],
+            )
+        self.streams.bind_pointer(session_id, tracker)
         self._bindings[scope]=dict(
             scope=scope,
             bound=bound,
@@ -109,6 +119,8 @@ class BrowserHostService:
             close=close_callback,
             environment=env_binding,
             downloads=[],
+            pointer=tracker,
+            pointer_owner='agent' if reference['control_owner'] == reference['identity'] else 'human',
             lock=asyncio.Lock(),
             closing=False,
             uncertain=threading.Event(),
@@ -242,12 +254,183 @@ class BrowserHostService:
             raise _error(503, 'BROWSER_UNKNOWN') from None
 
     @staticmethod
+    def _pointer_handle(handle):
+        if type(handle) is not str or len(handle) != 32 or any(ch not in '0123456789abcdef' for ch in handle):
+            raise _error(400, 'BROWSER_BAD_REQUEST')
+
+    def _check_pointer_access(self, row, identity):
+        scope = row['binding']['scope']
+        if identity is not None and self._identity(identity) != scope[:2]:
+            raise _error(403, 'BROWSER_DENIED')
+        self._authorize(scope)
+
+    def _pointer_row(self, handle, generation, viewport, identity):
+        self._pointer_handle(handle)
+        if generation is not None and (type(generation) is not int or generation < 1):
+            raise _error(400, 'BROWSER_BAD_REQUEST')
+        row = self._handles.get(handle)
+        if row is None:
+            raise _error(410, 'BROWSER_HANDLE_EXPIRED')
+        self._check_pointer_access(row, identity)
+        fence = row['pointer_fence']
+        if self.clock() >= row['deadline']:
+            raise _error(410, 'BROWSER_HANDLE_EXPIRED')
+        if generation is not None and generation != fence['generation']:
+            raise _error(409, 'BROWSER_STALE')
+        if viewport is not None and viewport != row['binding']['viewport']:
+            raise _error(409, 'BROWSER_STALE')
+        return row, fence
+
+    def _read_pointer_batch(self, row, fence, since_seq, identity):
+        self._check_pointer_access(row, identity)
+        if type(since_seq) is not int or not 0 <= since_seq <= 9007199254740991:
+            raise _error(400, 'BROWSER_BAD_REQUEST')
+        binding = row['binding']
+        tracker = binding['pointer']
+        cursor = max(since_seq, fence['floor'])
+        events, dropped, snap = tracker.read(cursor, limit=256)
+        context = self.streams.pointer_context(binding['scope'][2], tracker)
+        owner, connected, mode = context or (binding['pointer_owner'], True, 'normal')
+
+        terminal = fence['terminal']
+        if terminal is not None:
+            event, owner, connected = terminal
+            if cursor > event['seq']:
+                raise _error(400, 'BROWSER_BAD_REQUEST')
+            # Once sealed, the old generation can drain only through its terminal.
+            events = [e for e in events if e['seq'] < event['seq']]
+            if len(events) < 256 and cursor < event['seq']:
+                events.append(event)
+            snap = tracker._snapshot(events[-1] if len(events) == 256 else event)
+            if snap['event_seq'] < event['seq']:
+                owner, connected = 'agent', True
+        elif cursor > snap['event_seq']:
+            raise _error(400, 'BROWSER_BAD_REQUEST')
+        elif self._unknown(binding) and snap['pointer']['state'] not in ('paused', 'disconnected'):
+            raise _error(503, 'BROWSER_UNKNOWN')
+        else:
+            # A disconnect or pause can be followed immediately by release/reconnect.
+            # An existing cursor still observes the first boundary before it ends.
+            for idx, event in enumerate(events):
+                if event['state'] in ('paused', 'disconnected'):
+                    events = events[:idx+1]
+                    snap = tracker._snapshot(event)
+                    connected = event['state'] != 'disconnected'
+                    owner = ('human' if event['source_kind'] == 'lifecycle' else owner) if connected else 'none'
+                    break
+            if snap['pointer']['state'] == 'disconnected':
+                owner, connected = 'none', False
+
+        return build_browser_pointer_batch(
+            handle=row['handle'], generation=fence['generation'], viewport=binding['viewport'],
+            owner=owner if connected else 'none', connected=connected, mode=mode,
+            snapshot=snap, events=events, dropped_move_count=dropped,
+        )
+
+    def _pointer_on_owner(self, fn, *args):
+        if self._owner_loop():
+            return fn(*args)
+        if not self.loop.is_running() or self.loop.is_closed():
+            raise _error(503, 'BROWSER_UNAVAILABLE')
+
+        async def read():
+            return fn(*args)
+
+        future = asyncio.run_coroutine_threadsafe(read(), self.loop)
+        try:
+            return future.result(self.timeout)
+        except FutureTimeout:
+            future.cancel()
+            raise _error(503, 'BROWSER_UNAVAILABLE') from None
+
+    def get_pointer_events(self, handle, *, generation=None, viewport=None, since_seq=0, identity=None):
+        """Drain a handle's generation-scoped events through the authorized owner loop."""
+        def read():
+            row, fence = self._pointer_row(handle, generation, viewport, identity)
+            return self._read_pointer_batch(row, fence, since_seq, identity)
+
+        return self._pointer_on_owner(read)
+
+    def subscribe_pointer(self, handle, *, generation=None, viewport=None, since_seq=0, identity=None):
+        """Return an initial batch, a blocking wake-up cursor, and a fenced reader."""
+        def subscribe():
+            row, fence = self._pointer_row(handle, generation, viewport, identity)
+            tracker = row['binding']['pointer']
+            subscription = tracker.subscribe()
+            try:
+                initial = self._read_pointer_batch(row, fence, since_seq, identity)
+            except BaseException:
+                subscription.close()
+                raise
+
+            def read(cursor):
+                return self._pointer_on_owner(self._read_pointer_batch, row, fence, cursor, identity)
+
+            def terminal(batch):
+                boundary = fence['terminal']
+                return boundary is not None and batch['event_seq'] >= boundary[0]['seq']
+
+            return initial, subscription, read, terminal
+
+        return self._pointer_on_owner(subscribe)
+
+    def _seal_pointer_handle(self, row, event, owner, connected):
+        fence = row['pointer_fence']
+        if fence['terminal'] is None:
+            fence['terminal'] = (event, owner, connected)
+
+    def _disconnect_pointer_handle(self, row):
+        tracker = row['binding']['pointer']
+        snap = tracker.snapshot()
+        # Handle disconnects are local to this preview and leave other handles valid.
+        event = {
+            **snap['pointer'], 'seq': snap['event_seq'] + 1,
+            'scene_generation': snap['scene_generation'], 'window_generation': snap['window_generation'],
+            'timestamp_ms': time.time_ns() // 1_000_000, 'monotonic_ms': time.monotonic_ns() / 1_000_000.0,
+            'state': 'disconnected', 'button_down': False, 'drag_origin': None,
+            'confirmed': True, 'action_id': 'disconnect_' + uuid.uuid4().hex, 'source_kind': 'lifecycle',
+        }
+        self._seal_pointer_handle(row, event, 'none', False)
+        tracker.notify()
+
+    def _publish_pointer_owner(self, binding, owner, generation=None):
+        tracker = binding['pointer']
+        previous = tracker.snapshot()['event_seq']
+        if generation is None and binding['pointer_owner'] == owner:
+            return
+        binding['pointer_owner'] = owner
+        action_id = 'control_' + uuid.uuid4().hex
+        sid = binding['scope'][2]
+        if self.streams.pointer_context(sid, tracker) is not None:
+            self.streams.sync_generation(sid, input_owner=owner, action_id=action_id, force_owner_event=True)
+        elif owner == 'human':
+            tracker.mark_paused(action_id=action_id, confirmed=True)
+        else:
+            tracker.sync_generations(reset_idle=True, action_id=action_id, confirmed=True)
+        event = tracker.read(previous, limit=1)[0][0]
+        for row in self._handles.values():
+            if row['binding'] is not binding:
+                continue
+            fence = row['pointer_fence']
+            if generation is not None and generation != fence['generation']:
+                self._seal_pointer_handle(row, event, owner, True)
+                row['pointer_fence'] = dict(generation=generation, floor=event['seq']-1, terminal=None)
+            elif generation is None:
+                # Fresh subscriptions after handoff start at the new owner boundary.
+                row['pointer_fence'] = dict(generation=fence['generation'], floor=event['seq']-1, terminal=None)
+
+    @staticmethod
     def _accepts_action_id(fn):
         try:
             params = inspect.signature(fn).parameters.values()
         except (TypeError, ValueError):
             return False
         return any(p.name == 'action_id' or p.kind == inspect.Parameter.VAR_KEYWORD for p in params)
+
+    async def _invoke_input(self, fn, *args):
+        if self._accepts_action_id(fn):
+            return await fn(*args, action_id='input_' + uuid.uuid4().hex)
+        return await fn(*args)
 
     @staticmethod
     async def _probe_engine_state(engine, *, allow_screenshot=True):
@@ -333,6 +516,7 @@ class BrowserHostService:
         env = binding.get('environment')
         env_id = env.environment_id if isinstance(env, BrowserEnvironmentBinding) else None
         owner = 'agent' if ref['control_owner'] == ref['identity'] else 'human'
+        self._publish_pointer_owner(binding, owner, ref['generation'])
         try:
             self.handoffs.record_takeover_control(
                 sid,
@@ -359,6 +543,7 @@ class BrowserHostService:
             if self._handles.get(handle) is not row:return
             if self.clock() < row['deadline']:
                 self._timer(row);return
+            self._disconnect_pointer_handle(row)
             self._handles.pop(handle,None)
             if self._unknown(binding):return
             current=await binding['authority'].query()
@@ -408,6 +593,8 @@ class BrowserHostService:
                 if len(self._handles)>=128:raise _error(503,'BROWSER_UNAVAILABLE')
                 handle=uuid.uuid4().hex;now=self.clock()
                 row=dict(handle=handle,actor='opaque:'+uuid.uuid4().hex,binding=binding,deadline=now+30,last_renew=now-10,owned_generation=None,timer=None)
+                row['pointer_fence'] = dict(generation=current['session']['generation'],
+                    floor=binding['pointer'].snapshot()['event_seq'], terminal=None)
                 self._handles[handle]=row;self._timer(row)
                 return self._state(binding,row,current,False)
         if operation in ('handoff_request','handoff_resume','handoff_cancel','handoff_status'):
@@ -416,9 +603,17 @@ class BrowserHostService:
             return await self._call_stream(operation, payload, principal, profile, ticket)
         if operation == 'downloads':
             return await self._call_downloads(payload,principal,profile,ticket)
-        if operation not in ('status','frame','takeover','release','renew','input','disconnect'):
+        if operation not in ('status','frame','takeover','release','renew','input','navigate','disconnect'):
             raise _error(400,'BROWSER_BAD_REQUEST')
         if operation=='status':self._fields(payload,('handle',))
+        elif operation=='navigate':
+            self._fields(payload,('handle','generation','url'))
+            nav_url=payload.get('url')
+            if type(nav_url) is not str or not nav_url or nav_url!=nav_url.strip() or len(nav_url)>2048 or '\0' in nav_url:
+                raise _error(400,'BROWSER_BAD_REQUEST')
+            parsed_nav=urlsplit(nav_url)
+            if parsed_nav.scheme not in ('http','https') or not parsed_nav.netloc:
+                raise _error(400,'BROWSER_BAD_REQUEST')
         elif operation=='input':
             kind = payload.get('kind') if type(payload) is dict else None
             input_fields = {
@@ -466,7 +661,10 @@ class BrowserHostService:
                 released=False
                 if row['owned_generation']==ref['generation'] and ref['control_owner']==row['actor']:
                     result=await binding['bound'].release(row['actor'],ref);self._result(result);released=True
+                    self._disconnect_pointer_handle(row)
                     self._sync_control_visibility(binding,result['session'])
+                else:
+                    self._disconnect_pointer_handle(row)
                 self._handles.pop(handle,None);row['timer'].cancel()
                 return dict(released=released)
             if operation=='takeover':
@@ -476,26 +674,35 @@ class BrowserHostService:
                 result=await binding['bound'].release(row['actor'],ref);self._result(result);row['owned_generation']=None
                 self._sync_control_visibility(binding,result['session'])
             else:
-                if operation=='input' and payload['kind']=='click':
+                exec_actor=row['actor']
+                if operation=='navigate':
+                    if self.handoffs.is_session_paused(scope[2]) and ref['control_owner']!=row['actor']:
+                        raise _error(409,'HANDOFF_REQUIRED')
+                    if ref['control_owner']==ref['identity']:
+                        exec_actor=ref['identity']
+                    nav_fn=binding['bound'].engine.navigate
+                    effect=lambda: self._invoke_input(nav_fn, payload['url'])
+                elif operation=='input' and payload['kind']=='click':
                     x,y=payload['x'],payload['y'];v=binding['viewport']
                     if any(type(n) not in (int,float) or not math.isfinite(n) for n in (x,y)) or not 0<=x<v['width'] or not 0<=y<v['height']:raise _error(400,'BROWSER_BAD_REQUEST')
-                    effect=lambda:binding['bound'].engine.click(x,y)
+                    click_fn = binding['bound'].engine.click
+                    effect=lambda: self._invoke_input(click_fn, x, y)
                 elif operation=='input' and payload['kind']=='key':
                     key=payload['key']
                     if type(key) is not str or not key or len(key)>128 or '\x00' in key:raise _error(400,'BROWSER_BAD_REQUEST')
-                    effect=lambda:binding['bound'].engine.key(key)
+                    effect=lambda: self._invoke_input(binding['bound'].engine.key, key)
                 elif operation=='input' and payload['kind']=='type_text':
                     text_val=payload['text']
                     if type(text_val) is not str or not text_val or len(text_val)>4096 or '\x00' in text_val:raise _error(400,'BROWSER_BAD_REQUEST')
                     type_fn=getattr(binding['bound'].engine,'type_text',None)
                     if not callable(type_fn):raise _error(400,'WPE_OPERATION_UNSUPPORTED')
-                    effect=lambda:type_fn(text_val)
+                    effect=lambda: self._invoke_input(type_fn, text_val)
                 elif operation=='input' and payload['kind']=='scroll':
                     dx,dy=payload['dx'],payload['dy']
                     if type(dx) is not int or type(dy) is not int or abs(dx)>100000 or abs(dy)>100000:raise _error(400,'BROWSER_BAD_REQUEST')
                     scroll_fn=getattr(binding['bound'].engine,'scroll',None)
                     if not callable(scroll_fn):raise _error(400,'WPE_OPERATION_UNSUPPORTED')
-                    effect=lambda:scroll_fn(dx,dy)
+                    effect=lambda: self._invoke_input(scroll_fn, dx, dy)
                 else:
                     if self.handoffs.is_screenshot_blocked(scope[2]):
                         raise _error(409,'HANDOFF_REQUIRED')
@@ -512,7 +719,7 @@ class BrowserHostService:
                         raise
                     return await effect()
                 try:
-                    result,value=await binding['bound']._execute('observe' if operation=='frame' else 'input',row['actor'],ref,guarded)
+                    result,value=await binding['bound']._execute('observe' if operation=='frame' else 'input',exec_actor,ref,guarded)
                 except EnvironmentTransportError as exc:
                     raise _error(exc.status, exc.code) from None
                 if expired[0]:
@@ -691,7 +898,7 @@ class BrowserHostService:
             if binding is not None and env_id is None and binding.get('environment') is not None:
                 env_id = binding['environment'].environment_id
             try:
-                return self.handoffs.request_handoff(
+                record = self.handoffs.request_handoff(
                     session_id=sid,
                     reason=payload['reason'],
                     target_url=payload['target_url'],
@@ -703,6 +910,9 @@ class BrowserHostService:
                     state_revision=payload.get('state_revision', '0'),
                     details=payload.get('details'),
                 )
+                if binding is not None:
+                    self._publish_pointer_owner(binding, 'human')
+                return record
             except ValueError:
                 raise _error(400, 'BROWSER_BAD_REQUEST') from None
         if operation == 'handoff_cancel':
@@ -710,12 +920,15 @@ class BrowserHostService:
             if not {'session_id', 'handoff_id'}.issubset(payload) or not set(payload).issubset(allowed_keys):
                 raise _error(400, 'BROWSER_BAD_REQUEST')
             try:
-                return self.handoffs.cancel_handoff(
+                record = self.handoffs.cancel_handoff(
                     payload['handoff_id'],
                     message_id=payload.get('message_id', 'msg-0'),
                     run_id=payload.get('run_id', 'run-0'),
                     state_revision=payload.get('state_revision', '0'),
                 )
+                if binding is not None:
+                    self._publish_pointer_owner(binding, 'human' if self.handoffs.is_session_paused(sid) else 'agent')
+                return record
             except ValueError:
                 raise _error(404, 'HANDOFF_NOT_FOUND') from None
             except RuntimeError:
@@ -727,7 +940,7 @@ class BrowserHostService:
             raise _error(400, 'BROWSER_BAD_REQUEST')
         ready = await self._is_binding_ready(scope)
         try:
-            return self.handoffs.resume_after_user_auth(
+            record = self.handoffs.resume_after_user_auth(
                 payload['handoff_id'],
                 user_confirmed=payload['user_confirmed'] is True,
                 session_ready=lambda _sid, _rec: ready,
@@ -735,6 +948,9 @@ class BrowserHostService:
                 run_id=payload.get('run_id', 'run-0'),
                 state_revision=payload.get('state_revision', '0'),
             )
+            if binding is not None:
+                self._publish_pointer_owner(binding, 'human' if self.handoffs.is_session_paused(sid) else 'agent')
+            return record
         except PermissionError:
             raise _error(403, 'AUTH_REQUIRED') from None
         except ValueError:
@@ -978,6 +1194,7 @@ class BrowserHostService:
                 if row['binding'] is binding:
                     if row.get('timer') is not None:
                         row['timer'].cancel()
+                    self._disconnect_pointer_handle(row)
                     self._handles.pop(handle, None)
             try:
                 value = binding['close']()
@@ -988,6 +1205,7 @@ class BrowserHostService:
             except BaseException:
                 binding['uncertain'].set()
                 raise _error(503, 'BROWSER_UNKNOWN') from None
+            self.streams.unbind_pointer(session_id, binding['pointer'])
             self._bindings.pop(scope, None)
             return True
 
@@ -1066,6 +1284,7 @@ class BrowserHostService:
                     raise _error(503,'BROWSER_UNKNOWN')
                 for handle,row in list(self._handles.items()):
                     if row['binding'] is binding:
+                        self._disconnect_pointer_handle(row)
                         row['timer'].cancel();self._handles.pop(handle)
                 binding['reference']=deepcopy(reference);binding['bound']=bound;binding['authority']=authority
                 binding['uncertain'].clear()
@@ -1074,7 +1293,9 @@ class BrowserHostService:
         if not self._owner_loop():raise RuntimeError('owner_loop_required')
         if self._shutdown_task is None:
             self._closed=True
-            for row in tuple(self._handles.values()):row['timer'].cancel()
+            for row in tuple(self._handles.values()):
+                row['timer'].cancel()
+                self._disconnect_pointer_handle(row)
             self._shutdown_task=self.loop.create_task(self._shutdown_owned())
         try:
             result = await asyncio.shield(self._shutdown_task)

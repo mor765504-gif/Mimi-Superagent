@@ -447,3 +447,87 @@ test('Unified single preview authority: workshop artifacts + attachments runtime
   assert.ok(document.head.querySelector('[data-dsh-resources-css]'));
   runtime.dispose();
 });
+
+test('DSH right-pane default expand opens PDF, code, and web links alongside chat without external popups', async () => {
+  const { document, app } = createHostShellDom();
+  const classes = new Set(['app', 'no-panel', 'calm']);
+  app.classList = {
+    add: (...xs) => xs.forEach((x) => classes.add(x)),
+    remove: (...xs) => xs.forEach((x) => classes.delete(x)),
+    contains: (x) => classes.has(x),
+  };
+  const listeners = new Map();
+  const ctx = {
+    root: app,
+    doc: document,
+    auth: { authenticated: true, principal: 'owner-dsh', profile: 'default', allowed_sessions: ['sess-dsh'] },
+    http: async () => ({}),
+    on: (name, fn) => {
+      if (!listeners.has(name)) listeners.set(name, new Set());
+      listeners.get(name).add(fn);
+      return () => listeners.get(name)?.delete(fn);
+    },
+    emit: (name, detail) => {
+      for (const fn of listeners.get(name) || []) fn(detail);
+    },
+    ui: { toast() {} },
+  };
+  const ctrl = mountMimiResourceHost(ctx, { sessionId: 'sess-dsh' });
+
+  // 1. Artifact preview (code & PDF) expands DSH right pane by default when #p-body exists
+  ctx.emit('mimi:artifact-preview', {
+    id: 'art-code-1',
+    name: 'server.py',
+    mime: 'text/x-python',
+    content: 'def run():\n    return 42\n',
+    session_id: 'sess-dsh',
+  });
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(app.dataset.dshResourceOpen, 'true');
+  assert.equal(app.classList.contains('today-open'), true);
+  assert.equal(app.classList.contains('no-panel'), false);
+  assert.equal(app.classList.contains('calm'), false);
+  assert.match(document.querySelector('#p-body').innerHTML, /def/);
+
+  const pdfBytes = new TextEncoder().encode('%PDF-1.4\n1 0 obj << /Type /Page >> (DSH PDF Hello) Tj\n%%EOF');
+  ctx.emit('mimi:artifact-preview', {
+    id: 'art-pdf-1',
+    name: 'report.pdf',
+    mime: 'application/pdf',
+    bytesData: pdfBytes,
+    session_id: 'sess-dsh',
+  });
+  await new Promise((r) => setTimeout(r, 25));
+  assert.match(document.querySelector('#p-body').textContent, /DSH PDF Hello/);
+
+  // 2. Clicking a web link inside #thread prevents default external navigation and opens in right pane
+  const thread = document.querySelector('#thread');
+  const link = document.createElement('a');
+  link.setAttribute('href', 'https://docs.python.org/3/library/asyncio.html');
+  link.setAttribute('target', '_blank');
+  link.textContent = 'Asyncio Docs';
+  thread.append(link);
+  let prevented = false;
+  for (const fn of app.listeners.get('click') || []) {
+    fn({ target: link, preventDefault() { prevented = true; } });
+  }
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(prevented, true);
+  assert.match(document.querySelector('#p-body').innerHTML, /data-dsh-entity="web"/);
+  assert.match(document.querySelector('#p-body').innerHTML, /dsh-web-frame/);
+  assert.match(document.querySelector('#p-body').innerHTML, /docs\.python\.org/);
+
+  // 3. mimi:sources-open with https URL opens right pane; closing restores calm state
+  ctx.emit('mimi:sources-open', {
+    session_id: 'sess-dsh',
+    url: 'https://github.com/deepseek-ai',
+    title: 'DeepSeek GitHub',
+  });
+  await new Promise((r) => setTimeout(r, 25));
+  assert.match(document.querySelector('#p-body').innerHTML, /github\.com/);
+
+  await ctrl.closeAll();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(app.dataset.dshResourceOpen, undefined);
+  ctrl.dispose();
+});

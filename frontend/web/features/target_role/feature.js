@@ -670,20 +670,23 @@ function project(ctx, session, redraw = false) {
           current?.message_id===m.message_id&&current?.content===content&&!current?.ui?.record;
       }});
     });
-    s.activityPanel?.syncSession({ thread, session, projected, nodes });
-    syncCollabTurnCards(ctx, s, { thread, session, projected, nodes });
     const effectiveStatus = s.sender.isStopping(session) ? 'stopping' : session.status;
+    s.activityPanel?.syncSession({ thread, session, projected, nodes, effectiveStatus });
+    syncCollabTurnCards(ctx, s, { thread, session, projected, nodes });
     let toolbar = thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]');
     if (!toolbar && thread) { toolbar=thread.ownerDocument.createElement('div');toolbar.className='stamp';toolbar.dataset.chatToolbar='';thread.parentElement.insertBefore(toolbar,thread); }
-    if(toolbar?.dataset) toolbar.dataset.status=effectiveStatus || 'idle';
+    const diagnosticsVisible = thread?.ownerDocument?.documentElement?.dataset?.diagnostics === 'true';
+    if(toolbar?.dataset) {
+      toolbar.dataset.status=effectiveStatus || 'idle';
+      if (diagnosticsVisible) toolbar.dataset.diagnosticsVisible = 'true';
+      else delete toolbar.dataset.diagnosticsVisible;
+    }
+    if (toolbar) toolbar.hidden = !diagnosticsVisible;
     const queuedCount = s.feedbackQueue?.pendingFor(session.session_id)?.length || 0;
     const pendingTurnsCount = s.queue?.pending(session.origin_session_id)?.length || s.queue?.pending(session.session_id)?.length || 0;
-    const showRunDetail = effectiveStatus && effectiveStatus !== 'idle' && effectiveStatus !== 'completed';
-    const stopControl = (effectiveStatus === 'submitting' || effectiveStatus === 'running' || effectiveStatus === 'stopping')
-      ? ` <button data-act="chat:stop" ${effectiveStatus === 'stopping' ? 'disabled aria-busy="true"' : ''}>${words(effectiveStatus === 'stopping' ? '正在停止' : '停止', effectiveStatus === 'stopping' ? 'Stopping' : 'Stop')}</button>`
-      : '';
-    if(toolbar) toolbar.innerHTML=`<span role="status">${esc(statusLabel(effectiveStatus))}${session.error?' · '+esc(session.error):''}${session.target?' · '+esc(session.target.seat_id):''}${showRunDetail && session.run_id?' · '+esc(session.run_id):''}</span>${pendingTurnsCount?` <span class="queue-pending-pill" data-queue-pending>${words(`排队 ${pendingTurnsCount} 条`,`${pendingTurnsCount} queued`)}</span>`:''}${queuedCount?` <span class="feedback-queued-pill" data-feedback-queued>${words(`待随下轮附带 ${queuedCount} 条反馈`,`${queuedCount} feedback queued`)}</span>`:''}${stopControl} <button data-act="chat:recover">${words('回读','Refresh')}</button> <button data-act="chat:sessions">${words('会话','Sessions')}</button> <button data-act="chat:new">${words('新会话','New session')}</button>`;
-    const subtitle=ctx.slots.ident?.querySelector('small');if(subtitle)subtitle.textContent=`${statusLabel(effectiveStatus)} · ${session.session_id}`;
+    const showRunDetail = diagnosticsVisible && effectiveStatus && effectiveStatus !== 'idle' && effectiveStatus !== 'completed';
+    if(toolbar) toolbar.innerHTML=`<span role="status">${esc(statusLabel(effectiveStatus))}${session.error?' · '+esc(session.error):''}${session.target?' · '+esc(session.target.seat_id):''}${showRunDetail && session.run_id?' · '+esc(session.run_id):''}</span>${pendingTurnsCount?` <span class="queue-pending-pill" data-queue-pending>${words(`排队 ${pendingTurnsCount} 条`,`${pendingTurnsCount} queued`)}</span>`:''}${queuedCount?` <span class="feedback-queued-pill" data-feedback-queued>${words(`待随下轮附带 ${queuedCount} 条反馈`,`${queuedCount} feedback queued`)}</span>`:''}${diagnosticsVisible ? ` <button data-act="chat:recover">${words('回读','Refresh')}</button> <button data-act="chat:sessions">${words('会话','Sessions')}</button> <button data-act="chat:new">${words('新会话','New session')}</button>` : ''}`;
+    const subtitle=ctx.slots.ident?.querySelector('small');if(subtitle)subtitle.textContent=diagnosticsVisible ? `${statusLabel(effectiveStatus)} · ${session.session_id}` : statusLabel(effectiveStatus);
     s.composerControl?.sync(session);
     ctx.emit('chat:projection',{view,session_id:session.session_id,messages:allProjected,status:effectiveStatus});
     for(const presentation of materialPresentations)s.presentMaterials(presentation);

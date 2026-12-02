@@ -38,6 +38,7 @@ class WPEAgentContract:
         self.handoffs = handoffs or HandoffCoordinator()
         self.streams = streams or SelkiesStreamManager()
         self._credential_refs = dict(credential_refs or {})
+        self.streams.bind_pointer(driver.session_id, driver.pointer_tracker)
 
     def _check_generation_fence(
         self,
@@ -80,31 +81,14 @@ class WPEAgentContract:
             }
         return None
 
-    def _sync_stream(self, *, sync_pointer: bool = False) -> None:
-        if self.streams.get_stream(self.driver.session_id) is not None:
-            owner = 'human' if self.handoffs.is_session_paused(self.driver.session_id) else 'agent'
+    def _sync_stream(self, *, action_id: str | None = None) -> None:
+        sid = self.driver.session_id
+        if self.streams.get_stream(sid) is not None:
             self.streams.sync_generation(
-                self.driver.session_id,
-                scene_generation=self.driver.scene_generation,
-                window_generation=self.driver.window_generation,
-                input_owner=owner,
+                sid,
+                input_owner='human' if self.handoffs.is_session_paused(sid) else 'agent',
+                action_id=action_id,
             )
-            if sync_pointer and owner == 'agent' and self.driver.commit_status == 'CONFIRMED':
-                snap = self.driver.pointer_state()
-                ptr = snap['pointer']
-                self.streams.record_pointer_event(
-                    self.driver.session_id,
-                    state=ptr['state'],
-                    x=ptr['x'],
-                    y=ptr['y'],
-                    button_down=ptr['button_down'],
-                    drag_origin=ptr['drag_origin'],
-                    action_id=ptr['action_id'],
-                    confirmed=ptr['confirmed'],
-                    scene_generation=self.driver.scene_generation,
-                    window_generation=self.driver.window_generation,
-                    timestamp_ms=snap['timestamp_ms'],
-                )
 
     def pointer_state(
         self,
@@ -220,10 +204,9 @@ class WPEAgentContract:
         action_id = str(args.get('action_id') or f'act_{uuid.uuid4().hex[:12]}')
         before: PerceptionSnapshot | None = await self.driver.observe_perception(include_frame=True) if verify_readback else None
         act_name = str(action or '').strip().lower()
-        pointer_action = act_name in ('move', 'click', 'mouse_down', 'mouse_up', 'drag', 'stationary')
         try:
             if act_name == 'navigate':
-                await self.driver.navigate(str(args['url']))
+                await self.driver.navigate(str(args['url']), action_id=action_id)
             elif act_name == 'move':
                 await self.driver.move(args['x'], args['y'], action_id=action_id)
             elif act_name == 'mouse_down':
@@ -233,15 +216,15 @@ class WPEAgentContract:
             elif act_name == 'drag':
                 await self.driver.drag(args['x1'], args['y1'], args['x2'], args['y2'], action_id=action_id)
             elif act_name == 'stationary':
-                self.driver.mark_pointer_stationary()
+                self.driver.mark_pointer_stationary(action_id=action_id)
             elif act_name == 'click':
                 await self.driver.click(args['x'], args['y'], action_id=action_id)
             elif act_name == 'key':
-                await self.driver.key(str(args['key']))
-            elif act_name == 'type':
-                await self.driver.type_text(str(args['text']))
+                await self.driver.key(str(args['key']), action_id=action_id)
+            elif act_name in ('type', 'type_text'):
+                await self.driver.type_text(str(args['text']), action_id=action_id)
             elif act_name == 'scroll':
-                await self.driver.scroll(int(args.get('dx', 0)), int(args.get('dy', 0)))
+                await self.driver.scroll(int(args.get('dx', 0)), int(args.get('dy', 0)), action_id=action_id)
             else:
                 return {
                     'ok': False,
@@ -251,7 +234,6 @@ class WPEAgentContract:
                     'code': 'UNSUPPORTED_ACTION',
                 }
         except EnvironmentTransportError as exc:
-            self._sync_stream(sync_pointer=False)
             return {
                 'ok': False,
                 'interface': 'act',
@@ -264,7 +246,6 @@ class WPEAgentContract:
                 'pointer': self.driver.pointer_state()['pointer'],
             }
 
-        self._sync_stream(sync_pointer=pointer_action)
         readback = await self.driver.observe_perception(include_frame=True) if verify_readback else None
         delta = diff_perception_snapshots(before, readback) if readback is not None else None
         return {
@@ -401,7 +382,7 @@ class WPEAgentContract:
             provider_id=provider_id,
             environment_id=env_id,
         )
-        self._sync_stream()
+        self._sync_stream(action_id=f'control_{uuid.uuid4().hex}')
         rec['interface'] = 'handoff'
         return redact_sensitive_data(rec)
 
@@ -417,6 +398,6 @@ class WPEAgentContract:
             user_confirmed=user_confirmed,
             session_ready=lambda _sid, _r: self.driver.is_ready(),
         )
-        self._sync_stream()
+        self._sync_stream(action_id=f'control_{uuid.uuid4().hex}')
         rec['interface'] = 'resume'
         return redact_sensitive_data(rec)

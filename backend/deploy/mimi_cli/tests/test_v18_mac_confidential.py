@@ -182,7 +182,11 @@ class MC04LimaAndOSIsolationTests(unittest.TestCase):
             self.skipTest(f"Host Lima instance mimi-v18-guest absent: {report.get('violations')}")
         self.assertTrue(report["ok"], f"Lima isolation violations: {report}")
         self.assertEqual(report["vm_type"], "vz")
-        self.assertTrue(report["workspace_only_mount"])
+        # Strict zero-host-mount isolation (mounts == []) is even stronger than workspace_only_mount.
+        self.assertTrue(
+            report["mounts"] == [] or report["workspace_only_mount"],
+            f"Expected zero host mounts or workspace-only mount, got: {report}",
+        )
         self.assertTrue(report["no_host_home_mount"])
         self.assertTrue(report["no_sensitive_host_mounts"])
         self.assertTrue(report["no_ssh_agent_or_pubkey_forwarding"])

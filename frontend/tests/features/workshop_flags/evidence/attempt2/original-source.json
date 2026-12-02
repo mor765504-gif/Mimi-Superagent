@@ -1,8 +1,0 @@
-{
-  "web/features/workshop_flags/feature.js": "f1781770c13ce50223e42bd2d06e07885bee467bdd017da006ccc1b79fd6e1d3",
-  "server/features/workshop_flags/feature.py": "8e0183ba0e26ecca7e41ff703b22375bdc265714470da3596785306a5bbda003",
-  "tests/features/workshop_flags/actions.test.mjs": "fb2e54ec15d83feff7331b336a6c9d333a8673b22208d29cfa91384b25932b57",
-  ".local/backend/engineering/parallel_control/ui26_workshop_flags.py": "bb0017ecce21c9d29776bbe736b290469f008a2297f65bc2d45969a98a823059",
-  ".local/backend/core/tests/test_ui26_workshop_flags.py": "0c0778e96f89af6a3a513efad605b57ac615e6ba5e01e1175620df87b9a85e51",
-  ".local/backend/tests/ui26/workshop_flags/test_u18_integration.py": "d49db053cf97ce1294b9d5bef79212aa93e19cf3125eb111af0f10eb4d904a7d"
-}

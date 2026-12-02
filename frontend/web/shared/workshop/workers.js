@@ -109,8 +109,15 @@ export function projectWorkers(snapshot) {
       hold_reason: w.hold_reason ?? task?.hold_reason ?? null,
       model: w.model ?? '模型未知', model_missing: w.model == null, t: new Date(w.observed_at * 1000).toLocaleString(),
       wanziState: resolveWanziStateFromTaskStatus(w, task),
-      st: w.quiet === true ? 'done' : w.stop_requested || w.state === 'CANCEL_REQUESTED' ? 'cancel' :
-        w.state === 'TERMINAL' ? 'wait' : w.state === 'RUNNING' ? 'run' : TERMINAL.has(w.state) ? 'done' : 'unknown',
+      st: (w.state === 'FAILED' || w.state === 'BLOCKED' || Boolean(w.failure ?? task?.failure) ||
+          (!w.stop_requested && w.state !== 'CANCEL_REQUESTED' && BLOCKED_WAIT_REASONS.has(String(w.waiting_reason ?? task?.waiting_reason ?? '').trim().toLowerCase())))
+        ? 'stuck'
+        : w.quiet === true ? 'done'
+        : w.stop_requested || w.state === 'CANCEL_REQUESTED' ? 'cancel'
+        : w.state === 'TERMINAL' ? 'wait'
+        : w.state === 'RUNNING' ? 'run'
+        : TERMINAL.has(w.state) ? 'done'
+        : 'unknown',
       what: w.stop_requested ? (w.quiet===true?'停止请求已记录 · 静默已确认':'停止请求已记录 · 等待静默确认') : w.state==='TERMINAL' ? (w.quiet===true?'静默已确认':'终止结果已见，等待静默确认') : LABELS[w.state] ?? w.state};
   });
 }

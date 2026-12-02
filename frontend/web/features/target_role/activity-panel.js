@@ -464,7 +464,7 @@ export function createActivityPanel(ctx, { onAction } = {}) {
     }
   }
 
-  function mountOrUpdateSlot(slotKey, parentNode, activities, { sessionId, runId, isRunPending = false } = {}) {
+  function mountOrUpdateSlot(slotKey, parentNode, activities, { sessionId, runId, isRunPending = false, sessionStatus = 'idle', hasVisibleBody = false } = {}) {
     const doc = parentNode?.ownerDocument || ctx?.root?.ownerDocument || globalThis.document;
     if (!doc?.createElement || (!parentNode?.append && !parentNode?.insertBefore)) return;
 
@@ -487,7 +487,7 @@ export function createActivityPanel(ctx, { onAction } = {}) {
       entry = null;
     }
 
-    const signature = JSON.stringify([locale, theme, activities]);
+    const signature = JSON.stringify([locale, theme, sessionStatus, hasVisibleBody, activities]);
     if (entry && entry.signature === signature) {
       return;
     }
@@ -514,9 +514,13 @@ export function createActivityPanel(ctx, { onAction } = {}) {
       }
 
       const instance = renderGroup(activities, host, {
+        presentation: 'chat_working_row',
         resolveIcon,
         locale,
         theme,
+        sessionId,
+        sessionStatus,
+        hasVisibleBody,
         onAction,
       });
 
@@ -531,7 +535,7 @@ export function createActivityPanel(ctx, { onAction } = {}) {
       });
     } else {
       if (runId && entry.host.dataset) entry.host.dataset.runId = String(runId);
-      entry.instance?.update?.(activities);
+      entry.instance?.update?.(activities, { sessionStatus, hasVisibleBody });
       entry.signature = signature;
     }
   }
@@ -557,8 +561,8 @@ export function createActivityPanel(ctx, { onAction } = {}) {
           return false;
         }
       }
-      // Never render a reasoning summary card unless real visible summary text/blocks exist!
-      if (a.type === 'reasoning' && !hasRealVisibleReasoningSummary(a)) {
+      // Never expose private reasoning text; keep active running reasoning so working row displays "正在思考".
+      if (a.type === 'reasoning' && a.status !== 'running' && !hasRealVisibleReasoningSummary(a)) {
         return false;
       }
       return true;
@@ -605,11 +609,12 @@ export function createActivityPanel(ctx, { onAction } = {}) {
     return true;
   }
 
-  function syncSession({ thread, session, projected = [], nodes = [] }) {
+  function syncSession({ thread, session, projected = [], nodes = [], effectiveStatus = null }) {
     if (disposed || !session) return;
     const visitedKeys = new Set();
     const coveredRuns = new Set();
     const { rawKey, resolveIcon } = resolveRendererConfig();
+    const sessionStatus = effectiveStatus || session.status || 'idle';
 
     projected.forEach((m, index) => {
       if (!m || m.role !== 'assistant') return;
@@ -620,8 +625,18 @@ export function createActivityPanel(ctx, { onAction } = {}) {
       const rawActivities = session.activitiesForMessage(m, projected);
       const visible = filterDisplayableActivities(rawActivities, m, session);
       const slotKey = `msg:${session.session_id}:${m.presentation_key || m.local_key || index}`;
+      const content = m?.ui?.record?.text ?? m?.content;
+      const hasVisibleBody = Boolean(
+        (typeof content === 'string' && content.trim())
+        || (Array.isArray(m?.ui?.record?.blocks) && m.ui.record.blocks.length > 0),
+      );
+      const isActiveForMsg = Boolean(
+        m.run_id && session.run_id && String(m.run_id) === String(session.run_id)
+        && (sessionStatus === 'submitting' || sessionStatus === 'running' || sessionStatus === 'stopping' || sessionStatus === 'stopped' || sessionStatus === 'cancelled'),
+      );
+      const msgStatus = isActiveForMsg ? sessionStatus : (m.status || 'completed');
 
-      if (!visible.length) {
+      if (!visible.length && !isActiveForMsg) {
         if (entries.has(slotKey)) destroyEntry(slotKey);
         else {
           const orphan = node.querySelector?.('[data-chat-activity]');
@@ -640,23 +655,29 @@ export function createActivityPanel(ctx, { onAction } = {}) {
         sessionId: session.session_id,
         runId: m.run_id || visible[0]?.run_id,
         isRunPending: false,
+        sessionStatus: msgStatus,
+        hasVisibleBody,
       });
     });
 
-    // When a run has live/waiting/failed/unknown activities BEFORE any assistant bubble exists in `projected`,
-    // render a run-pending activity host in `thread` and retire it as soon as an assistant bubble takes over.
+    // When a run has live/waiting/failed/unknown activities or is actively running/stopping
+    // BEFORE any assistant bubble exists in `projected`, render a run-pending activity host in `thread`.
     const activeRunId = session.run_id ? String(session.run_id) : null;
-    if (activeRunId && !coveredRuns.has(activeRunId) && thread) {
-      const runActivities = scopeActivitiesToSession(session.activitiesForRun(activeRunId), session);
+    const runKeyId = activeRunId || (sessionStatus === 'submitting' || sessionStatus === 'running' || sessionStatus === 'stopping' ? '__pending__' : null);
+    if (runKeyId && (!activeRunId || !coveredRuns.has(activeRunId)) && thread) {
+      const runActivities = activeRunId ? scopeActivitiesToSession(session.activitiesForRun(activeRunId), session) : [];
       const onlyCompletedGeneric = runActivities.length > 0
         && runActivities.every(a => a.type === 'generic' && a.status === 'completed' && (!Array.isArray(a.steps) || a.steps.length === 0));
-      if (runActivities.length > 0 && !onlyCompletedGeneric) {
-        const pendingKey = `run:${session.session_id}:${activeRunId}`;
+      const isPendingActive = sessionStatus === 'submitting' || sessionStatus === 'running' || sessionStatus === 'stopping' || sessionStatus === 'stopped' || sessionStatus === 'cancelled';
+      if ((runActivities.length > 0 && !onlyCompletedGeneric) || isPendingActive) {
+        const pendingKey = `run:${session.session_id}:${runKeyId}`;
         visitedKeys.add(pendingKey);
         mountOrUpdateSlot(pendingKey, thread, runActivities, {
           sessionId: session.session_id,
           runId: activeRunId,
           isRunPending: true,
+          sessionStatus,
+          hasVisibleBody: false,
         });
       }
     }

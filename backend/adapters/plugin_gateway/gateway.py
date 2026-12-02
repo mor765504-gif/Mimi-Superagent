@@ -2054,11 +2054,13 @@ class UnifiedPluginGateway:
             if is_ready:
                 assert_runtime_state_consistent("ready", evidence)
                 entry.runtime_state = "ready"
+                entry.healthy_probe = True
                 entry.probe_observed_at = observed_at
                 entry.last_error = None
                 self.inventory.upsert_plugin(entry)
                 self.inventory.set_plugin_capabilities(pid, discovered_caps, resources=discovered_resources)
             else:
+                entry.healthy_probe = False
                 is_empty_catalog = bool(
                     healthy
                     and probe_error is None

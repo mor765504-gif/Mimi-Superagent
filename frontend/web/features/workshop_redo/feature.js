@@ -2,7 +2,7 @@ import {language} from '../../shared/i18n.js';
 import {mountCopy, copy as ui} from '../../shared/workshop/copy.js';
 import { projectTasks, tasksHTML, taskSummary, taskSummaryEnglish, taskDetail as renderTaskDetail, taskHTML, escapeHTML } from '../../shared/workshop/tasks.js';
 import { createWorkshopActions } from '../../shared/workshop/collect.js';
-import { beam } from '../../shared/workshop/beam.js';
+import { trackedBeam } from '../../shared/ui/motion.js';
 
 const say=(zh,en)=>language()==='en'?en:zh;
 const mounted = new WeakMap();
@@ -25,6 +25,7 @@ async function action(kind, payload, ctx) {
   const verification=result.result?.verification;
   ctx.ui.toast(result.status==='started'?say(`已启动 ${result.linked?`关联任务 ${result.task_id} · `:''}${result.attempt_id}`,`Started ${result.linked?`linked task ${result.task_id} · `:''}${result.attempt_id}`):result.status==='collected'?(verification==='verified'?say('结果已收集 · 已验证','Result collected · verified'):verification==='unverified'?say('结果已收集 · 未验证','Result collected · unverified'):say('结果已收集 · 状态待核实','Result collected · status unknown')):result.status==='unknown'?say('回执未确认，续查同一次操作','Receipt unconfirmed; check the same operation'):say('等待结果，可继续查询','Waiting for result; continue checking'));
   await state.refresh();
+  state.collected(result);
   return result;
 }
 
@@ -125,35 +126,28 @@ function isWorkshopView(view, payload) {
 }
 
 function findCommittedMessageNode(doc, payload) {
-  if (!doc) return null;
-  if (payload?.message_id != null) {
-    const byMsgId = doc.querySelector(`#thread .mine[data-message-id="${CSS?.escape ? CSS.escape(String(payload.message_id)) : String(payload.message_id)}"]`);
-    if (byMsgId) return byMsgId;
-  }
-  if (payload?.presentation_key) {
-    const byKey = doc.querySelector(`#thread .mine[data-presentation-key="${CSS?.escape ? CSS.escape(String(payload.presentation_key)) : String(payload.presentation_key)}"]`);
-    if (byKey) return byKey;
-  }
-  if (payload?.session_id || payload?.origin_session_id) {
-    const sid = String(payload.session_id || payload.origin_session_id);
-    const bySession = doc.querySelectorAll(`#thread .mine[data-session-id="${CSS?.escape ? CSS.escape(sid) : sid}"]`);
-    if (bySession.length) return bySession[bySession.length - 1];
-  }
-  if (!payload) {
-    const mine = doc.querySelectorAll('#thread .mine');
-    return mine?.[mine.length - 1] || null;
-  }
-  return null;
+  // Match committed identity, never the last message in a session/thread.
+  return [...(doc?.querySelectorAll('#thread .mine') || [])].find(node =>
+    (payload?.message_id != null && node.dataset.messageId === String(payload.message_id) ||
+     payload?.presentation_key && node.dataset.presentationKey === String(payload.presentation_key)) &&
+    (!(payload.session_id || payload.origin_session_id) || node.dataset.sessionId === String(payload.session_id || payload.origin_session_id))) || null;
 }
 
 function findBeamTarget(doc, payload) {
   if (!doc) return null;
-  const seatId = payload?.target_seat || payload?.target?.seat_id;
-  if (seatId && seatId !== 'c0') {
-    const matchingLane = [...doc.querySelectorAll('.lanes .lane')].find(el => el.querySelector('.ls')?.textContent?.includes(seatId));
-    if (matchingLane) return matchingLane.querySelector('.nd') || matchingLane;
+  if (payload?.task_id && payload?.attempt_id) {
+    const row = [...doc.querySelectorAll('.lanes .lane[data-task-id]')].find(node =>
+      node.dataset.taskId === String(payload.task_id) && node.dataset.attemptId === String(payload.attempt_id));
+    return row?.querySelector('.nd') || null;
   }
-  return doc.querySelector('.lanes .lhead i');
+  return payload?.target?.seat_id === 'c0' || payload?.target_seat === 'c0'
+    ? doc.querySelector('.lanes .lhead i') : null;
+}
+
+function laneBeamEndpoints(doc, payload, reverse = false) {
+  const target = findBeamTarget(doc, payload);
+  const source = target?.closest('.lanes')?.querySelector('.lhead i');
+  return reverse ? [target, source] : [source, target];
 }
 
 export default {
@@ -223,88 +217,95 @@ export default {
       }
     }
     let disposed = false;
-    const beamLifetime = new AbortController();
-    let eventsHydrated = false;
-    const beamStorage = ctx.auth?.principal && ctx.auth?.profile ? globalThis.sessionStorage : null;
-    const beamSeqKey = repoId => `ui26.beam.seq.${ctx.auth?.principal ?? ''}.${ctx.auth?.profile ?? ''}.${repoId || 'default'}`;
-    const readLastSeq = repoId => {
-      try {
-        const n = Number(beamStorage?.getItem?.(beamSeqKey(repoId)) || 0);
-        return Number.isFinite(n) && n >= 0 ? n : 0;
-      } catch { return 0; }
+    let beamLifetime = new AbortController();
+    const resetFlights = () => { beamLifetime.abort(); retryBeams.clear(); beamLifetime = new AbortController(); };
+    let refreshSeq = 0;
+    const cursors = new Map();
+    let currentRepo = null;
+    let beamStorage;
+    try { if (ctx.auth?.principal && ctx.auth?.profile) beamStorage = globalThis.sessionStorage; } catch {}
+    const receiptKey = `ui26.beam.receipts.${ctx.auth?.principal || ''}.${ctx.auth?.profile || ''}`;
+    let receipts;
+    try { receipts = new Set(JSON.parse(beamStorage?.getItem(receiptKey) || '[]')); } catch {}
+    receipts ||= new Set();
+    const remember = key => {
+      receipts.add(key);
+      if (receipts.size > 512) receipts.delete(receipts.values().next().value);
+      try { beamStorage?.setItem(receiptKey, JSON.stringify([...receipts])); } catch {}
     };
-    const writeLastSeq = (repoId, seq) => {
-      try { beamStorage?.setItem?.(beamSeqKey(repoId), String(seq)); } catch {}
+    const pendingBeams = new Set(), retryBeams = new Set();
+    const visibleScope = event => {
+      if (ctx.prototype.get('view') !== 'c0' || ctx.prototype.get('panelSub')) return false;
+      if (event?.scope && (event.scope.principal !== ctx.auth?.principal || event.scope.profile !== ctx.auth?.profile)) return false;
+      if (event) {
+        const task = state.tasks.find(t => t.id === event.task_id && t.attempt_id === event.attempt_id);
+        if (!task || (event.group_id && event.group_id !== task.group_id) ||
+            (event.session_id && event.session_id !== task.session_id)) return false;
+      }
+      return true;
     };
-    let lastBeamSeq = 0;
-
-    function isReturnProducerEvent(ev) {
-      const et = String(ev?.event_type || '');
-      const st = String(ev?.payload?.payload?.state || ev?.payload?.state || '');
-      if (['append_observation', 'record_evidence', 'attempt_exited', 'task_collected', 'task_accepted', 'task_delivered'].includes(et)) return true;
-      return ['EXITED', 'FAILED', 'CANCELLED', 'REVIEW_READY', 'ACCEPTED', 'BLOCKED'].includes(st);
+    const fly = (key, resolve, valid) => {
+      const motionAllowed = () => !doc?.hidden && doc?.documentElement?.dataset?.presentationMode !== 'performance' &&
+        !doc?.defaultView?.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (receipts.has(key) || pendingBeams.has(key) || !motionAllowed()) return;
+      const signal = beamLifetime.signal, repo = currentRepo;
+      const principal = ctx.auth?.principal, profile = ctx.auth?.profile;
+      pendingBeams.add(key);
+      trackedBeam(doc, resolve, {signal, dedupeKey:key,
+        scopeOk: () => !disposed && !state.error && repo === currentRepo &&
+          principal === ctx.auth?.principal && profile === ctx.auth?.profile && valid(),
+        onPaint: () => { remember(key); retryBeams.delete(key); },
+        onFinish: (painted, reason) => {
+          pendingBeams.delete(key);
+          if (reason === 'clipped') retryBeams.delete(key);
+          if (!painted && reason !== 'clipped' && !signal.aborted && !disposed && repo === currentRepo &&
+              principal === ctx.auth?.principal && profile === ctx.auth?.profile && valid() && motionAllowed()) {
+            retryBeams.add(key);
+            if (retryBeams.size > 512) retryBeams.delete(retryBeams.values().next().value);
+          }
+        },
+      });
+    };
+    function producerEvents(data) {
+      const repo = data?.repo_id;
+      if (!repo || !Array.isArray(data.events)) return;
+      currentRepo = repo;
+      const ordered = data.events.filter(e => Number.isSafeInteger(e.seq) && e.seq > 0).sort((a,b) => a.seq-b.seq);
+      const high = ordered.reduce((max, e) => Math.max(max, e.seq), 0);
+      const previous = cursors.get(repo);
+      cursors.set(repo, Math.max(previous || 0, high));
+      // Initial snapshot, including a remount, never replays historical effects.
+      if (previous === undefined) return;
+      for (const ev of ordered) {
+        if (!ev.event_id || !visibleScope(ev)) continue;
+        // A terminal event is not proof of parent collection or delivery.
+        if (ev.event_type !== 'execution_started') continue;
+        const key = JSON.stringify([ctx.auth?.principal, ctx.auth?.profile, repo, ev.task_id, ev.attempt_id, ev.event_id]);
+        if (ev.seq <= previous && !retryBeams.has(key)) continue;
+        fly(key, () => laneBeamEndpoints(doc, ev), () => visibleScope(ev));
+      }
+    }
+    function collected(result) {
+      if (disposed || state.error || !currentRepo || result?.status !== 'collected' || !result.operation_id || !result.result || !visibleScope()) return;
+      const key = JSON.stringify([ctx.auth?.principal, ctx.auth?.profile, currentRepo, result.task_id, result.attempt_id, result.operation_id]);
+      fly(key, () => laneBeamEndpoints(doc, result, true), () => visibleScope(result));
     }
 
-    function fireProducerEventBeams(repoId, eventsList) {
-      if (disposed || !doc || beamLifetime.signal.aborted || !Array.isArray(eventsList)) return;
-      const storedSeq = readLastSeq(repoId);
-      if (storedSeq > lastBeamSeq) lastBeamSeq = storedSeq;
-      const maxSeq = eventsList.reduce((m, ev) => Math.max(m, Number(ev?.seq) || 0), 0);
-      if (!eventsHydrated) {
-        eventsHydrated = true;
-        if (maxSeq > lastBeamSeq) {
-          lastBeamSeq = maxSeq;
-          writeLastSeq(repoId, lastBeamSeq);
-        }
-        return;
-      }
-      const fresh = eventsList
-        .filter(ev => Number.isFinite(Number(ev?.seq)) && Number(ev.seq) > lastBeamSeq)
-        .sort((a, b) => Number(a.seq) - Number(b.seq));
-      if (!fresh.length) return;
-      lastBeamSeq = Math.max(lastBeamSeq, maxSeq);
-      writeLastSeq(repoId, lastBeamSeq);
-      const view = ctx.prototype.get('view');
-      if (!isWorkshopView(view)) return;
-      const dispatchBeams = () => {
-        if (disposed || beamLifetime.signal.aborted) return;
-        const coordEl = doc.querySelector('.lanes .lhead i');
-        if (!coordEl) return;
-        fresh.slice(-6).forEach((ev, idx) => {
-          const tid = ev?.task_id ? String(ev.task_id) : '';
-          const escapedTid = tid && globalThis.CSS?.escape ? globalThis.CSS.escape(tid) : tid;
-          const laneRow = escapedTid ? doc.querySelector(`.lanes .lane[data-task-id="${escapedTid}"]`) : null;
-          const laneEl = laneRow?.querySelector('.nd') || laneRow || findBeamTarget(doc, ev);
-          if (!laneEl || laneEl === coordEl) return;
-          const returning = isReturnProducerEvent(ev);
-          const fromEl = returning ? laneEl : coordEl;
-          const toEl = returning ? coordEl : laneEl;
-          const eventKey = ev.event_id ? `ws:${ev.event_id}` : `ws:seq:${ev.seq}`;
-          beam(fromEl, toEl, idx * 90, beamLifetime.signal, { event_id: eventKey, scopeOk: true, coldLoad: false, durationMs: 950 });
-        });
-      };
-      if (typeof doc.defaultView?.requestAnimationFrame === 'function') {
-        doc.defaultView.requestAnimationFrame(() => dispatchBeams());
-      } else {
-        dispatchBeams();
-      }
-    }
-
+    state.collected = collected;
     state.refresh = async () => {
+      const seq = ++refreshSeq;
+      let snapshot;
       try {
         const data = await ctx.http('/api/features/workshop_redo/tasks');
-        if (disposed) return;
+        if (disposed || seq !== refreshSeq) return;
+        snapshot = data;
         state.tasks = projectTasks(data); state.revision = data.revision; state.error = null;
         state.consecutiveErrors = 0;
         state.nextPollAt = 0;
         state.actions.setTasks(state.tasks);
         ctx.prototype.set('TASKS',state.tasks);
-        if (Array.isArray(data.events)) {
-          state._lastRefreshedEvents = data.events;
-          state._lastRepoId = data.repo_id || 'default';
-        }
       } catch (error) {
-        if (disposed) return;
+        if (disposed || seq !== refreshSeq) return;
         state.error = error;
         state.consecutiveErrors += 1;
         state.tasks = []; state.actions.setTasks([]); ctx.prototype.set('TASKS',[]);
@@ -313,13 +314,7 @@ export default {
       if (!disposed) {
         ctx.ui.refresh();
         renderPanel();
-        if (!state.error) {
-          state.hydrated = true;
-          if (Array.isArray(state._lastRefreshedEvents)) {
-            fireProducerEventBeams(state._lastRepoId || 'default', state._lastRefreshedEvents);
-            state._lastRefreshedEvents = null;
-          }
-        }
+        if (!state.error) { state.hydrated = true; producerEvents(snapshot); }
       }
     };
     // Lane view styles live beside the shared renderer, loaded once per document.
@@ -335,51 +330,23 @@ export default {
     const sent = payload => {
       if (disposed || !doc || beamLifetime.signal.aborted) return;
       const view = ctx.prototype.get('view');
-      if (!isWorkshopView(view, payload)) return;
+      if (!isWorkshopView(view, payload) || view !== 'c0' || ctx.prototype.get('panelSub')) return;
+      if (payload?.scope && (payload.scope.principal !== ctx.auth?.principal || payload.scope.profile !== ctx.auth?.profile)) return;
       if (payload && payload.target?.seat_id && payload.target.seat_id !== 'c0' && !String(payload.target.seat_id).startsWith('w') && !view.startsWith('g')) {
         return;
       }
       const dedupeKey = payload ? `beam:${payload.message_id || payload.presentation_key || payload.run_id || ''}:${payload.session_id || payload.origin_session_id || ''}` : '';
-      const tryFire = () => {
-        if (disposed || beamLifetime.signal.aborted) return false;
-        const fromEl = findCommittedMessageNode(doc, payload);
-        const toEl = findBeamTarget(doc, payload);
-        if (!fromEl || !toEl) return false;
-        beam(fromEl, toEl, 0, beamLifetime.signal, { dedupeKey: dedupeKey && dedupeKey !== 'beam::' ? dedupeKey : '', scopeOk: true });
-        return true;
-      };
-      if (tryFire()) return;
-      if (typeof doc.defaultView?.MutationObserver !== 'function') return;
-      const threadEl = doc.querySelector('#thread') || doc.body;
-      let timer = 0;
-      const obs = new doc.defaultView.MutationObserver(() => {
-        if (tryFire()) {
-          obs.disconnect();
-          doc.defaultView?.clearTimeout?.(timer);
-        }
-      });
-      obs.observe(threadEl, { childList: true, subtree: true, attributes: true });
-      beamLifetime.signal.addEventListener('abort', () => {
-        obs.disconnect();
-        doc.defaultView?.clearTimeout?.(timer);
-      }, { once: true });
-      timer = doc.defaultView.setTimeout(() => obs.disconnect(), 1800);
+      fly(dedupeKey, () => [findCommittedMessageNode(doc, payload), findBeamTarget(doc, payload)],
+        () => visibleScope() && (!payload?.scope ||
+          payload.scope.principal === ctx.auth?.principal && payload.scope.profile === ctx.auth?.profile));
     };
 
     const unsubscribers = [
       ctx.on('shell:render-panel', renderPanel),
-      ctx.on('shell:view', () => { void state.refresh(); }),
+      ctx.on('shell:view', () => { resetFlights(); void state.refresh(); }),
       ctx.on('chat:accepted', sent),
       ctx.on('workshop:changed', () => { void state.refresh(); }),
-      ctx.on('workshop:events', async payload => {
-        if (disposed || !payload || !Array.isArray(payload.events)) return;
-        const snapRev = payload.snapshot?.revision;
-        if (snapRev != null && snapRev !== state.revision) {
-          await state.refresh();
-          if (disposed) return;
-        }
-        fireProducerEventBeams(payload.repo_id || state._lastRepoId || 'default', payload.events);
-      }),
+      ctx.on('workshop:events', () => { void state.refresh(); }),
       ctx.on('workshop:acceptance', view => {
         if (disposed || !view?.task_id) return;
         state.acceptanceByTask.set(view.task_id, view);
@@ -403,9 +370,10 @@ export default {
       const sub=ctx.prototype.get('panelSub');
       if ((sub && !sub.startsWith('tk:')) || ctx.prototype.get('view') !== 'c0') return;
       polling = true;
+      const seq = ++refreshSeq;
       try {
         const data = await ctx.http('/api/features/workshop_redo/tasks');
-        if (disposed) return;
+        if (disposed || seq !== refreshSeq) return;
         const hadError = Boolean(state.error);
         state.error = null;
         state.consecutiveErrors = 0;
@@ -417,9 +385,7 @@ export default {
         ctx.ui.refresh();
         renderPanel();
         state.hydrated = true;
-        if (Array.isArray(data.events)) {
-          fireProducerEventBeams(data.repo_id || 'default', data.events);
-        }
+        producerEvents(data);
       } catch {
         state.consecutiveErrors += 1;
         const backoff = Math.min(MAX_POLL_BACKOFF_MS, POLL_MS * Math.pow(2, Math.min(3, state.consecutiveErrors)));

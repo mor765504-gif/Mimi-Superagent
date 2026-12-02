@@ -423,14 +423,15 @@ class GuestAgent:
             if op in ('click', 'mouse_up'):
                 actions.append({'type': 'pointerUp', 'button': button})
             self.pointer(actions)
-            return {'confirmed': True}
+            return {'confirmed': True, 'executed_xy': [move['x'], move['y']]}
         if op == 'drag':
             if set(params) != {'x1', 'y1', 'x2', 'y2'}:
                 raise ValueError('coordinates')
             start, end = self.xy(params['x1'], params['y1']), self.xy(params['x2'], params['y2'])
             end['duration'] = 250
             self.pointer([start, {'type': 'pointerDown', 'button': 0}, end, {'type': 'pointerUp', 'button': 0}])
-            return {'confirmed': True}
+            return {'confirmed': True, 'executed_start': [start['x'], start['y']],
+                    'executed_end': [end['x'], end['y']]}
         if op in ('key', 'type_text'):
             if set(params) != {('key' if op == 'key' else 'text')}:
                 raise ValueError('key')

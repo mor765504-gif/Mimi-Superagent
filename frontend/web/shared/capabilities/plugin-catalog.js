@@ -557,7 +557,7 @@ function normalizeCapabilities(rawCaps) {
       continue;
     }
     if (!item || typeof item !== 'object') continue;
-    const rawName = sanitizeDisplayText(String(item.raw_name || item.name || '').trim(), { maxLen: 128 });
+    const rawName = sanitizeDisplayText(String(item.raw_name || item.raw_tool_name || item.name || '').trim(), { maxLen: 128 });
     if (!rawName) continue;
     out.push(Object.freeze({
       raw_name: rawName,

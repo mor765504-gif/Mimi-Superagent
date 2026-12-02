@@ -180,4 +180,34 @@ class PackageTests(unittest.TestCase):
             bundle.write_text('called=[]\ndef stop_managed_daemons(rt):\n    called.append(str(rt))\n    return {"stopped": 0, "runtime": str(rt)}\n')
             result=installer.stop_managed_cua_before_swap(mimi_home,source=app)
             self.assertEqual(result,{'stopped':0,'runtime':str((mimi_home/'runtime').resolve())})
+
+    def test_dependency_report_resolves_cua_driver_in_paired_and_packaged_release_layouts(self):
+        import importlib.util
+        import shutil
+        src_mac=Path(__file__).resolve().parent
+        src_cua=src_mac.parent/'deploy/mimi_cli/cua_driver_bundle.py'
+        for layout_name, cua_rel in (
+            ('paired_repo', Path('backend/deploy/mimi_cli/cua_driver_bundle.py')),
+            ('packaged_app', Path('Mimi.app/Contents/Resources/source/backend/deploy/mimi_cli/cua_driver_bundle.py')),
+        ):
+            with self.subTest(layout=layout_name), tempfile.TemporaryDirectory() as t:
+                root=Path(t)
+                mac_dir=root/'mac'; mac_dir.mkdir(parents=True)
+                shutil.copy2(src_mac/'release.py', mac_dir/'release.py')
+                shutil.copy2(src_mac/'tools.py', mac_dir/'tools.py')
+                shutil.copy2(src_mac/'install.py', mac_dir/'install.py')
+                dst_cua=root/cua_rel
+                dst_cua.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src_cua, dst_cua)
+                # Ensure no legacy top-level deploy/ exists in this simulated release layout
+                self.assertFalse((root/'deploy').exists())
+
+                spec=importlib.util.spec_from_file_location(f'mimi_release_{layout_name}', mac_dir/'release.py')
+                mod=importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                report=mod.dependency_report(None)
+                self.assertIsInstance(report['cua_driver'], dict, f'cua_driver diagnostic missing in {layout_name} layout')
+                self.assertEqual(report['cua_driver']['pinned_version'], '0.62.1')
+                self.assertEqual(report['cua_driver']['license'], 'MIT')
+                self.assertIn(report['cua_driver']['state'], ('missing','degraded','healthy','unverified','unsupported','incompatible'))
 if __name__=='__main__':unittest.main()
