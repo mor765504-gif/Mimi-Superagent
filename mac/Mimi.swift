@@ -3062,7 +3062,7 @@ final class MimiNativeBeamOverlayView: NSView {
     private final class DisplayLinkTarget: NSObject {
         weak var overlay: MimiNativeBeamOverlayView?
 
-        @objc func advance(_ link: CADisplayLink) {
+        @objc func advance(_ link: AnyObject) {
             overlay?.tick()
         }
     }
@@ -3147,7 +3147,7 @@ final class MimiNativeBeamOverlayView: NSView {
         return specs
     }()
 
-    private var displayLink: CADisplayLink?
+    private var displayLinkStorage: AnyObject?
     private lazy var displayLinkTarget: DisplayLinkTarget = {
         let target = DisplayLinkTarget()
         target.overlay = self
@@ -3212,11 +3212,11 @@ final class MimiNativeBeamOverlayView: NSView {
     }
 
     private func startCadence() {
-        guard displayLink == nil, fallbackTimer == nil, window != nil else { return }
+        guard displayLinkStorage == nil, fallbackTimer == nil, window != nil else { return }
         if #available(macOS 14.0, *) {
             let link = self.displayLink(target: displayLinkTarget, selector: #selector(DisplayLinkTarget.advance(_:)))
             link.add(to: .main, forMode: .common)
-            displayLink = link
+            displayLinkStorage = link
         } else {
             let timer = Timer(timeInterval: 1.0 / Double(nominalRefreshHz ?? 60), repeats: true) { [weak self] _ in
                 self?.tick()
@@ -3227,8 +3227,10 @@ final class MimiNativeBeamOverlayView: NSView {
     }
 
     private func stopCadence() {
-        displayLink?.invalidate()
-        displayLink = nil
+        if #available(macOS 14.0, *) {
+            (displayLinkStorage as? CADisplayLink)?.invalidate()
+        }
+        displayLinkStorage = nil
         fallbackTimer?.invalidate()
         fallbackTimer = nil
     }

@@ -210,4 +210,10 @@ class PackageTests(unittest.TestCase):
                 self.assertEqual(report['cua_driver']['pinned_version'], '0.62.1')
                 self.assertEqual(report['cua_driver']['license'], 'MIT')
                 self.assertIn(report['cua_driver']['state'], ('missing','degraded','healthy','unverified','unsupported','incompatible'))
+
+    def test_mimi_swift_typechecks_for_macos_12_deployment_target(self):
+        if sys.platform!='darwin': self.skipTest('macOS only')
+        swift=Path(__file__).resolve().parent/'Mimi.swift'
+        p=subprocess.run(['xcrun','swiftc','-target','arm64-apple-macos12.0','-typecheck',str(swift)],capture_output=True,text=True)
+        self.assertEqual(p.returncode,0,p.stderr)
 if __name__=='__main__':unittest.main()
