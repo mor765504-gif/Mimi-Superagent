@@ -438,7 +438,7 @@ def project_collab_runs_from_store(
     if store is None:
         return {}
     conn = getattr(host_db, '_conn', None) or getattr(store, 'connection', None)
-    lock = getattr(host_db, '_lock', None) or getattr(store, 'lock', None)
+    lock = getattr(store, 'lock', None) or getattr(host_db, '_lock', None)
     with store.lock:
         all_tasks = store.all('tasks')
         all_attempts = store.all('attempts')
@@ -1031,9 +1031,9 @@ class HostPolicy:
             conn = getattr(self.host_db, '_conn', None) or (
                 getattr(self.runtime.store, 'connection', None) if self.runtime is not None else None
             )
-            lock = getattr(self.host_db, '_lock', None) or (
+            lock = (
                 getattr(self.runtime.store, 'lock', None) if self.runtime is not None else None
-            )
+            ) or getattr(self.host_db, '_lock', None)
             if conn is not None:
                 try:
                     def _write():
@@ -1063,9 +1063,9 @@ class HostPolicy:
         conn = getattr(self.host_db, '_conn', None) or (
             getattr(self.runtime.store, 'connection', None) if self.runtime is not None else None
         )
-        lock = getattr(self.host_db, '_lock', None) or (
+        lock = (
             getattr(self.runtime.store, 'lock', None) if self.runtime is not None else None
-        )
+        ) or getattr(self.host_db, '_lock', None)
         if conn is not None:
             meta_bindings = _load_collab_meta_bindings(conn, lock)
             if tid in meta_bindings:
