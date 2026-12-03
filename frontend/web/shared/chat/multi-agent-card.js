@@ -3,7 +3,7 @@
  * Zero Node built-ins; safe for browser, Node, and Bun ES module runtimes.
  */
 
-import { renderWanziAvatarHTML, resolveWanziExpression } from '../avatar/wanzi.js';
+import { renderWanziAvatarHTML, resolveWanziExpression, syncWanziActivityTransitions } from '../avatar/wanzi.js';
 import { resolveWanziStateFromTaskStatus } from '../workshop/workers.js';
 import { triggerCollabBeamTransition } from '../workshop/beam.js';
 
@@ -229,6 +229,7 @@ export function renderMultiAgentCardHTML(cardData, { assetBase = '/web/assets/wa
       size: 32,
       assetBase,
       label: `${task.agent_name} (${task.status})`,
+      avatarId: `mac-task:${task.task_id}`,
     });
     const logsText = task.logs.length ? task.logs.join('\n') : (task.detail || '暂无实时输出');
     const detailLine = [task.progress, task.detail].filter(Boolean).join(' · ');
@@ -422,6 +423,7 @@ export function mountMultiAgentCard(container, opts = {}) {
   container.addEventListener?.('click', onClick);
   container.addEventListener?.('input', onInput);
   paint();
+  syncWanziActivityTransitions(container);
 
   return {
     getCardData() {
@@ -442,6 +444,7 @@ export function mountMultiAgentCard(container, opts = {}) {
       }
       currentCard = nextCard;
       paint();
+      syncWanziActivityTransitions(container);
 
       const beamResults = [];
       if (triggerBeam && updateOpts.coldLoad !== true && updateOpts.triggerBeam !== false) {

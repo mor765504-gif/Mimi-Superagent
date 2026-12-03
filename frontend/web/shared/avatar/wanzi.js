@@ -518,7 +518,7 @@ function getLayerUrls(spec, assetBase) {
  */
 export function renderWanziAvatarHTML(
   spec,
-  { size = 36, assetBase = '/web/assets/wanzi', className = '', label = '', showStateMotion = true } = {},
+  { size = 36, assetBase = '/web/assets/wanzi', className = '', label = '', showStateMotion = true, avatarId = '' } = {},
 ) {
   const resolved = normalizeWanziSpec(spec);
   const palette = resolvePalette(resolved.palette);
@@ -536,6 +536,7 @@ export function renderWanziAvatarHTML(
 
   const ariaLabel = label ? esc(label) : esc(`Wanzi avatar (${palette.labelEn}, ${stateAttr})`);
   const filterStyle = palette.cssFilter && palette.cssFilter !== 'none' ? `filter: ${esc(palette.cssFilter)};` : '';
+  const idAttr = avatarId ? `data-wanzi-id="${esc(avatarId)}" ` : '';
 
   const layers = [
     `<img class="wanzi-layer wanzi-layer-body" src="${esc(urls.body)}" alt="" aria-hidden="true" draggable="false" decoding="async"${filterStyle ? ` style="${filterStyle}"` : ''} />`,
@@ -560,6 +561,7 @@ export function renderWanziAvatarHTML(
   return (
     `<span class="${esc(classes.join(' '))}" ` +
     `role="img" aria-label="${ariaLabel}" ` +
+    idAttr +
     `data-wanzi-palette="${esc(resolved.palette)}" ` +
     `data-wanzi-state="${esc(stateAttr)}" ` +
     `data-wanzi-eyes="${esc(resolved.eyes)}" ` +
@@ -567,10 +569,92 @@ export function renderWanziAvatarHTML(
     `data-wanzi-blush="${esc(resolved.blush)}" ` +
     `data-wanzi-accessory="${esc(resolved.accessory)}" ` +
     `data-wanzi-animation="${esc(anim)}" ` +
+    `data-wanzi-nudge="idle" ` +
     `style="--wanzi-size: ${safeSize}px; width: ${safeSize}px; height: ${safeSize}px;">` +
     layers.join('') +
     `</span>`
   );
+}
+
+// Global single-avatar Wanzi motion coordinator (Endgame UI-2):
+// - Default static (initial observation never animates).
+// - Triggers one gentle nudge (~460ms) ONLY on a real activity state change.
+// - Never loops while running; strictly at most ONE Wanzi moves at any instant.
+const WANZI_NUDGE_MS = 460;
+const lastStateByAvatarId = new Map();
+let activeNudge = null;
+
+function prefersReducedMotion() {
+  try {
+    return Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+  } catch {
+    return false;
+  }
+}
+
+function clearActiveNudge() {
+  if (!activeNudge) return;
+  const cur = activeNudge;
+  activeNudge = null;
+  if (cur.timer != null) clearTimeout(cur.timer);
+  try {
+    cur.el?.removeEventListener?.('animationend', cur.onEnd);
+    if (cur.el?.dataset) cur.el.dataset.wanziNudge = 'idle';
+    cur.el?.setAttribute?.('data-wanzi-nudge', 'idle');
+  } catch {}
+}
+
+export function getActiveWanziNudgeId() {
+  return activeNudge ? activeNudge.id : null;
+}
+
+export function resetWanziMotionCoordinator() {
+  clearActiveNudge();
+  lastStateByAvatarId.clear();
+}
+
+export function observeWanziStateTransition(el, avatarId, nextState, { durationMs = WANZI_NUDGE_MS } = {}) {
+  const id = String(avatarId || '').trim();
+  const state = String(nextState || 'idle').trim() || 'idle';
+  if (!id) return false;
+  if (!lastStateByAvatarId.has(id)) {
+    lastStateByAvatarId.set(id, state);
+    return false;
+  }
+  const prev = lastStateByAvatarId.get(id);
+  if (prev === state) {
+    return false;
+  }
+  lastStateByAvatarId.set(id, state);
+  if (prefersReducedMotion() || !el) return false;
+  const anim = el.dataset?.wanziAnimation ?? el.getAttribute?.('data-wanzi-animation') ?? 'none';
+  if (anim === 'none') return false;
+  // Single-avatar mutex: never animate two Wanzis simultaneously.
+  if (activeNudge) return false;
+  const onEnd = () => {
+    if (activeNudge && activeNudge.id === id) clearActiveNudge();
+  };
+  try {
+    if (el.dataset) el.dataset.wanziNudge = 'active';
+    el.setAttribute?.('data-wanzi-nudge', 'active');
+    el.addEventListener?.('animationend', onEnd, { once: true });
+  } catch {}
+  const timer = setTimeout(onEnd, Math.max(80, Number(durationMs) || WANZI_NUDGE_MS));
+  activeNudge = { id, el, onEnd, timer };
+  return true;
+}
+
+export function syncWanziActivityTransitions(root, opts = {}) {
+  if (!root || typeof root.querySelectorAll !== 'function') return [];
+  const nudged = [];
+  for (const el of root.querySelectorAll('.wanzi-avatar[data-wanzi-id]')) {
+    const id = el.dataset?.wanziId ?? el.getAttribute?.('data-wanzi-id') ?? '';
+    const st = el.dataset?.wanziState ?? el.getAttribute?.('data-wanzi-state') ?? 'idle';
+    if (observeWanziStateTransition(el, id, st, opts)) {
+      nudged.push(id);
+    }
+  }
+  return nudged;
 }
 
 const IMAGE_CACHE = new Map();

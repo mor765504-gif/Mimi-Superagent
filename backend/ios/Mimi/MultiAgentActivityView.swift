@@ -7,6 +7,61 @@ import AppKit
 
 private typealias MultiAgentViewState<Value> = SwiftUI.State<Value>
 
+/// Global single-avatar Wanzi motion mutex (Endgame UI-2 discipline):
+/// - Default static on initial render.
+/// - Triggers ONE gentle vertical nudge (~0.40s) ONLY when real activity state changes, then stops.
+/// - Never loops even while tasks are running; never animates multiple Wanzis simultaneously.
+/// - Hair / pixel layers untouched.
+@MainActor
+final class WanziMotionCoordinator: ObservableObject {
+    static let shared = WanziMotionCoordinator()
+
+    @Published private(set) var activeNudgeID: String?
+    @Published private(set) var nudgeOffset: CGFloat = 0
+
+    private var lastExpressions: [String: WanziExpressionState] = [:]
+    private var clearTask: Task<Void, Never>?
+
+    func observe(avatarID: String, expression: WanziExpressionState, reduceMotion: Bool) {
+        guard let previous = lastExpressions[avatarID] else {
+            lastExpressions[avatarID] = expression
+            return
+        }
+        guard previous != expression else {
+            return
+        }
+        lastExpressions[avatarID] = expression
+        guard !reduceMotion, activeNudgeID == nil else {
+            return
+        }
+        activeNudgeID = avatarID
+        withAnimation(.easeOut(duration: 0.18)) {
+            nudgeOffset = -2.5
+        }
+        clearTask?.cancel()
+        clearTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            guard let self, !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.22)) {
+                self.nudgeOffset = 0
+            }
+            try? await Task.sleep(nanoseconds: 240_000_000)
+            guard !Task.isCancelled else { return }
+            if self.activeNudgeID == avatarID {
+                self.activeNudgeID = nil
+            }
+        }
+    }
+
+    func resetForTesting() {
+        clearTask?.cancel()
+        clearTask = nil
+        activeNudgeID = nil
+        nudgeOffset = 0
+        lastExpressions.removeAll()
+    }
+}
+
 /// Inline multi-agent coordination card rendered inside `NativeChatScreen`.
 struct MultiAgentActivityView: View {
     let card: MultiAgentTurnCard
@@ -16,6 +71,7 @@ struct MultiAgentActivityView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @AppStorage("mimi.nativeChat.palette") private var palette = "purple"
     @AppStorage("mimi.nativeChat.displayMode") private var displayMode = "system"
+    @ObservedObject private var wanziMotion = WanziMotionCoordinator.shared
     @MultiAgentViewState private var expandedTaskIDs: Set<String> = []
 
     private var dark: Bool {
@@ -86,7 +142,7 @@ struct MultiAgentActivityView: View {
 
     private var headerView: some View {
         HStack(spacing: 10) {
-            wanziAvatar(for: headerExpression, fallbackSymbol: card.isCompleted ? "checkmark.seal.fill" : "sparkles", size: 28)
+            wanziAvatar(id: "header:\(card.id)", for: headerExpression, fallbackSymbol: card.isCompleted ? "checkmark.seal.fill" : "sparkles", size: 28)
 
             Text(card.title)
                 .font(.subheadline.weight(.semibold))
@@ -132,6 +188,7 @@ struct MultiAgentActivityView: View {
             } label: {
                 HStack(alignment: .center, spacing: 10) {
                     wanziAvatar(
+                        id: "task:\(task.task_id)",
                         for: task.status.wanziExpression,
                         fallbackSymbol: task.status.fallbackSymbolName,
                         size: 32
@@ -234,21 +291,31 @@ struct MultiAgentActivityView: View {
     }
 
     @ViewBuilder
-    private func wanziAvatar(for expression: WanziExpressionState, fallbackSymbol: String, size: CGFloat) -> some View {
+    private func wanziAvatar(id: String, for expression: WanziExpressionState, fallbackSymbol: String, size: CGFloat) -> some View {
         let assetName = expression.assetName
-        if let image = loadWanziAssetImage(named: assetName) {
-            image
-                .interpolation(.none)
-                .resizable()
-                .scaledToFit()
-                .frame(width: size, height: size)
-                .accessibilityHidden(true)
-        } else {
-            Image(systemName: fallbackSymbol)
-                .font(.system(size: size * 0.62, weight: .semibold))
-                .foregroundStyle(toneColor(expression.tone))
-                .frame(width: size, height: size)
-                .accessibilityHidden(true)
+        let yOffset: CGFloat = wanziMotion.activeNudgeID == id ? wanziMotion.nudgeOffset : 0
+        Group {
+            if let image = loadWanziAssetImage(named: assetName) {
+                image
+                    .interpolation(.none)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: size, height: size)
+                    .accessibilityHidden(true)
+            } else {
+                Image(systemName: fallbackSymbol)
+                    .font(.system(size: size * 0.62, weight: .semibold))
+                    .foregroundStyle(toneColor(expression.tone))
+                    .frame(width: size, height: size)
+                    .accessibilityHidden(true)
+            }
+        }
+        .offset(y: yOffset)
+        .onAppear {
+            wanziMotion.observe(avatarID: id, expression: expression, reduceMotion: reduceMotion)
+        }
+        .onChange(of: expression) { newExpression in
+            wanziMotion.observe(avatarID: id, expression: newExpression, reduceMotion: reduceMotion)
         }
     }
 

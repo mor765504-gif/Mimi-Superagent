@@ -7,7 +7,7 @@ import { renderFileTypeIconHTML } from '../shared/icons/filetype.js';
 import { sanitizeUserText } from '../shared/i18n.js';
 import { laneOf as sharedLaneOf, taskStateMeta as sharedTaskStateMeta } from '../shared/workshop/tasks.js';
 import { FIRST_RELEASE_ASR_DEFERRED } from '../features/asr/feature.js';
-import { renderWanziAvatarHTML, normalizeWanziSpec, resolveWanziExpression } from '../shared/avatar/wanzi.js';
+import { renderWanziAvatarHTML, normalizeWanziSpec, resolveWanziExpression, syncWanziActivityTransitions } from '../shared/avatar/wanzi.js';
 import { mountMimiResourceHost, getMimiResourceController } from '../shared/dsh_resources/mimi-router.js';
 import { renderAppleMapRightPanelHTML } from '../shared/genui/templates/apple-maps-client.js';
 export { FIRST_RELEASE_ASR_DEFERRED };
@@ -833,7 +833,7 @@ function buildSidebarAgentEntries(){
  }
  const renderAgentsLayer=()=>{
   const items=buildSidebarAgentEntries();
-  const rows=items.map(item=>`<button type="button" class="rs-agent-row" data-list-key="agent:${esc(item.id)}" data-act="${item.rowAct}" data-id="${esc(item.id)}"${item.workerId?` data-worker-id="${esc(item.workerId)}"`:''} aria-current="${String(item.current)}" aria-label="${esc(item.name+(item.sub?'，'+item.sub:''))}" title="${esc(item.name+(item.sub?' · '+item.sub:''))}"><span class="rs-agent-av" aria-hidden="true">${renderWanziAvatarHTML(item.wanziSpec,{size:34,assetBase:'/web/assets/wanzi',label:item.name})}</span><span class="rs-agent-meta"><b class="rs-agent-name">${esc(item.name)}</b><small class="rs-agent-sub">${esc(item.sub)}</small></span></button>`).join('');
+  const rows=items.map(item=>`<button type="button" class="rs-agent-row" data-list-key="agent:${esc(item.id)}" data-act="${item.rowAct}" data-id="${esc(item.id)}"${item.workerId?` data-worker-id="${esc(item.workerId)}"`:''} aria-current="${String(item.current)}" aria-label="${esc(item.name+(item.sub?'，'+item.sub:''))}" title="${esc(item.name+(item.sub?' · '+item.sub:''))}"><span class="rs-agent-av" aria-hidden="true">${renderWanziAvatarHTML(item.wanziSpec,{size:34,assetBase:'/web/assets/wanzi',label:item.name,avatarId:`sidebar-agent:${item.id}`})}</span><span class="rs-agent-meta"><b class="rs-agent-name">${esc(item.name)}</b><small class="rs-agent-sub">${esc(item.sub)}</small></span></button>`).join('');
   return `<section class="rs-layer-agents" data-list-key="agents" aria-label="${esc(en?'Agents & Workers':'智能体与 Worker')}"><div class="rs-sec-head rs-agents-head"><span>${esc(en?'Agents':'智能体')}</span><button type="button" class="rs-agents-add" data-act="open-agent-creator" aria-label="${esc(en?'New Agent':'新建 Agent')}" title="${esc(en?'New Agent':'新建 Agent')}">${ic('plus','ico s')}</button></div><div class="rs-agents-list">${rows}</div></section>`;
  };
  const tile=(act,id,ico,tone,name,n,hot,current)=>`<button class="rs-tile" data-act="${act}"${id?` data-id="${id}"`:''} data-tone="${tone}" aria-current="${current}" aria-label="${name}${n?'，'+n:''}"><span class="rs-tile-ic">${ic(ico,'ico')}</span><span class="l">${name}</span><span class="n${hot?' hot':''}">${n||''}</span></button>`;
@@ -883,9 +883,10 @@ function buildSidebarAgentEntries(){
   if(recentTalks.length){
    h+=`<section class="rs-layer-recent" data-list-key="recent" aria-label="${esc(en?'Recent conversations':'最近对话')}"><div class="rs-when">${en?'Recent conversations':'最近对话'}</div><div class="rs-recent-list">${recentTalks.join('')}</div></section>`;
   }
-  if(patchSidebarList(listEl,h)){ ctx.emit?.('shell:render-list',{element:listEl}); scheduleSyncShellState(); return; }
+  if(patchSidebarList(listEl,h)){ syncWanziActivityTransitions(listEl); ctx.emit?.('shell:render-list',{element:listEl}); scheduleSyncShellState(); return; }
   if(listEl) listEl.dataset.keyed='1';
   $('#list').innerHTML=h;
+  syncWanziActivityTransitions(listEl);
   ctx.emit?.('shell:render-list',{element:listEl});
   scheduleSyncShellState();
   return;
@@ -908,9 +909,10 @@ function buildSidebarAgentEntries(){
   if(recentTalks.length){
    h+=`<section class="rs-layer-recent" data-list-key="recent" aria-label="${esc(en?'Recent conversations':'最近对话')}"><div class="rs-when">${en?'Recent conversations':'最近对话'}</div><div class="rs-recent-list">${recentTalks.join('')}</div></section>`;
   }
-  if(patchSidebarList(listEl,h)){ ctx.emit?.('shell:render-list',{element:listEl}); scheduleSyncShellState(); return; }
+  if(patchSidebarList(listEl,h)){ syncWanziActivityTransitions(listEl); ctx.emit?.('shell:render-list',{element:listEl}); scheduleSyncShellState(); return; }
   if(listEl) listEl.dataset.keyed='1';
   $('#list').innerHTML=h;
+  syncWanziActivityTransitions(listEl);
   ctx.emit?.('shell:render-list',{element:listEl});
   scheduleSyncShellState();
   return;
@@ -2934,7 +2936,7 @@ if(!ctx.fixture){
   if(projection.handled){ctx.emit('shell:render-thread',projection);return;}
   unloadNativeMessages();
   $('#app').classList.toggle('org-mode',view==='org');
-  thread.innerHTML=view==='org'?`<div class="org-tabs"><button data-act="orgmode" data-id="formal">正式组织</button><button data-act="orgmode" data-id="actual">实际协作</button></div><p class="ro">组织数据尚未连接</p>`:(view==='mimi'?`<div class="hero" data-desktop-minimal-hero="true">${heroGreeting('秘秘')}</div>`:`<div class="hero" data-desktop-minimal-hero="true">${heroGreeting(bot(view)?.name||'工坊')}</div>`);
+  thread.innerHTML=view==='org'?`<div class="org-tabs"><button data-act="orgmode" data-id="formal">正式组织</button><button data-act="orgmode" data-id="actual">实际协作</button></div><p class="ro">组织数据尚未连接</p>`:(view==='a2'?libraryEmptyHTML():(view==='mimi'?`<div class="hero" data-desktop-minimal-hero="true">${heroGreeting('秘秘')}</div>`:`<div class="hero" data-desktop-minimal-hero="true">${heroGreeting(bot(view)?.name||'工坊')}</div>`));
   ctx.emit('shell:render-thread',{view,element:thread});
   decorateExpandableGenUI();
   syncHelperModeBarVisibility();

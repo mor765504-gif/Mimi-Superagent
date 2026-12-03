@@ -15,6 +15,10 @@ import {
   randomWanziSpec,
   renderWanziAvatarHTML,
   mountWanziAvatar,
+  observeWanziStateTransition,
+  syncWanziActivityTransitions,
+  getActiveWanziNudgeId,
+  resetWanziMotionCoordinator,
 } from '../web/shared/avatar/wanzi.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -280,5 +284,56 @@ test('wanzi.css defines pixelated rendering, palettes, animations, and reduced-m
   for (const anim of WANZI_PARTS.animations) {
     assert.match(css, new RegExp(`\\.wanzi-anim-${anim}`));
   }
+  assert.doesNotMatch(css, /\binfinite\b/, 'Endgame UI-2: Wanzi must never loop infinitely');
+  assert.match(css, /\[data-wanzi-nudge="active"\]/, 'Endgame UI-2: motion only via single-shot nudge gate');
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+});
+
+test('Endgame UI-2 Wanzi discipline: default static, single-shot on real state change, no loop while running, single-avatar mutex', () => {
+  resetWanziMotionCoordinator();
+  const makeFakeEl = (id, state, anim = 'bounce') => ({
+    dataset: { wanziId: id, wanziState: state, wanziAnimation: anim, wanziNudge: 'idle' },
+    getAttribute(k) {
+      if (k === 'data-wanzi-id') return this.dataset.wanziId;
+      if (k === 'data-wanzi-state') return this.dataset.wanziState;
+      if (k === 'data-wanzi-animation') return this.dataset.wanziAnimation;
+      return this.dataset.wanziNudge;
+    },
+    setAttribute(k, v) { if (k === 'data-wanzi-nudge') this.dataset.wanziNudge = v; },
+    addEventListener() {},
+    removeEventListener() {},
+  });
+
+  const a = makeFakeEl('agent-1', 'idle');
+  const b = makeFakeEl('agent-2', 'running');
+  const c = makeFakeEl('agent-3', 'thinking');
+  const fakeRoot = { querySelectorAll: () => [a, b, c] };
+
+  // 1. Initial mount: ALL static (even running/thinking tasks do NOT move on cold render)
+  assert.deepEqual(syncWanziActivityTransitions(fakeRoot, { durationMs: 2000 }), []);
+  assert.equal(getActiveWanziNudgeId(), null);
+  assert.equal(a.dataset.wanziNudge, 'idle');
+  assert.equal(b.dataset.wanziNudge, 'idle');
+
+  // 2. Repeated poll while running (no state change): ZERO motion (no loop!)
+  assert.deepEqual(syncWanziActivityTransitions(fakeRoot, { durationMs: 2000 }), []);
+  assert.equal(getActiveWanziNudgeId(), null);
+
+  // 3. Simultaneous real state transitions on 3 Wanzis: single-avatar mutex allows AT MOST ONE!
+  a.dataset.wanziState = 'running';
+  b.dataset.wanziState = 'done';
+  c.dataset.wanziState = 'blocked';
+  const nudged = syncWanziActivityTransitions(fakeRoot, { durationMs: 2000 });
+  assert.equal(nudged.length, 1, 'never animate multiple Wanzi avatars simultaneously');
+  assert.equal(nudged[0], 'agent-1');
+  assert.equal(a.dataset.wanziNudge, 'active');
+  assert.equal(b.dataset.wanziNudge, 'idle');
+  assert.equal(c.dataset.wanziNudge, 'idle');
+  assert.equal(getActiveWanziNudgeId(), 'agent-1');
+
+  // 4. Subsequent re-render while agent-1 remains running: stays static after reset/finish
+  resetWanziMotionCoordinator();
+  assert.equal(observeWanziStateTransition(a, 'agent-1', 'running'), false);
+  assert.equal(observeWanziStateTransition(a, 'agent-1', 'running'), false);
+  resetWanziMotionCoordinator();
 });

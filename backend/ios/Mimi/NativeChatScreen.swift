@@ -106,7 +106,7 @@ struct NativeChatScreen: View {
             }
             .foregroundStyle(ink)
             .background(page)
-            .tint(accent)
+            .tint(dark ? .white : ink)
             .sheet(isPresented: $moreVisible, onDismiss: finishSettings) { settingsSheet }
             .animation(motion, value: sidebarOpen)
             .onChange(of: store.isConnected) { connected in
@@ -146,15 +146,24 @@ struct NativeChatScreen: View {
                     .pickerStyle(.segmented)
                 }
                 Section("工作区与设备") {
-                    Button("连接工作区") { leaveSettings(for: .connection) }
-                    Button("会话卡片与工坊") { leaveSettings(for: .workspace) }
+                    Button {
+                        leaveSettings(for: .connection)
+                    } label: {
+                        Text("连接工作区").foregroundStyle(ink)
+                    }
+                    Button {
+                        leaveSettings(for: .workspace)
+                    } label: {
+                        Text("会话卡片与工坊").foregroundStyle(ink)
+                    }
                     Button {
                         leaveSettings(for: .device)
                     } label: {
                         #if os(iOS)
                         Label("选择执行设备", systemSymbol: AppleDevicePresentation.symbol)
+                            .foregroundStyle(ink)
                         #else
-                        Text("选择执行设备")
+                        Text("选择执行设备").foregroundStyle(ink)
                         #endif
                     }
                 }
@@ -163,10 +172,11 @@ struct NativeChatScreen: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { moreVisible = false }
+                        .foregroundStyle(accent)
                 }
             }
         }
-        .tint(accent)
+        .tint(dark ? .white : ink)
         .accessibilityAction(.escape) { moreVisible = false }
         .preferredColorScheme(preferredScheme)
         #if os(macOS)

@@ -112,6 +112,26 @@ def register(app):
         return handle
     for operation in ('policy','lookup','original','history'):
         app.route('GET',PREFIX+'/'+operation)(handler(operation,query=True))
+
+    @app.route('GET', PREFIX + '/library')
+    def library_list(request):
+        try:
+            auth = request.auth
+            if not isinstance(auth, dict) or auth.get('authenticated') is not True or not auth.get('principal'):
+                raise MaterialAdapterError(401, 'authenticated_host_identity_required')
+            service = app.services.get('attachments')
+            if service is None:
+                raise MaterialAdapterError(503, 'materials_host_unconfigured')
+            core_res = service.call('library', {}, auth) or {}
+            core_items = list(core_res.get('attachments') or [])
+            migrated = list_library_attachments(app, auth)
+            return {'attachments': core_items, 'migrated_attachments': migrated}
+        except MaterialAdapterError as exc:
+            return exc.status, {'error': {'code': exc.code, 'message': str(exc)}}
+        except Exception as exc:
+            status, code = _classify_domain_fault(exc)
+            return status, {'error': {'code': code, 'message': code}}
+
     for operation in ('upload','cancel','bind'):
         app.route('POST',PREFIX+'/'+operation)(handler(operation))
     for operation in ('create','apply','dismiss','lookup'):
