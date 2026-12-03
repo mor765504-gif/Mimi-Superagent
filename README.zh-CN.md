@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="frontend/web/assets/mimi/default.png" alt="秘秘" width="132" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/guide/assets/mimi-logo-dark.png" />
+    <img src="docs/guide/assets/mimi-logo-light.png" alt="秘秘 Logo" width="132" />
+  </picture>
 </p>
 
 <h1 align="center">Mimi · 秘秘</h1>
@@ -30,12 +33,12 @@ Alpha 01 的研发范围覆盖以下产品能力。具体可用性与验收情�
 
 | 能力 | 用途 |
 | --- | --- |
-| <img src="frontend/web/assets/mimi/search.png" alt="" width="36" /> **对话与研究** | 搜索、阅读来源、处理资料，追溯回答所依据的证据。 |
-| <img src="frontend/web/assets/mimi/workshop.png" alt="" width="36" /> **多智能体工坊** | 委托与协调多个 Agent，查看执行进度、介入过程并审阅结果。 |
-| <img src="frontend/web/assets/mimi/lit.png" alt="" width="36" /> **Library 与记忆** | 在用户授权范围内管理对话、文档和持续工作的上下文。 |
+| **对话与研究** | 搜索、阅读来源、处理资料，追溯回答所依据的证据。 |
+| **多智能体工坊** | 委托与协调多个 Agent，查看执行进度、介入过程并审阅结果。 |
+| **Library 与记忆** | 在用户授权范围内管理对话、文档和持续工作的上下文。 |
 | **Computer Use 与远程环境** | 在 API 无法满足任务要求时，借助浏览器与远程计算环境开展工作。 |
 | **GenUI 与原生客户端** | 在工作区内呈现交互结果、资源预览和审批；Alpha 客户端目标为 macOS 与 iOS。 |
-| <img src="frontend/web/assets/mimi/report.png" alt="" width="36" /> **Skills 与连接器** | 通过可复用技能及 MCP 集成扩展工作区能力，按配置与授权使用。 |
+| **Skills 与连接器** | 通过可复用技能及 MCP 集成扩展工作区能力，按配置与授权使用。 |
 
 ## 智能体该怎么替人做事
 

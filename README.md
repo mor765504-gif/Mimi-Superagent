@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="frontend/web/assets/mimi/default.png" alt="Mimi" width="132" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/guide/assets/mimi-logo-dark.png" />
+    <img src="docs/guide/assets/mimi-logo-light.png" alt="Mimi logo" width="132" />
+  </picture>
 </p>
 
 <h1 align="center">Mimi · 秘秘</h1>
@@ -30,12 +33,12 @@ The Alpha 01 development scope brings together the following product areas. Avai
 
 | Area | Purpose |
 | --- | --- |
-| <img src="frontend/web/assets/mimi/search.png" alt="" width="36" /> **Conversation & research** | Search, read sources, work with materials, and trace answers to their evidence. |
-| <img src="frontend/web/assets/mimi/workshop.png" alt="" width="36" /> **Agent Workshop** | Delegate and coordinate work across agents, follow execution, intervene, and review results. |
-| <img src="frontend/web/assets/mimi/lit.png" alt="" width="36" /> **Library & memory** | Keep conversations, documents, and working context accessible within the user's permission boundaries. |
+| **Conversation & research** | Search, read sources, work with materials, and trace answers to their evidence. |
+| **Agent Workshop** | Delegate and coordinate work across agents, follow execution, intervene, and review results. |
+| **Library & memory** | Keep conversations, documents, and working context accessible within the user's permission boundaries. |
 | **Computer Use & remote work** | Work with browser and remote environments when a task requires more than an API call. |
 | **GenUI & native clients** | Present interactive results, previews, and approvals within the workspace; macOS and iOS are the Alpha client targets. |
-| <img src="frontend/web/assets/mimi/report.png" alt="" width="36" /> **Skills & connections** | Extend the workspace with reusable skills and MCP integrations, subject to configuration and authorization. |
+| **Skills & connections** | Extend the workspace with reusable skills and MCP integrations, subject to configuration and authorization. |
 
 ## Governance by design
 
