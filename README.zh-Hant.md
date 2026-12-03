@@ -1,8 +1,5 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/guide/assets/mimi-logo-dark.png" />
-    <img src="docs/guide/assets/mimi-logo-light.png" alt="秘秘" width="160" />
-  </picture>
+  <img src="docs/guide/assets/mimi-logo-light.png" alt="秘秘" width="160" />
 </p>
 
 <h1 align="center">Mimi · 秘秘</h1>
