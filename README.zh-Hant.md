@@ -1,5 +1,9 @@
 <p align="center">
-  <img src="docs/guide/assets/mimi-logo-light.png" alt="秘秘" width="160" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/guide/assets/mimi-logo-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/guide/assets/mimi-logo-light.png" />
+    <img src="docs/guide/assets/mimi-logo-light.png" alt="秘秘" width="160" />
+  </picture>
 </p>
 
 <h1 align="center">Mimi · 秘秘</h1>
@@ -11,8 +15,9 @@
 </p>
 
 <p align="center">
-  <a href="docs/PUBLICATION.md"><img src="https://img.shields.io/badge/Alpha_01-Release_Candidate-8B5CF6?style=flat-square" alt="Alpha 01 · 發行候選" /></a>
-  <a href="docs/PUBLICATION.md"><img src="https://img.shields.io/badge/Target-macOS_%7C_iOS-64748B?style=flat-square" alt="Target macOS and iOS" /></a>
+  <a href="https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v18.0.0-alpha.1"><img src="https://img.shields.io/badge/Alpha_01-Developer_Preview_(Pre--release)-8B5CF6?style=flat-square" alt="Alpha 01 · Developer Preview (Pre-release)" /></a>
+  <a href="https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v18.0.0-alpha.1"><img src="https://img.shields.io/badge/macOS_arm64-Notarized_Pre--release-16A34A?style=flat-square" alt="macOS arm64 Notarized" /></a>
+  <a href="docs/releases/v18.0.0-alpha.1-evidence.md#ios-internal-testflight-status"><img src="https://img.shields.io/badge/iOS_TestFlight-Pending_Xcode_Cloud-D97706?style=flat-square" alt="iOS TestFlight Pending Xcode Cloud" /></a>
 </p>
 
 <p align="center">
@@ -23,6 +28,7 @@
 
 <p align="center">
   <a href="README.md">简体中文</a> · <strong>繁體中文</strong> · <a href="README.en.md">English</a> ·
+  <a href="https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v18.0.0-alpha.1"><strong>下載 Alpha 01</strong></a> ·
   <a href="docs/guide/OVERVIEW.zh-CN.md">產品文檔</a> ·
   <a href="https://github.com/mor765504-gif/MGRS">MGRS</a>
 </p>
@@ -31,7 +37,12 @@
 
 向秘秘提出一個目標，查看工作的進展，在需要時調整方向，並審閱最終結果及其依據。重要決定始終由你掌控。
 
-## 快速開始 · CLI 安裝
+## 下載安裝 · macOS Developer Preview（Pre-release）
+
+- **macOS（Apple Silicon `arm64`）**：前往 [Mimi · 秘秘 Alpha 01 | Developer Preview（`v18.0.0-alpha.1`）](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v18.0.0-alpha.1) 下載 **`Mimi-v18.0.0-alpha.1-macos-arm64.zip`** 與 `SHA256SUMS.txt`（已完成 Developer ID 簽名、Apple 公證與離線 Staple），解壓後拖入 `/Applications` 或 `~/Applications` 雙擊啟動。
+- **iOS（內部 TestFlight）**：目前為 `WAIT_USER_XCODE_CLOUD_LINK`（Xcode 16.4 本地測試 41/41 通過，待一次性完成 Xcode Cloud 免費通道綁定後推送至內部測試組，不開放公開 Beta；ASC 舊版 `1.8.0 (61)` 並非 Alpha 01）。
+
+## 源碼啟動 · CLI 安裝
 
 目前提供源碼準備方式，適用於獲授權的開發者和測試人員。進入已審查的配套源碼導出目錄後，在終端執行以下命令。需要 Python 3.11–3.13、venv、pip 和網絡；使用尚未安裝的私有目錄。
 
@@ -63,7 +74,7 @@ export PYTHONPATH="$MIMI_SOURCE/backend:$MIMI_SOURCE/backend/core"
   --state-root "$MIMI_HOME/cli-state"
 ```
 
-目前為發行候選階段，已有 macOS 本地構建與測試記錄；上述為現有源碼入口，最新候選的最終安裝驗收仍待確認，暫無公開的一鍵安裝包。已有安裝請勿重複執行初始化。終端對話入口不代表完整工作區能力均已接入 CLI。[CLI 文檔](backend/deploy/mimi_cli/README.md) · [已知限制](docs/PUBLICATION.md)
+上述為源碼與 CLI 入口；已公證的 macOS Apple Silicon 桌面安裝包請直接前往 [`v18.0.0-alpha.1` Releases 下載頁](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v18.0.0-alpha.1) 獲取。已有安裝請勿重複執行初始化。終端對話入口不代表完整工作區能力均已接入 CLI。[CLI 文檔](backend/deploy/mimi_cli/README.md) · [已知限制](docs/PUBLICATION.md)
 
 ## 為什麼做秘秘
 
@@ -138,32 +149,23 @@ MGRS 作為獨立規範發布，秘秘是這些治理原則逐步落實到產品
 
 [模型與部署配置](docs/OPERATIONS.zh-CN.md) · [隱私與資料控制](docs/PRIVACY-WITHDRAWAL.md)
 
-## Alpha 01
+## Alpha 01（`v18.0.0-alpha.1` · Developer Preview）
 
-首批客戶端面向 macOS 與 iOS。Alpha 01 已進入發行候選（Release Candidate，RC）階段，已有 macOS ARM64 本地構建和多輪實際測試記錄。最終候選的同版驗收及 iOS TestFlight 分發仍待確認。
+首批客戶端面向 macOS 與 iOS，目前已發布 **Pre-release**：[**Mimi · 秘秘 Alpha 01 | Developer Preview（`v18.0.0-alpha.1`）**](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v18.0.0-alpha.1)。
 
-### 已有測試成果
+| 維度 | 當前狀態 |
+| --- | --- |
+| **唯一凍結雙倉 RC** | `assisthub` `95174ed79444` ↔ `Mimi-Superagent` `dd3bd7cac2d1`（MGRS `8398bd96dec8`） |
+| **macOS ARM64 安裝包** | 已簽名、Apple 公證（`ff49041f-8d76-406a-ad3c-ac5769550e2d`）並離線 Staple；獨立只讀終審 `GO_WITH_SANDBOX_CAVEAT` |
+| **iOS 內部 TestFlight** | `WAIT_USER_XCODE_CLOUD_LINK`（Mac 本地 41/41 通過；ASC 舊版 `1.8.0 (61)` 為 pre-RC-2，非本版） |
+| **Full V18 GA** | `NO-GO`（完整保留 69 項基礎門禁、295 項 Audit295 分母與 17 項 Post-Alpha 延期項） |
 
-| 測試範圍 | 已記錄結果 |
-| --- | ---: |
-| 工程與協作控制 | 238 項通過 |
-| Plugin Gateway | 80 項通過 |
-| Plugin Host | 50 項通過，2 項跳過 |
-| 前端測試 | 75 項通過 |
-| macOS 測試 | 29 項通過 |
-| MCP 生命週期 | 9/9 通過 |
-| 雙倉配對校驗 | PASS |
-| T0=C0 真實模型執行閉環 | PASS |
-| macOS ARM64 本地構建與簽名校驗 | PASS |
+工程驗收記錄已與用戶下載入口分離；2026-11-28 至 2026-12-01 的凍結前歷史候選已完整歸檔且不刪除原始證據：
 
-以上為 [Alpha 01 Release 草稿與驗收記錄](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/untagged-6a39adbe4381d841a799) 中 2026 年 11 月 28 日的本地驗證結果，綁定主工程 `fa831a6a` 與配對發布倉 `346b3143`；後續候選另有驗收產物。macOS 構建使用 ad hoc 簽名，未公證。上述結果不等同於最新 RC 的全部功能、真實外部服務或最終安裝驗收。
-
-- [功能清單](docs/guide/FRONTEND-INVENTORY.md)：源碼層級能力索引及歷史驗證邊界
-- [產品哲學（簡體中文）](https://github.com/mor765504-gif/MGRS/blob/main/docs/MIMI-OVERVIEW.md)：產品起點、信任與部署理念
-- [產品指南](docs/guide/OVERVIEW.zh-CN.md)
-- [macOS 安裝與配置](docs/OPERATIONS.zh-CN.md#macos-秘秘准备版)
-- [版本狀態與已知限制](docs/PUBLICATION.md)
-- [隱私與數據控制](docs/PRIVACY-WITHDRAWAL.md)
+- [Releases 下載頁（`v18.0.0-alpha.1`）](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v18.0.0-alpha.1)：唯一驗收安裝包、校驗文件與脫敏公開證據包
+- [Alpha 01 公開工程驗收報告](docs/releases/v18.0.0-alpha.1-evidence.md)：七閉環實測數據、同 SHA 證明與三輪獨立終審軌跡
+- [歷史候選歸檔索引](docs/releases/HISTORICAL-ARCHIVE.md)：凍結前候選歸檔清單（不作為最新版本）
+- [版本狀態與已知限制](docs/PUBLICATION.md) · [產品指南](docs/guide/OVERVIEW.zh-CN.md) · [macOS 運維指南](docs/OPERATIONS.zh-CN.md#macos-秘秘准备版) · [隱私與數據控制](docs/PRIVACY-WITHDRAWAL.md)
 
 ## 許可證與致謝
 

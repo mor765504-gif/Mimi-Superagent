@@ -1,5 +1,9 @@
 <p align="center">
-  <img src="docs/guide/assets/mimi-logo-light.png" alt="Mimi" width="160" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/guide/assets/mimi-logo-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/guide/assets/mimi-logo-light.png" />
+    <img src="docs/guide/assets/mimi-logo-light.png" alt="Mimi" width="160" />
+  </picture>
 </p>
 
 <h1 align="center">Mimi · 秘秘</h1>
@@ -11,8 +15,9 @@
 </p>
 
 <p align="center">
-  <a href="docs/PUBLICATION.md"><img src="https://img.shields.io/badge/Alpha_01-Release_Candidate-8B5CF6?style=flat-square" alt="Alpha 01 · Release Candidate" /></a>
-  <a href="docs/PUBLICATION.md"><img src="https://img.shields.io/badge/Target-macOS_%7C_iOS-64748B?style=flat-square" alt="Target macOS and iOS" /></a>
+  <a href="https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v18.0.0-alpha.1"><img src="https://img.shields.io/badge/Alpha_01-Developer_Preview_(Pre--release)-8B5CF6?style=flat-square" alt="Alpha 01 · Developer Preview (Pre-release)" /></a>
+  <a href="https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v18.0.0-alpha.1"><img src="https://img.shields.io/badge/macOS_arm64-Notarized_Pre--release-16A34A?style=flat-square" alt="macOS arm64 Notarized" /></a>
+  <a href="docs/releases/v18.0.0-alpha.1-evidence.md#ios-internal-testflight-status"><img src="https://img.shields.io/badge/iOS_TestFlight-Pending_Xcode_Cloud-D97706?style=flat-square" alt="iOS TestFlight Pending Xcode Cloud" /></a>
 </p>
 
 <p align="center">
@@ -23,6 +28,7 @@
 
 <p align="center">
   <a href="README.md">简体中文</a> · <a href="README.zh-Hant.md">繁體中文</a> · <strong>English</strong> ·
+  <a href="https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v18.0.0-alpha.1"><strong>Download Alpha 01</strong></a> ·
   <a href="docs/guide/OVERVIEW.en.md">Documentation</a> ·
   <a href="https://github.com/mor765504-gif/MGRS">MGRS</a>
 </p>
@@ -31,7 +37,12 @@ Mimi is a personal agent harness designed to turn your intentions into coordinat
 
 Give Mimi a goal. Follow the work as it unfolds, change direction when needed, and review the results and their evidence. Keep control over the decisions that matter.
 
-## Quick start · CLI installation
+## Download · macOS Developer Preview (Pre-release)
+
+- **macOS (Apple Silicon `arm64`)**: Download **`Mimi-v18.0.0-alpha.1-macos-arm64.zip`** and `SHA256SUMS.txt` from [Mimi · 秘秘 Alpha 01 | Developer Preview (`v18.0.0-alpha.1`)](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v18.0.0-alpha.1) (Developer ID signed, Apple notarized & offline-stapled). Unzip, drag `Mimi.app` to `/Applications` or `~/Applications`, and launch.
+- **iOS (Internal TestFlight)**: Currently `WAIT_USER_XCODE_CLOUD_LINK` (41/41 local Xcode 16.4 simulator tests passing; awaiting one-time Xcode Cloud GitHub OAuth onboarding for Internal Team distribution; no Public Beta; older ASC build `1.8.0 (61)` is pre-RC-2 and not Alpha 01).
+
+## Source setup · CLI installation
 
 The current source-based setup is for authorized developers and testers. From the reviewed, paired source export directory, run the following commands. Python 3.11–3.13, venv, pip, network access, and a fresh private installation directory are required.
 
@@ -63,7 +74,7 @@ Once the provider is configured, you can also chat directly in the terminal (reu
   --state-root "$MIMI_HOME/cli-state"
 ```
 
-Local macOS builds and test results have been recorded. These source entry points are for the RC stage; final installation acceptance of the latest candidate remains pending, and no public one-command package is available. Do not reinitialize an existing installation. Terminal chat does not establish that all workspace capabilities are exposed through the CLI. [CLI documentation](backend/deploy/mimi_cli/README.md) · [Known limitations](docs/PUBLICATION.md)
+The commands above cover source and CLI entry points; for the notarized macOS Apple Silicon app, download directly from the [`v18.0.0-alpha.1` Releases page](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v18.0.0-alpha.1). Do not reinitialize an existing installation. Terminal chat does not establish that all workspace capabilities are exposed through the CLI. [CLI documentation](backend/deploy/mimi_cli/README.md) · [Known limitations](docs/PUBLICATION.md)
 
 ## Why Mimi exists
 
@@ -138,32 +149,23 @@ Mimi supports user-configured model services. The macOS preparation guide lists 
 
 [Model and deployment configuration](docs/OPERATIONS.md) · [Privacy and data controls](docs/PRIVACY-WITHDRAWAL.md)
 
-## Alpha 01
+## Alpha 01 (`v18.0.0-alpha.1` · Developer Preview)
 
-The first client targets are macOS and iOS. Alpha 01 is in the Release Candidate (RC) stage, with local macOS ARM64 builds and multiple rounds of testing recorded. Acceptance of the final paired candidate and iOS TestFlight distribution remain to be confirmed.
+The first client targets are macOS and iOS. [**Mimi · 秘秘 Alpha 01 | Developer Preview (`v18.0.0-alpha.1`)**](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v18.0.0-alpha.1) is now published as a **Pre-release**:
 
-### Recorded verification results
+| Track | Current Status |
+| --- | --- |
+| **Frozen Dual-Repo RC** | `assisthub` `95174ed79444` ↔ `Mimi-Superagent` `dd3bd7cac2d1` (MGRS `8398bd96dec8`) |
+| **macOS ARM64 Installer** | Developer ID signed, Apple notarized (`ff49041f-8d76-406a-ad3c-ac5769550e2d`) & offline-stapled; independent audit `GO_WITH_SANDBOX_CAVEAT` |
+| **iOS Internal TestFlight** | `WAIT_USER_XCODE_CLOUD_LINK` (41/41 local Xcode 16.4 tests PASS; prior ASC build `1.8.0 (61)` is pre-RC-2, not Alpha 01) |
+| **Full V18 GA** | `NO-GO` (full 69 base gates, 295 Audit295 denominator & 17 deferred Post-Alpha items preserved honestly) |
 
-| Test scope | Recorded outcome |
-| --- | ---: |
-| Engineering and orchestration | 238 passed |
-| Plugin Gateway | 80 passed |
-| Plugin Host | 50 passed, 2 skipped |
-| Frontend | 75 passed |
-| macOS | 29 passed |
-| MCP lifecycle | 9/9 passed |
-| Paired-source verification | PASS |
-| T0=C0 live-model execution loop | PASS |
-| Local macOS ARM64 build and signature verification | PASS |
+Engineering verification records are separated from the user download page, and pre-freeze candidates (2026-11-28 to 2026-12-01) are archived intact without deleting original evidence:
 
-These are the local verification results recorded in the [Alpha 01 draft release and receipts](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/untagged-6a39adbe4381d841a799) for November 28, 2026, tied to canonical source `fa831a6a` and paired release source `346b3143`. Later candidates have additional acceptance artifacts. The macOS build is ad hoc signed and not notarized. These results do not establish full feature, live external-service, or final installation acceptance of the latest RC.
-
-- [Feature inventory](docs/guide/FRONTEND-INVENTORY.md): source-level capability index and historical verification boundaries
-- [Product philosophy (Chinese)](https://github.com/mor765504-gif/MGRS/blob/main/docs/MIMI-OVERVIEW.md): origins, trust, and deployment philosophy
-- [Product guide](docs/guide/OVERVIEW.en.md)
-- [macOS setup and configuration](docs/OPERATIONS.md#macos-mimi-preparation)
-- [Release status and known limitations](docs/PUBLICATION.md)
-- [Privacy and data controls](docs/PRIVACY-WITHDRAWAL.md)
+- [Releases Download (`v18.0.0-alpha.1`)](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v18.0.0-alpha.1): single verified macOS ARM64 installer, checksums & reviewed public evidence bundle
+- [Alpha 01 Engineering Verification Record](docs/releases/v18.0.0-alpha.1-evidence.md): 7-loop acceptance results, same-SHA chain & 3-round independent audit
+- [Historical Candidate Archive](docs/releases/HISTORICAL-ARCHIVE.md): superseded pre-freeze candidates (archived, not latest)
+- [Release status and known limitations](docs/PUBLICATION.md) · [Product guide](docs/guide/OVERVIEW.en.md) · [macOS operations](docs/OPERATIONS.md#macos-mimi-preparation) · [Privacy and data controls](docs/PRIVACY-WITHDRAWAL.md)
 
 ## License & acknowledgements
 
