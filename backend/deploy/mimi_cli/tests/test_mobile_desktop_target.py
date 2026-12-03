@@ -240,6 +240,30 @@ class DesktopTargetTests(unittest.TestCase):
         for body in ({'session_id': 's'}, {'session_id': 's', 'target_id': None, 'command': 'id'}):
             with self.assertRaises(ApiError): self.call('POST', '/select', body)
 
+    def test_cloud_routes_dispatch_params_without_type_error(self):
+        """Regression: App.handle() passes URL captures via request.params, never positional args."""
+        from types import SimpleNamespace
+        fake_store = SimpleNamespace(
+            get_environment=lambda eid: {
+                'env_id': eid,
+                'kind': 'cloud_pc',
+                'ssh_config': {'host': '192.168.64.2', 'port': 22, 'username': 'mimi'},
+                'install_job_id': 'job-1',
+            },
+            _build_spec=lambda cfg: cfg,
+            cloud=SimpleNamespace(
+                probe_runtime=lambda _spec, _jid: {'service_running': True, 'display_present': True}
+            ),
+        )
+        self.app.services['environments_store'] = fake_store
+        status, body = self.app.handle(Request('GET', BASE + '/cloud/cloud-test-1/viewport', {}, {}))
+        self.assertEqual(status, 200)
+        self.assertEqual(body['viewport_kind'], 'wpe_browser_viewport')
+        self.assertIs(body['full_desktop_available'], False)
+        status2, body2 = self.app.handle(Request('GET', BASE + '/cloud/cloud-test-1/status', {}, {}))
+        self.assertEqual(status2, 200)
+        self.assertEqual(body2['env_id'], 'cloud-test-1')
+
 
 if __name__ == '__main__':
     unittest.main()

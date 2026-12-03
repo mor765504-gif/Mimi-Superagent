@@ -465,11 +465,14 @@ def register(app):
             raise ApiError(502, 'REMOTE_ENVIRONMENT_UNAVAILABLE', 'Remote environment did not return a valid response') from None
 
     @app.route('GET', BASE + '/cloud/<env_id>/status')
-    def cloud_status(request, env_id):
+    def cloud_status(request):
+        env_id = request.params['env_id']
         return cloud_call(request, lambda svc: svc.cloud_status(request.auth, env_id))
 
     @app.route('POST', BASE + '/cloud/<env_id>/<operation>')
-    def cloud_control(request, env_id, operation):
+    def cloud_control(request):
+        env_id = request.params['env_id']
+        operation = request.params['operation']
         if operation not in ('install', 'start', 'stop', 'pair'):
             raise ApiError(400, 'INVALID_SERVICE_OPERATION', 'Unknown remote service operation')
         def control(svc):
@@ -489,11 +492,14 @@ def register(app):
         return cloud_call(request, control)
 
     @app.route('GET', BASE + '/cloud/<env_id>/viewport')
-    def cloud_desktop(request, env_id):
+    def cloud_desktop(request):
+        env_id = request.params['env_id']
         return cloud_call(request, lambda svc: svc.cloud_desktop(request.auth, env_id))
 
     @app.route('POST', BASE + '/cloud/<env_id>/browser/<operation>')
-    def cloud_browser(request, env_id, operation):
+    def cloud_browser(request):
+        env_id = request.params['env_id']
+        operation = request.params['operation']
         data = request.json
         if (not isinstance(data, dict) or set(data) != {'session_id', 'lease_id', 'body'}
                 or not all(isinstance(data[key], str) and data[key] for key in ('session_id', 'lease_id'))):
