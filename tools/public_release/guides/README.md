@@ -4,7 +4,7 @@
 
 > Current candidate, not a finished release: see [scoped checks and known limitations](docs/PUBLICATION.md#current-candidate-and-known-limitations--当前候选与已知限制). Final combined source and the sanitized Mac package are not frozen or accepted. No download or release hash is available yet.
 
-![Mimi](frontend/web/assets/mimi/default.png)
+<p align="center"><img src="frontend/web/assets/mimi/pixel-idle.png" alt="Mimi" width="96" height="96" /></p>
 
 Mimi is a self-owned personal agent harness. It starts its pinned Hermes kernel and Core itself, serves the shared workspace, and manages local configuration and state. You do not run a separate Hermes service. Bring questions and materials, follow task progress and approvals, and inspect results and receipts in the workspace.
 

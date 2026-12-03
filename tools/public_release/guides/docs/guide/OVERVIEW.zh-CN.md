@@ -2,30 +2,20 @@
 
 > 当前为候选：[已验证范围和已知限制](../PUBLICATION.md#current-candidate-and-known-limitations--当前候选与已知限制)。最终组合源码及 Mac 包尚未冻结或验收；先前结果仅适用于实际测试过的版本和流程。
 
-![秘秘](../../frontend/web/assets/mimi/default.png)
+<p align="center"><img src="../../frontend/web/assets/mimi/pixel-idle.png" alt="Mimi" width="96" height="96" /></p>
 
 先[安装、配置并打开秘秘](../OPERATIONS.zh-CN.md#macos-秘秘准备版)。秘秘自己启动固定的 Hermes 内核和 Core，在 Mac 应用中打开同一工作区。首次使用时配置服务商和已有工作目录，应用自动完成本地登录，无须另行运行 Hermes 服务。
 
 ## 在秘秘中工作
 
 
-<img src="../../frontend/web/assets/mimi/search.png" alt="Mimi" width="100">
-
 **对话与研究：** 打开会话提出问题，可要求搜索或阅读来源，并查看返回的来源和引用。在线工作需要网络和已配置的服务商。
-
-<img src="../../frontend/web/assets/mimi/lit.png" alt="Mimi" width="100">
 
 **资料与记忆：** 在相应工作区添加或选择资料后提问，查看来源或修订版本。能否访问取决于当前身份、权限和资料状态；保存了引用不代表原文仍可访问。
 
-<img src="../../frontend/web/assets/mimi/workshop.png" alt="Mimi" width="100">
-
 **任务与审批：** 在对话中描述目标，查看已接收任务、进度、补充信息或审批请求及返回结果；回到会话可查看其状态。批准本身不等于外部交付回执。
 
-<img src="../../frontend/web/assets/mimi/finance.png" alt="Mimi" width="100">
-
 **财务与会议：** 在企业财务选择或导入资料、查看修订并提问，当前导出为 JSON。在企业会议打开转录、审阅纪要，并在可用时确认行动项；增量实时转写尚未证明。先前观察的候选存在财务原文查看失败，后续修复仍需组合验收。
-
-<img src="../../frontend/web/assets/mimi/report.png" alt="Mimi" width="100">
 
 **日常、连接与专业工作：** 通过相应入口使用简报、研究、链接、日历、连接或工坊；先配置外部服务，操作时检查授权及回执。可用性取决于配置和当前候选，受控连接测试不等于 Google 等真实外部集成已全面验收。
 

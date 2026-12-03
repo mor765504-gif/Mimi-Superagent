@@ -5,6 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 import struct
+import zlib
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -74,7 +75,11 @@ class ReleaseMacTests(unittest.TestCase):
                 size=struct.unpack('>I',data[i:i+4])[0]; kind=data[i+4:i+8]
                 out.append((kind,data[i+8:i+8+size])); i += size+12
             return out
-        raw=(ROOT/'frontend/web/assets/mimi/finance.png').read_bytes()
+        raw=(ROOT/'frontend/web/assets/mimi/pixel-idle.png').read_bytes()
+        # Exercise metadata stripping with a synthetic CRC-valid chunk, independent of retired artwork.
+        kind=b'iTXt'; payload=b'Comment\x00\x00\x00\x00\x00test metadata'
+        chunk=struct.pack('>I',len(payload))+kind+payload+struct.pack('>I',zlib.crc32(kind+payload)&0xffffffff)
+        raw=raw[:33]+chunk+raw[33:]
         before=chunks(raw); after=chunks(exporter.strip_png_metadata(raw))
         self.assertEqual([x for x in before if x[0] == b'IDAT'], [x for x in after if x[0] == b'IDAT'])
         self.assertTrue(any(x[0] in (b'eXIf', b'iTXt') for x in before))

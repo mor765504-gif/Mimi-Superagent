@@ -4,7 +4,7 @@
 
 > 当前是候选而非完成发布：[已验证范围与已知限制](docs/PUBLICATION.md#current-candidate-and-known-limitations--当前候选与已知限制)。最终组合源码和脱敏 Mac 包尚未冻结及验收，也尚无下载地址或发布哈希。
 
-![秘秘](frontend/web/assets/mimi/default.png)
+<p align="center"><img src="frontend/web/assets/mimi/pixel-idle.png" alt="Mimi" width="96" height="96" /></p>
 
 秘秘是自有的个人 Agent harness：自己启动固定版本的 Hermes 内核和 Core，提供统一工作区，并管理本地配置与状态；使用者不需要另行运行 Hermes 服务。可以提交问题与资料，查看任务进度、审批、结果及回执。
 

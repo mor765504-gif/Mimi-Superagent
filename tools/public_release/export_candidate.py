@@ -398,7 +398,8 @@ def binary_approvals(policy):
 
 
 BRAND_ASSETS = frozenset("frontend/web/assets/mimi/" + n + ".png" for n in
-    ("body", "default", "finance", "fix", "law", "lit", "report", "search", "sec", "workshop"))
+    ("body", "default", "finance", "fix", "law", "lit", "report", "search", "sec", "workshop",
+     "pixel-idle", "pixel-running", "pixel-thinking", "pixel-done", "pixel-blocked", "pixel-wait_auth", "pixel-sleeping"))
 
 
 def strip_png_metadata(raw):

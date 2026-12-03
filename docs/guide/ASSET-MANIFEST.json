@@ -1,74 +1,57 @@
-[
-  {
-    "id": "mimi",
-    "source_relative": "02_表情/01_默认.png",
-    "file": "assets/mimi.png",
-    "sha256": "c16328b1990e4db8143bb826b1b06a4c740b32db0c4248b49a2f99d2a2629b0a",
-    "bytes": 1208642,
-    "transform": "unchanged copy for private design review"
-  },
-  {
-    "id": "thinking",
-    "source_relative": "02_表情/05_思考.png",
-    "file": "assets/thinking.png",
-    "sha256": "5d3bc40ae3097d89d40269adf1829695a0dbbccddc05fca003f34896cc4aca97",
-    "bytes": 1022615,
-    "transform": "unchanged copy for private design review"
-  },
-  {
-    "id": "research",
-    "source_relative": "03_角色造型/01_放大镜.png",
-    "file": "assets/research.png",
-    "sha256": "735148eedd600eaadf8832482e104668432b4f2145849ebe9dff2024a82d9560",
-    "bytes": 1481365,
-    "transform": "unchanged copy for private design review"
-  },
-  {
-    "id": "library",
-    "source_relative": "03_角色造型/04_文献.png",
-    "file": "assets/library.png",
-    "sha256": "353c3cd5ae0a066b89b5c703b6f8febbf7c52ac0c02c35d081749c8dcba8ab33",
-    "bytes": 1467832,
-    "transform": "unchanged copy for private design review"
-  },
-  {
-    "id": "workshop",
-    "source_relative": "03_角色造型/05_工坊.png",
-    "file": "assets/workshop.png",
-    "sha256": "3d68f29d879cd6ce9e3a2d299458de869b0dabd337b599631bdd926195cd89d3",
-    "bytes": 1521615,
-    "transform": "unchanged copy for private design review"
-  },
-  {
-    "id": "finance",
-    "source_relative": "03_角色造型/08_财务.png",
-    "file": "assets/finance.png",
-    "sha256": "971ff85eb12e9aab7ddd8a2ef3981de6f258cc72fe09eb37a5064c92e92a32e0",
-    "bytes": 807247,
-    "transform": "unchanged copy for private design review"
-  },
-  {
-    "id": "repair",
-    "source_relative": "03_角色造型/03_维修.png",
-    "file": "assets/repair.png",
-    "sha256": "7dd575d0266e4ef9fc4d220ca5c89e71ac109cb3ab3301c487831ef9d96e4099",
-    "bytes": 1345670,
-    "transform": "unchanged copy for private design review"
-  },
-  {
-    "id": "law",
-    "source_relative": "05_新造型/法务顾问.png",
-    "file": "assets/law.png",
-    "sha256": "0d2a54a62192a12b97d541026b45a3c380f0b1a10d4c531485b780fb0b9290df",
-    "bytes": 1494912,
-    "transform": "unchanged copy for private design review"
-  },
-  {
-    "id": "security",
-    "source_relative": "05_新造型/网络安全员.png",
-    "file": "assets/security.png",
-    "sha256": "5667bfb0b7274ca24dddb3a68de98a3a5b1370a6e3b3ab5749ac6bf974416c48",
-    "bytes": 1513369,
-    "transform": "unchanged copy for private design review"
-  }
-]
+{
+  "schema_version": 2,
+  "canonical_style": "pixel-wanzi",
+  "source_revision": "dd3bd7cac2d17585d154b78084712c6051122b10",
+  "assets": [
+    {
+      "id": "idle",
+      "file": "../../frontend/web/assets/mimi/pixel-idle.png",
+      "sha256": "2ffe82c4b87e91ce75a130380440ebee17d4306350834620fc40357ea1e6f3a8",
+      "bytes": 2499,
+      "git_blob_sha": "22d1a48885904769910a3f072a256b7ed4e9879b"
+    },
+    {
+      "id": "running",
+      "file": "../../frontend/web/assets/mimi/pixel-running.png",
+      "sha256": "4936a22533fa08762ac5ac057e4a8b4c1b95a5be933399973a5807ba515f9d48",
+      "bytes": 2331,
+      "git_blob_sha": "6c8baf1016f6d87fc536fedf09ab2080fbdf52f0"
+    },
+    {
+      "id": "thinking",
+      "file": "../../frontend/web/assets/mimi/pixel-thinking.png",
+      "sha256": "0d070ba9b68423483d7bf2993b1886bf34a3ee3caf96aa709b7bb4d891a5f5e7",
+      "bytes": 2742,
+      "git_blob_sha": "292ce6fc7108140736e7e1cd1a4469ed9ec12196"
+    },
+    {
+      "id": "done",
+      "file": "../../frontend/web/assets/mimi/pixel-done.png",
+      "sha256": "b4a86dd860714f07324c8c1b76902dc153931f4adbce05b9b664ded314e76112",
+      "bytes": 3755,
+      "git_blob_sha": "e1bb441e5f26356e08e35dc2ff529fb52c0cdfc2"
+    },
+    {
+      "id": "blocked",
+      "file": "../../frontend/web/assets/mimi/pixel-blocked.png",
+      "sha256": "537a00584d5f6b0d7f70463d14697422f8aba6a2dacc265baa2a3d42e5e9bcc2",
+      "bytes": 3056,
+      "git_blob_sha": "b006c2ac6350399bab8d878c402cea2b51bbb317"
+    },
+    {
+      "id": "wait_auth",
+      "file": "../../frontend/web/assets/mimi/pixel-wait_auth.png",
+      "sha256": "42f4f103d18175b74cfc5d486657b26c83351c2903dc24adea55799a3619cc6d",
+      "bytes": 2748,
+      "git_blob_sha": "b357d3dcb747c963a314c7f50649521570de31d5"
+    },
+    {
+      "id": "sleeping",
+      "file": "../../frontend/web/assets/mimi/pixel-sleeping.png",
+      "sha256": "e673913b1527da7113cec9f61b98b98af1fb34eef817aeba0bb8d60e721e2f03",
+      "bytes": 3010,
+      "git_blob_sha": "53476875c6885fc5a06a057fb36d1f2f2ae4cef9"
+    }
+  ],
+  "policy": "No duplicate legacy mascot artwork in this directory."
+}
