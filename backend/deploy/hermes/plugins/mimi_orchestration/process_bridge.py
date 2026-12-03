@@ -9,7 +9,7 @@ import copy
 import os
 import signal
 import uuid
-from .contracts import ContractError, sanitize_seat_id, validate_mcp_tool_scopes
+from .contracts import ContractError, sanitize_seat_id, stable_id, validate_mcp_tool_scopes
 from .execution_port import (
     ScopedMcpBridge,
     WorkdirLeaseRegistry,
@@ -189,8 +189,8 @@ class ProcessBridge:
     async def wait(self, attempt_id):
         await asyncio.shield(self.tickets[attempt_id]['future'])
 
-    def _emit(self, attempt_id, kind, evidence):
-        return self.executor.event(attempt_id, kind, evidence)
+    def _emit(self, attempt_id, kind, evidence, fact_id=None):
+        return self.executor.event(attempt_id, kind, evidence, fact_id=fact_id)
 
     @staticmethod
     def _quiet(proc):
@@ -251,6 +251,9 @@ class ProcessBridge:
         proc, readers, stdout = None, [], bytearray()
         consumed = 0
         lease_acquired = False
+        stdin_fed_ok = False
+        required_input_items: list[dict] = []
+        parsed_meta: dict | None = None
 
         async def read(stream, keep):
             nonlocal consumed
@@ -264,10 +267,12 @@ class ProcessBridge:
                 elif keep:
                     stdout.extend(chunk)
 
-        async def feed():
+        async def feed(payload_bytes: bytes):
+            nonlocal stdin_fed_ok
             try:
-                proc.stdin.write(profile.input_bytes(t['binding']))
+                proc.stdin.write(payload_bytes)
                 await proc.stdin.drain()
+                stdin_fed_ok = True
             except (BrokenPipeError, ConnectionResetError):
                 pass
             finally:
@@ -280,10 +285,27 @@ class ProcessBridge:
                 try:
                     run_argv = profile.build_argv(t['binding'])
                     run_cwd = profile.resolve_cwd(attempt_id, t['binding'], create=True)
+                    stdin_payload = profile.input_bytes(t['binding'])
                 except (ValueError, ContractError, OSError):
                     t['reason'] = 'WORKDIR_OR_ARGV_INVALID'
                     run_argv = None
                     run_cwd = None
+                    stdin_payload = b''
+                required_ids = list((t.get('basis') or {}).get('required_input_ids') or [])
+                if not t['reason'] and required_ids:
+                    if not getattr(profile, 'accepts_amended_inputs', False):
+                        t['reason'] = 'REQUIRED_INPUT_UNSUPPORTED'
+                    else:
+                        rec_inputs = ((t['binding'].get('recovery_context') or {}).get('inputs') or [])
+                        by_mid = {
+                            item['message_id']: item
+                            for item in rec_inputs
+                            if isinstance(item, dict) and isinstance(item.get('message_id'), str)
+                        }
+                        if any(mid not in by_mid for mid in required_ids):
+                            t['reason'] = 'REQUIRED_INPUT_MISSING'
+                        else:
+                            required_input_items = [by_mid[mid] for mid in required_ids]
                 if not t['reason'] and run_cwd is not None:
                     if not self.workdir_leases.acquire(attempt_id, run_cwd):
                         t['reason'] = 'SHARED_CWD_CONFLICT'
@@ -302,7 +324,8 @@ class ProcessBridge:
                         'seat_workdir_isolated': bool(profile.seat_workdir_root),
                     })
                     readers = [self.loop.create_task(read(proc.stdout, True)),
-                               self.loop.create_task(read(proc.stderr, False)), self.loop.create_task(feed())]
+                               self.loop.create_task(read(proc.stderr, False)),
+                               self.loop.create_task(feed(stdin_payload))]
                     deadline = self.loop.time() + profile.timeout
                     while proc.returncode is None:
                         if not self._allowed(t['binding'], profile):
@@ -340,10 +363,57 @@ class ProcessBridge:
             if not t['reason']:
                 try:
                     parsed = parse_result_with_metadata(profile.codec, bytes(stdout))
+                    parsed_meta = parsed
                     summary = parsed['summary']
                     external_session_id = parsed['external_session_id']
                 except (ValueError, TypeError, KeyError, UnicodeError):
                     t['reason'] = 'INVALID_RESULT'
+            if not t['reason'] and required_input_items and getattr(profile, 'accepts_amended_inputs', False):
+                turns_ok = bool(
+                    parsed_meta
+                    and (
+                        parsed_meta.get('external_session_id') is not None
+                        or (type(parsed_meta.get('num_turns')) is int and parsed_meta['num_turns'] >= 1)
+                    )
+                )
+                if not stdin_fed_ok or not turns_ok:
+                    t['reason'] = 'AMENDED_INPUT_STEP_UNPROVEN'
+                else:
+                    delivery_ids = []
+                    for item in required_input_items:
+                        delivery_id = stable_id(item['message_id'], attempt_id, t['ref'])
+                        delivery_ids.append(delivery_id)
+                        self._emit(
+                            attempt_id,
+                            'input_queued',
+                            {
+                                'message_id': item['message_id'],
+                                'delivery_id': delivery_id,
+                                'input': item,
+                            },
+                            fact_id=f"input_queued:{delivery_id}",
+                        )
+                    trace_id = f"{t['ref']['execution_id']}:amended-turn"
+                    self._emit(
+                        attempt_id,
+                        'request_included',
+                        {
+                            'request_trace_id': trace_id,
+                            'basis': t['basis'],
+                            'delivery_ids': delivery_ids,
+                        },
+                        fact_id=f"request_included:{trace_id}",
+                    )
+                    self._emit(
+                        attempt_id,
+                        'step_observed',
+                        {
+                            'request_trace_id': trace_id,
+                            'external_session_id': external_session_id,
+                            'num_turns': parsed_meta.get('num_turns') if parsed_meta else None,
+                        },
+                        fact_id=f"step_observed:{trace_id}",
+                    )
             t['external_session_id'] = external_session_id
             if external_session_id and self.executor is not None and callable(getattr(self.executor, 'bind_session', None)):
                 try:

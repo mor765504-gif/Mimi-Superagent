@@ -274,6 +274,9 @@ class ProcessProfile:
     live_input: bool = False
     seat_workdir_root: str | None = None
     mcp_tool_scopes: tuple[str, ...] = ()
+    accepts_amended_inputs: bool = False
+    authorized_worktree_root: str | None = None
+    scoped_worktree_only: bool = False
     _revision: str = field(init=False, repr=False)
     _binary_digest: str = field(init=False, repr=False)
 
@@ -285,6 +288,8 @@ class ProcessProfile:
         if type(self.live_input) is not bool or self.live_input is True:
             # ProcessBridge feeds bounded stdin and closes it; never fabricate live mid-run steering.
             raise ValueError('process_live_input_unsupported')
+        if type(self.accepts_amended_inputs) is not bool or type(self.scoped_worktree_only) is not bool:
+            raise ValueError('executor_boolean_flag_invalid')
         argv = tuple(self.argv)
         if (not argv or any(not isinstance(a, str) or '\0' in a for a in argv)
                 or not Path(argv[0]).is_absolute()):
@@ -300,12 +305,16 @@ class ProcessProfile:
             raise ValueError('bounded_timeout_required')
         if type(self.output_limit) is not int or not 1 <= self.output_limit <= 1048576:
             raise ValueError('bounded_output_required')
-        if self.codec not in ('text', 'json', 'codex_jsonl', 'claude_json', 'gemini_json'):
+        if self.codec not in ('text', 'json', 'codex_jsonl', 'claude_json', 'gemini_json', 'agy_stream_json'):
             raise ValueError('executor_codec_invalid')
         if self.kind == 'agent_task' and self.codec == 'text':
             raise ValueError('agent_requires_structured_terminal_result')
-        if self.input_mode not in ('goal', 'json') or not isinstance(self.resource_key, str) or not self.resource_key:
+        if self.input_mode not in ('goal', 'json', 'agy_stream_json') or not isinstance(self.resource_key, str) or not self.resource_key:
             raise ValueError('executor_input_or_resource_invalid')
+        if self.accepts_amended_inputs and self.input_mode != 'agy_stream_json':
+            raise ValueError('amended_inputs_require_structured_stream_input')
+        if self.scoped_worktree_only and not self.authorized_worktree_root:
+            raise ValueError('authorized_worktree_root_required')
         resume_args = tuple(self.resume_args or ())
         if resume_args:
             if (any(not isinstance(a, str) or not a or '\0' in a for a in resume_args)
@@ -322,6 +331,26 @@ class ProcessProfile:
             if resolved_seat_root == cwd.resolve(strict=True):
                 raise ValueError('seat_workdir_root_must_be_isolated_from_cwd')
             seat_root_str = str(resolved_seat_root)
+        authorized_wt_str: str | None = None
+        if self.authorized_worktree_root is not None:
+            if not isinstance(self.authorized_worktree_root, str) or not self.authorized_worktree_root or '\0' in self.authorized_worktree_root:
+                raise ValueError('authorized_worktree_root_invalid')
+            wt_path = Path(self.authorized_worktree_root)
+            if not wt_path.is_absolute() or not wt_path.resolve(strict=True).is_dir():
+                raise ValueError('authorized_worktree_root_invalid')
+            resolved_wt = wt_path.resolve(strict=True)
+            if resolved_wt == resolved_wt.parent or resolved_wt == Path.home().resolve():
+                raise ValueError('authorized_worktree_root_too_broad')
+            try:
+                cwd.resolve(strict=True).relative_to(resolved_wt)
+            except ValueError as exc:
+                raise ValueError('agy_scoped_worktree_escape_forbidden') from exc
+            if seat_root_str is not None:
+                try:
+                    Path(seat_root_str).relative_to(resolved_wt)
+                except ValueError as exc:
+                    raise ValueError('agy_scoped_worktree_escape_forbidden') from exc
+            authorized_wt_str = str(resolved_wt)
         try:
             mcp_scopes = validate_mcp_tool_scopes(self.mcp_tool_scopes)
         except ContractError as exc:
@@ -352,6 +381,8 @@ class ProcessProfile:
         ]
         if resume_args or seat_root_str is not None or mcp_scopes:
             rev_parts.extend([resume_args, seat_root_str, mcp_scopes])
+        if self.accepts_amended_inputs or authorized_wt_str is not None or self.scoped_worktree_only:
+            rev_parts.extend([self.accepts_amended_inputs, authorized_wt_str, self.scoped_worktree_only])
         revision = hashlib.sha256(json.dumps(
             rev_parts, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
         object.__setattr__(self, 'argv', argv)
@@ -360,6 +391,7 @@ class ProcessProfile:
         object.__setattr__(self, 'resume_args', resume_args)
         object.__setattr__(self, 'seat_workdir_root', seat_root_str)
         object.__setattr__(self, 'mcp_tool_scopes', mcp_scopes)
+        object.__setattr__(self, 'authorized_worktree_root', authorized_wt_str)
         object.__setattr__(self, '_binary_digest', digest)
         object.__setattr__(self, '_revision', revision)
 
@@ -374,12 +406,17 @@ class ProcessProfile:
                     native_session_id=self.codec != 'text',
                     cancel_receipt=True, mcp_support=bool(self.mcp_tool_scopes),
                     isolated_seat_workdir=bool(self.seat_workdir_root),
-                    boundary='host-configured-process', sandbox_verified=False)
+                    amended_input_handoff=bool(self.accepts_amended_inputs),
+                    scoped_worktree_only=bool(self.scoped_worktree_only),
+                    boundary=('host-configured-scoped-worktree-process' if self.scoped_worktree_only
+                              else 'host-configured-process'),
+                    sandbox_verified=False)
 
     def available(self):
         try:
             seat_ok = True if self.seat_workdir_root is None else Path(self.seat_workdir_root).is_dir()
-            return seat_ok and Path(self.cwd).is_dir() and _digest(self.argv[0]) == self._binary_digest
+            wt_ok = True if self.authorized_worktree_root is None else Path(self.authorized_worktree_root).is_dir()
+            return seat_ok and wt_ok and Path(self.cwd).is_dir() and _digest(self.argv[0]) == self._binary_digest
         except OSError:
             return False
 
@@ -402,17 +439,69 @@ class ProcessProfile:
     def resolve_cwd(self, attempt_id: str, binding: Mapping[str, Any] | None = None, *, create: bool = True) -> str:
         """Resolve per-seat isolated working directory when configured, else pinned cwd."""
         if self.seat_workdir_root is None:
-            return self.cwd
-        raw_seat = (binding or {}).get('seat_id') or (binding or {}).get('task_id') or attempt_id
-        return resolve_seat_workdir(self.seat_workdir_root, str(raw_seat), create=create)
+            resolved = self.cwd
+        else:
+            raw_seat = (binding or {}).get('seat_id') or (binding or {}).get('task_id') or attempt_id
+            resolved = resolve_seat_workdir(self.seat_workdir_root, str(raw_seat), create=create)
+        if self.authorized_worktree_root is not None:
+            try:
+                Path(resolved).resolve(strict=create).relative_to(Path(self.authorized_worktree_root).resolve(strict=True))
+            except ValueError as exc:
+                raise ValueError('agy_scoped_worktree_escape_forbidden') from exc
+        return resolved
 
     def input_bytes(self, binding):
         goal = binding.get('goal')
         if not isinstance(goal, str) or len(goal.encode('utf-8')) > 1048576:
             raise ValueError('bounded_goal_required')
         recovery = binding.get('recovery_context') or {}
+        if not isinstance(recovery, dict):
+            raise ValueError('live_or_recovered_input_unsupported')
+        recovery_inputs = recovery.get('inputs') or []
+        if not isinstance(recovery_inputs, list):
+            raise ValueError('live_or_recovered_input_unsupported')
+        if self.input_mode == 'agy_stream_json':
+            if recovery_inputs and not self.accepts_amended_inputs:
+                raise ValueError('live_or_recovered_input_unsupported')
+            parts = [goal]
+            if binding.get('context_refs'):
+                parts.append(
+                    '\n\n### CONTEXT REFS\n'
+                    + json.dumps(binding['context_refs'], ensure_ascii=False, allow_nan=False)
+                )
+            if recovery_inputs:
+                sanitized_inputs = []
+                for item in recovery_inputs:
+                    if not isinstance(item, dict) or not isinstance(item.get('message_id'), str) or not item['message_id']:
+                        raise ValueError('recovered_input_invalid')
+                    entry = {
+                        'message_id': item['message_id'],
+                        'kind': item.get('kind'),
+                        'revision': item.get('revision'),
+                        'seq': item.get('seq'),
+                    }
+                    if 'amendment' in item:
+                        entry['amendment'] = item['amendment']
+                    elif 'content_ref' in item:
+                        entry['content_ref'] = item['content_ref']
+                    sanitized_inputs.append(entry)
+                handoff_block: dict[str, Any] = {'amendments': sanitized_inputs}
+                if isinstance(recovery.get('input_handoff'), dict):
+                    handoff_block['input_handoff'] = recovery['input_handoff']
+                parts.append(
+                    '\n\n### AUTHORIZED CONTROLLER AMENDMENTS (MANDATORY)\n'
+                    'The grand controller injected the following scoped revision update(s). '
+                    'You MUST decompose/adjust your sub-tasks strictly inside your authorized worktree lane, '
+                    'supersede prior revision outputs as instructed, and return a structured completion summary.\n'
+                    + json.dumps(handoff_block, ensure_ascii=False, indent=2, allow_nan=False)
+                )
+            frame = {'event': 'user', 'message': {'content': ''.join(parts)}}
+            raw = (json.dumps(frame, ensure_ascii=False, allow_nan=False) + '\n').encode('utf-8')
+            if len(raw) > 1048576:
+                raise ValueError('bounded_input_required')
+            return raw
         # No adapter may claim amended inputs consumed without request/step evidence.
-        if not isinstance(recovery, dict) or recovery.get('inputs'):
+        if recovery_inputs:
             raise ValueError('live_or_recovered_input_unsupported')
         if self.input_mode == 'goal':
             if binding.get('context_refs'):
@@ -559,6 +648,41 @@ def parse_result_with_metadata(codec, data):
                 except ContractError:
                     pass
         return {'summary': replies[-1], 'external_session_id': session_id}
+    if codec == 'agy_stream_json':
+        events = [json.loads(line) for line in text.splitlines() if line.strip()]
+        if not events or any(not isinstance(e, dict) for e in events):
+            raise ValueError('agy_stream_json_invalid')
+        result_events = [
+            e for e in events
+            if e.get('event') == 'result' and isinstance(e.get('result'), dict)
+        ]
+        if not result_events:
+            raise ValueError('agy_terminal_result_required')
+        res = result_events[-1]['result']
+        if res.get('status') != 'SUCCESS':
+            raise ValueError('agy_result_not_success')
+        if res.get('error'):
+            raise ValueError('agy_result_error')
+        denied = res.get('denied_actions')
+        if denied:
+            raise ValueError('agy_permission_denied')
+        summary = res.get('response')
+        if not isinstance(summary, str) or not summary.strip():
+            raise ValueError('agy_result_summary_required')
+        raw_sid = res.get('conversation_id') or res.get('session_id')
+        session_id = None
+        if isinstance(raw_sid, str) and raw_sid.strip():
+            try:
+                session_id = validate_session_id(raw_sid)
+            except ContractError:
+                pass
+        raw_turns = res.get('num_turns')
+        num_turns = raw_turns if type(raw_turns) is int and raw_turns >= 0 else None
+        return {
+            'summary': summary.strip(),
+            'external_session_id': session_id,
+            'num_turns': num_turns,
+        }
     value = json.loads(text)
     if not isinstance(value, dict):
         raise ValueError('structured_result_required')

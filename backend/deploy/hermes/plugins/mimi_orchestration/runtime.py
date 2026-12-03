@@ -1585,6 +1585,19 @@ class Runtime:
             return dict(status='WAIT_CAPABILITY', error='executor_preflight_unavailable')
         return preflight(binding)
 
+    def _process_supports_amended_inputs(self, binding):
+        if not isinstance(binding, dict) or binding.get('backend_kind') != 'process':
+            return False
+        port = getattr(self.adapter, 'process', self.adapter)
+        cap_fn = getattr(port, 'capabilities', None)
+        if not callable(cap_fn):
+            return False
+        try:
+            caps = cap_fn(binding)
+        except Exception:
+            return False
+        return isinstance(caps, dict) and caps.get('amended_input_handoff') is True
+
     async def _process_preflight_async(self, binding, *, timeout=None):
         """Run process preflight off-loop and outside store.atomic() under a finite deadline (AWC-7)."""
         budget = self.action_timeout if timeout is None else max(0.05, float(timeout))
@@ -1919,8 +1932,10 @@ class Runtime:
                     canonical(binding)  # host binding is public JSON, never credentials/objects
                 except Exception:
                     binding = None
-            if binding and binding.get('backend_kind') == 'process' and basis['required_input_ids']:
-                # Current process profiles cannot acknowledge required inputs.
+            if (binding and binding.get('backend_kind') == 'process'
+                    and basis['required_input_ids']
+                    and not self._process_supports_amended_inputs(binding)):
+                # Default process profiles cannot acknowledge required inputs.
                 # Refuse before reserving resources: a preflight failure after
                 # admission would keep unrelated process work waiting forever.
                 task['waiting_reason'] = 'WAIT_CAPABILITY'
@@ -2269,7 +2284,9 @@ class Runtime:
             for task_copy, attempt_copy, basis_copy, inputs_copy, results_copy in candidates:
                 binding = await self._resolve_binding_async(task_copy)
                 failure = _UNSET
-                if binding and binding.get('backend_kind') == 'process' and not basis_copy['required_input_ids']:
+                if (binding and binding.get('backend_kind') == 'process'
+                        and (not basis_copy['required_input_ids']
+                             or self._process_supports_amended_inputs(binding))):
                     enriched = self._enrich_binding(binding, task_copy, attempt_copy, inputs_copy, results_copy)
                     failure = await self._process_preflight_async(enriched)
                 prefetched[task_copy['task_id']] = (binding, failure)

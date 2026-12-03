@@ -14,7 +14,10 @@ private struct NativeChatBottomPreference: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
-/// Layout A from the selected mobile reference. The store owns all conversation data.
+/// Desktop-R2 aligned native iOS/iPadOS chat shell.
+/// Preserves single-column touch ergonomics, safe areas, #485 Quiet Violet parity,
+/// and UI-2 static-by-default Wanzi discipline while matching Desktop R2 surface depth,
+/// grouped '+' tool sheet, layered settings cards, and four-layer sidebar hierarchy.
 struct NativeChatScreen: View {
     @ObservedObject var store: NativeChatStore
     let onConnect: () -> Void
@@ -33,13 +36,14 @@ struct NativeChatScreen: View {
     @NativeChatViewState private var moreVisible = false
     @NativeChatViewState private var settingsAction: SettingsAction?
     @NativeChatViewState private var addVisible = false
+    @NativeChatViewState private var addAction: SettingsAction?
     @NativeChatViewState private var sidebarOpen = false
     @NativeChatViewState private var searchVisible = false
     @NativeChatViewState private var query = ""
     @NativeChatViewState private var pendingSessionChange = false
     @NativeChatViewState private var followingTail = true
     @NativeChatViewState private var presentedImage: NativeChatPresentedImage?
-    @ScaledMetric(relativeTo: .body) private var iconSize = 24
+    @ScaledMetric(relativeTo: .body) private var iconSize = 22
 
     private enum FocusTarget: Hashable { case menu, sidebar, composer }
     private enum ScrollTarget: Hashable { case bottom }
@@ -53,14 +57,32 @@ struct NativeChatScreen: View {
         }
     }
     private var dark: Bool { (preferredScheme ?? colorScheme) == .dark }
-    private var page: Color { dark ? .black : .white }
+
+    // MARK: - Desktop R2 + #485 Quiet Violet / Mist Blue Surface Tokens (APPEARANCE.md)
+    private var page: Color { dark ? .black : Color(red: 237/255, green: 241/255, blue: 243/255) }
+    private var boardSurface: Color {
+        dark ? Color(red: 13/255, green: 16/255, blue: 22/255) : Color(red: 252/255, green: 253/255, blue: 254/255)
+    }
+    private var cardSurface: Color {
+        dark ? Color(red: 23/255, green: 26/255, blue: 33/255) : Color(red: 240/255, green: 243/255, blue: 245/255)
+    }
+    private var surface: Color {
+        dark ? Color(red: 28/255, green: 30/255, blue: 36/255) : Color(red: 240/255, green: 243/255, blue: 245/255)
+    }
+    private var inputSurface: Color {
+        dark ? Color(red: 41/255, green: 41/255, blue: 41/255) : Color(red: 232/255, green: 237/255, blue: 241/255)
+    }
+    private var hairline: Color {
+        dark ? Color.white.opacity(0.09) : Color.black.opacity(0.08)
+    }
     private var ink: Color { dark ? .white : Color(red: 32/255, green: 36/255, blue: 44/255) }
-    private var muted: Color { dark ? Color(white: 164/255) : Color(red: 96/255, green: 107/255, blue: 120/255) }
-    private var surface: Color { dark ? Color(white: 28/255) : Color(red: 240/255, green: 243/255, blue: 245/255) }
-    private var inputSurface: Color { dark ? Color(white: 41/255) : Color(red: 232/255, green: 237/255, blue: 241/255) }
-    private var accentSolid: Color { palette == "blue"
-        ? Color(red: 92/255, green: 124/255, blue: 246/255)
-        : Color(red: 114/255, green: 36/255, blue: 108/255)
+    private var muted: Color {
+        dark ? Color(red: 176/255, green: 184/255, blue: 196/255) : Color(red: 96/255, green: 107/255, blue: 120/255)
+    }
+    private var accentSolid: Color {
+        palette == "blue"
+            ? Color(red: 92/255, green: 124/255, blue: 246/255)
+            : Color(red: 114/255, green: 36/255, blue: 108/255)
     }
     private var accent: Color {
         if dark {
@@ -72,12 +94,17 @@ struct NativeChatScreen: View {
     }
     private var bubble: Color {
         if palette == "blue" {
-            return dark ? Color(red: 27/255, green: 39/255, blue: 75/255)
+            return dark
+                ? Color(red: 27/255, green: 39/255, blue: 75/255)
                 : Color(red: 229/255, green: 234/255, blue: 252/255)
         }
-        return dark ? Color(red: 69/255, green: 27/255, blue: 75/255)
+        return dark
+            ? Color(red: 69/255, green: 27/255, blue: 75/255)
             : Color(red: 238/255, green: 229/255, blue: 239/255)
     }
+    private var statusConnectedColor: Color { Color(red: 34/255, green: 197/255, blue: 94/255) }
+    private var statusIdleColor: Color { Color(red: 245/255, green: 158/255, blue: 11/255) }
+
     private var motion: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.24) }
     private var canSend: Bool {
         store.isConnected && !pendingSessionChange && !store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -89,25 +116,60 @@ struct NativeChatScreen: View {
 
     var body: some View {
         GeometryReader { geometry in
+            let isWide = geometry.size.width >= 680
+            let boardInset: CGFloat = isWide ? 16 : 8
+            let drawerWidth: CGFloat = min(isWide ? 320 : geometry.size.width * 0.84, 340)
+
             ZStack(alignment: .leading) {
                 page.ignoresSafeArea()
-                conversation
-                    .safeAreaInset(edge: .top, spacing: 0) { header }
-                    .safeAreaInset(edge: .bottom, spacing: 0) { composer }
-                    .accessibilityHidden(sidebarOpen)
-                    .allowsHitTesting(!sidebarOpen)
+
+                // Desktop-R2 Floating Board sitting on OLED canvas with calm hairline depth.
+                VStack(spacing: 0) {
+                    header
+                    Divider().overlay(hairline)
+                    conversation
+                    composer
+                }
+                .background(
+                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                        .fill(boardSurface)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                        .strokeBorder(hairline, lineWidth: 0.75)
+                        .allowsHitTesting(false)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                .shadow(color: .black.opacity(dark ? 0.45 : 0.08), radius: 14, y: 6)
+                .padding(.horizontal, boardInset)
+                .padding(.top, 4)
+                .padding(.bottom, 6)
+                .accessibilityHidden(sidebarOpen)
+                .allowsHitTesting(!sidebarOpen)
+
                 if sidebarOpen {
-                    sidebar
-                        .frame(width: geometry.size.width)
-                        .background(page.ignoresSafeArea())
-                        .transition(.move(edge: .leading).combined(with: .opacity))
+                    Color.black.opacity(dark ? 0.24 : 0.12)
+                        .ignoresSafeArea()
+                        .onTapGesture { closeSidebar() }
+                        .transition(.opacity)
                         .zIndex(1)
+
+                    sidebar
+                        .padding(.trailing, (reduceTransparency || previewReduceTransparencyOverride) ? 0 : 34)
+                        .frame(width: (reduceTransparency || previewReduceTransparencyOverride) ? drawerWidth : min(geometry.size.width, drawerWidth + 34), alignment: .leading)
+                        .background {
+                            sidebarGlassBackground(width: (reduceTransparency || previewReduceTransparencyOverride) ? drawerWidth : min(geometry.size.width, drawerWidth + 34))
+                                .ignoresSafeArea(edges: .vertical)
+                        }
+                        .transition(.move(edge: .leading))
+                        .zIndex(2)
                 }
             }
             .foregroundStyle(ink)
             .background(page)
             .tint(dark ? .white : ink)
             .sheet(isPresented: $moreVisible, onDismiss: finishSettings) { settingsSheet }
+            .sheet(isPresented: $addVisible, onDismiss: finishAddMenu) { addMenuSheet }
             .animation(motion, value: sidebarOpen)
             .onChange(of: store.isConnected) { connected in
                 if !connected { presentedImage = nil }
@@ -129,49 +191,110 @@ struct NativeChatScreen: View {
         .preferredColorScheme(preferredScheme)
     }
 
+    // MARK: - Desktop-R2 Layered Settings Sheet (Zero Lavender Menu Dyeing)
+
     private var settingsSheet: some View {
         NavigationStack {
-            Form {
-                Section("外观") {
-                    Picker("主题颜色", selection: $palette) {
-                        Text("紫色").tag("purple")
-                        Text("蓝色").tag("blue")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    // Section 1: Theme Swatch Cards
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("主题配色")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(muted)
+                            .padding(.horizontal, 4)
+
+                        HStack(spacing: 12) {
+                            themeSwatchCard(
+                                id: "purple",
+                                title: "静谧紫",
+                                subtitle: "#72246C · 学院紫",
+                                solid: Color(red: 114/255, green: 36/255, blue: 108/255),
+                                bubbleColor: Color(red: 69/255, green: 27/255, blue: 75/255)
+                            )
+                            themeSwatchCard(
+                                id: "blue",
+                                title: "云雾蓝",
+                                subtitle: "#5C7CF6 · 冷静蓝",
+                                solid: Color(red: 92/255, green: 124/255, blue: 246/255),
+                                bubbleColor: Color(red: 27/255, green: 39/255, blue: 75/255)
+                            )
+                        }
                     }
-                    .pickerStyle(.segmented)
-                    Picker("显示模式", selection: $displayMode) {
-                        Text("跟随系统").tag("system")
-                        Text("浅色").tag("light")
-                        Text("深色").tag("dark")
+
+                    // Section 2: Display Mode Segmented Pill
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("显示模式")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(muted)
+                            .padding(.horizontal, 4)
+
+                        HStack(spacing: 4) {
+                            displayModePill(id: "system", title: "跟随系统")
+                            displayModePill(id: "light", title: "浅色")
+                            displayModePill(id: "dark", title: "深色")
+                        }
+                        .padding(4)
+                        .background(cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(hairline, lineWidth: 0.75)
+                        )
                     }
-                    .pickerStyle(.segmented)
+
+                    // Section 3: Workspace & Execution Environment Grouped Card
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("工作区与设备")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(muted)
+                            .padding(.horizontal, 4)
+
+                        VStack(spacing: 0) {
+                            layeredActionRow(
+                                icon: "link",
+                                title: "连接工作区",
+                                badge: store.isConnected ? "已连接" : "未连接",
+                                badgeColor: store.isConnected ? statusConnectedColor : muted
+                            ) {
+                                leaveSettings(for: .connection)
+                            }
+                            Divider().overlay(hairline).padding(.leading, 48)
+                            layeredActionRow(
+                                icon: "square.grid.2x2",
+                                title: "会话卡片与工坊",
+                                badge: "资料库 · GenUI",
+                                badgeColor: muted
+                            ) {
+                                leaveSettings(for: .workspace)
+                            }
+                            Divider().overlay(hairline).padding(.leading, 48)
+                            layeredActionRow(
+                                icon: deviceSymbolName,
+                                title: "选择执行设备",
+                                badge: "本机 / 远程",
+                                badgeColor: muted
+                            ) {
+                                leaveSettings(for: .device)
+                            }
+                        }
+                        .background(cardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .strokeBorder(hairline, lineWidth: 0.75)
+                        )
+                    }
                 }
-                Section("工作区与设备") {
-                    Button {
-                        leaveSettings(for: .connection)
-                    } label: {
-                        Text("连接工作区").foregroundStyle(ink)
-                    }
-                    Button {
-                        leaveSettings(for: .workspace)
-                    } label: {
-                        Text("会话卡片与工坊").foregroundStyle(ink)
-                    }
-                    Button {
-                        leaveSettings(for: .device)
-                    } label: {
-                        #if os(iOS)
-                        Label("选择执行设备", systemSymbol: AppleDevicePresentation.symbol)
-                            .foregroundStyle(ink)
-                        #else
-                        Text("选择执行设备").foregroundStyle(ink)
-                        #endif
-                    }
-                }
+                .padding(20)
             }
+            .background(page.ignoresSafeArea())
             .navigationTitle("设置与更多")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { moreVisible = false }
+                        .fontWeight(.semibold)
                         .foregroundStyle(accent)
                 }
             }
@@ -180,8 +303,229 @@ struct NativeChatScreen: View {
         .accessibilityAction(.escape) { moreVisible = false }
         .preferredColorScheme(preferredScheme)
         #if os(macOS)
-        .frame(minWidth: 420, minHeight: 360)
+        .frame(minWidth: 420, minHeight: 420)
         #endif
+    }
+
+    private func themeSwatchCard(id: String, title: String, subtitle: String, solid: Color, bubbleColor: Color) -> some View {
+        let selected = palette == id
+        return Button {
+            palette = id
+        } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(solid)
+                        .frame(width: 28, height: 20)
+                        .overlay(
+                            Text("Aa")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.white)
+                        )
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(bubbleColor)
+                        .frame(width: 22, height: 20)
+                    Spacer()
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 16))
+                        .foregroundStyle(selected ? accent : muted.opacity(0.6))
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(ink)
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(muted)
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(selected ? accent.opacity(0.85) : hairline, lineWidth: selected ? 1.25 : 0.75)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+
+    private func displayModePill(id: String, title: String) -> some View {
+        let selected = displayMode == id
+        return Button {
+            displayMode = id
+        } label: {
+            Text(title)
+                .font(.subheadline.weight(selected ? .semibold : .regular))
+                .foregroundStyle(selected ? ink : muted)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 9)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(selected ? (dark ? Color.white.opacity(0.14) : Color.white) : Color.clear)
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+
+    private func layeredActionRow(icon: String, title: String, badge: String, badgeColor: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(ink)
+                    .frame(width: 24, height: 24)
+                Text(title)
+                    .font(.body)
+                    .foregroundStyle(ink)
+                Spacer(minLength: 8)
+                Text(badge)
+                    .font(.caption)
+                    .foregroundStyle(badgeColor)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(muted.opacity(0.6))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 14)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var deviceSymbolName: String {
+        #if os(iOS)
+        return UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+        #else
+        return "laptopcomputer"
+        #endif
+    }
+
+    // MARK: - Desktop-R2 Grouped '+' Tool Popover Sheet (Replaces raw confirmationDialog)
+
+    private var addMenuSheet: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("添加内容与工具")
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(ink)
+                Spacer()
+                Button {
+                    addVisible = false
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(muted)
+                        .frame(width: 30, height: 30)
+                        .background(cardSurface, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("关闭添加菜单")
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("添加内容")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(muted)
+                    .padding(.horizontal, 4)
+
+                VStack(spacing: 0) {
+                    addMenuRow(assetName: "file", title: "上传文件", detail: "PDF · 文档 · 资料库") {
+                        leaveAddMenu(for: .workspace)
+                    }
+                    Divider().overlay(hairline).padding(.leading, 48)
+                    addMenuRow(assetName: "image", title: "照片与图片", detail: "原图识别与分析") {
+                        leaveAddMenu(for: .workspace)
+                    }
+                }
+                .background(cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(hairline, lineWidth: 0.75)
+                )
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("工具与能力")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(muted)
+                    .padding(.horizontal, 4)
+
+                VStack(spacing: 0) {
+                    addMenuRow(assetName: "grid", title: "选择能力", detail: "MCP · Skills · 扩展") {
+                        leaveAddMenu(for: .workspace)
+                    }
+                    Divider().overlay(hairline).padding(.leading, 48)
+                    addMenuRow(assetName: "work", title: "能力与工坊", detail: "多 Agent 协同任务") {
+                        leaveAddMenu(for: .workspace)
+                    }
+                    Divider().overlay(hairline).padding(.leading, 48)
+                    layeredActionRow(
+                        icon: deviceSymbolName,
+                        title: "执行环境",
+                        badge: "本机 / 云电脑",
+                        badgeColor: muted
+                    ) {
+                        leaveAddMenu(for: .device)
+                    }
+                }
+                .background(cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(hairline, lineWidth: 0.75)
+                )
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(20)
+        .background(boardSurface.ignoresSafeArea())
+        .foregroundStyle(ink)
+        .tint(dark ? .white : ink)
+        .preferredColorScheme(preferredScheme)
+        #if os(iOS)
+        .presentationDetents([.fraction(0.56), .medium])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(boardSurface)
+        #endif
+    }
+
+    private func addMenuRow(assetName: String, title: String, detail: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                asset(assetName, size: 20)
+                    .frame(width: 24, height: 24)
+                Text(title)
+                    .font(.body)
+                    .foregroundStyle(ink)
+                Spacer(minLength: 8)
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(muted)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 13)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func leaveAddMenu(for action: SettingsAction) {
+        addAction = action
+        addVisible = false
+    }
+
+    private func finishAddMenu() {
+        let action = addAction
+        addAction = nil
+        guard let action else { return }
+        switch action {
+        case .connection: onConnect()
+        case .workspace: onWorkspace()
+        case .device: onDevice()
+        }
     }
 
     private func openSettings() {
@@ -211,34 +555,56 @@ struct NativeChatScreen: View {
         }
     }
 
+    // MARK: - Desktop-R2 Calm Board Header
+
     private var header: some View {
-        HStack {
+        HStack(spacing: 12) {
             Button(action: openSidebar) {
-                asset("menu").frame(width: 44, height: 44)
+                asset("menu", size: 20).frame(width: 38, height: 38)
             }
             .buttonStyle(.plain)
             .background { glass(Circle()) }
             .accessibilityLabel("打开侧边栏")
             .accessibilityFocused($accessibilityFocus, equals: .menu)
-            Spacer(minLength: 16)
-            HStack(spacing: 0) {
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text("秘秘")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(ink)
+                Button(action: onConnect) {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(store.isConnected ? statusConnectedColor : statusIdleColor)
+                            .frame(width: 6, height: 6)
+                        Text(store.isConnected ? "会话已连接" : "尚未连接工作区")
+                            .font(.caption2)
+                            .foregroundStyle(muted)
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 2) {
                 Button(action: createChat) {
-                    asset("new").frame(width: 44, height: 44)
+                    asset("new", size: 19).frame(width: 38, height: 38)
                 }
                 .disabled(pendingSessionChange || store.isStreaming)
                 .accessibilityLabel("新建对话")
                 Button(action: openSettings) {
-                    asset("more").frame(width: 44, height: 44)
+                    asset("more", size: 19).frame(width: 38, height: 38)
                 }
                 .accessibilityLabel("更多")
             }
             .buttonStyle(.plain)
             .background { glass(Capsule()) }
         }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 12)
-        .background(page.opacity(0.96))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
     }
+
+    // MARK: - Conversation & Desktop-R2 Refined Empty Home
 
     private var conversation: some View {
         ScrollViewReader { proxy in
@@ -246,12 +612,17 @@ struct NativeChatScreen: View {
                 let messages = visibleMessages
                 let inlineCards = inlineActivityCards(for: messages)
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 24) {
+                    VStack(alignment: .leading, spacing: 22) {
                         if messages.isEmpty && store.turnActivityOrder.isEmpty {
-                            Text("今天想做什么？")
-                                .font(.title3.weight(.semibold))
-                                .multilineTextAlignment(.center)
-                                .frame(maxWidth: .infinity, minHeight: max(0, geometry.size.height - 52))
+                            #if DEBUG
+                            if let previewBackdrop = debugSidebarOpticalBackdrop {
+                                previewBackdrop
+                            } else {
+                                emptyHomeSurface(minHeight: max(0, geometry.size.height - 44))
+                            }
+                            #else
+                            emptyHomeSurface(minHeight: max(0, geometry.size.height - 44))
+                            #endif
                         } else {
                             ForEach(messages) { message in
                                 if let card = inlineCards.beforeAssistantMessageID[message.id] {
@@ -278,9 +649,9 @@ struct NativeChatScreen: View {
                                 }
                             }
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 24)
-                    .padding(.bottom, 26)
+                    .padding(.horizontal, 18)
+                    .padding(.top, 20)
+                    .padding(.bottom, 22)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .coordinateSpace(name: "mimi-chat-scroll")
@@ -311,6 +682,122 @@ struct NativeChatScreen: View {
                 }
             }
         }
+    }
+
+    private func emptyHomeSurface(minHeight: CGFloat) -> some View {
+        VStack(spacing: 24) {
+            Spacer(minLength: 18)
+
+            VStack(spacing: 10) {
+                HStack(spacing: 6) {
+                    Circle().fill(accentSolid).frame(width: 7, height: 7)
+                    Text("MIMI · 秘秘")
+                        .font(.caption.weight(.semibold))
+                        .tracking(1.1)
+                        .foregroundStyle(muted)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(cardSurface, in: Capsule())
+                .overlay(Capsule().strokeBorder(hairline, lineWidth: 0.75))
+
+                Text("今天想做什么？")
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(ink)
+                    .multilineTextAlignment(.center)
+
+                Text("多 Agent 协同 · 资料库原件 · 本机与远程执行")
+                    .font(.footnote)
+                    .foregroundStyle(muted)
+                    .multilineTextAlignment(.center)
+            }
+
+            // Desktop-R2 neutral surface quick-entry cards (zero purple dyeing).
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                quickEntryCard(assetName: "work", title: "工坊任务", subtitle: "实时追踪与派工", action: onWorkspace)
+                quickEntryCard(assetName: "file", title: "资料库原件", subtitle: "PDF 与研究文献", action: onWorkspace)
+                quickEntryCard(assetName: "grid", title: "能力中心", subtitle: "MCP · Skills 工具", action: onWorkspace)
+                quickEntrySystemCard(symbol: deviceSymbolName, title: "执行设备", subtitle: "切换本机与云端", action: onDevice)
+            }
+            .frame(maxWidth: 460)
+
+            if !store.isConnected {
+                Button(action: onConnect) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "link")
+                            .font(.subheadline.weight(.semibold))
+                        Text("连接工作区以开始对话")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
+                    .background(accentSolid, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+
+            Spacer(minLength: 18)
+        }
+        .frame(maxWidth: .infinity, minHeight: minHeight)
+    }
+
+    private func quickEntryCard(assetName: String, title: String, subtitle: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 8) {
+                asset(assetName, size: 19)
+                    .frame(width: 30, height: 30)
+                    .background(dark ? Color.white.opacity(0.06) : Color.black.opacity(0.05),
+                                in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(ink)
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(muted)
+                        .lineLimit(1)
+                }
+            }
+            .padding(13)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(hairline, lineWidth: 0.75)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func quickEntrySystemCard(symbol: String, title: String, subtitle: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 8) {
+                Image(systemName: symbol)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(ink)
+                    .frame(width: 30, height: 30)
+                    .background(dark ? Color.white.opacity(0.06) : Color.black.opacity(0.05),
+                                in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(ink)
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(muted)
+                        .lineLimit(1)
+                }
+            }
+            .padding(13)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(hairline, lineWidth: 0.75)
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     private var visibleMessages: [MimiChatMessage] {
@@ -346,14 +833,15 @@ struct NativeChatScreen: View {
                 if !message.text.isEmpty {
                     renderedMessageText(message.text, isUser: isUser)
                         .font(.body)
+                        .foregroundStyle(ink)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: isUser ? nil : .infinity, alignment: .leading)
                 }
             }
-            .padding(isUser ? EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14) : EdgeInsets())
+            .padding(isUser ? EdgeInsets(top: 12, leading: 15, bottom: 12, trailing: 15) : EdgeInsets())
             .background {
-                if isUser { RoundedRectangle(cornerRadius: 26, style: .continuous).fill(bubble) }
+                if isUser { RoundedRectangle(cornerRadius: 22, style: .continuous).fill(bubble) }
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(isUser ? "你" : "秘秘")
@@ -405,8 +893,10 @@ struct NativeChatScreen: View {
         .accessibilityHint("打开全屏图片，可缩放")
     }
 
+    // MARK: - Desktop-R2 Composer Pill (Only '+' left, Send/Stop right)
+
     private var composer: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             if let error = store.errorText, !error.isEmpty {
                 Text(error)
                     .font(.footnote)
@@ -414,37 +904,28 @@ struct NativeChatScreen: View {
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
-                    .background(surface, in: RoundedRectangle(cornerRadius: 12))
+                    .background(cardSurface, in: RoundedRectangle(cornerRadius: 12))
             }
-            if !store.isConnected {
-                Button(action: onConnect) {
-                    Text("连接工作区以开始对话")
-                        .font(.footnote)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(muted)
-            }
-            HStack(alignment: .bottom, spacing: 0) {
-                Button { addVisible = true } label: {
-                    asset("plus").frame(width: 44, height: 46)
+
+            HStack(alignment: .bottom, spacing: 4) {
+                Button {
+                    composerFocused = false
+                    addVisible = true
+                } label: {
+                    asset("plus", size: 20).frame(width: 42, height: 44)
                 }
                 .accessibilityLabel("添加附件与能力")
-                .confirmationDialog("添加附件与能力", isPresented: $addVisible) {
-                    Button("照片与文件", action: onWorkspace)
-                    Button("能力与工坊", action: onWorkspace)
-                    Button("选择执行设备", action: onDevice)
-                }
-                TextField("交给秘秘", text: $store.draft, axis: .vertical)
+
+                TextField("给秘秘发消息", text: $store.draft, axis: .vertical)
                     .font(.body)
                     .lineLimit(1...5)
                     .textFieldStyle(.plain)
-                    .multilineTextAlignment(store.draft.isEmpty && !composerFocused ? .center : .leading)
                     .disabled(pendingSessionChange)
                     .focused($composerFocused)
                     .accessibilityLabel("消息")
                     .accessibilityFocused($accessibilityFocus, equals: .composer)
                     .padding(.vertical, 10)
+
                 Button(action: sendOrStop) {
                     ZStack {
                         if store.isStreaming {
@@ -457,7 +938,7 @@ struct NativeChatScreen: View {
                                 .accessibilityHidden(true)
                         }
                     }
-                    .frame(width: 44, height: 46)
+                    .frame(width: 42, height: 44)
                     .contentShape(Rectangle())
                 }
                 .disabled(!store.isStreaming && !canSend)
@@ -466,143 +947,352 @@ struct NativeChatScreen: View {
                 .keyboardShortcut(.return, modifiers: .command)
             }
             .buttonStyle(.plain)
+            .padding(.horizontal, 4)
             .background(inputSurface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .strokeBorder(ink.opacity(0.1), lineWidth: 0.5)
+                    .strokeBorder(hairline, lineWidth: 0.75)
                     .allowsHitTesting(false)
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 8)
+        .padding(.horizontal, 14)
+        .padding(.top, 6)
         .padding(.bottom, 12)
-        .background(page)
+        .background(boardSurface)
     }
+
+    // MARK: - Desktop-R2 Sidebar Drawer (对话/工坊/更多 stacked left-aligned, 最近对话 below, bottom 新建/搜索/设置 in original positions)
 
     private var sidebar: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("Mimi").font(.body.weight(.semibold)).accessibilityAddTraits(.isHeader)
+            // Header
+            HStack(spacing: 10) {
+                Text("Mimi")
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(ink)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button(action: closeSidebar) { asset("close").frame(width: 44, height: 44) }
-                    .buttonStyle(.plain)
-                    .background { glass(Circle()) }
-                    .accessibilityLabel("关闭侧边栏")
-                    .accessibilityFocused($accessibilityFocus, equals: .sidebar)
+                Button(action: closeSidebar) {
+                    asset("close", size: 18).frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain)
+                .background { glass(Circle()) }
+                .accessibilityLabel("关闭侧边栏")
+                .accessibilityFocused($accessibilityFocus, equals: .sidebar)
             }
-            .padding(.leading, 26)
-            .padding(.trailing, 16)
-            .padding(.bottom, 8)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 2) { destinations }
-                VStack(alignment: .leading, spacing: 2) { destinations }
+            .padding(.horizontal, 18)
+            .padding(.top, 14)
+            .padding(.bottom, 10)
+
+            // Primary navigation: 对话 / 工坊 / 更多 stacked top-to-bottom, each full row, icon + text left-aligned.
+            VStack(spacing: 4) {
+                sidebarNavRow("对话", icon: "chat", active: true, action: closeSidebar)
+                sidebarNavRow("工坊", icon: "work", active: false) {
+                    closeSidebar()
+                    onWorkspace()
+                }
+                sidebarNavRow("更多", icon: "more", active: false, action: openSettings)
             }
             .padding(.horizontal, 12)
-            .padding(.bottom, 8)
+            .padding(.bottom, 10)
+
             if searchVisible {
                 TextField("搜索会话", text: $query)
                     .textFieldStyle(.plain)
-                    .font(.body)
-                    .padding(12)
-                    .background(surface, in: RoundedRectangle(cornerRadius: 22))
-                    .padding(.horizontal, 26)
-                    .padding(.bottom, 8)
+                    .font(.subheadline)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(hairline, lineWidth: 0.75)
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 10)
                     .focused($searchFocused)
                     .accessibilityLabel("搜索会话")
             }
-            GeometryReader { historyGeometry in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        Text("最近对话").font(.subheadline.weight(.medium)).foregroundStyle(muted)
-                            .padding(.horizontal, 10).padding(.top, 12).padding(.bottom, 5)
-                            .accessibilityAddTraits(.isHeader)
-                        if filteredSessions.isEmpty {
-                            Text(query.isEmpty ? "还没有对话" : "没有匹配的会话")
-                                .font(.body).foregroundStyle(muted).padding(10)
-                        }
+
+            sidebarFadingDivider
+
+            // Recent conversations directly below the three stacked items.
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    Text("最近对话")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(muted)
+                        .padding(.horizontal, 10)
+                        .padding(.top, 12)
+                        .padding(.bottom, 6)
+                        .accessibilityAddTraits(.isHeader)
+
+                    if filteredSessions.isEmpty {
+                        Text(query.isEmpty ? "还没有对话" : "没有匹配的会话")
+                            .font(.subheadline)
+                            .foregroundStyle(muted)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                    } else {
                         ForEach(filteredSessions) { session in
                             Button {
                                 chooseSession(session.id)
                             } label: {
                                 Text(session.title.isEmpty ? "新对话" : session.title)
-                                    .font(.body)
+                                    .font(.subheadline)
+                                    .foregroundStyle(ink)
                                     .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                                    .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
                                     .padding(.horizontal, 10)
-                                    .background(store.selectedID == session.id ? ink.opacity(dark ? 0.09 : 0.06) : .clear,
-                                                in: RoundedRectangle(cornerRadius: 22))
+                                    .background(
+                                        store.selectedID == session.id
+                                            ? (dark ? Color.white.opacity(0.06) : Color.black.opacity(0.05))
+                                            : .clear,
+                                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    )
                             }
                             .buttonStyle(.plain)
                             .disabled(pendingSessionChange || store.isStreaming)
                             .accessibilityAddTraits(store.selectedID == session.id ? [.isSelected] : [])
                         }
                     }
-                    .frame(width: historyGeometry.size.width * 0.78, alignment: .leading)
-                    .padding(.leading, 16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .scrollDismissesKeyboard(.interactively)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 12)
             }
+            .scrollDismissesKeyboard(.interactively)
+
+            sidebarFadingDivider
+
+            // Bottom bar: 新建 / 搜索 / 设置 preserved in original positions (#485 Quiet Violet solid CTA).
             HStack {
                 Button(action: createChat) {
                     HStack(spacing: 8) {
-                        asset("new", color: .white)
-                        Text("新建").font(.body)
+                        asset("new", size: 18, color: .white)
+                        Text("新建").font(.subheadline.weight(.semibold))
                     }
-                    .padding(.horizontal, 16).frame(minHeight: 48)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 44)
                     .foregroundStyle(.white)
                     .background(accentSolid, in: Capsule())
                 }
                 .disabled(pendingSessionChange || store.isStreaming)
                 .accessibilityLabel("新建对话")
+
                 Spacer(minLength: 12)
+
                 HStack(spacing: 0) {
                     Button {
                         searchVisible.toggle()
                         if !searchVisible { query = "" }
                         searchFocused = searchVisible
-                    } label: { asset("search").frame(width: 54, height: 48) }
+                    } label: {
+                        asset("search", size: 19).frame(width: 48, height: 44)
+                    }
                     .accessibilityLabel(searchVisible ? "关闭搜索" : "搜索会话")
-                    Button(action: openSettings) { asset("settings").frame(width: 54, height: 48) }
-                        .accessibilityLabel("设置")
+
+                    Button(action: openSettings) {
+                        asset("settings", size: 19).frame(width: 48, height: 44)
+                    }
+                    .accessibilityLabel("设置")
                 }
                 .background { glass(Capsule()) }
             }
             .buttonStyle(.plain)
-            .padding(.horizontal, 26)
-            .padding(.top, 10)
-            .padding(.bottom, 4)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
         .accessibilityAction(.escape) { closeSidebar() }
     }
 
-    @ViewBuilder private var destinations: some View {
-        destination("对话", icon: "chat", action: closeSidebar)
-        destination("工坊", icon: "work", action: onWorkspace)
-        destination("更多", icon: "more", action: openSettings)
-    }
-
-    private func destination(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+    private func sidebarNavRow(_ title: String, icon: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 8) {
-                asset(icon, size: 32)
-                Text(title).font(.title3.weight(.medium)).fixedSize(horizontal: true, vertical: false)
+            HStack(spacing: 12) {
+                asset(icon, size: 20)
+                    .frame(width: 24, height: 24, alignment: .leading)
+                Text(title)
+                    .font(.body.weight(active ? .semibold : .regular))
+                    .foregroundStyle(ink)
+                Spacer()
             }
-            .frame(maxWidth: .infinity, minHeight: 56)
-            .padding(.horizontal, 4)
-            .background(icon == "chat" ? inputSurface : .clear, in: Capsule())
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+            .background(
+                active ? (dark ? Color.white.opacity(0.06) : Color.black.opacity(0.05)) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(icon == "chat" ? [.isSelected] : [])
+        .accessibilityAddTraits(active ? [.isSelected] : [])
     }
+
+    private var sidebarFadingDivider: some View {
+        LinearGradient(
+            gradient: Gradient(stops: [
+                .init(color: hairline, location: 0.0),
+                .init(color: hairline, location: 0.72),
+                .init(color: .clear, location: 1.0),
+            ]),
+            startPoint: .leading,
+            endPoint: .trailing
+        )
+        .frame(height: 0.75)
+        .padding(.leading, 16)
+    }
+
+    /// Single-layer gradient glass drawer backdrop (no hard border, no heavy shadow).
+    /// - iOS 26 SDK: native `.glassEffect(.regular, in: Rectangle())`
+    /// - Xcode 16.4 / iOS 18.6 compatibility build: single `.regularMaterial`
+    /// - Reduce Transparency: solid `boardSurface` fallback.
+    /// - Gradient stops:
+    ///   Dark #0D1016 at 0/55/85/100% -> 72/54/26/0%
+    ///   Light #FCFDFE at 0/55/85/100% -> 80/62/30/0%
+    /// - Mask fades ONLY the background's rightmost 44pt; sidebar text & icons stay 100% opaque.
+    @ViewBuilder
+    private func sidebarGlassBackground(width: CGFloat) -> some View {
+        let effectiveReduceTransparency = reduceTransparency || previewReduceTransparencyOverride
+        if effectiveReduceTransparency {
+            Rectangle().fill(boardSurface)
+        } else {
+            let safeWidth = max(width, 45)
+            let fadeStart = max(0, min(1, (safeWidth - 44) / safeWidth))
+            let tintStops: [Gradient.Stop] = dark
+                ? [
+                    .init(color: boardSurface.opacity(0.72), location: 0.00),
+                    .init(color: boardSurface.opacity(0.54), location: 0.55),
+                    .init(color: boardSurface.opacity(0.26), location: 0.85),
+                    .init(color: boardSurface.opacity(0.00), location: 1.00),
+                ]
+                : [
+                    .init(color: boardSurface.opacity(0.80), location: 0.00),
+                    .init(color: boardSurface.opacity(0.62), location: 0.55),
+                    .init(color: boardSurface.opacity(0.30), location: 0.85),
+                    .init(color: boardSurface.opacity(0.00), location: 1.00),
+                ]
+
+            ZStack {
+                sidebarBaseMaterialLayer
+                LinearGradient(gradient: Gradient(stops: tintStops), startPoint: .leading, endPoint: .trailing)
+            }
+            .mask(
+                LinearGradient(
+                    gradient: Gradient(stops: [
+                        .init(color: .black, location: 0.0),
+                        .init(color: .black, location: fadeStart),
+                        .init(color: .clear, location: 1.0),
+                    ]),
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var sidebarBaseMaterialLayer: some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, macOS 26.0, *) {
+            Rectangle()
+                .fill(.clear)
+                .glassEffect(.regular, in: Rectangle())
+        } else {
+            Rectangle().fill(.regularMaterial)
+        }
+        #else
+        // Xcode 16.4 / iOS 18.6 compatibility layer (explicitly NOT iOS 26 Liquid Glass).
+        Rectangle().fill(.regularMaterial)
+        #endif
+    }
+
+    private var previewReduceTransparencyOverride: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.arguments.contains("-MimiPreviewReduceTransparency")
+        #else
+        return false
+        #endif
+    }
+
+    #if DEBUG
+    private var debugSidebarOpticalBackdrop: AnyView? {
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-MimiPreviewDenseText") {
+            return AnyView(
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(0..<8, id: \.self) { idx in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("第 \(idx + 1) 段 · 多智能体并行验收与隐私网关链路复核记录")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(ink)
+                            Text("CoreStore SQLite 持久化回读校验通过：PDF 原件 SHA256 在重启前后保持一致，右栏文档预览支持分页切换与可选文本层提取。iOS 侧栏采用单层材质叠加渐变遮罩，在密集文字背景之上透出柔和光色而不透字，右缘 44pt 自然溶解无硬分界线。")
+                                .font(.footnote)
+                                .foregroundStyle(idx % 2 == 0 ? ink : muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(idx % 3 == 0 ? bubble : cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                }
+            )
+        }
+        if args.contains("-MimiPreviewBrightImage") {
+            return AnyView(
+                VStack(alignment: .leading, spacing: 14) {
+                    ZStack(alignment: .bottomLeading) {
+                        LinearGradient(
+                            colors: [
+                                Color(red: 1.0, green: 0.42, blue: 0.35),
+                                Color(red: 1.0, green: 0.78, blue: 0.22),
+                                Color(red: 0.18, green: 0.85, blue: 0.76),
+                                Color(red: 0.36, green: 0.52, blue: 1.0),
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                        .frame(height: 360)
+                        .overlay {
+                            Circle()
+                                .fill(Color.white.opacity(0.45))
+                                .frame(width: 190, height: 190)
+                                .offset(x: 70, y: -60)
+                            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                                .fill(Color(red: 0.98, green: 0.24, blue: 0.62).opacity(0.7))
+                                .frame(width: 170, height: 150)
+                                .offset(x: -55, y: 55)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        Text("亮图背景光学穿透校验 · 透光色不透字")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(.black.opacity(0.35), in: Capsule())
+                            .padding(14)
+                    }
+                    HStack(spacing: 12) {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(LinearGradient(colors: [.yellow, .orange, .pink], startPoint: .top, endPoint: .bottom))
+                            .frame(height: 160)
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(LinearGradient(colors: [.cyan, .mint, .blue], startPoint: .top, endPoint: .bottom))
+                            .frame(height: 160)
+                    }
+                    Text("高饱和高亮图块位于侧栏后方时，玻璃材质仅透出柔和色彩光晕，侧栏「对话 / 工坊 / 更多」文字与图标始终清晰锐利。")
+                        .font(.footnote)
+                        .foregroundStyle(ink)
+                }
+            )
+        }
+        return nil
+    }
+    #endif
 
     private func asset(_ name: String, size: CGFloat? = nil, color: Color? = nil) -> some View {
         nativeChatAssetImage("Mimi-\(name)")
             .renderingMode(.template)
             .resizable()
             .scaledToFit()
-            .frame(width: size ?? min(iconSize, 32), height: size ?? min(iconSize, 32))
+            .frame(width: size ?? min(iconSize, 26), height: size ?? min(iconSize, 26))
             .foregroundStyle(color ?? ink)
             .accessibilityHidden(true)
     }
@@ -615,11 +1305,11 @@ struct NativeChatScreen: View {
 
     private func glass<S: Shape>(_ shape: S) -> some View {
         ZStack {
-            if reduceTransparency { shape.fill(inputSurface) }
-            else { shape.fill(.ultraThinMaterial).overlay(shape.fill(inputSurface.opacity(0.55))) }
-            shape.stroke(ink.opacity(0.1), lineWidth: 0.5)
+            if reduceTransparency { shape.fill(cardSurface) }
+            else { shape.fill(.ultraThinMaterial).overlay(shape.fill(cardSurface.opacity(0.6))) }
+            shape.stroke(hairline, lineWidth: 0.75)
         }
-        .shadow(color: .black.opacity(dark ? 0.28 : 0.12), radius: 7, y: 4)
+        .shadow(color: .black.opacity(dark ? 0.25 : 0.08), radius: 5, y: 2)
     }
 
     private func openSidebar() {
