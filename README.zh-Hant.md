@@ -12,6 +12,12 @@
 
 <p align="center">
   <a href="docs/PUBLICATION.md"><img src="https://img.shields.io/badge/Alpha_01-Developer_Preview-8B5CF6?style=flat-square" alt="Alpha 01 · 開發者預覽" /></a>
+  <a href="docs/PUBLICATION.md"><img src="https://img.shields.io/badge/Target-macOS_%7C_iOS-64748B?style=flat-square" alt="Target macOS and iOS" /></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/mor765504-gif/MGRS"><img src="https://img.shields.io/badge/Governance-MGRS-2563EB?style=flat-square" alt="MGRS" /></a>
+  <a href="docs/guide/OVERVIEW.zh-CN.md"><img src="https://img.shields.io/badge/Docs-Available-16A34A?style=flat-square" alt="Documentation" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2563EB?style=flat-square" alt="MIT 許可證" /></a>
 </p>
 
@@ -25,6 +31,14 @@
 
 向秘秘提出一個目標，查看工作的進展，在需要時調整方向，並審閱最終結果及其依據。重要決定始終由你掌控。
 
+## 為什麼做秘秘
+
+秘秘最早來自一個具體的需要：日程太多，郵件、資料和正在做的項目又分散在不同軟件裏。助手如果只能回答問題，最後仍要由人自己在各種工具之間協調工作。
+
+例如請秘秘整理下周的日程，它可以查找邀請原文、整理衝突、提出調整方案。如果周五的會議改為線上進行，只需要在主對話中補充一句。負責閱讀郵件和安排時間的智能體都應該根據新安排繼續工作。至於是否發送改期郵件、修改日曆，以及哪些私人資料可以讀取，仍由你決定。
+
+[秘秘的產品哲學（簡體中文）](https://github.com/mor765504-gif/MGRS/blob/main/docs/MIMI-OVERVIEW.md)
+
 ## 從提出問題到完成工作
 
 | 能力 | 產品設計 |
@@ -36,14 +50,38 @@
 | **生成式界面（GenUI）** | 在對話和工作區內直接呈現交互式結果、資源預覽和審批控件。 |
 | **Skills 與連接器** | 通過可複用技能、MCP 工具及已配置的外部服務擴展秘秘。 |
 | **原生客戶端** | 將工作區帶到 macOS 與 iOS，保持工作的連續性和用戶的控制權。 |
+| **Persona** | 適應交互方式與表達偏好，與權威事實及任務狀態分開管理。 |
+| **日程、目標與 Routines** | 整理日曆、待辦、等待事項及週期性任務，跟進長期目標。 |
+| **專業工作區** | 面向會議記錄、財務資料及組織協作的專門工作流程。 |
 
 以上是 Alpha 01 的產品能力範圍。具體可用性取決於構建版本、設備、服務配置及授權條件。
+
+## 不同的任務，同一個工作區
+
+**研究。** 研究者提出問題、確定標準，秘秘協助檢索、閱讀原始來源、整理資料和核查證據。重點是找到什麼證據、怎樣支持結論，而不只是返回更多連結。[檢索策略](https://github.com/mor765504-gif/MGRS/blob/main/docs/006-search-strategy.md)
+
+**Agent Workshop。** 多個智能體圍繞同一個目標分工；工坊展示任務、依賴、執行者、產物和驗收狀態。修改目標時，新指令應傳達至受影響的執行者，而無須重做已有效完成的工作。
+
+**日常生活。** 秘秘希望連接用戶已經使用的郵件、日曆、知識庫和專業軟件，購物、出行和配送是進一步擴展的方向。實際服務可用性取決於地區、界面及授權；涉及付款等重要步驟，用戶可以保留最後的操作權。
 
 ## 為持續進行的工作而設計
 
 複雜工作很少在一次回答後結束。秘秘圍繞持久化任務狀態、協作執行，以及隨時審閱和調整正在進行的工作而設計。
 
 其架構由統一工作區、管理任務與授權狀態的 Core、智能體運行時，以及工具與遠程執行接口組成。秘秘自行管理固定版本的運行時，無須另行運行 Hermes 服務。
+
+| 架構層 | 職責 |
+| --- | --- |
+| Workspace | 主對話、工坊、Library 與執行界面 |
+| Persona | 個人化交互與表達 |
+| Core | 身份、記憶、任務、授權與持久化狀態 |
+| Agent runtime | 模型調用、工具使用與協作執行 |
+| Tools & Remote | Skills、MCP、瀏覽器與遠程環境 |
+| GenUI | 結構化結果、資源預覽與交互 |
+
+Persona 負責如何與人交流，Core 負責可追溯的事實與狀態。長期記憶與短期任務上下文應當區分。切換對話、智能體或模型時，工作應盡可能從權威狀態繼續。
+
+[架構與主對話](https://github.com/mor765504-gif/MGRS/blob/main/docs/002-architecture.md) · [上下文與記憶](https://github.com/mor765504-gif/MGRS/blob/main/docs/003-context-and-memory.md)
 
 ## 治理是運行時的一部分
 
@@ -58,10 +96,20 @@
 
 MGRS 作為獨立規範發布，秘秘是這些治理原則逐步落實到產品中的實踐。
 
+[MGRS 六部分規範](https://github.com/mor765504-gif/MGRS/blob/main/MGRS.md) · [治理準則](https://github.com/mor765504-gif/MGRS/blob/main/spec/01-purpose-and-boundaries.md#mgrs-1) · [開放討論](https://github.com/mor765504-gif/MGRS/blob/main/docs/OPEN-QUESTIONS.md)
+
+## 模型、部署與隱私
+
+秘秘允許用戶配置模型服務。macOS 準備指南列出 OpenAI、OpenRouter、Anthropic、DeepSeek 與 Google 等服務商的配置入口。產品設計支持自有設備部署及用戶管理的工作目錄；配置外部模型和工具時，所選資料可能傳送至相應服務。機密計算與零訪問推理是獨立的技術目標，目前並不宣稱已經實現。
+
+[模型與部署配置](docs/OPERATIONS.zh-CN.md) · [隱私與資料控制](docs/PRIVACY-WITHDRAWAL.md)
+
 ## Alpha 01
 
 首批客戶端面向 macOS 與 iOS。Alpha 01 為正在進行集成和驗收的開發者預覽版本，最終安裝包及 TestFlight 分發尚未確認。
 
+- [功能清單](docs/guide/FRONTEND-INVENTORY.md)：源碼層級能力索引及歷史驗證邊界
+- [產品哲學（簡體中文）](https://github.com/mor765504-gif/MGRS/blob/main/docs/MIMI-OVERVIEW.md)：產品起點、信任與部署理念
 - [產品指南](docs/guide/OVERVIEW.zh-CN.md)
 - [macOS 安裝與配置](docs/OPERATIONS.zh-CN.md#macos-秘秘准备版)
 - [版本狀態與已知限制](docs/PUBLICATION.md)
