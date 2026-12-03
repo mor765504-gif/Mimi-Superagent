@@ -1,76 +1,75 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/guide/assets/mimi-logo-dark.png" />
-    <img src="docs/guide/assets/mimi-logo-light.png" alt="Mimi logo" width="132" />
+    <img src="docs/guide/assets/mimi-logo-light.png" alt="Mimi" width="160" />
   </picture>
 </p>
 
 <h1 align="center">Mimi · 秘秘</h1>
 
-<p align="center"><strong>Your personal agent, on your terms.</strong></p>
+<p align="center"><strong>Your work. Your agents. Your control.</strong></p>
 
 <p align="center">
-  <a href="docs/PUBLICATION.md"><img src="https://img.shields.io/badge/Mimi-Alpha_01-8B5CF6?style=flat-square" alt="Mimi Alpha 01" /></a>
-  <a href="docs/PUBLICATION.md"><img src="https://img.shields.io/badge/Status-Developer_Preview-F59E0B?style=flat-square" alt="Developer preview" /></a>
-  <a href="https://github.com/mor765504-gif/MGRS"><img src="https://img.shields.io/badge/Governance-MGRS-2563EB?style=flat-square" alt="MGRS governance" /></a>
+  A personal superagent for research, work, and everyday life.
+</p>
+
+<p align="center">
+  <a href="docs/PUBLICATION.md"><img src="https://img.shields.io/badge/Alpha_01-Developer_Preview-8B5CF6?style=flat-square" alt="Alpha 01 · Developer Preview" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2563EB?style=flat-square" alt="MIT License" /></a>
 </p>
 
 <p align="center">
   <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> ·
-  <a href="docs/guide/OVERVIEW.en.md">Product guide</a> ·
-  <a href="docs/PUBLICATION.md">Release status</a>
+  <a href="docs/guide/OVERVIEW.en.md">Documentation</a> ·
+  <a href="https://github.com/mor765504-gif/MGRS">MGRS</a>
 </p>
 
-Mimi is a self-owned personal agent harness for research, everyday work, and long-running tasks. It brings conversations, materials, tools, and collaborating agents into one workspace, with its own pinned Hermes runtime and Core.
+Mimi is a personal agent harness designed to turn your intentions into coordinated work. It brings conversation, research, knowledge, tools, and collaborating agents into a single workspace.
 
-Tell Mimi what you want to accomplish. It can use the available tools and organize the work around your goal. You should be able to change your instructions while work is in progress, decide which actions need your approval, and return to inspect the result and its evidence.
+Give Mimi a goal. Follow the work as it unfolds, change direction when needed, and review the results and their evidence. Keep control over the decisions that matter.
 
-The idea is simple: **delegate the work without giving up control of it.** The agent should reduce the coordination you have to do, while keeping consequential decisions and the boundaries of its authority in your hands.
+## One workspace, from question to execution
 
-## What we are building
-
-The Alpha 01 development scope brings together the following product areas. Availability and verification vary across candidate versions, providers, devices, and permissions.
-
-| Area | Purpose |
+| Capability | What it is designed for |
 | --- | --- |
-| **Conversation & research** | Search, read sources, work with materials, and trace answers to their evidence. |
-| **Agent Workshop** | Delegate and coordinate work across agents, follow execution, intervene, and review results. |
-| **Library & memory** | Keep conversations, documents, and working context accessible within the user's permission boundaries. |
-| **Computer Use & remote work** | Work with browser and remote environments when a task requires more than an API call. |
-| **GenUI & native clients** | Present interactive results, previews, and approvals within the workspace; macOS and iOS are the Alpha client targets. |
-| **Skills & connections** | Extend the workspace with reusable skills and MCP integrations, subject to configuration and authorization. |
+| **Research** | Explore questions, search and read sources, analyze documents, and trace findings to evidence. |
+| **Agent Workshop** | Delegate complex tasks to collaborating agents, coordinate their work, follow progress, and intervene when needed. |
+| **Computer Use** | Extend agent workflows into browsers and remote computing environments when tools and APIs are insufficient. |
+| **Library & Memory** | Bring documents, conversations, and relevant working context together so work can continue across sessions. |
+| **Generative UI (GenUI)** | Present interactive results, previews, and approval controls directly within the conversation and workspace. |
+| **Skills & Connections** | Extend Mimi through reusable skills, MCP tools, and configured external services. |
+| **Native experience** | Bring the workspace to macOS and iOS, with the same emphasis on continuity and control. |
 
-## Governance by design
+These capabilities define the Alpha 01 scope. Availability varies with the build, device, configured services, and permissions.
 
-[MGRS (Mimi Governed Runtime Standard)](https://github.com/mor765504-gif/MGRS) grew out of the practical problems encountered while building Mimi: what an agent is authorized to do, how changes to instructions reach ongoing work, how multiple agents share responsibility, and what counts as completion.
+## Built for work that continues
 
-Mimi aims to make these principles part of the runtime through explicit approval boundaries, persistent task state, privacy controls, and inspectable execution receipts. MGRS is also an independent public governance discussion; its specification is not a claim that every design has already been implemented or validated in Mimi.
+Complex work rarely ends with a single answer. Mimi is designed around persistent task state, coordinated execution, and the ability to inspect or redirect ongoing work.
 
-## Developer preview · Alpha 01
+The architecture brings together a shared workspace, a central Core for task and authority state, an agent runtime, and tool and remote-execution interfaces. Mimi manages its own pinned runtime, without requiring a separately operated Hermes service.
 
-> Alpha 01 is in integration and acceptance, not a finished release. The development scope is frozen; source integration, installation, external-service verification, and production acceptance remain distinct. There is no accepted final installer or confirmed TestFlight distribution in this repository.
+## Governance is part of the runtime
 
-The default branch is the private release-source baseline, not necessarily the latest development candidate. Earlier checks establish only the versions and workflows actually tested. See [current limitations and publication boundaries](docs/PUBLICATION.md), [source promotion](docs/SOURCE-PROMOTION.md), and the [development repository](https://github.com/mor765504-gif/assisthub).
+[MGRS (Mimi Governed Runtime Standard)](https://github.com/mor765504-gif/MGRS) is a governance framework developed alongside Mimi to address a fundamental question: how should agents act on behalf of people?
 
-## Getting started
+Its design principles include:
 
-For authorized developers and testers, read the [macOS arm64 preparation guide](docs/OPERATIONS.md#macos-mimi-preparation). It covers configuration, first launch, provider setup, updates, backup, and recovery. Mimi starts its own pinned Hermes runtime; a separate Hermes service is not required.
+- **Explicit authority:** consequential actions remain subject to defined permission and approval boundaries.
+- **Human intervention:** users can revise instructions and redirect ongoing work.
+- **Accountable execution:** task state, results, and execution receipts make outcomes inspectable.
+- **Meaningful completion:** completion should be supported by evidence, with partial results and failures represented explicitly.
 
-This is preparation guidance, not a download or installation recommendation for a production-ready release. Configured models and tools may receive selected material; review the [data and privacy notes](docs/PRIVACY-WITHDRAWAL.md) before use.
+MGRS is published as an independent specification. Mimi is the product in which these principles are being put into practice.
 
-## Documentation
+## Alpha 01
 
-- [01 · Product guide](docs/guide/OVERVIEW.en.md): the workspace and its principal workflows
-- [02 · Governance / MGRS](https://github.com/mor765504-gif/MGRS): principles, specification, and open questions
-- [03 · Installation & operations](docs/OPERATIONS.md): configuration and maintenance
-- [04 · Publication & known limitations](docs/PUBLICATION.md): evidence, release status, and data boundaries
-- [05 · Source promotion](docs/SOURCE-PROMOTION.md): fixed source mapping and release engineering
-- [06 · Engineering guide](AGENTS.md): repository and verification conventions
+The first client targets are macOS and iOS. Alpha 01 is a developer preview undergoing integration and acceptance testing; a final installer and TestFlight distribution have not yet been confirmed.
 
-## Development & acknowledgments
+- [Product guide](docs/guide/OVERVIEW.en.md)
+- [macOS setup and configuration](docs/OPERATIONS.md#macos-mimi-preparation)
+- [Release status and known limitations](docs/PUBLICATION.md)
+- [Privacy and data controls](docs/PRIVACY-WITHDRAWAL.md)
 
-[assisthub](https://github.com/mor765504-gif/assisthub) is the development and integration repository. Mimi-Superagent receives reviewed, fixed source snapshots for release and maintenance; implementation fixes belong upstream before promotion.
+## License & acknowledgements
 
-Mimi builds on Hermes and draws on the broader agent ecosystem, including DeepSeek Harness. Project-owned original material is licensed under [MIT](LICENSE); third-party components retain their own terms and [notices](NOTICE.md).
-
-The original repository and its imported history remain private. Any public source distribution requires a separately reviewed, sanitized export with independent history. MGRS's public specification is separate from that source distribution.
+Mimi uses Hermes as its runtime foundation. Project-owned original material is licensed under the [MIT License](LICENSE). Third-party components retain their respective licenses and [notices](NOTICE.md).
