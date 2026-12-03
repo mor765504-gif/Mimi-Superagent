@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/PUBLICATION.md"><img src="https://img.shields.io/badge/Alpha_01-Developer_Preview-8B5CF6?style=flat-square" alt="Alpha 01 · Developer Preview" /></a>
+  <a href="docs/PUBLICATION.md"><img src="https://img.shields.io/badge/Alpha_01-Release_Candidate-8B5CF6?style=flat-square" alt="Alpha 01 · Release Candidate" /></a>
   <a href="docs/PUBLICATION.md"><img src="https://img.shields.io/badge/Target-macOS_%7C_iOS-64748B?style=flat-square" alt="Target macOS and iOS" /></a>
 </p>
 
@@ -63,7 +63,7 @@ Once the provider is configured, you can also chat directly in the terminal (reu
   --state-root "$MIMI_HOME/cli-state"
 ```
 
-These are existing source entry points for the developer preview, not a final accepted installer or a public one-command package. Do not reinitialize an existing installation. Terminal chat does not establish that all workspace capabilities are exposed through the CLI. [CLI documentation](backend/deploy/mimi_cli/README.md) · [Known limitations](docs/PUBLICATION.md)
+Local macOS builds and test results have been recorded. These source entry points are for the RC stage; final installation acceptance of the latest candidate remains pending, and no public one-command package is available. Do not reinitialize an existing installation. Terminal chat does not establish that all workspace capabilities are exposed through the CLI. [CLI documentation](backend/deploy/mimi_cli/README.md) · [Known limitations](docs/PUBLICATION.md)
 
 ## Why Mimi exists
 
@@ -140,7 +140,23 @@ Mimi supports user-configured model services. The macOS preparation guide lists 
 
 ## Alpha 01
 
-The first client targets are macOS and iOS. Alpha 01 is a developer preview undergoing integration and acceptance testing; a final installer and TestFlight distribution have not yet been confirmed.
+The first client targets are macOS and iOS. Alpha 01 is in the Release Candidate (RC) stage, with local macOS ARM64 builds and multiple rounds of testing recorded. Acceptance of the final paired candidate and iOS TestFlight distribution remain to be confirmed.
+
+### Recorded verification results
+
+| Test scope | Recorded outcome |
+| --- | ---: |
+| Engineering and orchestration | 238 passed |
+| Plugin Gateway | 80 passed |
+| Plugin Host | 50 passed, 2 skipped |
+| Frontend | 75 passed |
+| macOS | 29 passed |
+| MCP lifecycle | 9/9 passed |
+| Paired-source verification | PASS |
+| T0=C0 live-model execution loop | PASS |
+| Local macOS ARM64 build and signature verification | PASS |
+
+These are the local verification results recorded in the [Alpha 01 draft release and receipts](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/untagged-6a39adbe4381d841a799) for November 28, 2026, tied to canonical source `fa831a6a` and paired release source `346b3143`. Later candidates have additional acceptance artifacts. The macOS build is ad hoc signed and not notarized. These results do not establish full feature, live external-service, or final installation acceptance of the latest RC.
 
 - [Feature inventory](docs/guide/FRONTEND-INVENTORY.md): source-level capability index and historical verification boundaries
 - [Product philosophy (Chinese)](https://github.com/mor765504-gif/MGRS/blob/main/docs/MIMI-OVERVIEW.md): origins, trust, and deployment philosophy

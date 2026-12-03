@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/PUBLICATION.md"><img src="https://img.shields.io/badge/Alpha_01-Developer_Preview-8B5CF6?style=flat-square" alt="Alpha 01 · 開發者預覽" /></a>
+  <a href="docs/PUBLICATION.md"><img src="https://img.shields.io/badge/Alpha_01-Release_Candidate-8B5CF6?style=flat-square" alt="Alpha 01 · 發行候選" /></a>
   <a href="docs/PUBLICATION.md"><img src="https://img.shields.io/badge/Target-macOS_%7C_iOS-64748B?style=flat-square" alt="Target macOS and iOS" /></a>
 </p>
 
@@ -63,7 +63,7 @@ export PYTHONPATH="$MIMI_SOURCE/backend:$MIMI_SOURCE/backend/core"
   --state-root "$MIMI_HOME/cli-state"
 ```
 
-目前為開發者預覽，以上為現有源碼入口，尚未完成最終候選的安裝驗收；暫無公開的一鍵安裝包。已有安裝請勿重複執行初始化。終端對話入口不代表完整工作區能力均已接入 CLI。[CLI 文檔](backend/deploy/mimi_cli/README.md) · [已知限制](docs/PUBLICATION.md)
+目前為發行候選階段，已有 macOS 本地構建與測試記錄；上述為現有源碼入口，最新候選的最終安裝驗收仍待確認，暫無公開的一鍵安裝包。已有安裝請勿重複執行初始化。終端對話入口不代表完整工作區能力均已接入 CLI。[CLI 文檔](backend/deploy/mimi_cli/README.md) · [已知限制](docs/PUBLICATION.md)
 
 ## 為什麼做秘秘
 
@@ -140,7 +140,23 @@ MGRS 作為獨立規範發布，秘秘是這些治理原則逐步落實到產品
 
 ## Alpha 01
 
-首批客戶端面向 macOS 與 iOS。Alpha 01 為正在進行集成和驗收的開發者預覽版本，最終安裝包及 TestFlight 分發尚未確認。
+首批客戶端面向 macOS 與 iOS。Alpha 01 已進入發行候選（Release Candidate，RC）階段，已有 macOS ARM64 本地構建和多輪實際測試記錄。最終候選的同版驗收及 iOS TestFlight 分發仍待確認。
+
+### 已有測試成果
+
+| 測試範圍 | 已記錄結果 |
+| --- | ---: |
+| 工程與協作控制 | 238 項通過 |
+| Plugin Gateway | 80 項通過 |
+| Plugin Host | 50 項通過，2 項跳過 |
+| 前端測試 | 75 項通過 |
+| macOS 測試 | 29 項通過 |
+| MCP 生命週期 | 9/9 通過 |
+| 雙倉配對校驗 | PASS |
+| T0=C0 真實模型執行閉環 | PASS |
+| macOS ARM64 本地構建與簽名校驗 | PASS |
+
+以上為 [Alpha 01 Release 草稿與驗收記錄](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/untagged-6a39adbe4381d841a799) 中 2026 年 11 月 28 日的本地驗證結果，綁定主工程 `fa831a6a` 與配對發布倉 `346b3143`；後續候選另有驗收產物。macOS 構建使用 ad hoc 簽名，未公證。上述結果不等同於最新 RC 的全部功能、真實外部服務或最終安裝驗收。
 
 - [功能清單](docs/guide/FRONTEND-INVENTORY.md)：源碼層級能力索引及歷史驗證邊界
 - [產品哲學（簡體中文）](https://github.com/mor765504-gif/MGRS/blob/main/docs/MIMI-OVERVIEW.md)：產品起點、信任與部署理念
