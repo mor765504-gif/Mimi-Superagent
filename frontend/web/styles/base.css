@@ -1268,3 +1268,10 @@ b,strong{font-weight:600}
 @media (prefers-reduced-motion:reduce){
  .gu,.gu *,.gu *::before,.gu *::after,[data-gu-enter],[data-gu-resize]{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 }
+
+/* Canonical pixel Wanzi: the visible image follows the existing textual mood. */
+.mimi-pixel-state{display:none;image-rendering:pixelated}
+.mimi-pixel-state.pixel-idle{display:block}
+:is(.mimi,.mark):is([data-mood='running'],[data-mood='searching'],[data-mood='writing'],[data-mood='thinking'],[data-mood='listening'],[data-mood='done'],[data-mood='found'],[data-mood='blocked'],[data-mood='waiting'],[data-mood='wait_auth'],[data-mood='sleeping']) .pixel-idle{display:none}
+:is(.mimi,.mark):is([data-mood='running'],[data-mood='searching'],[data-mood='writing']) .pixel-running,:is(.mimi,.mark):is([data-mood='thinking'],[data-mood='listening']) .pixel-thinking,:is(.mimi,.mark):is([data-mood='done'],[data-mood='found']) .pixel-done,:is(.mimi,.mark):is([data-mood='blocked'],[data-mood='waiting']) .pixel-blocked,:is(.mimi,.mark)[data-mood='wait_auth'] .pixel-wait_auth,:is(.mimi,.mark)[data-mood='sleeping'] .pixel-sleeping{display:block}
+.overview-hero img,.overview-groups img,img.role{image-rendering:pixelated;object-fit:contain}
