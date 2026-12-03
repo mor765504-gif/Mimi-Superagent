@@ -119,6 +119,8 @@ class ConvergenceDriver:
 
 
 class ControlService:
+    convergence: ConvergenceDriver | None = None
+
     def __init__(self,store: Store,socket_path: Path,authority: Authority, *, convergence: ConvergenceDriver | None = None):
         if authority is not store.authority: raise ValueError('service must use store host authority')
         if not isinstance(socket_path,Path) or not socket_path.is_absolute() or socket_path.parent.resolve()!=store.root.resolve():

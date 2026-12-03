@@ -312,7 +312,7 @@ class _FlagsControlServer(socketserver.ThreadingMixIn, socketserver.UnixStreamSe
 
 class WorkshopFlagsControlService(ControlService):
     """Concrete existing ControlService extension. No alternate HTTP endpoint."""
-    def __init__(self, store, socket_path, authority, *, redo=None):
+    def __init__(self, store, socket_path, authority, *, redo=None, convergence=None):
         # Reuse the native handler/protocol, with concurrent request servicing:
         # U18 may call this same service while a flag request awaits its receipt.
         # The actual Store still serializes ALL database writes with its lock.
@@ -322,7 +322,12 @@ class WorkshopFlagsControlService(ControlService):
             raise ValueError('socket must be inside bound private state root')
         if socket_path.exists() or socket_path.is_symlink():
             raise ValueError('existing socket path; refuse replacement')
+        if convergence is not None and (
+            convergence.controller.store is not store or convergence.controller.authority is not authority
+        ):
+            raise ValueError('convergence must share the control Store and Authority')
         self.store, self.socket_path, self.authority = store, socket_path, authority
+        self.convergence = convergence
         self._thread, self._closed = None, False
         self._server = _FlagsControlServer(str(socket_path), _Handler)
         self._server.control = self

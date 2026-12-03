@@ -225,3 +225,30 @@ def test_workshop_dispatch_enters_continuous_loop(short_root, monkeypatch, injec
             assert len(recovered.store.snapshot(repo_id).attempts) == 1
         finally:
             release()
+
+
+def test_ui26_control_service_starts_without_convergence():
+    """Regression: UI26ControlService inherits ControlService.start() and must not fail when convergence is omitted."""
+    from engineering.parallel_control.authority import Authority, PrincipalBinding, RepoBinding
+    from engineering.parallel_control.ui26_host import UI26ControlService
+    from engineering.parallel_control.ui26_workshop_hold import WorkshopStore
+
+    with TemporaryDirectory(prefix='ui26c-', dir='/tmp') as td:
+        root = Path(td)
+        repo = root / 'r'
+        repo.mkdir()
+        authority = Authority(
+            (RepoBinding(repo_id='r1', root=repo),),
+            (PrincipalBinding(principal_ref='c0', role='C0', repo_id='r1'),),
+            (),
+            (),
+        )
+        authority.bootstrap('c0', controller_epoch=1)
+        store = WorkshopStore(root / 'c', authority)
+        service = UI26ControlService(store, store.root / 'c.sock', authority)
+        try:
+            assert service.convergence is None
+            service.start()
+        finally:
+            service.close()
+            store.close()

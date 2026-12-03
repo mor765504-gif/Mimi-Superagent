@@ -10,8 +10,8 @@ from .ui26_workshop_flags import WorkshopFlagsControlService, install_schema
 
 class UI26ControlService(WorkshopFlagsControlService, WorkshopControlService):
     """U21 threaded native handler -> U17 hold handler -> native P5 handler."""
-    def __init__(self, store, socket_path, authority, *, redo=None):
+    def __init__(self, store, socket_path, authority, *, redo=None, convergence=None):
         if not isinstance(store, WorkshopStore) or store.authority is not authority:
             raise ValueError('ui26_requires_same_workshop_store_and_authority')
         install_schema(store)
-        super().__init__(store, socket_path, authority, redo=redo)
+        super().__init__(store, socket_path, authority, redo=redo, convergence=convergence)

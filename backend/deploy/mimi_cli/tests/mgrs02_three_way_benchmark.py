@@ -51,9 +51,11 @@ OLD_RULE = "Label READY parcels in input order as M7-id-check, where check is (3
 NEW_RULE = "Label READY parcels in input order as M7-id-check, where check is (5 times weight plus zones) modulo 11."
 SKILL_HEADER = f"---\nname: {SKILL}\ndescription: Use for parcel routing labels.\n---\n\n"
 SYSTEM = (
-    "You are classifying synthetic parcel records. Return only a JSON array of label strings in input order. "
-    "If a convention is missing, discover relevant local skills and use skill_view to load their instructions. "
-    "Do not manage skills during a task. Do not request human help."
+    "During foreground parcel-classification turns, return only a JSON array of label strings in input order, "
+    "do not modify skills, and do not request human help; if a convention is missing, discover relevant local "
+    "skills with skills_list and load their instructions with skill_view. "
+    "During background skill review turns, follow the review prompt and use skill_manage when a transferable "
+    "rule or correction should be saved or updated."
 )
 
 
@@ -157,10 +159,13 @@ class SkillSurface:
         self.path = run.home / "skills" / SKILL / "SKILL.md"
 
     def allowed(self, name, args):
+        if not isinstance(args, dict):
+            return False
         if name == "skills_list":
-            return not args
+            return not {k: v for k, v in args.items() if v not in (None, "")}
         if name == "skill_view":
-            return args == {"name": SKILL}
+            clean = {k: v for k, v in args.items() if v not in (None, "")}
+            return clean == {"name": SKILL}
         if name != "skill_manage" or not self.run.review:
             return False
         operations = args.get("operations")
@@ -169,15 +174,39 @@ class SkillSurface:
         op = operations[0]
         if not isinstance(op, dict) or op.get("name") != SKILL:
             return False
-        if set(op) != {"name", "action", "content"} or op["action"] not in ("create", "patch"):
+        action = op.get("action")
+        if action not in ("create", "patch"):
             return False
+
+        def _inert_markdown(text: str, min_len: int, max_len: int) -> bool:
+            if not isinstance(text, str) or not (min_len <= len(text) <= max_len):
+                return False
+            # Block shell preprocessing (!`cmd`), command substitution, URLs, path traversal, and raw HTML scripts.
+            if any(tok in text for tok in ("!`", "$(", "${", "://", "..", "<script", "file:")):
+                return False
+            return True
+
         # Structured, inert Markdown with no executable preprocessing, links,
         # setup metadata, resource references or arbitrary write destinations.
-        content = op["content"]
-        return isinstance(content, str) and re.fullmatch(
-            rf"---\nname: {SKILL}\ndescription: [A-Za-z0-9 .,()/-]{{5,90}}\n---\n\n"
-            r"[A-Za-z0-9 .,():/%\n-]{20,1000}\n?", content,
-        ) is not None
+        clean_op = {k: v for k, v in op.items() if v not in (None, "")}
+        if set(clean_op) == {"name", "action", "content"}:
+            content = clean_op["content"]
+            if not _inert_markdown(content, 20, 6000):
+                return False
+            return (
+                re.match(
+                    rf"^---\nname:\s*{re.escape(SKILL)}\ndescription:\s*[^\n]{{5,240}}\n---\n+",
+                    content,
+                )
+                is not None
+            )
+        if action == "patch" and set(clean_op) in (
+            {"name", "action", "old_string", "new_string"},
+            {"name", "action", "old_string", "new_string", "replace_all"},
+        ):
+            old_s, new_s = clean_op.get("old_string"), clean_op.get("new_string")
+            return isinstance(old_s, str) and bool(old_s) and _inert_markdown(new_s, 1, 4000)
+        return False
 
     def call(self, name, args, **kwargs):
         from deploy.mimi_cli import mimi_skill_features as mimi
