@@ -541,7 +541,7 @@ struct NativeChatScreen: View {
                     }
                     .padding(.horizontal, 16).frame(minHeight: 48)
                     .foregroundStyle(.white)
-                    .background(accent, in: Capsule())
+                    .background(accentSolid, in: Capsule())
                 }
                 .disabled(pendingSessionChange || store.isStreaming)
                 .accessibilityLabel("新建对话")

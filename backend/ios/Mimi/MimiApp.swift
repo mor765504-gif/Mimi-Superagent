@@ -116,7 +116,7 @@ struct MimiRootView: View {
             guard !trimmed.isEmpty else { return }
             chat.draft = trimmed
             if chat.isConnected {
-                chat.send()
+                Task { await chat.sendFromComposer() }
             }
         }
         .sheet(item: $sheet, onDismiss: {
