@@ -1,25 +1,29 @@
-# Publication and version information / 发布与版本说明
+# Publication and Version Status / 发布与版本状态
 
-[English operations](OPERATIONS.md) · [中文运维](OPERATIONS.zh-CN.md) · [English overview](guide/OVERVIEW.en.md) · [中文总览](guide/OVERVIEW.zh-CN.md)
+[English README](../README.md) · [中文 README](../README.zh-CN.md) · [Release Download (`v18.0.0-alpha.1`)](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v18.0.0-alpha.1) · [Engineering Evidence](releases/v18.0.0-alpha.1-evidence.md) · [Historical Archive](releases/HISTORICAL-ARCHIVE.md)
 
-## Current candidate and known limitations / 当前候选与已知限制
+## Current Release Status / 当前版本状态
 
-This is a candidate, not a completed release. The combined source and final Mac package have not been frozen or accepted. No final download link or package digest is available. Earlier checks cover only the versions and journeys actually tested; they do not establish acceptance of the final package or production deployment.
+- **Published Developer Preview (Pre-release)**: [`v18.0.0-alpha.1`](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v18.0.0-alpha.1) — **Mimi · 秘秘 Alpha 01 | Developer Preview** (`prerelease: true`).
+- **Frozen Dual-Repo RC**:
+  - `mor765504-gif/assisthub` (`v18/plan-int`): `95174ed794445cc74b35e083226288313f6d71a4`
+  - `mor765504-gif/Mimi-Superagent` (`release/vnext18-plan-rc`): `dd3bd7cac2d17585d154b78084712c6051122b10`
+  - `mor765504-gif/MGRS` (`spec/mgrs-0.2-continuous-learning`): `8398bd96dec81249b0d0a54c40d2ff986d087698`
+- **macOS Apple Silicon (`arm64`)**: Developer ID signed (`T927Q3RUJ8`), Apple notarized (`ff49041f-8d76-406a-ad3c-ac5769550e2d`), offline-stapled, Gatekeeper-accepted (`Notarized Developer ID`), and independently audited by Terra XHigh Round 3 (`GO_WITH_SANDBOX_CAVEAT`, `veto_exercised: false`, `blocking_defects_found: []`).
+- **iOS Internal TestFlight**: `WAIT_USER_XCODE_CLOUD_LINK`. Local Xcode 16.4 simulator tests (41/41 PASS) and release preflight passed; awaiting one-time Xcode Cloud GitHub OAuth onboarding inside Xcode to build with Apple's hosted Xcode 26+ SDK for internal testing only (no Public Beta). Historical App Store Connect build `1.8.0 (61)` is pre-RC-2 and is explicitly NOT claimed as Alpha 01.
+- **Full V18 GA**: `NO-GO`. This Pre-release does not claim GA completion or production deployment.
 
-Earlier real workspace checks exercised conversation, search, tasks, approvals and recovery in limited scenarios. Observed issues included empty tool bubbles, a finance original-viewer failure and narrow-screen header overlap; subsequent changes need verification on the final combined candidate. Other feature and external-service journeys remain scoped or unverified. A successful approval or service health check does not establish external delivery. Real provider, controlled-fixture and physical-device results are separate.
+## Known Limitations / 已知限制
 
-当前仅为候选，并非完成发布。组合源码和最终 Mac 包尚未冻结及验收；尚无最终下载地址或软件包摘要。先前检查只覆盖实际测试过的版本与流程，不代表最终包或生产部署验收。
+1. **Developer Preview Scope**: 17 non-blocking Audit295 items are intentionally deferred past Alpha 01 and remain openly tracked in the full 295-item denominator.
+2. **Computer Use Transport**: Uses `wpe_capture_aiortc_webrtc` (WPE WebKit capture encoded via `aiortc` WebRTC, 180 ms Normal / 55 ms Performance), not native GStreamer Selkies.
+3. **Platform Coverage**: Only macOS Apple Silicon (`arm64`) is packaged for direct download in `v18.0.0-alpha.1`. Linux x64, Android Phone Agent, full 277-MCP live external connections, commercial payment production authorization, public OAuth services, and completed 72-hour soak are outside Alpha 01 scope.
+4. **Independent Audit Sandbox Caveat**: Terra XHigh Round 3 ran in strict macOS read-only Seatbelt sandbox mode; host-level `codesign`/`spctl`/`stapler`/`ps` syscalls were sandbox-blocked and corroborated by SHA-bound real host logs (`HOST_LOG_CORROBORATED_SANDBOX_BLOCKED`).
 
-先前真实工作区已在限定场景下检查对话、搜索、任务、审批与恢复。观察到的问题包括空工具气泡、财务原文查看失败和窄屏标题重叠；后续修改仍需在最终组合候选上验证。其他功能与外部服务流程仍仅有局部验证或尚未验证。审批或服务健康检查成功不等于外部交付成功；真实 provider、受控样例及物理设备结果分别计量。
+## Historical Candidates & Evidence Separation / 历史候选与证据分离
 
-## Installation and versions / 安装与版本
+Pre-freeze draft candidates (2026-11-28 to 2026-12-01) have been separated from the public download entry and archived in-place without deleting original evidence. Historical candidates must never be presented as the latest release. See [HISTORICAL-ARCHIVE.md](releases/HISTORICAL-ARCHIVE.md) and [v18.0.0-alpha.1-evidence.md](releases/v18.0.0-alpha.1-evidence.md).
 
-Mimi owns startup of its pinned Hermes kernel and Core; it does not need a separately operated Hermes service. Follow the [Mac installation and maintenance guide](OPERATIONS.md#macos-mimi-preparation) for arm64 preparation, configuration, login, updates and same-home backup and restore. The package manifest records the actual paired source tree, kernel pin, architecture and dependencies; `sources.lock.json`, when present, records import provenance and is not the final release version. The preparation app is ad hoc signed and not notarized. Final physical installation, file, notification and lifecycle checks remain pending; cross-home and cross-user restore are unsupported.
+## Notices & Provenance / 声明与来源
 
-秘秘自己启动固定 Hermes 内核和 Core，无须另行运行 Hermes 服务。请按 [Mac 安装与维护指南](OPERATIONS.zh-CN.md#macos-秘秘准备版)完成 arm64 准备、配置、登录、更新及同目录备份恢复。包清单记录实际配套源码树、固定内核、架构和依赖；如有 `sources.lock.json`，它记录的是导入来源，不是最终发布版本。准备应用使用 ad hoc 签名且未公证，最终实体设备安装、文件、通知和生命周期检查仍待完成；不支持跨目录或跨用户恢复。
-
-## Source and data scope / 源码与数据范围
-
-A public source package is a separately reviewed, sanitized export with independent history. The original private repository and its history remain private. Publication, deployment and customer acceptance are separate. Provider calls and selected tools may send material to configured services; ordinary encryption does not establish zero-access inference. Keep credentials, local sessions, databases and backups outside published source.
-
-公开源码包应为单独审查、独立历史的脱敏导出；原私有仓及历史继续保持私有。源码发布、部署和客户验收分别计量。模型调用及所选工具可能把资料发送给配置的服务；普通加密不构成零访问推理保证。凭据、本地会话、数据库和备份应放在公开源码之外。
+`sources.lock.json` records paired source provenance. Third-party notices and licenses in [`NOTICE.md`](../NOTICE.md) and [`LICENSE`](../LICENSE) remain applicable. See also [Privacy Withdrawal](PRIVACY-WITHDRAWAL.md) and [Source Promotion](SOURCE-PROMOTION.md).
