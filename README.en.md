@@ -31,6 +31,40 @@ Mimi is a personal agent harness designed to turn your intentions into coordinat
 
 Give Mimi a goal. Follow the work as it unfolds, change direction when needed, and review the results and their evidence. Keep control over the decisions that matter.
 
+## Quick start · CLI installation
+
+The current source-based setup is for authorized developers and testers. From the reviewed, paired source export directory, run the following commands. Python 3.11–3.13, venv, pip, network access, and a fresh private installation directory are required.
+
+```sh
+export MIMI_SOURCE="$(pwd -P)"
+export MIMI_HOME="$HOME/Mimi-Web"
+export MIMI_STATE_ROOT="$MIMI_HOME/state"
+
+"$MIMI_SOURCE/mac/setup_runtime.sh" "$MIMI_SOURCE" "" python3
+export PYTHONPATH="$MIMI_SOURCE/backend:$MIMI_SOURCE/backend/core"
+```
+
+Start the local workspace:
+
+```sh
+"$MIMI_HOME/runtime/bin/python3" -m deploy.mimi_cli.mimi_harness start \
+  --state-root "$MIMI_STATE_ROOT" \
+  --frontend-root "$MIMI_SOURCE/frontend" \
+  --config "$MIMI_HOME/config.json" --port 18260
+```
+
+Open the local setup URL printed in the terminal and configure your provider and sign-in as described in the [command-line Web guide](docs/OPERATIONS.md). After saving, stop with Ctrl+C and repeat the start command.
+
+Once the provider is configured, you can also chat directly in the terminal (reuse the environment variables above and keep CLI sessions in a separate directory):
+
+```sh
+"$MIMI_HOME/runtime/bin/python3" -m deploy.mimi_cli.chat_cli \
+  --config "$MIMI_HOME/config.json" \
+  --state-root "$MIMI_HOME/cli-state"
+```
+
+These are existing source entry points for the developer preview, not a final accepted installer or a public one-command package. Do not reinitialize an existing installation. Terminal chat does not establish that all workspace capabilities are exposed through the CLI. [CLI documentation](backend/deploy/mimi_cli/README.md) · [Known limitations](docs/PUBLICATION.md)
+
 ## Why Mimi exists
 
 Mimi began with a practical problem: a crowded calendar, scattered emails and documents, and projects spread across applications. An assistant that only answers questions still leaves its user coordinating the work.

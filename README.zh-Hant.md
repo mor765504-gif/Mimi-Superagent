@@ -31,6 +31,40 @@
 
 向秘秘提出一個目標，查看工作的進展，在需要時調整方向，並審閱最終結果及其依據。重要決定始終由你掌控。
 
+## 快速開始 · CLI 安裝
+
+目前提供源碼準備方式，適用於獲授權的開發者和測試人員。進入已審查的配套源碼導出目錄後，在終端執行以下命令。需要 Python 3.11–3.13、venv、pip 和網絡；使用尚未安裝的私有目錄。
+
+```sh
+export MIMI_SOURCE="$(pwd -P)"
+export MIMI_HOME="$HOME/Mimi-Web"
+export MIMI_STATE_ROOT="$MIMI_HOME/state"
+
+"$MIMI_SOURCE/mac/setup_runtime.sh" "$MIMI_SOURCE" "" python3
+export PYTHONPATH="$MIMI_SOURCE/backend:$MIMI_SOURCE/backend/core"
+```
+
+啟動本地工作區：
+
+```sh
+"$MIMI_HOME/runtime/bin/python3" -m deploy.mimi_cli.mimi_harness start \
+  --state-root "$MIMI_STATE_ROOT" \
+  --frontend-root "$MIMI_SOURCE/frontend" \
+  --config "$MIMI_HOME/config.json" --port 18260
+```
+
+打開終端顯示的本地設置地址，按[命令行 Web 指南（簡體中文）](docs/OPERATIONS.zh-CN.md#命令行-web-入口)完成模型配置和登入，保存後按 Ctrl+C 停止，再執行上述啟動命令。
+
+完成模型配置後，也可以直接在終端與秘秘對話（沿用上述環境變量，使用獨立 CLI 會話目錄）：
+
+```sh
+"$MIMI_HOME/runtime/bin/python3" -m deploy.mimi_cli.chat_cli \
+  --config "$MIMI_HOME/config.json" \
+  --state-root "$MIMI_HOME/cli-state"
+```
+
+目前為開發者預覽，以上為現有源碼入口，尚未完成最終候選的安裝驗收；暫無公開的一鍵安裝包。已有安裝請勿重複執行初始化。終端對話入口不代表完整工作區能力均已接入 CLI。[CLI 文檔](backend/deploy/mimi_cli/README.md) · [已知限制](docs/PUBLICATION.md)
+
 ## 為什麼做秘秘
 
 秘秘最早來自一個具體的需要：日程太多，郵件、資料和正在做的項目又分散在不同軟件裏。助手如果只能回答問題，最後仍要由人自己在各種工具之間協調工作。
