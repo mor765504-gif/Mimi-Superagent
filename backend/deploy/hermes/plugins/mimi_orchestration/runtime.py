@@ -510,6 +510,8 @@ class Runtime:
                 effect_cls = node.get('effect_class')
                 if effect_cls is not None and effect_cls not in _VALID_EFFECT_CLASSES:
                     raise ContractError('EFFECT_CLASS_INVALID')
+                if type(node.get('completion_barrier', False)) is not bool:
+                    raise ContractError('COMPLETION_BARRIER_INVALID')
                 fan_in = node.get('fan_in_policy')
                 if fan_in is not None and fan_in not in _VALID_FAN_IN_POLICIES:
                     raise ContractError('FAN_IN_POLICY_INVALID')
@@ -541,6 +543,27 @@ class Runtime:
                 if edge.get('optional') is True:
                     dep_entry['optional'] = True
                 tasks[downstream]['dependencies'].append(dep_entry)
+            # A declared whole-plan completion barrier is an ordinary task in the
+            # same DAG/ledger, but its admission may never use partial fan-in.
+            # Its frozen dependency denominator includes every other node submitted
+            # in this plan (plus explicitly referenced existing requirements).
+            barriers = [t for t in tasks.values() if t.get('completion_barrier') is True]
+            if len(barriers) > 1:
+                raise ContractError('COMPLETION_BARRIER_INVALID')
+            for barrier in barriers:
+                deps = barrier['dependencies']
+                required_ids = {e['task_id'] for e in deps}
+                if (not deps or len(required_ids) != len(deps)
+                        or not (set(tasks) - {barrier['task_id']}) <= required_ids
+                        or barrier['task_id'] in required_ids
+                        or barrier.get('fan_in_policy') not in (None, 'all')
+                        or barrier.get('min_quorum') is not None
+                        or any(e.get('optional') is True
+                               or e['result_gate'] != 'result_verified'
+                               or e.get('fan_in_policy') not in (None, 'all')
+                               for e in deps)):
+                    raise ContractError('COMPLETION_BARRIER_INVALID')
+                barrier['fan_in_policy'] = 'all'
             visiting, visited = set(), set()
             def visit(key):
                 if key in visiting:
@@ -600,6 +623,7 @@ class Runtime:
                 if key in amendment:
                     task[key] = amendment[key]
             task.update(disposition='CANCELLED' if task['stop_requested'] else 'OPEN', result_id=None,
+                        goal_satisfied=False,
                         zero_progress_count=0, nudge_count=0, cooldown_until=0.0, last_progress_at=self._now())
             if task.get('waiting_reason') in ('waiting_user', 'WAIT_USER', 'WAIT_INPUT', 'waiting_auth', 'WAIT_AUTH', 'waiting_takeover', 'WAIT_TAKEOVER'):
                 task['waiting_reason'] = None
@@ -616,7 +640,7 @@ class Runtime:
     def _invalidate_dependents(self, upstream):
         for task in self.store.all('tasks'):
             if any(e['task_id'] == upstream for e in task['dependencies']):
-                task.update(result_id=None, disposition='CANCELLED' if task['stop_requested'] else 'OPEN', waiting_reason='WAIT_DEPENDENCY')
+                task.update(result_id=None, goal_satisfied=False, disposition='CANCELLED' if task['stop_requested'] else 'OPEN', waiting_reason='WAIT_DEPENDENCY')
                 self.store.put('tasks', task['task_id'], task)
                 if task['current_attempt']:
                     self._action('stop', (task['current_attempt'], 'dependency-invalid'), attempt_id=task['current_attempt'])
@@ -657,11 +681,19 @@ class Runtime:
             task = self._task(ctx, task_id)
             if task['revision'] != expected_revision:
                 raise ContractError('REVISION_CONFLICT')
-            task.update(resume_requested=True, zero_progress_count=0, nudge_count=0, cooldown_until=0.0,
-                        last_progress_at=self._now())
-            if task.get('waiting_reason') in ('waiting_user', 'WAIT_USER', 'waiting_auth', 'WAIT_AUTH', 'AUTH_REQUIRED', 'waiting_takeover', 'WAIT_TAKEOVER', 'WAIT_INPUT', 'WAIT_PROVIDER', 'RECONCILING'):
+            repair = task.get('repair_needed') if isinstance(task.get('repair_needed'), dict) else None
+            repair_kind = repair.get('kind') if repair else None
+            task.update(resume_requested=True, goal_satisfied=False, zero_progress_count=0, nudge_count=0,
+                        cooldown_until=0.0, last_progress_at=self._now())
+            if (task.get('waiting_reason') in ('waiting_user', 'WAIT_USER', 'waiting_auth', 'WAIT_AUTH', 'AUTH_REQUIRED',
+                                               'waiting_takeover', 'WAIT_TAKEOVER', 'WAIT_INPUT', 'WAIT_PROVIDER', 'RECONCILING')
+                    or repair_kind in ('result_verification_failed', 'failed_acceptance', 'result_verifier_unavailable')):
                 task['waiting_reason'] = None
                 task['repair_needed'] = None
+                # Preserve failed result record in store['results'] for permanent audit; clear current pointer for rework.
+                cur_res = self.store.get('results', task['result_id']) if task.get('result_id') else None
+                if cur_res and (not cur_res.get('valid') or not cur_res.get('verified')):
+                    task['result_id'] = None
             # Stop intent survives until reconciliation proves old execution quiet.
             if not task['current_attempt']:
                 task.update(stop_requested=False, disposition='OPEN')
@@ -671,6 +703,127 @@ class Runtime:
             self._action('advance', request_id)
             return {'task_id': task_id}, task['revision']
         return self._command(ctx, request_id, dict(command='resume_task', task_id=task_id, expected_revision=expected_revision), apply)
+
+    def rebind_dependency_revisions(self, ctx, request_id, task_id, expected_revision):
+        """Explicitly advance dependency required_revision edges to current upstream revisions after amendment."""
+        def apply():
+            task = self._task(ctx, task_id)
+            if task['revision'] != expected_revision:
+                raise ContractError('REVISION_CONFLICT')
+            updated = {}
+            for edge in task.get('dependencies', []):
+                source = self.store.get('tasks', edge['task_id'])
+                if source is None or (source['principal_ref'], source['scope_ref']) != (task['principal_ref'], task['scope_ref']):
+                    raise ContractError('DEPENDENCY_UNKNOWN')
+                if edge['required_revision'] != source['revision']:
+                    edge['required_revision'] = source['revision']
+                    updated[edge['task_id']] = source['revision']
+            if updated:
+                task.update(result_id=None, goal_satisfied=False,
+                            disposition='CANCELLED' if task['stop_requested'] else 'OPEN',
+                            waiting_reason='WAIT_DEPENDENCY')
+            self.store.put('tasks', task_id, task)
+            self._action('advance', request_id)
+            return {'task_id': task_id, 'rebound_revisions': updated}, task['revision']
+        return self._command(ctx, request_id, dict(command='rebind_dependency_revisions', task_id=task_id, expected_revision=expected_revision), apply)
+
+    def convergence_status(self, ctx, barrier_task_id=None):
+        """MGRS §6.4 read-only whole-goal convergence & 4-state termination projection over Store."""
+        with self.store.lock:
+            scope_tasks = [
+                t for t in self.store.all('tasks')
+                if (t.get('scope_ref'), t.get('principal_ref')) == (ctx['scope_ref'], ctx['principal_ref'])
+            ]
+            by_id = {t['task_id']: t for t in scope_tasks}
+            barrier = None
+            if barrier_task_id is not None:
+                barrier = by_id.get(barrier_task_id)
+                if barrier is None or barrier.get('completion_barrier') is not True:
+                    raise ContractError('COMPLETION_BARRIER_UNKNOWN')
+            else:
+                barriers = [t for t in scope_tasks if t.get('completion_barrier') is True]
+                barrier = barriers[-1] if barriers else None
+
+            if barrier is not None:
+                denom_ids = [e['task_id'] for e in barrier.get('dependencies', [])] + [barrier['task_id']]
+                denom_tasks = [by_id[tid] for tid in denom_ids if tid in by_id]
+                missing_ids = [tid for tid in denom_ids if tid not in by_id]
+            else:
+                denom_ids = [t['task_id'] for t in scope_tasks]
+                denom_tasks = list(scope_tasks)
+                missing_ids = []
+
+            now = self._now()
+            satisfied_ids = []
+            active_ids = []
+            ready_ids = []
+            user_paused = []
+            local_blockers = []
+            for t in denom_tasks:
+                tid = t['task_id']
+                cur_aid = t.get('current_attempt')
+                cur_att = self.store.get('attempts', cur_aid) if cur_aid else None
+                res = self.store.get('results', t['result_id']) if t.get('result_id') else None
+                is_verified_sat = (
+                    t.get('disposition') == 'SATISFIED'
+                    and not t.get('resume_requested')
+                    and not t.get('stop_requested')
+                    and res is not None
+                    and bool(res.get('valid'))
+                    and bool(res.get('verified'))
+                )
+                if is_verified_sat and (not t.get('completion_barrier') or bool(t.get('goal_satisfied'))):
+                    satisfied_ids.append(tid)
+                    continue
+                if cur_att is not None and not cur_att.get('quiet') and cur_att.get('phase') in ('RESERVED', 'STARTING', 'RUNNING', 'STOPPING'):
+                    active_ids.append(tid)
+                    continue
+                if t.get('admission_held') is True or t.get('stop_requested') or str(t.get('disposition', '')).upper() == 'CANCELLED':
+                    user_paused.append({'task_id': tid, 'reason': t.get('hold_reason') or t.get('stop_reason') or 'user_paused'})
+                    continue
+                deadline = t.get('deadline')
+                if deadline is not None and now >= deadline:
+                    user_paused.append({'task_id': tid, 'reason': 'deadline_exceeded'})
+                    continue
+                gated, gate_reason = self._is_stop_gated(t, cur_att, now=now)
+                if gated:
+                    local_blockers.append({
+                        'task_id': tid,
+                        'waiting_reason': t.get('waiting_reason') or gate_reason,
+                        'repair_needed': copy.deepcopy(t.get('repair_needed')),
+                    })
+                elif self._basis(t) is not None:
+                    ready_ids.append(tid)
+                else:
+                    local_blockers.append({
+                        'task_id': tid,
+                        'waiting_reason': t.get('waiting_reason') or 'WAIT_DEPENDENCY',
+                        'repair_needed': copy.deepcopy(t.get('repair_needed')),
+                    })
+
+            if not missing_ids and len(satisfied_ids) == len(denom_ids) and denom_ids:
+                state = 'COMPLETE'
+            elif active_ids or ready_ids:
+                state = 'IN_PROGRESS'
+            elif user_paused and not local_blockers:
+                state = 'USER_PAUSED'
+            elif user_paused and all(b['waiting_reason'] == 'WAIT_DEPENDENCY' for b in local_blockers):
+                state = 'USER_PAUSED'
+            else:
+                state = 'WAITING_EXTERNAL'
+
+            return {
+                'state': state,
+                'barrier_task_id': barrier['task_id'] if barrier else None,
+                'denominator_total': len(denom_ids),
+                'denominator_satisfied': len(satisfied_ids),
+                'denominator_unfinished': len(denom_ids) - len(satisfied_ids),
+                'missing_denominator_ids': missing_ids,
+                'active_tasks': active_ids,
+                'ready_tasks': ready_ids,
+                'user_paused_tasks': user_paused,
+                'local_blockers': local_blockers,
+            }
 
     def set_hold(self, ctx, request_id, task_id, expected_revision, expected_hold_revision, held, reason):
         def apply():
@@ -795,7 +948,12 @@ class Runtime:
         failed_deps = []
         pending_deps = []
         has_unstarted_pending = False
-        explicit_policy = task.get('fan_in_policy')
+        is_barrier = task.get('completion_barrier') is True
+        explicit_policy = 'all' if is_barrier else task.get('fan_in_policy')
+        if is_barrier and (not edges or any(
+                e.get('optional') is True or e.get('result_gate') != 'result_verified'
+                or e.get('fan_in_policy') not in (None, 'all') for e in edges)):
+            return None
         if explicit_policy is None:
             edge_policies = {e.get('fan_in_policy') for e in edges if e.get('fan_in_policy')}
             if 'best_effort' in edge_policies:
@@ -823,6 +981,11 @@ class Runtime:
                 and bool(result['valid'])
                 and not (edge['result_gate'] in ('result_verified', 'result_capsule') and not result['verified'])
             )
+            if satisfied and is_barrier:
+                # A resumed or unaccepted requirement cannot close the parent
+                # goal, even if a prior attempt still has a verified result.
+                satisfied = (source.get('disposition') == 'SATISFIED'
+                             and not source.get('resume_requested'))
             if satisfied:
                 source_attempt = self.store.get('attempts', result['attempt_id'])
                 if not source_attempt or source_attempt.get('task_id') != source['task_id'] or not source_attempt.get('native_ref'):
@@ -1999,6 +2162,8 @@ class Runtime:
                     self.store.put('actions', key, follow)
                     if key == action['action_id']:
                         action = follow
+                elif action['kind'] == 'observe' and is_current and task.get('resume_requested'):
+                    self._schedule_pending_action('advance', ('observed-resume', attempt_id, action['action_id']), due=0)
             if action['kind'] == 'stop' and not self.store.get('attempts', attempt_id)['quiet']:
                 # Same stable stop_id is safe to resend until quiet is evidenced,
                 # including when the response or the original request was lost.

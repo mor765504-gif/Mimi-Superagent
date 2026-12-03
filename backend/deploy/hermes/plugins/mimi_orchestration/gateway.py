@@ -661,6 +661,7 @@ NODE = {
         'fan_in_policy': {'type': 'string', 'enum': ['all', 'best_effort', 'partial', 'quorum'],
                           'description': 'Optional multi-dependency fan-in policy.'},
         'min_quorum': {'type': 'integer', 'minimum': 1, 'description': 'Optional minimum succeeded upstream count for quorum fan-in.'},
+        'completion_barrier': {'type': 'boolean', 'description': 'True only for a bounded whole-plan final acceptance task. Include a direct result_verified edge from every other submitted required node and any earlier required tasks; strict all fan-in, no optional/draft/quorum dependencies. This task still requires its own host-verified result.'},
         'priority': {'type': 'integer', 'description': 'Optional scheduling priority; does not expand resource or tool authority.'},
         'deadline': {'type': 'number', 'description': 'Optional epoch timestamp deadline; preserved across restart/recovery and never extended.'},
         'parent_task_id': {'type': 'string', 'minLength': 1, 'description': 'Optional parent task_id or node_key in the same plan for task tree lineage.'},
@@ -708,7 +709,7 @@ METHODS['status']['task_ids']['description'] = 'Managed orchestration task IDs i
 METHODS['append_context']['content_ref']['description'] = 'Existing context reference; adds information without changing the requirement revision or authority.'
 
 METHOD_DESCRIPTIONS = {
-    'submit_plan': 'Durably accept a new task DAG. Independent ready nodes run natively when authorized resources are available; full capacity queues rather than running inline. ACCEPTED means saved, not started or complete. Preserve returned task IDs.',
+    'submit_plan': 'Durably accept a new task DAG. Independent ready nodes run natively when authorized resources are available; full capacity queues rather than running inline. ACCEPTED means saved, not started or complete. Preserve returned task IDs. For a bounded multi-node goal, register all required work and its final acceptance as a completion_barrier. Reconcile every required task at batch boundaries; a local wait or worker exit is not goal completion. Continue independent authorized ready work; never silently remove requirements, exceed budgets, or retry unknown effects. Only claim whole-goal completion on current verified barrier evidence. Explicit partial delivery is not full completion.',
     'amend_task': 'Change an existing task at the expected requirement revision and persist a logical instruction. Native delivery/actual request consumption are separate states. Previously prepared actions and results become stale where their basis changed.',
     'append_context': 'Add a durable logical context input to an existing task without expanding permissions or silently changing its goal. Delivery acknowledgement does not prove consumption.',
     'stop_task': 'Persist stop intent for the observed attempt generation and request native interruption. Do not claim stopped or free resources until status has native quiet evidence.',

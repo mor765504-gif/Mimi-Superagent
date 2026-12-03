@@ -969,7 +969,9 @@ class T0UnifiedController:
                 )
             if outcome == 'PASS':
                 self._evidence_by_task[task_id] = evidence_id
-            target_state = 'INTEGRATION_READY' if outcome == 'PASS' else 'READY'
+            # Store FSM forbids REVIEW_READY -> READY directly; FAIL records BLOCKED first
+            # (with failing EvidenceRecord permanently attached) so bounded rework can requeue BLOCKED -> READY.
+            target_state = 'INTEGRATION_READY' if outcome == 'PASS' else 'BLOCKED'
             self._commit_request(
                 f'{request_id}:trans:{task_id}:{target_state}',
                 'transition',

@@ -73,6 +73,28 @@ reconcile and drain. Keep the plugin and schema available until native work is
 quiet. Stopping gateway dispatch does not fabricate termination or delete tasks.
 Do not disable/uninstall the only result collector while work is unresolved.
 
+## Bounded whole-goal convergence
+
+For a multi-node user goal with a finite acceptance denominator, C0 records every
+required work/acceptance node and submits one final node with
+`completion_barrier: true`. It must have a direct `result_verified` edge from
+every other node in that submission and explicitly include earlier required
+tasks if the goal spans submissions. The runtime rejects incomplete, optional,
+draft, quorum or partial barrier edges. A barrier uses the existing all-fan-in
+DAG and named host verifier, not a second ledger, execution loop or permission.
+
+This protects the declared denominator, not requirements that C0 never recorded.
+C0 must reconcile the original user goal and all current requirements at each
+batch boundary, retain accepted evidence, and repair omissions through the
+existing versioned contract. Worker exit, empty local queue, a partial summary,
+or an external wait is not a whole-goal completion event. A blocked requirement
+must not hold independent authorized ready work; no budget, deadline, user hold,
+revocation, or unknown-effect reconciliation may be bypassed for convergence.
+Use the current barrier result and its acceptance evidence for full completion;
+partial reports remain partial. The existing partial/flexible fan-in paths
+remain available for non-final work. This change does not automatically create
+barriers for older plans or grant a new model turn.
+
 ## Verification
 
 With the project test interpreter, set `HERMES_SOURCE` to the pristine pinned
