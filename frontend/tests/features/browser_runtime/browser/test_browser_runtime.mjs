@@ -70,7 +70,7 @@ test('WP-1E preserves root.children[0..10], sets semantic classes, brwState/brwM
   'brw-heading','brw-btn-open','brw-btn-close','brw-btn-refresh','brw-btn-take',
   'brw-btn-release','brw-btn-check','brw-key-input','brw-btn-key','brw-canvas'
  ]);
- assert.equal(root.children[10].tagName,'SVG');
+ assert.equal(root.children[10].tagName,'CANVAS');
  const more=root.children[11];
  assert.equal(more.className,'brw-btn-more');
  assert.equal(more.type,'button');

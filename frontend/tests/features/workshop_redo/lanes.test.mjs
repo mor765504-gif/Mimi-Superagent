@@ -41,8 +41,10 @@ test('lanes escape names, keep the raw state visible and preserve stable trunk o
   const html = tasksHTML(tasks);
   assert.doesNotMatch(html, /<stuck>/); assert.match(html, /&lt;stuck&gt;/);
   assert.match(html, /title="BLOCKED · FAILED"/);
-  const order = [...html.matchAll(/data-id="([^"]+)"/g)].map(m => m[1]);
+  const order = [...html.matchAll(/<div class="lane [^"]*"[^>]*\bdata-id="([^"]+)"/g)].map(m => m[1]);
   assert.deepEqual(order, ['done', 'run', 'gap', 'stuck']);
+  assert.doesNotMatch(html, /aria-label="[^"]*&lt;span/);
+  assert.doesNotMatch(html, /aria-label="[^"]*data-workshop-copy/);
   assert.match(html, /派出 4 包/);
   assert.equal(taskSummary(tasks), '4 包：1 包等你定，1 包写完没人收，1 包在做，1 包已收口');
   assert.equal(tasksHTML([]), '<p class="ro">没有任务记录。</p>');
@@ -56,7 +58,7 @@ test('an advancing lane grows once and a new task grows out of the trunk', async
   const later = projectTasks(snapshot([['g1', 'RUNNING', 'EXITED'], ['g2', 'RUNNING', 'STARTING']]));
   const html = tasksHTML(later);
   assert.match(html, /data-id="g1"[^>]*>.*class="sg done fresh"/s);
-  assert.match(html, /class="lane st-run" style="--bd:-?\d+ms" data-born="1" data-act="tdetail" data-id="g2"/);
+  assert.match(html, /class="lane st-run" style="--bd:-?\d+ms" data-born="1"(?: role="button" tabindex="0")? data-act="tdetail" data-id="g2"/);
 });
 
 test('the task list follows the host: polls while shown, redraws only on a new revision', async t => {
