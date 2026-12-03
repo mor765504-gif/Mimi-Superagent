@@ -828,6 +828,13 @@ class C1MaterialsHost:
         return getattr(self.materials,name)
 
     def call(self, operation, payload, identity):
+        if operation == 'library':
+            if not isinstance(payload, dict) or payload:
+                raise MaterialsError('invalid_material_arguments')
+            with self._lock:
+                if self.closed:
+                    raise MaterialsError('materials_host_unavailable', 503)
+            return self.materials.call('library', payload, identity)
         shapes = {'policy':{'session_id'},'upload':{'session_id','request_key','original_name','declared_mime','content_base64'},
             'lookup':{'session_id','request_key'},'original':{'session_id','request_key'},
             'cancel':{'session_id','request_key'},'history':{'session_id','message_id'},

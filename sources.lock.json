@@ -22,7 +22,7 @@
   },
   "release_mapping": {
     "repository": "mor765504-gif/assisthub",
-    "source_commit": "f7a23b452a13283279c8ef76b26c1369a3dbac6a",
+    "source_commit": "70ce6f53db62b13d46c3329e7fb4071b4b29820a",
     "layout": "paired",
     "visibility": "private",
     "path_mapping": {
@@ -34,8 +34,8 @@
     "scope": "private rebuild, tests, deploy, migrate and maintenance source; unrelated consolidated projects excluded",
     "integration_baseline": "5d06e86955171b6d4254a4aa046f183281f73ace",
     "production": "UNVERIFIED; source mapping is not deployment",
-    "previous_source_commit": "fb952815116fe02826d803554c61a305f1b49146",
-    "promotion": "exact accepted paired delta from assisthub VNext18 fb9528151 to f7a23b452 (v18/plan-int Endgame PDF library restart + UI-1 #485 Quiet Violet + UI-2 Wanzi mutex; local-first zero-Actions)",
+    "previous_source_commit": "f7a23b452a13283279c8ef76b26c1369a3dbac6a",
+    "promotion": "exact accepted paired delta from assisthub VNext18 to 70ce6f53d (openai-codex OAuth + privacy lineage + C1 library + mimi-materials binding + iOS R2 gradient glass OPT-1; local-first zero-Actions)",
     "scope_policy": "docs/SOURCE-PROMOTION.md",
     "excluded_source_paths": [
       "docs/reports/2026-11-11-audit/repository-index.json",

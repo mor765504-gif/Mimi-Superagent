@@ -147,6 +147,7 @@ class ProductPrivacyController:
         self._required = bool(required)
         self._default_scope_provider = default_scope_provider
         self._lock = threading.RLock()
+        self._session_scopes: dict[str, dict[str, Any]] = {}
         if settings_store is not None and hook is not None and not _is_passthrough(hook):
             if hasattr(settings_store, "bind_hook"):
                 settings_store.bind_hook(hook)
@@ -183,6 +184,14 @@ class ProductPrivacyController:
             if isinstance(fallback, dict):
                 return dict(fallback)
         return None
+
+    def scope_for_session(self, session_id: str | None) -> dict[str, Any] | None:
+        sid = str(session_id or "").strip()
+        if not sid:
+            return None
+        with self._lock:
+            scoped = self._session_scopes.get(sid)
+            return dict(scoped) if isinstance(scoped, dict) else None
 
     def resolve_active_scope(
         self,
@@ -243,6 +252,35 @@ class ProductPrivacyController:
             "auth_generation": generation,
         }
 
+    @staticmethod
+    def _is_valid_material_envelope_json(raw_json: str) -> bool:
+        try:
+            items = json.loads(raw_json)
+        except Exception:
+            return False
+        if not isinstance(items, list) or not items:
+            return False
+        allowed_keys = {
+            "blob_ref", "fetched_at", "kind", "locators", "mime",
+            "original_name", "revision", "sha256", "source_ref",
+        }
+        for item in items:
+            if not isinstance(item, dict) or not set(item) <= allowed_keys:
+                return False
+            blob_ref = item.get("blob_ref")
+            sha256 = item.get("sha256")
+            src = item.get("source_ref")
+            if (
+                not isinstance(blob_ref, str)
+                or not blob_ref.startswith("blob:ui26-attachments/")
+                or not isinstance(sha256, str)
+                or len(sha256) != 64
+                or not isinstance(src, dict)
+                or src.get("surface") != "ui26-attachments"
+            ):
+                return False
+        return True
+
     def redact_chat_payload(
         self,
         auth: dict[str, Any],
@@ -256,8 +294,32 @@ class ProductPrivacyController:
         scope = self.resolve_active_scope(auth, session_id=session_id, lineage=lineage or f"session:{session_id}")
         if scope is None:
             return native_payload, None
+        with self._lock:
+            self._session_scopes[str(session_id)] = dict(scope)
         hook = self._require_real_hook()
-        redacted, _wire_bytes, ctx = hook.prepare_request(native_payload, scope=scope, transport=transport)
+        payload_in = native_payload
+        preserved_blocks: list[tuple[str, str]] = []
+        raw_msg = native_payload.get("message") if isinstance(native_payload, dict) else None
+        if isinstance(raw_msg, str) and "```mimi-materials\n" in raw_msg:
+            import re as _re
+            def _stash(match: _re.Match[str]) -> str:
+                body = match.group(1)
+                if not self._is_valid_material_envelope_json(body):
+                    return match.group(0)
+                slot = f"__MIMI_MATERIAL_ENVELOPE_SLOT_{len(preserved_blocks)}__"
+                preserved_blocks.append((slot, match.group(0)))
+                return slot
+            stashed_msg = _re.sub(r"```mimi-materials\n(.*?)\n```", _stash, raw_msg, flags=_re.S)
+            if preserved_blocks:
+                payload_in = dict(native_payload)
+                payload_in["message"] = stashed_msg
+        redacted, _wire_bytes, ctx = hook.prepare_request(payload_in, scope=scope, transport=transport)
+        if preserved_blocks and isinstance(redacted, dict) and isinstance(redacted.get("message"), str):
+            restored_msg = redacted["message"]
+            for slot, block in preserved_blocks:
+                restored_msg = restored_msg.replace(slot, block)
+            redacted = dict(redacted)
+            redacted["message"] = restored_msg
         return redacted, ctx
 
     def redact_steer_payload(

@@ -731,8 +731,21 @@ def gateway_turn(runner, turn, agent):
     """Called only by the native gateway, after its existing ingress ACL checks."""
     service = getattr(runner, '_mimi_orchestration', None)
     token = _TURN.set((service, turn, agent) if service else None)
+    privacy_ctrl = getattr(runner, '_mimi_privacy_controller', None)
+    turn_sid = (
+        getattr(turn, 'session_id', None)
+        or getattr(getattr(turn, 'source', None), 'chat_id', None)
+        or getattr(turn, 'chat_id', None)
+    )
+    scoped = None
+    if privacy_ctrl is not None and turn_sid and callable(getattr(privacy_ctrl, 'scope_for_session', None)):
+        scoped = privacy_ctrl.scope_for_session(str(turn_sid))
     try:
-        yield
+        if scoped is not None and callable(getattr(privacy_ctrl, 'active_scope', None)):
+            with privacy_ctrl.active_scope(scoped):
+                yield
+        else:
+            yield
     finally:
         _TURN.reset(token)
 

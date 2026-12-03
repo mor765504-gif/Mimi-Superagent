@@ -20,6 +20,8 @@ OFFICIAL_ENDPOINT = 'https://api.deepseek.com/v1'
 PROVIDER_KEYS = {'openrouter': 'OPENROUTER_API_KEY', 'openai': 'OPENAI_API_KEY',
                  'anthropic': 'ANTHROPIC_API_KEY', 'deepseek': 'DEEPSEEK_API_KEY',
                  'google': 'GEMINI_API_KEY'}
+OAUTH_PROVIDERS = frozenset({'openai-codex'})
+SUPPORTED_PROVIDERS = frozenset(PROVIDER_KEYS) | OAUTH_PROVIDERS
 
 
 def route_policy(provider, model):
@@ -329,12 +331,21 @@ class Onboarding:
                     if st.st_uid != os.getuid() or st.st_mode & 0o077:
                         raise ValueError('private_profile_env_required')
                 values = dotenv_values(env_path) if env_before is not None else {}
-                required = {'API_SERVER_KEY': bearer, PROVIDER_KEYS[config['provider']]: key}
+                is_oauth = config['provider'] in OAUTH_PROVIDERS
+                if is_oauth:
+                    required = {'API_SERVER_KEY': bearer, 'HERMES_INFERENCE_PROVIDER': config['provider']}
+                else:
+                    required = {'API_SERVER_KEY': bearer, PROVIDER_KEYS[config['provider']]: key}
                 if official:
                     required.update(DEEPSEEK_BASE_URL=OFFICIAL_ENDPOINT, HERMES_INFERENCE_PROVIDER=OFFICIAL_PROVIDER)
                     # Generic endpoint overrides can outrank the selected provider.
                     for variable in ('OPENAI_BASE_URL', 'OPENROUTER_BASE_URL', 'API_BASE_URL'):
                         if variable in values: required[variable] = ''
+                elif is_oauth:
+                    for variable in ('DEEPSEEK_BASE_URL', 'OPENAI_BASE_URL', 'OPENROUTER_BASE_URL', 'API_BASE_URL'):
+                        current = values.get(variable)
+                        if current is not None and marker.get('env', {}).get(variable) == hashlib.sha256(current.encode()).hexdigest():
+                            required[variable] = ''
                 else:
                     for variable in ('DEEPSEEK_BASE_URL', 'HERMES_INFERENCE_PROVIDER'):
                         current = values.get(variable)

@@ -725,7 +725,7 @@ export default {
           const sizeStr=bytes>=1048576?`${(bytes/1048576).toFixed(2)} MB`:`${Math.max(1,Math.round(bytes/1024))} KB`;
           const shaShort=ref.sha256?` · sha256:${String(ref.sha256).slice(0,12)}`:'';
           const statusLabel=label(att.status||'registered');
-          return `<button type="button" class="plain-row" data-act="attachment-original" data-library-item="true" data-session="${escape(att.session_id)}" data-key="${escape(att.request_key)}" data-material-id="${escape(ref.material_id||'')}" data-sha256="${escape(ref.sha256||'')}"><span class="row-icon" aria-hidden="true">${mime==='application/pdf'?'PDF':'DOC'}</span><span class="row-body"><b>${escape(name)}</b><small>${escape(`${mime} · ${sizeStr}${shaShort}`)}</small></span><span class="row-spacer"></span><span class="row-end">${escape(statusLabel)}</span></button>`;
+          return `<button type="button" class="plain-row" data-act="attachment-original" data-library-item="true" data-status="${escape(att.status||'')}" data-message-id="${escape(att.message_id||'')}" data-session="${escape(att.session_id)}" data-key="${escape(att.request_key)}" data-material-id="${escape(ref.material_id||'')}" data-sha256="${escape(ref.sha256||'')}"><span class="row-icon" aria-hidden="true">${mime==='application/pdf'?'PDF':'DOC'}</span><span class="row-body"><b>${escape(name)}</b><small>${escape(`${mime} · ${sizeStr}${shaShort}`)}</small></span><span class="row-spacer"></span><span class="row-end">${escape(statusLabel)}</span></button>`;
         }).join('');
         freshHost.append(wrap);
       } catch {

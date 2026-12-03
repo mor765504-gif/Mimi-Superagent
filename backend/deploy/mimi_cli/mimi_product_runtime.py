@@ -266,8 +266,8 @@ class ProductRuntime:
         if not workspace.is_dir(): raise ValueError('workspace_directory_required')
         key = self._private(Path(config['provider_key_file']).expanduser().resolve(strict=True))
         if not key: raise ValueError('provider_key_empty')
-        from .mimi_onboarding import Onboarding, PROVIDER_KEYS
-        if config['provider'] not in PROVIDER_KEYS: raise ValueError('unsupported_provider')
+        from .mimi_onboarding import Onboarding, PROVIDER_KEYS, OAUTH_PROVIDERS, SUPPORTED_PROVIDERS
+        if config['provider'] not in SUPPORTED_PROVIDERS: raise ValueError('unsupported_provider')
         kernel, tools = (root/'kernel').resolve(), (root/'native-tools').resolve()
         if not (kernel/'run_agent.py').is_file() or not (tools/'native-prepared.json').is_file():
             raise ValueError('prepared_kernel_required')
@@ -317,11 +317,22 @@ class ProductRuntime:
         if cua_resolved.get('found') and cua_resolved.get('binary'):
             self._setenv(CUA_DRIVER_CMD_ENV, cua_resolved['binary'])
         self._setenv(CUA_TELEMETRY_ENV, '0')
-        self._setenv(PROVIDER_KEYS[config['provider']], key)
-        if config.get('provider_route', {}).get('kind') == 'official':
-            from .mimi_onboarding import OFFICIAL_ENDPOINT
-            self._setenv('DEEPSEEK_BASE_URL', OFFICIAL_ENDPOINT)
-            self._setenv('HERMES_INFERENCE_PROVIDER', 'deepseek')
+        if config['provider'] in PROVIDER_KEYS:
+            self._setenv(PROVIDER_KEYS[config['provider']], key)
+            if config.get('provider_route', {}).get('kind') == 'official':
+                from .mimi_onboarding import OFFICIAL_ENDPOINT
+                self._setenv('DEEPSEEK_BASE_URL', OFFICIAL_ENDPOINT)
+                self._setenv('HERMES_INFERENCE_PROVIDER', 'deepseek')
+        elif config['provider'] in OAUTH_PROVIDERS:
+            self._setenv('HERMES_INFERENCE_PROVIDER', config['provider'])
+            if config['provider'] == 'openai-codex':
+                from hermes_cli.auth import get_codex_auth_status, _import_codex_cli_tokens, _save_codex_tokens
+                codex_status = get_codex_auth_status()
+                if not codex_status.get('logged_in'):
+                    imported = _import_codex_cli_tokens()
+                    if not imported:
+                        raise RuntimeError('codex_oauth_login_required')
+                    _save_codex_tokens(imported, set_active=True)
         try:
             from assisthub_core.server import CoreServer
             from assisthub_core.tools.authority import HostIdentity, CAPABILITIES
