@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <a href="README.md">简体中文</a> · <strong>English</strong> ·
+  <a href="README.md">简体中文</a> · <a href="README.zh-Hant.md">繁體中文</a> · <strong>English</strong> ·
   <a href="docs/guide/OVERVIEW.en.md">Documentation</a> ·
   <a href="https://github.com/mor765504-gif/MGRS">MGRS</a>
 </p>
