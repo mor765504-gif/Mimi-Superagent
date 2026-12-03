@@ -13,10 +13,14 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.0"
+    MIMI_BUNDLE_IDENTIFIER: com.mimi.ios
     PRODUCT_BUNDLE_IDENTIFIER: com.mimi.ios
     MARKETING_VERSION: "1.8.0"
     CURRENT_PROJECT_VERSION: "1800"
     CODE_SIGN_STYLE: Automatic
+    MIMI_CODE_SIGN_STYLE: Automatic
+    MIMI_CODE_SIGN_IDENTITY: "Apple Development"
+    MIMI_PROVISIONING_PROFILE_SPECIFIER: ""
     DEVELOPMENT_TEAM: ""
     ENABLE_USER_SCRIPT_SANDBOXING: "NO"
 targets:
@@ -52,12 +56,16 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_ENTITLEMENTS: Mimi/Mimi.entitlements
+        PRODUCT_BUNDLE_IDENTIFIER: "$(MIMI_BUNDLE_IDENTIFIER)"
       configs:
         Debug:
           MIMI_APS_ENVIRONMENT: development
           ENABLE_TESTABILITY: YES
         Release:
           MIMI_APS_ENVIRONMENT: production
+          CODE_SIGN_STYLE: "$(MIMI_CODE_SIGN_STYLE)"
+          CODE_SIGN_IDENTITY: "$(MIMI_CODE_SIGN_IDENTITY)"
+          PROVISIONING_PROFILE_SPECIFIER: "$(MIMI_PROVISIONING_PROFILE_SPECIFIER)"
     postBuildScripts:
       - name: Bundle Mimi WebAssets
         script: |

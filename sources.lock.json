@@ -22,7 +22,7 @@
   },
   "release_mapping": {
     "repository": "mor765504-gif/assisthub",
-    "source_commit": "8c487e6190c0bcd1dcb03fe3065fda1a38672440",
+    "source_commit": "2a57ab8520ec6d607e616149a49ec3d4033fd8f3",
     "layout": "paired",
     "visibility": "private",
     "path_mapping": {
@@ -34,8 +34,8 @@
     "scope": "private rebuild, tests, deploy, migrate and maintenance source; unrelated consolidated projects excluded",
     "integration_baseline": "5d06e86955171b6d4254a4aa046f183281f73ace",
     "production": "UNVERIFIED; source mapping is not deployment",
-    "previous_source_commit": "0eaa069c838cc810fc6e41491444f04b2dbc7ad6",
-    "promotion": "sync 8c487e619 (TestFlight manual IOS_APP_STORE profile signing + macOS notarization deliveries/ hygiene)",
+    "previous_source_commit": "8c487e6190c0bcd1dcb03fe3065fda1a38672440",
+    "promotion": "exact accepted paired delta from assisthub VNext18 8c487e619 to 2a57ab852 (v18/plan-int; 12 exclusions, 6 documentation overlays & independent release assets preserved)",
     "scope_policy": "docs/SOURCE-PROMOTION.md",
     "excluded_source_paths": [
       "docs/reports/2026-11-11-audit/repository-index.json",
