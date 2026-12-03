@@ -88,7 +88,9 @@ jobs:
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           echo "$BUILD_CERTIFICATE_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
           security import "$RUNNER_TEMP/cert.p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security list-keychain -d user -s "$KEYCHAIN_PATH"
+          security default-keychain -s "$KEYCHAIN_PATH"
 
       - name: Archive, export and upload IPA
         env:
@@ -105,11 +107,34 @@ jobs:
           : "${ASC_ISSUER_ID:?Missing App Store Connect issuer ID}"
           : "${ASC_PRIVATE_KEY:?Missing App Store Connect private key}"
           umask 077
-          ASC_PRIVATE_KEY_PATH="$(mktemp "$RUNNER_TEMP/mimi-asc.XXXXXX")"
+          ASC_PRIVATE_KEY_PATH="$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8"
           trap 'rm -f "$ASC_PRIVATE_KEY_PATH"' EXIT
           printf '%s\n' "$ASC_PRIVATE_KEY" > "$ASC_PRIVATE_KEY_PATH"
           unset ASC_PRIVATE_KEY
           export ASC_PRIVATE_KEY_PATH
+          export ASC_BYPASS_KEYCHAIN=1
+
+          # Install active IOS_APP_STORE provisioning profile so zero-device teams archive cleanly via Manual signing
+          PROFILES_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
+          mkdir -p "$PROFILES_DIR"
+          asc profiles download --all --output-dir "$PROFILES_DIR" --profile-type IOS_APP_STORE --overwrite || true
+          IOS_PROVISIONING_PROFILE_SPECIFIER="$(python3 - "$PROFILES_DIR" "$IOS_BUNDLE_ID" "$APPLE_TEAM_ID" <<'PY'
+          import pathlib, plistlib, subprocess, sys
+          pdir, bid, tid = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+          target = f"{tid}.{bid}"
+          for f in sorted(pdir.glob("*.mobileprovision")):
+              raw = subprocess.check_output(["security", "cms", "-D", "-i", str(f)])
+              pl = plistlib.loads(raw)
+              app_id = pl.get("Entitlements", {}).get("application-identifier", "")
+              if app_id == target:
+                  print(pl.get("Name", ""))
+                  break
+          PY
+          )"
+          if [[ -n "$IOS_PROVISIONING_PROFILE_SPECIFIER" ]]; then
+            echo "Using IOS_APP_STORE provisioning profile: $IOS_PROVISIONING_PROFILE_SPECIFIER"
+            export IOS_PROVISIONING_PROFILE_SPECIFIER
+          fi
           bash ios/scripts/testflight_local.sh --upload
 
   run-xcode-cloud:

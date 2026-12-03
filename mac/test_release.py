@@ -211,6 +211,23 @@ class PackageTests(unittest.TestCase):
                 self.assertEqual(report['cua_driver']['license'], 'MIT')
                 self.assertIn(report['cua_driver']['state'], ('missing','degraded','healthy','unverified','unsupported','incompatible'))
 
+    def test_export_omits_historical_deliveries_for_notarization(self):
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t);source=root/'source';source.mkdir()
+            (source/'keep').write_text('runtime')
+            hist=source/'deliveries/rc4-old';hist.mkdir(parents=True)
+            (hist/'Mimi-Mac-old.tar.gz').write_bytes(b'nested-unsigned-binary')
+            derivation=release.export_source(source,root/'export')
+            self.assertEqual(derivation['policy'],'mac-host-aliases-v2')
+            self.assertFalse((root/'export/deliveries').exists())
+            self.assertEqual((root/'export/keep').read_text(),'runtime')
+            self.assertTrue(any(e[0]=='deliveries/rc4-old/Mimi-Mac-old.tar.gz' for e in derivation['omitted_paths']))
+            release.verify_derivation(root/'export',derivation)
+            # Tampering an omitted_paths entry outside deliveries/ must fail closed
+            bad=dict(derivation,omitted_paths=[['other/file','file','0'*64]])
+            with self.assertRaisesRegex(ValueError,'source_derivation_mismatch'):
+                release.verify_derivation(root/'export',bad)
+
     def test_mimi_swift_typechecks_for_macos_12_deployment_target(self):
         if sys.platform!='darwin': self.skipTest('macOS only')
         swift=Path(__file__).resolve().parent/'Mimi.swift'

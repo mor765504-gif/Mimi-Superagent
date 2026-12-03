@@ -205,16 +205,25 @@ BUILD_ARGS=(
   "DEVELOPMENT_TEAM=${TEAM_ID}"
   "PRODUCT_BUNDLE_IDENTIFIER=${BUNDLE_ID}"
   "MIMI_ASSOCIATED_DOMAIN=${MIMI_ASSOCIATED_DOMAIN}"
-  -allowProvisioningUpdates
 )
+SIGN_CERT="${IOS_CODE_SIGN_IDENTITY:-iPhone Distribution}"
 PROVISIONING_AUTH=()
-if [[ -n "${ASC_PRIVATE_KEY_PATH}" ]]; then
-  [[ -r "${ASC_PRIVATE_KEY_PATH}" ]] || { echo "Cannot read ASC_PRIVATE_KEY_PATH" >&2; exit 1; }
-  PROVISIONING_AUTH=(
-    -authenticationKeyPath "${ASC_PRIVATE_KEY_PATH}"
-    -authenticationKeyID "${ASC_KEY_ID:?Set ASC_KEY_ID}"
-    -authenticationKeyIssuerID "${ASC_ISSUER_ID:?Set ASC_ISSUER_ID}"
+if [[ -n "${IOS_PROVISIONING_PROFILE_SPECIFIER:-}" ]]; then
+  BUILD_ARGS+=(
+    "CODE_SIGN_STYLE=Manual"
+    "CODE_SIGN_IDENTITY=${SIGN_CERT}"
+    "PROVISIONING_PROFILE_SPECIFIER=${IOS_PROVISIONING_PROFILE_SPECIFIER}"
   )
+else
+  BUILD_ARGS+=(-allowProvisioningUpdates)
+  if [[ -n "${ASC_PRIVATE_KEY_PATH}" ]]; then
+    [[ -r "${ASC_PRIVATE_KEY_PATH}" ]] || { echo "Cannot read ASC_PRIVATE_KEY_PATH" >&2; exit 1; }
+    PROVISIONING_AUTH=(
+      -authenticationKeyPath "${ASC_PRIVATE_KEY_PATH}"
+      -authenticationKeyID "${ASC_KEY_ID:?Set ASC_KEY_ID}"
+      -authenticationKeyIssuerID "${ASC_ISSUER_ID:?Set ASC_ISSUER_ID}"
+    )
+  fi
 fi
 if [[ -n "${IOS_BUILD_NUMBER:-}" ]]; then
   BUILD_ARGS+=("CURRENT_PROJECT_VERSION=${IOS_BUILD_NUMBER}")
@@ -223,7 +232,37 @@ fi
 echo "Archiving Mimi.xcarchive..."
 xcodebuild archive "${BUILD_ARGS[@]}" "${PROVISIONING_AUTH[@]+"${PROVISIONING_AUTH[@]}"}"
 
-cat > "${EXPORT_PLIST}" <<EOF
+if [[ -n "${IOS_PROVISIONING_PROFILE_SPECIFIER:-}" ]]; then
+  cat > "${EXPORT_PLIST}" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>method</key>
+  <string>app-store-connect</string>
+  <key>teamID</key>
+  <string>${TEAM_ID}</string>
+  <key>signingStyle</key>
+  <string>manual</string>
+  <key>signingCertificate</key>
+  <string>${SIGN_CERT}</string>
+  <key>provisioningProfiles</key>
+  <dict>
+    <key>${BUNDLE_ID}</key>
+    <string>${IOS_PROVISIONING_PROFILE_SPECIFIER}</string>
+  </dict>
+  <key>uploadSymbols</key>
+  <true/>
+</dict>
+</plist>
+EOF
+  echo "Exporting signed IPA (manual App Store profile)..."
+  xcodebuild -exportArchive \
+    -archivePath "${ARCHIVE_PATH}" \
+    -exportPath "${EXPORT_PATH}" \
+    -exportOptionsPlist "${EXPORT_PLIST}"
+else
+  cat > "${EXPORT_PLIST}" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -239,13 +278,13 @@ cat > "${EXPORT_PLIST}" <<EOF
 </dict>
 </plist>
 EOF
-
-echo "Exporting signed IPA..."
-xcodebuild -exportArchive \
-  -archivePath "${ARCHIVE_PATH}" \
-  -exportPath "${EXPORT_PATH}" \
-  -exportOptionsPlist "${EXPORT_PLIST}" \
-  -allowProvisioningUpdates "${PROVISIONING_AUTH[@]+"${PROVISIONING_AUTH[@]}"}"
+  echo "Exporting signed IPA..."
+  xcodebuild -exportArchive \
+    -archivePath "${ARCHIVE_PATH}" \
+    -exportPath "${EXPORT_PATH}" \
+    -exportOptionsPlist "${EXPORT_PLIST}" \
+    -allowProvisioningUpdates "${PROVISIONING_AUTH[@]+"${PROVISIONING_AUTH[@]}"}"
+fi
 
 IPA_PATH="$(find "${EXPORT_PATH}" -maxdepth 2 -name '*.ipa' | head -n 1)"
 if [[ -z "${IPA_PATH}" || ! -f "${IPA_PATH}" ]]; then

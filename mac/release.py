@@ -64,9 +64,15 @@ def source_export_plan(source):
     source = Path(source).resolve(strict=True)
     entries = tree_entries(source)
     omitted = []
+    omitted_paths = []
     for entry in entries:
         rel, kind, *value = entry
         if '.git' in Path(rel).parts: raise ValueError('git_metadata_in_source')
+        # Exclude historical top-level deliveries/ archives (which may nest old unsigned
+        # binaries rejected by Apple Notarization) while keeping full input_tree_sha256 provenance.
+        if rel == 'deliveries' or rel.startswith('deliveries/'):
+            omitted_paths.append(entry)
+            continue
         if kind != 'link': continue
         target = value[0]
         if rel in HOST_ALIASES:
@@ -88,15 +94,26 @@ def source_export_plan(source):
             if cursor.relative_to(source).as_posix() in HOST_ALIASES:
                 raise ValueError('unsafe_source_link: '+rel)
             cursor = Path(os.path.normpath(cursor.parent/os.readlink(cursor)))
-    exported = [entry for entry in entries if entry not in omitted]
-    return entries, exported, sorted(omitted)
+    excluded = {tuple(e) for e in omitted + omitted_paths}
+    exported = [entry for entry in entries if tuple(entry) not in excluded]
+    return entries, exported, sorted(omitted), sorted(omitted_paths)
+
+
+def _derivation_record(original, omitted, omitted_paths):
+    rec = {'policy':'mac-host-aliases-v1',
+           'input_tree_sha256':digest_entries(original, True)[0],
+           'input_entries':len(original), 'omitted_symlinks':omitted}
+    if omitted_paths:
+        rec['policy'] = 'mac-host-aliases-v2'
+        rec['omitted_paths'] = omitted_paths
+    return rec
 
 
 def export_source(source, output):
     source = Path(source).resolve(strict=True); output = Path(output).absolute()
     if output.exists() or output.is_symlink(): raise ValueError('output_already_exists')
     if source == output or source in output.resolve().parents: raise ValueError('output_inside_source')
-    original, exported, omitted = source_export_plan(source)
+    original, exported, omitted, omitted_paths = source_export_plan(source)
     output.mkdir(parents=True)
     # Copy bytes/modes only: Finder/resource-fork metadata is not source identity.
     # Never dereference links or copy host filesystem attributes into the bundle.
@@ -109,23 +126,28 @@ def export_source(source, output):
             shutil.copymode(src, dst)
     if tree_entries(source) != original or digest_entries(tree_entries(output), True) != digest_entries(exported, True):
         raise ValueError('source_changed_during_export')
-    return {'policy':'mac-host-aliases-v1',
-            'input_tree_sha256':digest_entries(original, True)[0],
-            'input_entries':len(original), 'omitted_symlinks':omitted}
+    return _derivation_record(original, omitted, omitted_paths)
 
 
 def verify_derivation(source, derivation):
-    entries, _, omitted = source_export_plan(source)
-    if omitted: raise ValueError('packaged_host_alias')
+    entries, _, omitted, omitted_paths = source_export_plan(source)
+    if omitted or omitted_paths: raise ValueError('packaged_host_alias')
     if derivation is None: return  # Existing unfiltered manifests remain readable.
-    if not isinstance(derivation, dict) or derivation.get('policy') != 'mac-host-aliases-v1':
+    if not isinstance(derivation, dict) or derivation.get('policy') not in ('mac-host-aliases-v1', 'mac-host-aliases-v2'):
         raise ValueError('source_derivation_mismatch')
     removed = derivation.get('omitted_symlinks')
     if not isinstance(removed, list) or any(e not in [[p, 'link', t] for p,t in HOST_ALIASES.items()] for e in removed):
         raise ValueError('source_derivation_mismatch')
     if removed != sorted(removed) or len({e[0] for e in removed}) != len(removed) or any((source/e[0]).exists() or (source/e[0]).is_symlink() for e in removed):
         raise ValueError('source_derivation_mismatch')
-    digest, count = digest_entries(entries + removed, True)
+    removed_paths = derivation.get('omitted_paths', []) if derivation.get('policy') == 'mac-host-aliases-v2' else []
+    if derivation.get('policy') == 'mac-host-aliases-v1' and 'omitted_paths' in derivation:
+        raise ValueError('source_derivation_mismatch')
+    if not isinstance(removed_paths, list) or any(not isinstance(e, list) or len(e) < 2 or not (e[0] == 'deliveries' or str(e[0]).startswith('deliveries/')) for e in removed_paths):
+        raise ValueError('source_derivation_mismatch')
+    if removed_paths != sorted(removed_paths) or len({e[0] for e in removed_paths}) != len(removed_paths) or any((source/e[0]).exists() or (source/e[0]).is_symlink() for e in removed_paths):
+        raise ValueError('source_derivation_mismatch')
+    digest, count = digest_entries(entries + removed + removed_paths, True)
     if digest != derivation.get('input_tree_sha256') or count != derivation.get('input_entries'):
         raise ValueError('source_derivation_mismatch')
 
@@ -212,9 +234,8 @@ def prepare(source, output, test_home):
     pin=kernel_commit(source)
     if not isinstance(pin,str) or not re.fullmatch(r'[0-9a-f]{40}',pin): raise ValueError('kernel_pin_missing_or_invalid')
     original,count=digest_tree(source)
-    input_entries, exported, omitted = source_export_plan(source)
-    derivation = {'policy':'mac-host-aliases-v1', 'input_tree_sha256':digest_entries(input_entries, True)[0],
-                  'input_entries':count, 'omitted_symlinks':omitted}
+    input_entries, exported, omitted, omitted_paths = source_export_plan(source)
+    derivation = _derivation_record(input_entries, omitted, omitted_paths)
     output.mkdir(parents=True)
     args=[str(MAC/'build.sh'),str(output),str(source)]
     if test_home:
@@ -229,10 +250,11 @@ def prepare(source, output, test_home):
         shutil.copy2(MAC/name,tools_dir/name)
     cua_mod = _cua_driver_bundle_module(source)
     cua_pin = cua_mod.dependency_inventory() if cua_mod is not None else None
+    signing_identity = os.environ.get('MIMI_CODESIGN_IDENTITY', '-')
     manifest={'kind':'paired-source-runtime-setup-required', 'source_review':'caller_must_confirm',
               'source_tree_sha256':packaged,'source_entries':packaged_count,'source_derivation':derivation,'kernel_commit':pin,
               'source_version':'not_supplied_use_tree_sha256','app':app_info(app),
-              'signing':'ad-hoc', 'notarized':False,'runtime_included':False,
+              'signing':'ad-hoc' if signing_identity == '-' else 'developer-id', 'notarized':False,'runtime_included':False,
               'python_requirement':'3.11 through 3.13; separate setup required',
               'host_path':'validated private tool paths plus /usr/bin:/bin:/usr/sbin:/sbin','requirements':(source/'requirements-convergence.txt').read_text(),
               'cua_driver_pin': cua_pin,
