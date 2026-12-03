@@ -36,7 +36,7 @@ export function startBrowserProducer(ctx) {
    if(context.availability!=='available')throw Error('browser_unavailable');
    selected=sid;
    const guarded={};
-   for(const name of ['open','status','takeover','release','renew','input','frame','pointer','handoffRequest','handoffStatus','handoffResume','handoffCancel','downloads']) guarded[name]=async(...args)=>{
+   for(const name of ['open','status','takeover','release','renew','input','frame','pointer','pointerEvents','handoffRequest','handoffStatus','handoffResume','handoffCancel','downloads']) if(typeof port[name]==='function') guarded[name]=async(...args)=>{
     try {
      if(disposed||token!==epoch||selected!==sid||await capture()!==sid||disposed||token!==epoch)throw Error('browser_session_changed');
     } catch(error) { if(!disposed&&token===epoch)retire(); throw error; }
@@ -52,6 +52,18 @@ export function startBrowserProducer(ctx) {
      throw error;
     }
    };
+   if(typeof port.subscribePointer==='function'){
+    guarded.subscribePointer=(handle,generation,options={})=>{
+     if(disposed||token!==epoch||selected!==sid)return ()=>{};
+     return port.subscribePointer(handle,generation,{
+      ...options,
+      onError:error=>{
+       if(!disposed&&token===epoch&&(error?.status===401||error?.status===403||error?.status===410))retire();
+       options?.onError?.(error);
+      },
+     });
+    };
+   }
    guarded.disconnect=(...args)=>port.disconnect(...args);
    if(disposed||token!==epoch)return;
    const mountWithSync=(root,opts={})=>mountBrowser(root,{

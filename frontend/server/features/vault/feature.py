@@ -99,6 +99,16 @@ class LocalVaultService:
             ttl_seconds=30 * 86400,
         )
 
+    def delete_card(self, card_ref, *, principal, profile):
+        key = sha256(json.dumps([principal, profile, card_ref], ensure_ascii=False).encode("utf-8")).hexdigest()
+        handle = f"vault://cards/{key}"
+        with self.vault._lock:
+            rec = self.vault._records.get(handle)
+            if (rec is None or (rec.principal, rec.profile) != (principal, profile)
+                    or rec.scope != "card.reference"):
+                return False
+            return self.vault.delete_handle(handle, principal=principal, profile=profile, account=rec.account)
+
 
 def _reject_payment_fields(value):
     if isinstance(value, Mapping):
@@ -154,6 +164,7 @@ def register(app):
                 "delete_entry": ("delete_handle",),
                 "list_cards": ("resolve_card_reference",),
                 "store_card": ("store_card_reference",),
+                "delete_card": ("delete_handle",),
             }.get(name, ())
             if any(not callable(getattr(backend, method, None)) for method in dependency):
                 return None
@@ -223,6 +234,17 @@ def register(app):
         rows = [{key: row[key] for key in fields if key in row}
                 for row in vault_method("list_cards")(**identity)]
         return _response({"cards": rows})
+
+    @app.route("POST", f"{BASE}/cards/<card_ref>/delete")
+    def delete_card(request):
+        identity = _identity(request)
+        card_ref = str(request.params.get("card_ref") or "").strip()
+        if not card_ref or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", card_ref):
+            raise ApiError(404, "NOT_FOUND", "Card reference was not found")
+        changed = vault_method("delete_card")(card_ref, **identity)
+        if changed is not True:
+            raise ApiError(404, "NOT_FOUND", "Card reference was not found")
+        return _response({"ok": True})
 
     @app.route("GET", f"{BASE}/status")
     def status(request):

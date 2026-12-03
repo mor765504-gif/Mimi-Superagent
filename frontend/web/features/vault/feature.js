@@ -7,7 +7,7 @@ const brands = {
   discover: 'Discover', jcb: 'JCB', unionpay: 'UnionPay', diners: 'Diners Club', maestro: 'Maestro',
 };
 
-export function mountLocalVaultPanel(ctx, container) {
+export function mountLocalVaultPanel(ctx, container, options = {}) {
   const doc = container.ownerDocument;
   const say = (zh, en) => language(doc) === 'en' ? en : zh;
   const make = (tag, text, className) => {
@@ -18,8 +18,10 @@ export function mountLocalVaultPanel(ctx, container) {
   };
 
   const panel = make('section');
-  panel.dataset.settingsSection = 'local_vault';
-  container.append(panel);
+  if (panel.dataset) panel.dataset.settingsSection = 'local_vault';
+  panel.setAttribute?.('data-settings-section', 'local_vault');
+  if (typeof container.append === 'function') container.append(panel);
+  else container.appendChild?.(panel);
   let pending = false;
   let disposed = false;
   let accounts = null;
@@ -65,8 +67,17 @@ export function mountLocalVaultPanel(ctx, container) {
   function cardRow(card) {
     const row = make('div', '', 'v18-pers-item v18-pers-head');
     const expiry = String(card.exp_month).padStart(2, '0') + '/' + String(card.exp_year).slice(-2);
-    row.append(make('b', brands[card.network] || card.network),
-               make('span', '•••• ' + card.last4), make('time', expiry));
+    const meta = make('div', '', 'v18-pers-meta');
+    meta.append(make('b', brands[card.network] || card.network),
+                make('span', '•••• ' + card.last4), make('time', expiry));
+    row.append(meta);
+    if (card.card_ref) {
+      const delBtn = make('button', say('删除', 'Delete'), 'v18-choice-btn');
+      delBtn.type = 'button';
+      delBtn.disabled = pending;
+      delBtn.addEventListener('click', () => void deleteCard(card.card_ref));
+      row.append(delBtn);
+    }
     return row;
   }
 
@@ -76,13 +87,22 @@ export function mountLocalVaultPanel(ctx, container) {
     const status = make('p', feedback, 'v18-pers-item');
     status.setAttribute('role', 'status');
     status.hidden = !feedback;
-    panel.replaceChildren(
+    const children = [
       heading, status,
       group(say('已保存的账号', 'Saved accounts'), accounts, say('正在加载…', 'Loading…'),
             accounts === null ? say('无法加载账号', 'Accounts unavailable') : say('暂无账号', 'No accounts saved'), accountRow),
       group(say('银行卡引用', 'Card references'), cards, say('正在加载…', 'Loading…'),
             cards === null ? say('无法加载卡片', 'Cards unavailable') : say('暂无卡片', 'No card references'), cardRow),
-    );
+    ];
+    if (typeof panel.replaceChildren === 'function') {
+      panel.replaceChildren(...children);
+    } else {
+      panel.textContent = '';
+      for (const child of children) {
+        if (typeof panel.append === 'function') panel.append(child);
+        else panel.appendChild?.(child);
+      }
+    }
   }
 
   async function load() {
@@ -110,6 +130,23 @@ export function mountLocalVaultPanel(ctx, container) {
     }
   }
 
+  async function deleteCard(cardRef) {
+    if (pending || disposed) return;
+    pending = true;
+    feedback = '';
+    render();
+    try {
+      await ctx.http(BASE + '/cards/' + encodeURIComponent(cardRef) + '/delete', { method: 'POST', body: {} });
+      feedback = say('已删除银行卡引用', 'Card reference deleted');
+    } catch {
+      feedback = say('操作未完成，请重试。', 'The action could not be completed. Try again.');
+    } finally {
+      await load();
+      pending = false;
+      render();
+    }
+  }
+
   async function refresh() {
     if (pending || disposed) return;
     pending = true;
@@ -122,14 +159,15 @@ export function mountLocalVaultPanel(ctx, container) {
     }
   }
 
-  doc.addEventListener('mimi:language', render);
-  void refresh();
+  doc?.addEventListener?.('mimi:language', render);
+  if (options.deferLoad) render();
+  else void refresh();
   return {
     refresh,
     dispose() {
       disposed = true;
-      doc.removeEventListener('mimi:language', render);
-      panel.remove();
+      doc?.removeEventListener?.('mimi:language', render);
+      panel.remove?.();
     },
   };
 }

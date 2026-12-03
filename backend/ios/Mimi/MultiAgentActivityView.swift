@@ -43,7 +43,12 @@ struct MultiAgentActivityView: View {
     }
 
     private var accent: Color {
-        palette == "blue"
+        if dark {
+            return palette == "blue"
+                ? Color(red: 143 / 255, green: 168 / 255, blue: 255 / 255)
+                : Color(red: 232 / 255, green: 194 / 255, blue: 230 / 255)
+        }
+        return palette == "blue"
             ? Color(red: 92 / 255, green: 124 / 255, blue: 246 / 255)
             : Color(red: 114 / 255, green: 36 / 255, blue: 108 / 255)
     }

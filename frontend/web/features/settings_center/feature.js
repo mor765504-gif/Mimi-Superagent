@@ -231,13 +231,18 @@ export function bindSettingsCenterActions(rootEl, ctx, state, rerender) {
         for (const rid of ['coordinator', 'auxiliary', 'worker']) {
           const provEl = container?.querySelector?.(`[data-sc-role-provider="${rid}"]`);
           const modEl = container?.querySelector?.(`[data-sc-role-model="${rid}"]`);
+          const effortEl = container?.querySelector?.(`[data-sc-role-effort="${rid}"]`);
+          const fbProvEl = container?.querySelector?.(`[data-sc-role-fallback-provider="${rid}"]`);
+          const fbModEl = container?.querySelector?.(`[data-sc-role-fallback-model="${rid}"]`);
           const cur = state.modelRoles?.roles?.[rid] || {};
+          const fbProv = fbProvEl ? (fbProvEl.value || null) : (cur.fallback_provider_id || null);
+          const fbMod = fbModEl ? (fbModEl.value.trim() || null) : (cur.fallback_model_id || null);
           rolesPayload[rid] = {
             provider_id: provEl ? provEl.value : cur.provider_id,
             model_id: modEl ? modEl.value : cur.model_id,
-            fallback_provider_id: cur.fallback_provider_id || null,
-            fallback_model_id: cur.fallback_model_id || null,
-            reasoning_effort: cur.reasoning_effort || 'medium',
+            fallback_provider_id: fbProv,
+            fallback_model_id: fbProv ? fbMod : null,
+            reasoning_effort: effortEl ? (effortEl.value || 'medium') : (cur.reasoning_effort || 'medium'),
           };
         }
         const res = await ctx.http('/api/features/model_roles', {

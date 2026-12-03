@@ -138,25 +138,40 @@ function renderModelRolesSection(state, en) {
   ];
   const roleOrder = ['coordinator', 'auxiliary', 'worker'];
 
+  const effortChoices = ['low', 'medium', 'high', 'xhigh'];
   const rowsHtml = roleOrder.map(rid => {
     const r = roles[rid] || { role_id: rid, provider_id: 'openai-codex', model_id: 'gpt-5.3-codex', reasoning_effort: 'medium' };
     const title = en ? (r.en_label || rid) : (r.zh_label || rid);
     const desc = en ? (r.en_desc || '') : (r.zh_desc || '');
+    const curEffort = effortChoices.includes(r.reasoning_effort) ? r.reasoning_effort : 'medium';
     return `
-      <div class="sc-row" data-sc-role="${esc(rid)}">
-        <div class="sc-row-main">
-          ${renderBrandIconHTML(r.provider_id, title)}
-          <div class="sc-row-text">
-            <b>${esc(title)}</b>
-            <span>${esc(desc)}</span>
+      <div class="sc-row" data-sc-role="${esc(rid)}" style="flex-direction:column;align-items:stretch;gap:8px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <div class="sc-row-main">
+            ${renderBrandIconHTML(r.provider_id, title)}
+            <div class="sc-row-text">
+              <b>${esc(title)}</b>
+              <span>${esc(desc)}</span>
+            </div>
+          </div>
+          <div class="sc-row-actions">
+            <select class="sc-select" style="width:auto;min-width:128px" data-sc-role-provider="${esc(rid)}" aria-label="${esc(title)} provider">
+              ${providerChoices.map(p => `<option value="${esc(p.provider_id)}" ${p.provider_id === r.provider_id ? 'selected' : ''}>${esc(en ? (p.en_name || p.provider_id) : (p.zh_name || p.provider_id))}</option>`).join('')}
+            </select>
+            <input class="sc-input" style="width:140px" data-sc-role-model="${esc(rid)}" value="${esc(r.model_id || '')}" aria-label="${esc(title)} model">
+            <select class="sc-select" style="width:auto;min-width:96px" data-sc-role-effort="${esc(rid)}" aria-label="${esc(title)} reasoning effort">
+              ${effortChoices.map(eff => `<option value="${eff}" ${eff === curEffort ? 'selected' : ''}>${esc(t('推理: ', 'Effort: ') + eff)}</option>`).join('')}
+            </select>
+            <button type="button" class="sc-btn" data-sc-act="resolve-role" data-role-id="${esc(rid)}">${t('验证路由', 'Test Route')}</button>
           </div>
         </div>
-        <div class="sc-row-actions">
-          <select class="sc-select" style="width:auto;min-width:128px" data-sc-role-provider="${esc(rid)}" aria-label="${esc(title)} provider">
-            ${providerChoices.map(p => `<option value="${esc(p.provider_id)}" ${p.provider_id === r.provider_id ? 'selected' : ''}>${esc(en ? (p.en_name || p.provider_id) : (p.zh_name || p.provider_id))}</option>`).join('')}
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-left:38px">
+          <span class="sc-sub">${t('备用模型：', 'Fallback:')}</span>
+          <select class="sc-select" style="width:auto;min-width:120px" data-sc-role-fallback-provider="${esc(rid)}" aria-label="${esc(title)} fallback provider">
+            <option value="">${t('不启用备用', 'No fallback')}</option>
+            ${providerChoices.map(p => `<option value="${esc(p.provider_id)}" ${p.provider_id === (r.fallback_provider_id || '') ? 'selected' : ''}>${esc(en ? (p.en_name || p.provider_id) : (p.zh_name || p.provider_id))}</option>`).join('')}
           </select>
-          <input class="sc-input" style="width:140px" data-sc-role-model="${esc(rid)}" value="${esc(r.model_id || '')}" aria-label="${esc(title)} model">
-          <button type="button" class="sc-btn" data-sc-act="resolve-role" data-role-id="${esc(rid)}">${t('验证路由', 'Test Route')}</button>
+          <input class="sc-input" style="width:140px" data-sc-role-fallback-model="${esc(rid)}" value="${esc(r.fallback_model_id || '')}" placeholder="${t('备用模型 ID（可选）', 'Fallback model ID')}" aria-label="${esc(title)} fallback model">
         </div>
       </div>`;
   }).join('');
@@ -299,13 +314,30 @@ function renderEnvironmentsSection(state, en) {
 
 function renderPrivacySecuritySection(state, en, { privacyHtml = '', connectionsSummary = null } = {}) {
   const t = (zh, english) => (en ? english : zh);
-  const localEnv = state.environments?.local_environment || state.environments?.environments?.[0];
-  const tier = localEnv?.security_tier || {};
+  const envState = state.environments || {};
+  const envs = Array.isArray(envState.environments) ? envState.environments : [];
+  const activeEnvId = envState.active_environment_id || 'local';
+  const activeEnv = envs.find(e => e.env_id === activeEnvId)
+    || envState.active_environment
+    || envState.local_environment
+    || envs[0];
+  const tier = activeEnv?.security_tier || {};
+  const activeEnvLabel = activeEnv?.label || activeEnv?.env_id || activeEnvId;
+  const verifiedControls = Array.isArray(tier.verified_controls) ? tier.verified_controls : [];
+  const missingControls = Array.isArray(tier.missing_or_unproven) ? tier.missing_or_unproven : [];
+  const controlsHtml = (verifiedControls.length || missingControls.length)
+    ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px" data-sc-tier-evidence>`
+      + verifiedControls.map(c => `<span class="sc-badge" data-tone="ok">✓ ${esc(c)}</span>`).join('')
+      + missingControls.map(c => `<span class="sc-badge" data-tone="warn">! ${esc(c)}</span>`).join('')
+      + `</div>`
+    : '';
   const tiersList = ['apple_silicon_sep', 'standard_vps', 'hardware_cvm_snp_tdx'];
   const sources = Array.isArray(connectionsSummary?.sources) ? connectionsSummary.sources : [];
 
   return `
     <div class="sc-group" data-v18-privacy-section>${privacyHtml}</div>
+    <div class="sc-section-head"><h4 class="sc-section-title">${t('本地保险库', 'Local Vault')}</h4></div>
+    <div class="sc-group" data-settings-slot="local_vault" data-sc-vault-slot></div>
     <div class="sc-section-head"><h4 class="sc-section-title">${t('数据权限与外部连接', 'Data Permissions & Connections')}</h4></div>
     <div class="sc-group" data-sc-data-permissions>
       ${sources.length
@@ -313,11 +345,12 @@ function renderPrivacySecuritySection(state, en, { privacyHtml = '', connections
         : `<div class="sc-row"><span class="sc-sub">${t('仅在用户明确授权后访问外部数据源；可随时在连接或下方撤销权限。', 'External data sources are accessed only with explicit authorization.')}</span></div>`}
     </div>
     <div class="sc-section-head"><h4 class="sc-section-title">${t('机密计算与安全等级诚实矩阵', 'Confidential Computing & Security Tier Honesty')}</h4></div>
-    <div class="sc-group" data-sc-confidential-matrix>
+    <div class="sc-group" data-sc-confidential-matrix data-active-env-id="${esc(activeEnv?.env_id || activeEnvId)}">
       <div class="sc-row">
         <div class="sc-row-text">
-          <b>${t('当前活动环境安全等级', 'Active Environment Tier')}</b>
+          <b>${t('当前活动环境安全等级', 'Active Environment Tier')} · ${esc(activeEnvLabel)}</b>
           <span>${esc(en ? (tier.en_summary || '') : (tier.zh_summary || ''))}</span>
+          ${controlsHtml}
         </div>
         <div class="sc-row-actions">${renderSecurityTierBadge(tier, en)}</div>
       </div>
@@ -364,12 +397,12 @@ function renderAppearanceSection(state, en, { themeMode, colorTheme, presMode } 
         </div>
       </div>
     </div>
-    <div class="sc-section-head"><h4 class="sc-section-title">${t('个性化与导入迁移 (Track 4 挂载槽)', 'Personalization (Import & Migration Mount Slot)')}</h4></div>
+    <div class="sc-section-head"><h4 class="sc-section-title">${t('个性化与导入迁移', 'Personalization & Migration')}</h4></div>
     <div class="sc-group" data-settings-slot="${PERSONALIZATION_SLOT_ID}" data-sc-personalization-slot>
       <div class="sc-row">
         <div class="sc-row-text">
-          <b>${t('设置 > 个性化', 'Settings > Personalization')}</b>
-          <span>${t('等待导入与迁移模块挂载 (Import & Migration slot ready)', 'Ready for Import & Migration module mount')}</span>
+          <b>${t('个性化设置', 'Personalization')}</b>
+          <span>${t('自定义指令、长期记忆与导入迁移', 'Custom instructions, long-term memory, and workspace migration')}</span>
         </div>
       </div>
     </div>`;

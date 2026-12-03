@@ -11,6 +11,8 @@
   max-width: 100%;
   min-width: 0;
   box-sizing: border-box;
+  container-type: inline-size;
+  container-name: pmig;
   color: var(--ink, #14171f);
 }
 
@@ -744,5 +746,52 @@
 @media (max-width: 480px) {
   .pmig-dest-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Container queries for narrow desktop sidebars (e.g. 290pt right panel inside 1440px viewport) */
+@container pmig (max-width: 640px) {
+  .pmig-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pmig-scan-bar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pmig-scan-actions {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .pmig-dest-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pmig-steps {
+    width: 100%;
+    border-radius: 14px;
+  }
+  .pmig-step-tab {
+    flex: 1 1 auto;
+    white-space: nowrap;
+    text-align: center;
+  }
+  .pmig-btn {
+    white-space: nowrap;
+    word-break: keep-all;
+  }
+}
+
+@container pmig (max-width: 420px) {
+  .pmig-dest-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pmig-scan-actions .pmig-btn,
+  .pmig-foot-btns .pmig-btn {
+    flex: 1 1 100%;
+    width: 100%;
+    white-space: nowrap;
+  }
+  .pmig-head-title {
+    flex: 1 1 100%;
   }
 }

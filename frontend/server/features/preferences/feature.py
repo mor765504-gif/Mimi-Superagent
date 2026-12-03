@@ -320,3 +320,82 @@ def register(app):
     def revoke_privacy(request):
         auth = require_auth(request)
         return privacy_store().revoke(auth['principal'], auth.get('profile'))
+
+    _INTERACTION_MODES = frozenset({'concise', 'balanced', 'detailed'})
+
+    def _personalization_path() -> Path | None:
+        state_root = app.services.get('v18_state_root')
+        return (Path(state_root) / 'personalization-settings.json') if state_root else None
+
+    def _load_personalization_records() -> dict[str, dict[str, Any]]:
+        store = app.services.get('_personalization_settings_records')
+        if isinstance(store, dict):
+            return store
+        records: dict[str, dict[str, Any]] = {}
+        path = _personalization_path()
+        if path is not None and path.is_file():
+            try:
+                raw = json.loads(path.read_text(encoding='utf-8'))
+                if isinstance(raw, dict) and isinstance(raw.get('records'), dict):
+                    records = {str(k): dict(v) for k, v in raw['records'].items() if isinstance(v, dict)}
+            except (OSError, ValueError):
+                records = {}
+        app.services['_personalization_settings_records'] = records
+        return records
+
+    def _save_personalization_records(records: dict[str, dict[str, Any]]) -> None:
+        path = _personalization_path()
+        if path is None:
+            return
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        payload = (json.dumps({'version': 1, 'records': records}, ensure_ascii=False, sort_keys=True) + '\n').encode('utf-8')
+        fd, tmp = tempfile.mkstemp(prefix='.personalization-', dir=path.parent)
+        try:
+            with os.fdopen(fd, 'wb') as out:
+                os.fchmod(out.fileno(), 0o600)
+                out.write(payload)
+                out.flush()
+                os.fsync(out.fileno())
+            os.replace(tmp, path)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+
+    def _pers_key(auth: dict[str, Any]) -> str:
+        return f"{auth['principal']}::{_profile_key(auth.get('profile'))}"
+
+    @app.route('GET', '/api/features/preferences/personalization')
+    def read_personalization(request):
+        auth = require_auth(request)
+        rec = _load_personalization_records().get(_pers_key(auth)) or {
+            'custom_instructions': '',
+            'interaction_mode': 'balanced',
+            'version': 0,
+            'updated_at': None,
+        }
+        return dict(rec)
+
+    @app.route('PATCH', '/api/features/preferences/personalization')
+    def update_personalization(request):
+        auth = require_auth(request)
+        body = request.json
+        if not isinstance(body, dict) or not set(body) <= {'custom_instructions', 'interaction_mode'}:
+            raise ApiError(400, 'INVALID_INPUT', 'Expected custom_instructions and/or interaction_mode')
+        records = _load_personalization_records()
+        k = _pers_key(auth)
+        cur = dict(records.get(k) or {'custom_instructions': '', 'interaction_mode': 'balanced', 'version': 0})
+        if 'custom_instructions' in body:
+            ci = body['custom_instructions']
+            if not isinstance(ci, str) or len(ci) > 4000:
+                raise ApiError(400, 'INVALID_INPUT', 'custom_instructions must be a string up to 4000 characters')
+            cur['custom_instructions'] = ci
+        if 'interaction_mode' in body:
+            mode = str(body['interaction_mode'] or '').strip().lower()
+            if mode not in _INTERACTION_MODES:
+                raise ApiError(400, 'INVALID_INPUT', f'interaction_mode must be one of {sorted(_INTERACTION_MODES)}')
+            cur['interaction_mode'] = mode
+        cur['version'] = int(cur.get('version', 0)) + 1
+        cur['updated_at'] = _utc_now_iso()
+        records[k] = cur
+        _save_personalization_records(records)
+        return dict(cur)

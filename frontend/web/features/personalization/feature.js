@@ -78,7 +78,11 @@ export function renderPersonalizationHTML(state, { doc } = {}) {
             <b>${esc(say('交互偏好', 'Interaction Preferences'))}</b>
             <small>${esc(say('调整默认回复方式、确认节奏与界面反馈', 'Adjust default response cadence, confirmations, and interaction style'))}</small>
           </div>
-          <span class="v18-pers-pill" data-pers-pref-mode>${esc(state.interactionMode || say('标准交互', 'Balanced'))}</span>
+          <select class="sc-select v18-pers-pill" style="width:auto;min-width:112px" data-pers-pref-mode data-pers-pref-select aria-label="${esc(say('交互偏好模式', 'Interaction preference mode'))}">
+            <option value="concise" ${state.interactionMode === 'concise' ? 'selected' : ''}>${esc(say('简洁直接', 'Concise'))}</option>
+            <option value="balanced" ${(!state.interactionMode || state.interactionMode === 'balanced') ? 'selected' : ''}>${esc(say('标准交互', 'Balanced'))}</option>
+            <option value="detailed" ${state.interactionMode === 'detailed' ? 'selected' : ''}>${esc(say('详细展开', 'Detailed'))}</option>
+          </select>
         </div>
       </section>
     </div>
@@ -95,8 +99,44 @@ export function mountPersonalizationPanel(ctx, container, options = {}) {
     instructionsOpen: false,
     customInstructions: String(options.customInstructions || ''),
     migrationExpanded: Boolean(options.expandMigration),
-    interactionMode: String(options.interactionMode || ''),
+    interactionMode: String(options.interactionMode || 'balanced'),
+    loaded: false,
+    saving: false,
   };
+
+  async function loadPersisted() {
+    if (state.loaded || typeof ctx?.http !== 'function') return;
+    state.loaded = true;
+    try {
+      const data = await ctx.http('/api/features/preferences/personalization');
+      if (disposed || !data || typeof data !== 'object') return;
+      if (typeof data.custom_instructions === 'string') state.customInstructions = data.custom_instructions;
+      if (typeof data.interaction_mode === 'string' && data.interaction_mode) state.interactionMode = data.interaction_mode;
+      render();
+    } catch {
+      // Optional endpoint in minimal fixture hosts; keep local state gracefully.
+    }
+  }
+
+  async function persistPersonalization(patch) {
+    if (typeof ctx?.http !== 'function') return null;
+    state.saving = true;
+    try {
+      const saved = await ctx.http('/api/features/preferences/personalization', {
+        method: 'PATCH',
+        body: patch,
+      });
+      if (!disposed && saved && typeof saved === 'object') {
+        if (typeof saved.custom_instructions === 'string') state.customInstructions = saved.custom_instructions;
+        if (typeof saved.interaction_mode === 'string') state.interactionMode = saved.interaction_mode;
+      }
+      return saved;
+    } catch {
+      return null;
+    } finally {
+      state.saving = false;
+    }
+  }
 
   function ensureMigrationStylesheet() {
     if (!doc?.head || typeof doc.createElement !== 'function') return;
@@ -157,11 +197,13 @@ export function mountPersonalizationPanel(ctx, container, options = {}) {
     const act = btn.dataset?.persAct || btn.getAttribute?.('data-pers-act');
     if (act === 'toggle-instructions') {
       state.instructionsOpen = !state.instructionsOpen;
+      if (state.instructionsOpen) void loadPersisted();
       render();
     } else if (act === 'save-instructions') {
       const ta = container.querySelector?.('[data-pers-instructions-input]');
       if (ta) state.customInstructions = String(ta.value || '');
       state.instructionsOpen = false;
+      void persistPersonalization({ custom_instructions: state.customInstructions });
       ctx?.emit?.('personalization:instructions-saved', { text: state.customInstructions });
       render();
     } else if (act === 'open-memory') {
@@ -173,8 +215,18 @@ export function mountPersonalizationPanel(ctx, container, options = {}) {
     }
   };
 
+  const onChange = event => {
+    const sel = event?.target?.closest?.('[data-pers-pref-select]');
+    if (!sel || !container.contains?.(sel)) return;
+    const mode = String(sel.value || 'balanced');
+    state.interactionMode = mode;
+    void persistPersonalization({ interaction_mode: mode });
+    ctx?.emit?.('personalization:interaction-mode-saved', { mode });
+  };
+
   const onLanguage = () => render();
   container.addEventListener?.('click', onClick);
+  container.addEventListener?.('change', onChange);
   doc?.addEventListener?.('mimi:language', onLanguage);
 
   render();
@@ -197,6 +249,7 @@ export function mountPersonalizationPanel(ctx, container, options = {}) {
       migrationHandle?.dispose?.();
       migrationHandle = null;
       container.removeEventListener?.('click', onClick);
+      container.removeEventListener?.('change', onChange);
       doc?.removeEventListener?.('mimi:language', onLanguage);
       container.innerHTML = '';
     },

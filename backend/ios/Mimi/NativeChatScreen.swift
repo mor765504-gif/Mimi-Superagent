@@ -58,9 +58,17 @@ struct NativeChatScreen: View {
     private var muted: Color { dark ? Color(white: 164/255) : Color(red: 96/255, green: 107/255, blue: 120/255) }
     private var surface: Color { dark ? Color(white: 28/255) : Color(red: 240/255, green: 243/255, blue: 245/255) }
     private var inputSurface: Color { dark ? Color(white: 41/255) : Color(red: 232/255, green: 237/255, blue: 241/255) }
-    private var accent: Color { palette == "blue"
+    private var accentSolid: Color { palette == "blue"
         ? Color(red: 92/255, green: 124/255, blue: 246/255)
         : Color(red: 114/255, green: 36/255, blue: 108/255)
+    }
+    private var accent: Color {
+        if dark {
+            return palette == "blue"
+                ? Color(red: 143/255, green: 168/255, blue: 255/255)
+                : Color(red: 232/255, green: 194/255, blue: 230/255)
+        }
+        return accentSolid
     }
     private var bubble: Color {
         if palette == "blue" {
@@ -326,7 +334,7 @@ struct NativeChatScreen: View {
                     messageImage(data)
                 }
                 if !message.text.isEmpty {
-                    Text(message.text)
+                    renderedMessageText(message.text, isUser: isUser)
                         .font(.body)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
@@ -341,6 +349,18 @@ struct NativeChatScreen: View {
             .accessibilityLabel(isUser ? "你" : "秘秘")
         }
         .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
+    }
+
+    private func renderedMessageText(_ raw: String, isUser: Bool) -> Text {
+        if !isUser, let md = try? AttributedString(
+            markdown: raw,
+            options: AttributedString.MarkdownParsingOptions(
+                interpretedSyntax: .inlineOnlyPreservingWhitespace
+            )
+        ) {
+            return Text(md)
+        }
+        return Text(raw)
     }
 
     @ViewBuilder
@@ -418,7 +438,7 @@ struct NativeChatScreen: View {
                 Button(action: sendOrStop) {
                     ZStack {
                         if store.isStreaming {
-                            Circle().fill(accent).frame(width: 34, height: 34)
+                            Circle().fill(accentSolid).frame(width: 34, height: 34)
                             RoundedRectangle(cornerRadius: 3).fill(.white).frame(width: 13, height: 13)
                         } else {
                             // Original asset: 34pt circle, 19pt plane at (-1.2673, +1.2673).

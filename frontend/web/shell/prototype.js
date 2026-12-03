@@ -1391,6 +1391,7 @@ function libraryRowIconHTML(it){
 
 function getLibraryItems(en=document.documentElement.lang.toLowerCase().startsWith('en')){
  if(Array.isArray(FEED)&&FEED.length) return FEED;
+ if(!ctx.fixture) return [];
  return [
   {id:'lib-1',title:en?'Research Materials (Zotero Sync)':'研究资料（Zotero 同步）',src:en?'2 newly synced papers · Methods collection':'2 篇新增文献 · 方法课集合',time:en?'Today':'今天',mime:'text/markdown',content:en?'# Research Materials (Zotero Sync)\n\n2 newly synced papers in Methods collection.\n':'# 研究资料（Zotero 同步）\n\n方法课集合已同步 2 篇新增文献。\n'},
   {id:'lib-2',title:'方法课笔记.pdf',src:en?'PDF document · 2.4 MB · Reliability audit notes':'PDF 文档 · 2.4 MB · 问卷信度核查批注',time:en?'Yesterday':'昨天',mime:'application/pdf',content:en?'Reliability audit notes — PDF summary preview.\n':'问卷信度核查批注（PDF 文档摘要）。\n'},
@@ -1402,11 +1403,14 @@ function getLibraryItems(en=document.documentElement.lang.toLowerCase().startsWi
 function libraryEmptyHTML(){
  const en=document.documentElement.lang.toLowerCase().startsWith('en');
  const items=getLibraryItems(en);
+ const body=items.length
+  ? items.map(it=>`<button type="button" class="plain-row" data-act="feed" data-id="${esc(it.id)}"><span class="row-icon">${libraryRowIconHTML(it)}</span><span class="row-body"><b>${esc(it.title)}</b><small>${esc(it.src||'')}</small></span><span class="row-spacer"></span><span class="row-end">${esc(it.time||'')}</span></button>`).join('')
+  : `<div class="plain-empty" data-r2-library-empty="true"><p>${en?'No synced files, attachments, or Zotero papers yet. Upload files in chat or connect Zotero in Capabilities.':'暂无会话附件、生成文件或 Zotero 同步文献。可在对话中上传文件，或在能力中心连接 Zotero。'}</p><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button type="button" class="ghost" data-act="settings">${en?'Open Settings & Connections':'前往设置与连接'}</button></div></div>`;
  return `<div class="device-page library-page" data-r2-library-view="true">`+
   `<h2>${en?'Library':'资料库'}</h2>`+
   `<p class="desc">${en?'Centralized view of session attachments, Zotero papers, and study notes.':'集中查看会话附件、Zotero 同步文献与研究资料。'}</p>`+
   `<div class="plain-section">${en?'Files & References':'文件与研究资料'}</div>`+
-  items.map(it=>`<button type="button" class="plain-row" data-act="feed" data-id="${esc(it.id)}"><span class="row-icon">${libraryRowIconHTML(it)}</span><span class="row-body"><b>${esc(it.title)}</b><small>${esc(it.src||'')}</small></span><span class="row-spacer"></span><span class="row-end">${esc(it.time||'')}</span></button>`).join('')+
+  body+
  `</div>`;
 }
 
@@ -2370,9 +2374,17 @@ async function handleAction(e){
    openMenu(anchor,`<h6>${enLang?'Execution environment':'选择执行环境'}</h6><p class="ro">${enLang?'Loading environments...':'正在加载执行环境…'}</p>`);
    try{
     const envData=await ctx.http('/api/features/environments').catch(()=>null);
-    const envs=envData?.environments||[{id:'local-mac',label:enLang?'This Mac':'本机 Mac',kind:'local'}];
-    const activeId=envData?.active_environment_id||'local-mac';
-    const body=envs.map(ev=>`<button role="menuitem" data-composer-env-pick="${esc(ev.id)}" data-env-label="${esc(ev.label||ev.name||ev.id)}" aria-pressed="${String(ev.id===activeId)}">${esc(ev.label||ev.name||ev.id)}<small>${esc(ev.security_tier||ev.kind||'local')}</small></button>`).join('');
+    const envs=envData?.environments||[{env_id:'local',label:enLang?'This Mac':'本机 Mac',kind:'local'}];
+    const activeId=envData?.active_environment_id||'local';
+    const body=envs.map(ev=>{
+     const eid=ev.env_id||ev.id||'local';
+     const label=ev.label||ev.name||eid;
+     const tierObj=ev.security_tier;
+     const tierText=tierObj&&typeof tierObj==='object'
+      ?(enLang?(tierObj.en_label||tierObj.tier_id||ev.kind||'local'):(tierObj.zh_label||tierObj.tier_id||ev.kind||'local'))
+      :(tierObj||ev.kind||'local');
+     return `<button role="menuitem" data-composer-env-pick="${esc(eid)}" data-env-label="${esc(label)}" aria-pressed="${String(eid===activeId)}">${esc(label)}<small>${esc(tierText)}</small></button>`;
+    }).join('');
     openMenu(anchor,`<h6>${enLang?'Execution environment':'选择执行环境'}</h6>${body}<div class="menu-sep"></div><button role="menuitem" data-act="settings">${ic('gear')}${enLang?'Manage environments':'管理执行环境'}</button>`);
    }catch{
     openMenu(anchor,`<h6>${enLang?'Execution environment':'选择执行环境'}</h6><button role="menuitem" data-act="settings">${ic('gear')}${enLang?'Open Settings':'打开设置'}</button>`);

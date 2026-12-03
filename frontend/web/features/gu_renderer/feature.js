@@ -342,6 +342,45 @@ export default {
       void hydrateMapViewport(vp,false);
     }
   }
+  async function dispatchLacBusinessAction(payload, triggerEl){
+    if(disposed||typeof ctx.http!=='function'||!payload?.action)return;
+    const op=payload.action;
+    const paymentOwned=new Set(['request_transaction_approval','select_payment_channel','open_payment_handoff','reconcile_payment','open_auth_handoff','reconnect_handoff','cancel_handoff','select_device']);
+    if(paymentOwned.has(op))return;
+    let endpoint=null, method='POST', body=null;
+    if(op==='select_product'){
+      endpoint='/api/features/mimi_life/cart';
+      body={action:'add',item_id:payload.item_id||'item',quantity:1,session_id:payload.session_id||''};
+    }else if(op==='submit_cart_review'){
+      endpoint='/api/features/mimi_life/cart';
+      method='GET';
+    }else if(op==='select_place'||op==='select_ride_option'){
+      endpoint='/api/features/mimi_life/search';
+      body={domain:'ride_hailing',query:payload.item_id||payload.order_ref||'quote',session_id:payload.session_id||''};
+    }else if(op==='select_menu_item'||op==='confirm_food_options'){
+      endpoint='/api/features/mimi_life/search';
+      body={domain:'food_delivery',query:payload.item_id||'menu',session_id:payload.session_id||''};
+    }else if(op==='confirm_cancellation'&&payload.order_ref){
+      endpoint=`/api/features/mimi_life/orders/${encodeURIComponent(payload.order_ref)}/cancel`;
+      body={reason:'user_requested',confirmed:true};
+    }else if(op==='select_server_plan'||op==='retry_environment_setup'){
+      endpoint=op==='retry_environment_setup'?'/api/features/environments/local/probe':'/api/features/environments';
+      method=op==='retry_environment_setup'?'POST':'GET';
+      body=method==='POST'?{}:null;
+    }
+    if(!endpoint)return;
+    try{
+      const data=await ctx.http(endpoint,method==='GET'?undefined:{method,body});
+      if(disposed)return;
+      emitSeamlessEvent('mimi:lac-action-result',{action:op,ok:true,endpoint,data},triggerEl);
+      if(data?.status==='DEFERRED_OFFICIAL_API_PENDING'){
+        ctx.ui?.toast?.(data?.reason||'该类目暂未开放官方接入（保持诚实不可用）');
+      }
+    }catch(err){
+      if(disposed)return;
+      emitSeamlessEvent('mimi:lac-action-result',{action:op,ok:false,endpoint,error:err?.code||err?.message||'REQUEST_FAILED'},triggerEl);
+    }
+  }
   function onDelegatedClick(event){
     const target=event?.target;
     if(!target?.closest)return;
@@ -370,6 +409,7 @@ export default {
       if(result.valid){
         event.preventDefault?.();
         emitSeamlessEvent('mimi:lac-action',result.payload,lacButton);
+        void dispatchLacBusinessAction(result.payload,lacButton);
       }
       return;
     }

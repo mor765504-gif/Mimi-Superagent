@@ -391,6 +391,19 @@ class App:
         index = json.loads((self.root / 'docs/worklines/index.json').read_text())
         for line in index['lines']:
             register_file(line['feature_id'])
+        if 'local_vault' not in self.services and 'v18_state_root' in self.services:
+            pg = self.services.get('plugin_gateway')
+            pg_vault = getattr(pg, 'vault', None) if pg is not None else None
+            if pg_vault is not None:
+                self.services['local_vault'] = pg_vault
+            else:
+                try:
+                    from adapters.plugin_gateway.security.vault import MimiVault, TempStoreKeychainBackend
+                    vault_dir = Path(self.services['v18_state_root']) / 'local_vault'
+                    vault_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    self.services['local_vault'] = MimiVault(backend=TempStoreKeychainBackend(vault_dir))
+                except Exception:
+                    pass
         if 'vault' not in self.features:
             register_file('vault')
 

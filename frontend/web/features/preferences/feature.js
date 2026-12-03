@@ -13,6 +13,7 @@ import {
   renderSettingsCenterHTML,
 } from '../settings_center/index.js';
 import { mountPersonalizationPanel } from '../personalization/index.js';
+import { mountLocalVaultPanel } from '../vault/feature.js';
 export { PERSONALIZATION_SLOT_ID, registerPersonalizationMountHook };
 registerPersonalizationMountHook((hookCtx, slot) => mountPersonalizationPanel(hookCtx, slot));
 const say = (zh, en) => language() === 'en' ? en : zh;
@@ -102,6 +103,7 @@ function state(ctx) {
       enhancementsLoaded: { auth: false, commercial: false, ota: false, privacy: false, settingsCenter: false },
       bindings: null,
       personalizationHandle: null,
+      vaultHandle: null,
       pendingMigrationExpand: false,
     });
   }
@@ -410,6 +412,11 @@ function renderSettingsEnhancements(ctx) {
     host._v18RenderedHtml = html;
     host.innerHTML = html;
     s.personalizationHandle = mountPersonalizationSlot(ctx, host);
+    s.vaultHandle?.dispose?.();
+    const vaultSlot = host.querySelector?.('[data-settings-slot="local_vault"]');
+    s.vaultHandle = (vaultSlot && typeof ctx?.http === 'function')
+      ? mountLocalVaultPanel(ctx, vaultSlot, { deferLoad: !s.enhancementsLoaded.settingsCenter })
+      : null;
   }
   if (s.pendingMigrationExpand && s.personalizationHandle?.openImportAndMigration) {
     s.pendingMigrationExpand = false;
@@ -667,6 +674,8 @@ export default {
       s.bindings?.commercial?.dispose?.();
       s.bindings?.ota?.dispose?.();
       s.bindings?.settingsCenter?.dispose?.();
+      s.vaultHandle?.dispose?.();
+      s.vaultHandle = null;
       observer?.disconnect();
       unsubs.forEach(fn => fn?.());
       states.delete(ctx);

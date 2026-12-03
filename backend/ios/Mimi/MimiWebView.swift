@@ -2,6 +2,75 @@ import SwiftUI
 import UIKit
 import WebKit
 
+private final class MimiLocalAssetSchemeHandler: NSObject, WKURLSchemeHandler {
+    static let scheme = "mimi-app"
+    static let entryURL = URL(string: "mimi-app://local/index.html")!
+
+    private let assetsRoot: URL?
+
+    override init() {
+        self.assetsRoot = Bundle.main.url(forResource: "WebAssets", withExtension: nil)?.standardizedFileURL
+        super.init()
+    }
+
+    private static func mimeType(for pathExtension: String) -> String {
+        switch pathExtension.lowercased() {
+        case "html", "htm": return "text/html; charset=utf-8"
+        case "css": return "text/css; charset=utf-8"
+        case "js", "mjs": return "application/javascript; charset=utf-8"
+        case "json", "map": return "application/json; charset=utf-8"
+        case "svg": return "image/svg+xml"
+        case "png": return "image/png"
+        case "jpg", "jpeg": return "image/jpeg"
+        case "webp": return "image/webp"
+        case "gif": return "image/gif"
+        case "woff2": return "font/woff2"
+        case "woff": return "font/woff"
+        case "ttf": return "font/ttf"
+        case "otf": return "font/otf"
+        default: return "application/octet-stream"
+        }
+    }
+
+    func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
+        guard let root = assetsRoot,
+              let url = urlSchemeTask.request.url else {
+            urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
+            return
+        }
+        var relPath = url.path
+        while relPath.hasPrefix("/") { relPath.removeFirst() }
+        if relPath.isEmpty { relPath = "index.html" }
+
+        let candidate = root.appendingPathComponent(relPath).standardizedFileURL
+        let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+        guard candidate.path.hasPrefix(rootPrefix),
+              let data = try? Data(contentsOf: candidate) else {
+            let response = HTTPURLResponse(
+                url: url, statusCode: 404, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "text/plain; charset=utf-8"]
+            )!
+            urlSchemeTask.didReceive(response)
+            urlSchemeTask.didReceive(Data("Not Found".utf8))
+            urlSchemeTask.didFinish()
+            return
+        }
+        let response = HTTPURLResponse(
+            url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+            headerFields: [
+                "Content-Type": Self.mimeType(for: candidate.pathExtension),
+                "Content-Length": "\(data.count)",
+                "Cache-Control": "no-cache",
+            ]
+        )!
+        urlSchemeTask.didReceive(response)
+        urlSchemeTask.didReceive(data)
+        urlSchemeTask.didFinish()
+    }
+
+    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
+}
+
 struct MimiWebView: UIViewRepresentable {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -45,6 +114,7 @@ struct MimiWebView: UIViewRepresentable {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         config.allowsInlineMediaPlayback = true
+        config.setURLSchemeHandler(MimiLocalAssetSchemeHandler(), forURLScheme: MimiLocalAssetSchemeHandler.scheme)
         config.userContentController.add(context.coordinator, name: "mimiNotifications")
         config.userContentController.add(context.coordinator, name: "mimiHost")
         config.userContentController.add(context.coordinator.quickLookBridge, name: "mimiQuickLook")
@@ -253,6 +323,7 @@ struct MimiWebView: UIViewRepresentable {
         private let paymentHandoffBridge: PaymentHandoffBridge
         lazy var quickLookBridge = MimiIOSQuickLookBridge(
             baseURLProvider: { [weak self] in self?.session.remoteBaseURL },
+            tokenProvider: { [weak self] in self?.session.sessionToken },
             onPreviewReady: { [weak self] url in self?.presentQuickLook(url: url) }
         )
         var latestTraits: (horizontal: String, vertical: String, reduceMotion: Bool, reduceTransparency: Bool, increaseContrast: Bool) = ("unspecified", "unspecified", false, false, false)
@@ -315,8 +386,8 @@ struct MimiWebView: UIViewRepresentable {
                     request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
                     webView?.load(request)
                 }
-            } else if let index = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "WebAssets") {
-                webView.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
+            } else if Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "WebAssets") != nil {
+                webView.load(URLRequest(url: MimiLocalAssetSchemeHandler.entryURL))
             }
         }
 
@@ -334,7 +405,7 @@ struct MimiWebView: UIViewRepresentable {
         func applyWorkspaceIntent() {
             guard finishedLoading, let webView else { return }
             if let link = pendingDeepLink, link != handledDeepLink,
-               webView.url?.isFileURL == true || SessionValidation.isAuthorizedOrigin(webView.url, expectedBase: session.remoteBaseURL) {
+               webView.url?.isFileURL == true || webView.url?.scheme?.lowercased() == MimiLocalAssetSchemeHandler.scheme || SessionValidation.isAuthorizedOrigin(webView.url, expectedBase: session.remoteBaseURL) {
                 handledDeepLink = link
                 handleMimiScheme(link)
             } else if let id = conversationID, id != openedConversation, session.isAuthenticated,
@@ -378,7 +449,7 @@ struct MimiWebView: UIViewRepresentable {
             guard frameInfo.isMainFrame else { return false }
             let origin = frameInfo.securityOrigin
             let originURL = SessionValidation.originURL(protocol: origin.protocol, host: origin.host, port: origin.port)
-            let isBundled = origin.protocol == "file"
+            let isBundled = origin.protocol == "file" || origin.protocol == MimiLocalAssetSchemeHandler.scheme
             let isRemote = SessionValidation.isAuthorizedOrigin(originURL, expectedBase: session.remoteBaseURL)
             return isBundled || isRemote
         }
@@ -559,7 +630,7 @@ struct MimiWebView: UIViewRepresentable {
                 decisionHandler(.cancel)
                 return
             }
-            if url.isFileURL {
+            if url.isFileURL || url.scheme?.lowercased() == MimiLocalAssetSchemeHandler.scheme {
                 decisionHandler(.allow)
                 return
             }

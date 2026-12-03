@@ -991,6 +991,21 @@ public struct MimiRunTaskIntent: AppIntent {
         return .result()
     }
 }
+
+@available(iOS 16.0, *)
+public struct MimiAppShortcuts: AppShortcutsProvider {
+    public static var appShortcuts: [AppShortcut] {
+        AppShortcut(
+            intent: MimiRunTaskIntent(),
+            phrases: [
+                "Ask \(.applicationName)",
+                "Run a task in \(.applicationName)",
+            ],
+            shortTitle: "Ask Mimi",
+            systemImageName: "sparkles"
+        )
+    }
+}
 #endif
 
 public final class AppleAppIntentsHook: @unchecked Sendable {

@@ -110,7 +110,21 @@ struct MimiRootView: View {
         } message: {
             Text(paymentMessage ?? "")
         }
-        .sheet(item: $sheet, onDismiss: { pendingLink = nil }) { selected in
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("com.mimi.ios.appIntentPrompt"))) { note in
+            guard let prompt = note.userInfo?["prompt"] as? String else { return }
+            let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            chat.draft = trimmed
+            if chat.isConnected {
+                chat.send()
+            }
+        }
+        .sheet(item: $sheet, onDismiss: {
+            pendingLink = nil
+            if session.isAuthenticated {
+                Task { await chat.connect(baseURL: session.remoteBaseURL, token: session.sessionToken) }
+            }
+        }) { selected in
             switch selected {
             case .connection:
                 ConnectionSheetView(session: session)

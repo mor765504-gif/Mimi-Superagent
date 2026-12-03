@@ -1,0 +1,6 @@
+{
+  "status": "FAIL",
+  "checks": [],
+  "exceptions": [],
+  "error": "Error: Timed out http://127.0.0.1:18340/api/health\n    at waitURL (file:///Users/jeonchoi/Dev/vnext18-worktrees/v18-plan-int/frontend/tests/features/mimi_tasks/browser.test.mjs:9:130)\n    at async file:///Users/jeonchoi/Dev/vnext18-worktrees/v18-plan-int/frontend/tests/features/mimi_tasks/browser.test.mjs:13:2"
+}

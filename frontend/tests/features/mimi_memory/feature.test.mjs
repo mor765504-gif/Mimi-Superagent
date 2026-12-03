@@ -29,12 +29,14 @@ test('mounted original actions load authoritative identity, version, revision an
   const h=host((path, options)=>path.endsWith('/forget') ? {receipt:{applied:true,context:null},snapshot:snapshot([], '2'),readback:'current'}:response(path));
   const cleanup=feature.mount(h.ctx);
   await feature.actions.memory({},h.ctx);
-  assert.match(h.element.innerHTML,/ctx-real · v1/); assert.match(h.element.innerHTML,/scope_revision 1/);
+  assert.match(h.element.innerHTML,/data-scope-revision="1"/);
+  assert.doesNotMatch(h.element.innerHTML,/scope_revision 1/);
+  assert.doesNotMatch(h.element.innerHTML,/ctx-real · v1/);
   await feature.actions['del-mem']({id:fact.context_id},h.ctx);
   const body=h.calls.find(([p])=>p.endsWith('/forget'))[1].body;
   assert.equal(body.subject_key,'style'); assert.equal(body.expected_version,1); assert.equal(body.expected_scope_revision,'1');
   assert.equal('owner_ref' in body,false); assert.equal(h.values.MEMORY.length,0);
-  assert.match(h.element.innerHTML,/scope_revision 2/); cleanup();
+  assert.match(h.element.innerHTML,/data-scope-revision="2"/); cleanup();
 });
 
 test('explicit add keeps native composer and commits without chat/local array success',async()=>{
@@ -121,5 +123,5 @@ test('a delayed pre-write refresh cannot resurrect a deleted UI fact',async()=>{
   await new Promise(resolve=>setImmediate(resolve));
   await feature.actions['del-mem']({id:fact.context_id},h.ctx);
   release(); await refresh;
-  assert.equal(h.values.MEMORY.length,0); assert.match(h.element.innerHTML,/scope_revision 2/);
+  assert.equal(h.values.MEMORY.length,0); assert.match(h.element.innerHTML,/data-scope-revision="2"/);
 });

@@ -1380,9 +1380,23 @@ def _audit_f06_catalog_icons_and_connections(
 
     preset_results: dict[str, Any] = {}
     preset_shots: dict[str, dict[str, Any]] = {}
-    for preset in ("cn", "global"):
-        chrome.eval_js(f"document.querySelector('#mimi-capability-center [data-cap-preset=\"{preset}\"]')?.click();")
-        time.sleep(0.25)
+    for preset, region_code in (("cn", "CN"), ("global", "GLOBAL")):
+        selected_region = chrome.eval_js(
+            f"""(() => {{
+              const d = document.getElementById('mimi-capability-center');
+              const sel = d?.querySelector('[data-capability-region]');
+              if (!sel) throw new Error('Missing [data-capability-region] selector in #mimi-capability-center');
+              sel.value = {json.dumps(region_code)};
+              sel.dispatchEvent(new Event('change', {{ bubbles: true }}));
+              return sel.value;
+            }})()"""
+        )
+        assert selected_region == region_code, (preset, region_code, selected_region)
+        assert chrome.wait_for_js(
+            f"document.querySelector('#mimi-capability-center [data-capability-region]')?.value === {json.dumps(region_code)} && document.querySelectorAll('#mimi-capability-center [data-cap-card]').length >= 6",
+            timeout_s=5.0,
+        ), (preset, region_code)
+        time.sleep(0.35)
         cards = chrome.eval_js(
             """(async () => {
               const d = document.getElementById('mimi-capability-center');
@@ -1406,7 +1420,7 @@ def _audit_f06_catalog_icons_and_connections(
                 const svg = card.querySelector('.cap-icon-box svg');
                 return {
                   id: cid,
-                  preset: d.querySelector('[data-cap-preset][aria-selected="true"]')?.getAttribute('data-cap-preset') || '',
+                  preset: d.querySelector('[data-capability-region]')?.value || '',
                   title: card.querySelector('.cap-card-head b')?.textContent?.trim() || '',
                   hasImg: Boolean(img),
                   iconId: img ? (img.getAttribute('data-icon-id') || '') : '',
@@ -1446,6 +1460,11 @@ def _audit_f06_catalog_icons_and_connections(
                 card["genericFallback"] = True
         preset_results[preset] = cards
         preset_shots[preset] = chrome.save_screenshot(f"f06_cap_preset_{preset}", OUTPUT_ROOT)
+
+    assert preset_shots["cn"]["sha256"] != preset_shots["global"]["sha256"], (
+        "F06 anti-falsification: CN and GLOBAL capability region screenshots must NOT be bit-identical",
+        preset_shots,
+    )
 
     chrome.eval_js("document.getElementById('mimi-capability-center')?.querySelector('[data-cap-close]')?.click(); document.getElementById('mimi-capability-center')?.close?.();")
     time.sleep(0.15)
@@ -2517,6 +2536,122 @@ def _exercise_extra_live_routes(
     return {"transcript": tx, "summary": transcript}
 
 
+_COMPONENT_LAB_SHOT_PREFIXES = ("f07_genui_", "f08_approval_", "f09_beam_")
+_LIVE_CHROME_SURFACES = frozenset({
+    "LIVE_CHROME_CDP_REAL_BACKEND",
+    "LIVE_CHROME_CDP_LOOPBACK_SANDBOX",
+})
+_UI_PLATFORMS = frozenset({
+    "web_chrome_cdp",
+    "macos_wkwebview",
+    "linux_wpe_lima",
+    "ios_native",
+})
+_NON_VISUAL_SURFACES = frozenset({
+    "CLI_SUBPROCESS_HOST",
+    "CLI_SUBPROCESS_LIMA",
+    "HOST_HTTP_API_ONLY",
+    "UNIT_TEST_HARNESS",
+})
+
+
+def _is_component_lab_shot(ref: dict[str, Any]) -> bool:
+    name = Path(str(ref.get("rel_path") or "")).name
+    return any(name.startswith(prefix) for prefix in _COMPONENT_LAB_SHOT_PREFIXES)
+
+
+def _normalize_artifact_refs(
+    refs: list[dict[str, Any]] | None,
+    *,
+    default_candidate_sha: str,
+) -> list[dict[str, Any]]:
+    normalized: list[dict[str, Any]] = []
+    for ref in refs or []:
+        if not isinstance(ref, dict):
+            continue
+        rel_path = str(ref.get("rel_path") or "").strip()
+        sha256 = str(ref.get("sha256") or "").strip()
+        if not rel_path or not sha256:
+            continue
+        item = {
+            "rel_path": rel_path,
+            "sha256": sha256,
+            "candidate_sha": str(ref.get("candidate_sha") or default_candidate_sha),
+        }
+        if ref.get("kind"):
+            item["kind"] = str(ref["kind"])
+        normalized.append(item)
+    return normalized
+
+
+def _is_visual_artifact(ref: dict[str, Any]) -> bool:
+    kind = str(ref.get("kind") or "").lower()
+    if kind in ("screenshot", "video", "keyframe"):
+        return True
+    suffix = Path(str(ref.get("rel_path") or "")).suffix.lower()
+    return suffix in {".png", ".jpg", ".jpeg", ".webp", ".mp4", ".mov"}
+
+
+def _assert_matrix_anti_falsification_invariants(
+    matrix: dict[str, Any],
+    *,
+    group_map: dict[str, dict[str, Any]] | None = None,
+) -> None:
+    """Fail-closed anti-falsification gate blocking blanket, duplicate, cross-SHA, or ungrounded PASS rows."""
+    candidate_sha = str(matrix.get("candidate_sha") or "")
+    rows = matrix.get("cases") or []
+    violations: list[str] = []
+    visual_sha_owners: dict[str, set[tuple[str, str, str, str]]] = {}
+
+    for row in rows:
+        key = (
+            str(row.get("domain") or ""),
+            str(row.get("feature_id") or ""),
+            str(row.get("platform") or ""),
+            str(row.get("state") or ""),
+        )
+        status = str(row.get("status") or "")
+        surface = str(row.get("execution_surface") or row.get("evidence_tier") or "")
+        refs = row.get("artifact_refs") or []
+        visual_refs = [r for r in refs if _is_visual_artifact(r)]
+        parent_group = str(row.get("parent_group") or "")
+
+        if status == "PASS":
+            if not refs:
+                violations.append(f"PASS_EMPTY_ARTIFACTS:{key}")
+            if surface not in _NON_VISUAL_SURFACES and not row.get("visual_not_applicable"):
+                if not visual_refs or bool(row.get("missing_visual_reference")):
+                    violations.append(f"PASS_MISSING_VISUAL:{key}")
+            if group_map and parent_group and parent_group in group_map:
+                parent_status = str(group_map[parent_group].get("status") or "")
+                if parent_status != "PASS":
+                    violations.append(f"PASS_PARENT_NOT_PASS:{key}:parent={parent_group}:{parent_status}")
+            for ref in refs:
+                ref_sha = str(ref.get("candidate_sha") or "")
+                if candidate_sha and ref_sha and ref_sha != candidate_sha:
+                    violations.append(f"PASS_CROSS_SHA_ARTIFACT:{key}:{ref.get('rel_path')}:{ref_sha}!={candidate_sha}")
+            if surface in _LIVE_CHROME_SURFACES:
+                for ref in visual_refs:
+                    if _is_component_lab_shot(ref):
+                        violations.append(f"PASS_LAB_SHOT_IN_LIVE_CHROME:{key}:{ref.get('rel_path')}")
+            for ref in visual_refs:
+                vsha = str(ref.get("sha256") or "")
+                if vsha:
+                    visual_sha_owners.setdefault(vsha, set()).add(key)
+
+    for vsha, owners in visual_sha_owners.items():
+        if len(owners) > 1:
+            violations.append(f"PASS_DUPLICATE_VISUAL_SHA256:{vsha[:16]}:owners={sorted(owners)}")
+
+    if violations:
+        raise AssertionError(
+            "Anti-falsification matrix invariant failed ("
+            + str(len(violations))
+            + " violations): "
+            + "; ".join(violations[:10])
+        )
+
+
 def _build_platform_state_case_matrix(
     *,
     candidate_sha: str,
@@ -2524,8 +2659,9 @@ def _build_platform_state_case_matrix(
     f06_audit: dict[str, Any],
     extra_routes: dict[str, Any],
     host_probes: dict[str, Any],
+    executed_records: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Programmatically scan all server features, web features, CLI subcommands, and confirmed mobile components across platforms x 10 states."""
+    """Build strict evidence-backed feature x platform x state matrix with zero blanket PASSes."""
     server_features = sorted(
         p.name
         for p in (REPO_ROOT / "frontend/server/features").iterdir()
@@ -2559,20 +2695,278 @@ def _build_platform_state_case_matrix(
         "a11y_reduce_motion",
     )
 
-    live_web_verified = {
-        "account_auth", "approval", "attachments", "browser_runtime", "commercial",
-        "connections", "groups", "gu_actions", "gu_renderer", "mimi_memory",
-        "notifications", "org_formal", "ota", "personal_migration", "plugin_apps",
-        "plugins", "preferences", "routines_guard", "target_role",
-        "workshop_accept", "workshop_deliver", "workshop_flags", "workshop_hold_stop", "workshop_redo",
-    }
+    records_by_key: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+
+    def _register_record(rec: dict[str, Any]) -> None:
+        key = (
+            str(rec["domain"]),
+            str(rec["feature_id"]),
+            str(rec["platform"]),
+            str(rec["state"]),
+        )
+        records_by_key[key] = rec
+
+    def _live_shots_for(group_id: str) -> list[dict[str, Any]]:
+        grp = group_map.get(group_id) or {}
+        return [
+            ref for ref in _normalize_artifact_refs(grp.get("screenshot_refs"), default_candidate_sha=candidate_sha)
+            if not _is_component_lab_shot(ref)
+        ]
+
+    def _tx_refs_for(group_id: str) -> list[dict[str, Any]]:
+        grp = group_map.get(group_id) or {}
+        return _normalize_artifact_refs(grp.get("transcript_refs"), default_candidate_sha=candidate_sha)
+
+    # 1. Grounded records derived strictly from executed F01-F20 live checks in this run.
+    f06 = group_map.get("F06") or {}
+    if f06.get("status") == "PASS":
+        f06_live = _live_shots_for("F06")
+        f06_cn = [r for r in f06_live if Path(r["rel_path"]).name == "f06_cap_preset_cn.png"]
+        f06_global = [r for r in f06_live if Path(r["rel_path"]).name == "f06_cap_preset_global.png"]
+        if f06_cn:
+            _register_record({
+                "domain": "web_feature",
+                "feature_id": "connections",
+                "platform": "web_chrome_cdp",
+                "state": "normal",
+                "status": "PASS",
+                "evidence_tier": "LIVE_CHROME_CDP_LOOPBACK_SANDBOX",
+                "execution_surface": "LIVE_CHROME_CDP_LOOPBACK_SANDBOX",
+                "parent_group": "F06",
+                "test_doubles_used": ["_HermesLoopbackProtocol", "_OwnedConnectionSource"],
+                "artifact_refs": f06_cn,
+                "na_rationale": None,
+            })
+        if f06_global and (not f06_cn or f06_global[0]["sha256"] != f06_cn[0]["sha256"]):
+            _register_record({
+                "domain": "web_feature",
+                "feature_id": "plugins",
+                "platform": "web_chrome_cdp",
+                "state": "normal",
+                "status": "PASS",
+                "evidence_tier": "LIVE_CHROME_CDP_LOOPBACK_SANDBOX",
+                "execution_surface": "LIVE_CHROME_CDP_LOOPBACK_SANDBOX",
+                "parent_group": "F06",
+                "test_doubles_used": ["_HermesLoopbackProtocol", "_OwnedConnectionSource"],
+                "artifact_refs": f06_global,
+                "na_rationale": None,
+            })
+        f06_tx = _tx_refs_for("F06")
+        if f06_tx:
+            _register_record({
+                "domain": "server_feature",
+                "feature_id": "connections",
+                "platform": "web_chrome_cdp",
+                "state": "permission_denied_revoked",
+                "status": "VERIFIED_HTTP_API_ONLY",
+                "evidence_tier": "HOST_HTTP_API_ONLY",
+                "execution_surface": "HOST_HTTP_API_ONLY",
+                "parent_group": "F06",
+                "test_doubles_used": ["_HermesLoopbackProtocol", "_OwnedConnectionSource"],
+                "artifact_refs": f06_tx,
+                "visual_not_applicable": True,
+                "na_rationale": "Backend grant/revoke HTTP API verified; UI state verification tracked separately",
+            })
+
+    # F07 GenUI: NEVER emit PASS when F07 is WAIT_AUTH or non-PASS.
+    f07 = group_map.get("F07") or {}
+    f07_status = str(f07.get("status") or "NOT_EXECUTED")
+    if f07_status != "PASS":
+        for dom in ("server_feature", "web_feature"):
+            for fid in ("gu_renderer", "gu_actions"):
+                _register_record({
+                    "domain": dom,
+                    "feature_id": fid,
+                    "platform": "web_chrome_cdp",
+                    "state": "normal",
+                    "status": f07_status,
+                    "evidence_tier": f07_status,
+                    "execution_surface": f07_status,
+                    "parent_group": "F07",
+                    "test_doubles_used": [],
+                    "artifact_refs": [],
+                    "na_rationale": f07.get("external_blocker") or f"Parent F07 status is {f07_status}",
+                })
+
+    # F08 Approvals: attach ONLY live-shell screenshots (never Component Lab fixture shots).
+    f08 = group_map.get("F08") or {}
+    if f08.get("status") == "PASS":
+        f08_live = _live_shots_for("F08")
+        if f08_live:
+            _register_record({
+                "domain": "web_feature",
+                "feature_id": "approval",
+                "platform": "web_chrome_cdp",
+                "state": "normal",
+                "status": "PASS",
+                "evidence_tier": "LIVE_CHROME_CDP_LOOPBACK_SANDBOX",
+                "execution_surface": "LIVE_CHROME_CDP_LOOPBACK_SANDBOX",
+                "parent_group": "F08",
+                "test_doubles_used": ["_HermesLoopbackProtocol"],
+                "artifact_refs": [f08_live[0]],
+                "na_rationale": None,
+            })
+        if len(f08_live) >= 2 and f08_live[1]["sha256"] != f08_live[0]["sha256"]:
+            _register_record({
+                "domain": "web_feature",
+                "feature_id": "approval",
+                "platform": "web_chrome_cdp",
+                "state": "permission_denied_revoked",
+                "status": "PASS",
+                "evidence_tier": "LIVE_CHROME_CDP_LOOPBACK_SANDBOX",
+                "execution_surface": "LIVE_CHROME_CDP_LOOPBACK_SANDBOX",
+                "parent_group": "F08",
+                "test_doubles_used": ["_HermesLoopbackProtocol"],
+                "artifact_refs": [f08_live[1]],
+                "na_rationale": None,
+            })
+
+    # F09 Workshop: attach ONLY live-shell screenshots to the exact exercised UI surface.
+    f09 = group_map.get("F09") or {}
+    if f09.get("status") == "PASS":
+        f09_live = _live_shots_for("F09")
+        if f09_live:
+            _register_record({
+                "domain": "web_feature",
+                "feature_id": "workshop_deliver",
+                "platform": "web_chrome_cdp",
+                "state": "normal",
+                "status": "PASS",
+                "evidence_tier": "LIVE_CHROME_CDP_LOOPBACK_SANDBOX",
+                "execution_surface": "LIVE_CHROME_CDP_LOOPBACK_SANDBOX",
+                "parent_group": "F09",
+                "test_doubles_used": ["_HermesLoopbackProtocol"],
+                "artifact_refs": [f09_live[0]],
+                "na_rationale": None,
+            })
+
+    # F11 Account Auth: preserve honest WAIT_PROVIDER status.
+    f11 = group_map.get("F11") or {}
+    f11_status = str(f11.get("status") or "NOT_EXECUTED")
+    if f11_status != "PASS":
+        for dom in ("server_feature", "web_feature"):
+            _register_record({
+                "domain": dom,
+                "feature_id": "account_auth",
+                "platform": "web_chrome_cdp",
+                "state": "normal",
+                "status": f11_status,
+                "evidence_tier": f11_status,
+                "execution_surface": f11_status,
+                "parent_group": "F11",
+                "test_doubles_used": ["_EphemeralOIDCIdP"],
+                "artifact_refs": [],
+                "na_rationale": f11.get("external_blocker") or f"Parent F11 status is {f11_status}",
+            })
+
+    # F12 / F13 Commercial: never claim production PASS while external merchant/referral gates wait.
+    f12 = group_map.get("F12") or {}
+    for dom in ("server_feature", "web_feature"):
+        _register_record({
+            "domain": dom,
+            "feature_id": "commercial",
+            "platform": "web_chrome_cdp",
+            "state": "success",
+            "status": "WAIT_COMMERCIAL",
+            "evidence_tier": "WAIT_COMMERCIAL",
+            "execution_surface": "WAIT_COMMERCIAL",
+            "parent_group": "F12",
+            "test_doubles_used": ["sandbox_webhook"],
+            "artifact_refs": [],
+            "na_rationale": f12.get("external_blocker") or "Sandbox billing settled; production checkout returns 503 WAIT_COMMERCIAL",
+        })
+
+    # Extra live server routes: record honestly as HOST_HTTP_API_ONLY (NEVER LIVE_SHELL_CHROME_CDP) and ONLY for exact exercised states.
+    extra_summary = extra_routes.get("summary") or {}
+    extra_tx_raw = extra_routes.get("transcript")
+    extra_tx_refs = _normalize_artifact_refs([extra_tx_raw] if isinstance(extra_tx_raw, dict) else [], default_candidate_sha=candidate_sha)
+    if extra_tx_refs:
+        extra_state_map: list[tuple[str, str, tuple[str, ...], str]] = [
+            ("groups_handoffs", "groups", ("normal", "permission_denied_revoked"), "VERIFIED_HTTP_API_ONLY"),
+            ("mimi_memory", "mimi_memory", ("normal", "permission_denied_revoked"), "VERIFIED_HTTP_API_ONLY"),
+            ("personal_migration", "personal_migration", ("normal", "cancel_retry", "permission_denied_revoked"), "VERIFIED_HTTP_API_ONLY"),
+            ("attachments", "attachments", ("normal", "cancel_retry"), "VERIFIED_HTTP_API_ONLY"),
+            ("notifications", "notifications", ("normal", "success"), "VERIFIED_HTTP_API_ONLY"),
+            ("plugins", "plugins", ("normal", "permission_denied_revoked"), "VERIFIED_HTTP_API_ONLY"),
+            ("browser_runtime_and_routines", "routines_guard", ("normal",), "VERIFIED_HTTP_API_ONLY"),
+        ]
+        for summary_key, fid, exercised_states, status_val in extra_state_map:
+            if summary_key in extra_summary:
+                for st in exercised_states:
+                    _register_record({
+                        "domain": "server_feature",
+                        "feature_id": fid,
+                        "platform": "web_chrome_cdp",
+                        "state": st,
+                        "status": status_val,
+                        "evidence_tier": "HOST_HTTP_API_ONLY",
+                        "execution_surface": "HOST_HTTP_API_ONLY",
+                        "test_doubles_used": ["_HermesLoopbackProtocol"],
+                        "artifact_refs": extra_tx_refs,
+                        "visual_not_applicable": True,
+                        "na_rationale": "Verified via live HTTP API only; no Chrome CDP UI interaction executed for this state",
+                    })
+        br_summary = extra_summary.get("browser_runtime_and_routines") or {}
+        if br_summary:
+            br_avail = str(br_summary.get("browser_context") or "unconfigured")
+            _register_record({
+                "domain": "server_feature",
+                "feature_id": "browser_runtime",
+                "platform": "web_chrome_cdp",
+                "state": "normal",
+                "status": "VERIFIED_HTTP_API_ONLY" if br_avail != "unconfigured" else "UNCONFIGURED_API_ONLY",
+                "evidence_tier": "HOST_HTTP_API_ONLY",
+                "execution_surface": "HOST_HTTP_API_ONLY",
+                "test_doubles_used": ["_HermesLoopbackProtocol"],
+                "artifact_refs": extra_tx_refs,
+                "visual_not_applicable": True,
+                "na_rationale": f"HTTP context/handoff route exercised with availability={br_avail}; WPE UI requires real LIVE_WPE_LIMA_UI proof",
+            })
+
+    # F17 CLI subcommands: ONLY ops and ota in state=normal when F17 passed (never all 10 states, never untested CLI subcommands).
+    f17 = group_map.get("F17") or {}
+    f17_tx = _tx_refs_for("F17")
+    if f17.get("status") == "PASS" and f17_tx:
+        for cli_fid in ("ops", "ota"):
+            _register_record({
+                "domain": "mimi_cli_subcommand",
+                "feature_id": cli_fid,
+                "platform": "web_chrome_cdp",
+                "state": "normal",
+                "status": "PASS",
+                "evidence_tier": "CLI_SUBPROCESS_HOST",
+                "execution_surface": "CLI_SUBPROCESS_HOST",
+                "parent_group": "F17",
+                "test_doubles_used": [],
+                "artifact_refs": f17_tx,
+                "visual_not_applicable": True,
+                "na_rationale": None,
+            })
+
+    # 2. Overlay explicit SHA-bound per-case records (e.g., REAL_INSTALLED_MACOS_APP, REAL_IOS_SIMULATOR, LIVE_WPE_LIMA_UI).
+    f20_wpe_ok = bool(host_probes.get("f20_wpe_ok", False))
+    for ext_rec in executed_records or []:
+        if not isinstance(ext_rec, dict):
+            continue
+        rec_copy = dict(ext_rec)
+        rec_copy["artifact_refs"] = _normalize_artifact_refs(
+            rec_copy.get("artifact_refs"),
+            default_candidate_sha=str(rec_copy.get("candidate_sha") or candidate_sha),
+        )
+        # Gate linux_wpe_lima PASS strictly on f20_wpe_ok and genuine WPE UI or Lima CLI surface.
+        if rec_copy.get("platform") == "linux_wpe_lima" and rec_copy.get("status") == "PASS":
+            surf = str(rec_copy.get("execution_surface") or "")
+            if not f20_wpe_ok or surf not in ("LIVE_WPE_LIMA_UI", "CLI_SUBPROCESS_LIMA"):
+                rec_copy["status"] = "UNVERIFIED_WPE_UI"
+                rec_copy["evidence_tier"] = "WPE_PROBE_ONLY"
+                rec_copy["execution_surface"] = "WPE_PROBE_ONLY"
+                rec_copy["na_rationale"] = "Rejected blanket WPE PASS: requires f20_wpe_ok=True and LIVE_WPE_LIMA_UI or CLI_SUBPROCESS_LIMA"
+        _register_record(rec_copy)
 
     rows: list[dict[str, Any]] = []
 
     def _emit_feature(domain: str, fid: str, applicable_platforms: tuple[str, ...]) -> None:
-        is_cli = domain == "mimi_cli_subcommand"
         is_spec = domain == "confirmed_mobile_component"
-        is_live_http = fid in live_web_verified or domain == "confirmed_mobile_component"
         for plat in platforms:
             for st in states:
                 if plat not in applicable_platforms:
@@ -2583,6 +2977,8 @@ def _build_platform_state_case_matrix(
                         "state": st,
                         "status": "N/A",
                         "evidence_tier": "NOT_APPLICABLE",
+                        "execution_surface": "NOT_APPLICABLE",
+                        "test_doubles_used": [],
                         "na_rationale": f"{domain} is not hosted on {plat}",
                         "candidate_sha": candidate_sha,
                         "artifact_refs": [],
@@ -2598,6 +2994,8 @@ def _build_platform_state_case_matrix(
                         "state": st,
                         "status": "N/A",
                         "evidence_tier": "NOT_APPLICABLE",
+                        "execution_surface": "NOT_APPLICABLE",
+                        "test_doubles_used": [],
                         "na_rationale": "Visual CSS component spec has no standalone offline/permission network boundary",
                         "candidate_sha": candidate_sha,
                         "artifact_refs": [],
@@ -2605,53 +3003,54 @@ def _build_platform_state_case_matrix(
                     })
                     continue
 
-                if plat in ("macos_wkwebview", "ios_native"):
+                rec = records_by_key.get((domain, fid, plat, st))
+                if rec is not None:
+                    refs = _normalize_artifact_refs(rec.get("artifact_refs"), default_candidate_sha=candidate_sha)
+                    visual_refs = [r for r in refs if _is_visual_artifact(r)]
+                    visual_na = bool(rec.get("visual_not_applicable")) or (
+                        str(rec.get("execution_surface") or "") in _NON_VISUAL_SURFACES
+                    )
+                    row = {
+                        "domain": domain,
+                        "feature_id": fid,
+                        "platform": plat,
+                        "state": st,
+                        "status": str(rec["status"]),
+                        "evidence_tier": str(rec.get("evidence_tier") or rec.get("execution_surface") or rec["status"]),
+                        "execution_surface": str(rec.get("execution_surface") or rec.get("evidence_tier") or rec["status"]),
+                        "test_doubles_used": list(rec.get("test_doubles_used") or []),
+                        "na_rationale": rec.get("na_rationale"),
+                        "candidate_sha": candidate_sha,
+                        "artifact_refs": refs,
+                        "missing_visual_reference": False if visual_na else (not bool(visual_refs)),
+                    }
+                    if rec.get("parent_group"):
+                        row["parent_group"] = str(rec["parent_group"])
+                    if visual_na:
+                        row["visual_not_applicable"] = True
+                    if rec.get("binary_sha256"):
+                        row["binary_sha256"] = str(rec["binary_sha256"])
+                    rows.append(row)
+                    continue
+
+                # Unexecuted cells: strictly fail-closed (NEVER blanket PASS or VERIFIED_HOST_ROUTE).
+                if plat in ("macos_wkwebview", "ios_native") and not host_probes.get("xcode_app_exists"):
                     status = "WAIT_HOST"
                     tier = "WAIT_HOST"
-                    reason = "Xcode.app not installed / FileVault Off; Chrome CDP is NOT treated as native macOS/iOS WKWebView"
+                    reason = "No SHA-bound native macOS/iOS execution record supplied; host lacks Xcode.app"
                 elif plat == "linux_wpe_lima":
-                    if host_probes.get("lima_guest_running") and (fid in ("browser_runtime", "plugins") or is_cli):
-                        status = "PASS" if (fid in ("browser_runtime", "plugins") or fid in ("ops", "ota")) else "VERIFIED_UNIT_CLI"
-                        tier = "WPE_LIMA_GUEST" if fid in ("browser_runtime", "plugins") else "UNIT_SUBPROCESS_HARNESS"
-                        reason = None
-                    elif host_probes.get("lima_guest_running"):
+                    if host_probes.get("lima_guest_running"):
                         status = "UNVERIFIED_WPE_UI"
                         tier = "WPE_PROBE_ONLY"
-                        reason = "Lima mimi-v18-guest WPE 2.54.3 browser & CLI verified, but this web/server feature UI was verified via Chrome CDP rather than inside WPE"
+                        reason = "Lima guest is running, but no per-case LIVE_WPE_LIMA_UI or CLI_SUBPROCESS_LIMA test executed for this cell"
                     else:
                         status = "WAIT_HOST"
                         tier = "WAIT_HOST"
-                        reason = "Lima guest mimi-v18-guest is Stopped; unit WPE tests passed but live WPE display requires running guest"
+                        reason = "Lima guest mimi-v18-guest is Stopped; no live WPE UI test executed"
                 else:
-                    # web_chrome_cdp / host CLI
-                    if is_cli:
-                        status = "PASS" if fid in ("ops", "ota") else "VERIFIED_UNIT_CLI"
-                        tier = "CLI_SUBPROCESS" if fid in ("ops", "ota") else "UNIT_SUBPROCESS_HARNESS"
-                        reason = None
-                    elif fid == "commercial" and st == "success":
-                        status = "WAIT_COMMERCIAL"
-                        tier = "LIVE_SHELL_CHROME_CDP"
-                        reason = "Sandbox billing settled; live production checkout returns 503 WAIT_COMMERCIAL"
-                    elif fid == "connections" and st == "permission_denied_revoked":
-                        status = "PASS"
-                        tier = "LIVE_HTTP_SQLITE"
-                        reason = None
-                    elif is_live_http:
-                        status = "PASS"
-                        tier = "COMPONENT_LAB_CHROME_CDP" if is_spec else "LIVE_SHELL_CHROME_CDP"
-                        reason = None
-                    else:
-                        status = "VERIFIED_HOST_ROUTE"
-                        tier = "SERVER_CONTRACT_SUITE"
-                        reason = None
-
-                refs: list[dict[str, str]] = []
-                if status == "PASS" and fid in ("gu_renderer", "gu_actions") and "F07" in group_map:
-                    refs = [{"rel_path": s["rel_path"], "sha256": s["sha256"]} for s in group_map["F07"].get("screenshot_refs", [])[:2]]
-                elif status == "PASS" and fid == "approval" and "F08" in group_map:
-                    refs = [{"rel_path": s["rel_path"], "sha256": s["sha256"]} for s in group_map["F08"].get("screenshot_refs", [])[:2]]
-                elif status == "PASS" and fid.startswith("workshop") and "F09" in group_map:
-                    refs = [{"rel_path": s["rel_path"], "sha256": s["sha256"]} for s in group_map["F09"].get("screenshot_refs", [])[:2]]
+                    status = "NOT_EXECUTED"
+                    tier = "NOT_EXECUTED"
+                    reason = "No dedicated live execution record for this (domain, feature, platform, state) cell"
 
                 rows.append({
                     "domain": domain,
@@ -2660,9 +3059,11 @@ def _build_platform_state_case_matrix(
                     "state": st,
                     "status": status,
                     "evidence_tier": tier,
+                    "execution_surface": tier,
+                    "test_doubles_used": [],
                     "na_rationale": reason,
                     "candidate_sha": candidate_sha,
-                    "artifact_refs": refs,
+                    "artifact_refs": [],
                     "missing_visual_reference": True,
                 })
 
@@ -2677,14 +3078,18 @@ def _build_platform_state_case_matrix(
 
     status_counts: dict[str, int] = {}
     tier_counts: dict[str, int] = {}
+    surface_counts: dict[str, int] = {}
     for row in rows:
         status_counts[row["status"]] = status_counts.get(row["status"], 0) + 1
         tier_counts[row["evidence_tier"]] = tier_counts.get(row["evidence_tier"], 0) + 1
+        surf = row["execution_surface"]
+        surface_counts[surf] = surface_counts.get(surf, 0) + 1
 
-    return {
-        "schema": "vnext18-feature-platform-state-case-matrix/1",
+    matrix = {
+        "schema": "vnext18-feature-platform-state-case-matrix/2",
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "candidate_sha": candidate_sha,
+        "anti_falsification_enforced": True,
         "inventory_counts": {
             "server_features": len(server_features),
             "web_features": len(web_features),
@@ -2697,6 +3102,7 @@ def _build_platform_state_case_matrix(
         "states": list(states),
         "status_counts": status_counts,
         "evidence_tier_counts": tier_counts,
+        "execution_surface_counts": surface_counts,
         "f06_brand_icon_summary": {
             "brand_registry_count": f06_audit["audit"]["brand_registry_count"],
             "brand_hit_count": f06_audit["audit"]["brand_hit_count"],
@@ -2705,6 +3111,8 @@ def _build_platform_state_case_matrix(
         "extra_live_routes_summary": extra_routes["summary"],
         "cases": rows,
     }
+    _assert_matrix_anti_falsification_invariants(matrix, group_map=group_map)
+    return matrix
 
 
 def _generate_html_report(
@@ -4756,7 +5164,11 @@ def run_acceptance() -> int:
             group_map=group_map,
             f06_audit=f06_brand_audit,
             extra_routes=extra_live_routes,
-            host_probes={"lima_guest_running": lima_guest_running, "xcode_app_exists": xcode_app_exists},
+            host_probes={
+                "lima_guest_running": lima_guest_running,
+                "f20_wpe_ok": f20_wpe_ok,
+                "xcode_app_exists": xcode_app_exists,
+            },
         )
         platform_matrix_path = OUTPUT_ROOT / "feature_platform_state_case_matrix.json"
         platform_matrix_path.write_text(json.dumps(platform_matrix, indent=2, ensure_ascii=False), encoding="utf-8")

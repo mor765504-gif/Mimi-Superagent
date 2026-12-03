@@ -41,19 +41,41 @@ export function createMemoryController(ctx) {
       : (en ? 'Mimi’s memories · Unknown' : '秘秘记得的事 · 未知');
   }
 
+  const SCOPE_LABELS = {
+    'shared:preferences': ['偏好记忆', 'Preferences'],
+    'user:personal': ['个人记忆', 'Personal'],
+    'private:user': ['私人记忆', 'Private'],
+    'project:workspace': ['项目记忆', 'Project'],
+    'session:context': ['会话记忆', 'Session'],
+  };
+  function friendlyScope(scope) {
+    const en = ctx.root.ownerDocument?.documentElement?.lang?.toLowerCase?.().startsWith('en');
+    if (SCOPE_LABELS[scope]) return SCOPE_LABELS[scope][en ? 1 : 0];
+    return String(scope || '').replace(/^(shared|private|user|project):/, '');
+  }
+
   function paint() {
     if (prototype.get('panelSub') === 'settings') { paintSettingsCount(); return; }
     if (prototype.get('panelSub') !== 'memory') return;
     const element = body();
     if (!element) return;
     // Reuse the fixed native memory renderer and its .mem/.t/.ghost controls.
-    prototype.set('MEMORY', facts().map(f => ({id: f.context_id, text: f.summary,
-      when: `${f.updated_at} · ${f.scope} · ${f.context_id} · v${f.version}`})));
+    // Keep internal identifiers (context_id, version, scope_revision) in data-* attributes, not raw visible copy.
+    prototype.set('MEMORY', facts().map(f => ({
+      id: f.context_id,
+      text: f.summary,
+      when: `${f.updated_at} · ${friendlyScope(f.scope)}`,
+      meta: { context_id: f.context_id, version: f.version, scope: f.scope },
+    })));
     settingsPanel(element);
+    const en = ctx.root.ownerDocument?.documentElement?.lang?.toLowerCase?.().startsWith('en');
     const writable = scopes.filter(s => s.write);
+    const scopeSummary = [...snapshots.values()]
+      .map(s => `<span data-memory-scope-item="${escapeHTML(s.scope)}" data-scope-revision="${escapeHTML(s.scope_revision)}">${escapeHTML(friendlyScope(s.scope))} · ${s.facts.length} ${en ? 'items' : '条'}</span>`)
+      .join(' · ');
     element.insertAdjacentHTML('afterbegin', `<p class="d-p" role="status" data-memory-status>${escapeHTML(status ? statusCopy(status) : t(loaded?'refreshed':'loading'))}</p>` +
-      `<p class="d-p">${[...snapshots.values()].map(s => `${escapeHTML(s.scope)} · scope_revision ${escapeHTML(s.scope_revision)}`).join('<br>')}</p>` +
-      (writable.length ? `<label class="d-p"><span data-memory-label>${t('scope')}</span> <select data-memory-scope>${writable.map(s => `<option value="${escapeHTML(s.scope)}"${selected === s.scope ? ' selected' : ''}>${escapeHTML(s.scope)}</option>`).join('')}</select></label>` : `<p class="d-p" data-memory-readonly>${t('readonly')}</p>`) +
+      `<p class="d-p" data-memory-scopes-summary>${scopeSummary}</p>` +
+      (writable.length ? `<label class="d-p"><span data-memory-label>${t('scope')}</span> <select data-memory-scope>${writable.map(s => `<option value="${escapeHTML(s.scope)}"${selected === s.scope ? ' selected' : ''}>${escapeHTML(friendlyScope(s.scope))}</option>`).join('')}</select></label>` : `<p class="d-p" data-memory-readonly>${t('readonly')}</p>`) +
       `<div class="t-foot" style="display:flex;gap:8px;flex-wrap:wrap">` +
       `<button class="ghost" data-act="memory:refresh">${t('refresh')}</button>` +
       `<button type="button" class="ghost" data-act="memory:import" data-memory-import-trigger aria-expanded="${String(importOpen)}">${t(importOpen ? 'closeImport' : 'importMemories')}</button>` +

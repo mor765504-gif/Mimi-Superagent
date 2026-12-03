@@ -63,10 +63,16 @@ public struct QuickLookPreviewController: UIViewControllerRepresentable {
 
 public final class MimiIOSQuickLookBridge: NSObject, WKScriptMessageHandler {
     private let baseURLProvider: () -> URL?
+    private let tokenProvider: (() -> String?)?
     private let onPreviewReady: (URL) -> Void
 
-    public init(baseURLProvider: @escaping () -> URL?, onPreviewReady: @escaping (URL) -> Void) {
+    public init(
+        baseURLProvider: @escaping () -> URL?,
+        tokenProvider: (() -> String?)? = nil,
+        onPreviewReady: @escaping (URL) -> Void
+    ) {
         self.baseURLProvider = baseURLProvider
+        self.tokenProvider = tokenProvider
         self.onPreviewReady = onPreviewReady
         super.init()
     }
@@ -91,7 +97,11 @@ public final class MimiIOSQuickLookBridge: NSObject, WKScriptMessageHandler {
             .replacingOccurrences(of: "[^A-Za-z0-9._-]", with: "_", options: .regularExpression)
         let safeName = leaf.isEmpty ? "preview.bin" : String(leaf.prefix(120))
 
-        URLSession.shared.dataTask(with: targetURL) { [weak self] data, response, _ in
+        var request = URLRequest(url: targetURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        if let token = tokenProvider?(), !token.isEmpty {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
             guard let self = self,
                   let http = response as? HTTPURLResponse,
                   (200...299).contains(http.statusCode),
