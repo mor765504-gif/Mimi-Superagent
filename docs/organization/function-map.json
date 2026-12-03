@@ -1,0 +1,432 @@
+{
+  "format": "mimi-function-map/1",
+  "status": "DESIGN_DRAFT",
+  "date": "2026-11-04",
+  "runtime_consumed": false,
+  "scope": "Documentation ownership proposals, not runtime registration, permission grants or deployment acceptance.",
+  "source": {
+    "repository": "mor765504-gif/Mimi-Superagent",
+    "commit": "7ed2a2ecfa87fd874e339b324308dfe3127ca04a",
+    "ui_index": "frontend/docs/worklines/index.json",
+    "ui_index_blob": "351f2e575734aef1246efb7efbcccfc237de20df",
+    "mcp_inventory_reuse": "https://github.com/mor765504-gif/assisthub/pull/350"
+  },
+  "counts": {
+    "filename_search_results": 27,
+    "product_exact_mcp_server_entrypoints": 19,
+    "excluded_test_or_native_support_results": 8,
+    "ui_lines": 30,
+    "ui_direct_reuse_ids": 11,
+    "ui_unique_ids": 41,
+    "original_header_feature_count": 36,
+    "original_header_construction_lines": 26
+  },
+  "limitations": [
+    "MCP entrypoints are exact filename matches in the fixed source, not all tools or live servers.",
+    "External MCP configuration, alternative entrypoint names, aliases, resources/prompts and native tools require a separate expansion using the existing generator.",
+    "Source presence does not prove registration, exposure, callability, authorization isolation or acceptance.",
+    "Proposed domains do not move source, force one process per domain, change model/persona or split the Core writer.",
+    "UI load labels require dependency and lifecycle review; no loader reads this document.",
+    "Uncommitted live-host and UI changes were not directly accessed."
+  ],
+  "mcp_entrypoints": [
+    {
+      "path": "backend/adapters/ai_daily/mcp_server.py",
+      "proposed_domain": "media",
+      "note": "内容与简报"
+    },
+    {
+      "path": "backend/adapters/ebook_acquire/mcp_server.py",
+      "proposed_domain": "research",
+      "note": "文献取得"
+    },
+    {
+      "path": "backend/adapters/flight_compare/mcp_server.py",
+      "proposed_domain": "travel",
+      "note": "航班比较"
+    },
+    {
+      "path": "backend/adapters/google_workspace_mcp/mcp_server.py",
+      "proposed_domain": "office",
+      "note": "办公连接；工具级按账号和读写拆分"
+    },
+    {
+      "path": "backend/adapters/grounding/mcp_server.py",
+      "proposed_domain": "assistant",
+      "note": "时间与日历定位"
+    },
+    {
+      "path": "backend/adapters/mimi_desk/mcp_server.py",
+      "proposed_domain": "delegation",
+      "note": "现有委派；当前限定 default/WeCom 私聊来源"
+    },
+    {
+      "path": "backend/adapters/moodle_gateway/mcp_server.py",
+      "proposed_domain": "study",
+      "note": "学校材料与课程"
+    },
+    {
+      "path": "backend/adapters/multimodal/mcp_server.py",
+      "proposed_domain": "media",
+      "note": "共享多模态处理；不是共享资料权限"
+    },
+    {
+      "path": "backend/adapters/official_sources/mcp_server.py",
+      "proposed_domain": "research",
+      "note": "官方来源"
+    },
+    {
+      "path": "backend/adapters/public_research/mcp_server.py",
+      "proposed_domain": "research",
+      "note": "公共研究"
+    },
+    {
+      "path": "backend/adapters/research_export/mcp_server.py",
+      "proposed_domain": "research",
+      "note": "研究导出；发送权限另计"
+    },
+    {
+      "path": "backend/adapters/scholar_raw/mcp_server.py",
+      "proposed_domain": "research",
+      "note": "学术原始来源"
+    },
+    {
+      "path": "backend/adapters/search_evidence/mcp_server.py",
+      "proposed_domain": "research",
+      "note": "检索证据"
+    },
+    {
+      "path": "backend/adapters/secretary_school/mcp_server.py",
+      "proposed_domain": "study",
+      "note": "学业秘书"
+    },
+    {
+      "path": "backend/adapters/share_intake/mcp_server.py",
+      "proposed_domain": "media",
+      "note": "分享与链接输入"
+    },
+    {
+      "path": "backend/adapters/subscriptions/mcp_server.py",
+      "proposed_domain": "subscriptions",
+      "note": "用户订阅资产，不是产品收费"
+    },
+    {
+      "path": "backend/core/assisthub_core/tools/mcp_server.py",
+      "proposed_domain": "assistant",
+      "note": "混合 Core 表面；必须继续拆工具级域，不整体授予"
+    },
+    {
+      "path": "backend/finance/binance/agent/mcp_server.py",
+      "proposed_domain": "trading",
+      "note": "交易独立于企业财报；不因本映射启用"
+    },
+    {
+      "path": "backend/sre/agent/mcp_server.py",
+      "proposed_domain": "maintenance",
+      "note": "运维权限与凭据独立"
+    }
+  ],
+  "ui_mapping": [
+    {
+      "feature_id": "target_role",
+      "existing_owner": "U01",
+      "index_section": "lines",
+      "proposed_domain": "assistant",
+      "proposed_load": "bootstrap_dependency_review"
+    },
+    {
+      "feature_id": "groups",
+      "existing_owner": "U02",
+      "index_section": "lines",
+      "proposed_domain": "assistant",
+      "proposed_load": "bootstrap_dependency_review"
+    },
+    {
+      "feature_id": "mimi_today_brief",
+      "existing_owner": "U03",
+      "index_section": "lines",
+      "proposed_domain": "assistant",
+      "proposed_load": "on_view"
+    },
+    {
+      "feature_id": "mimi_tasks",
+      "existing_owner": "U04",
+      "index_section": "lines",
+      "proposed_domain": "assistant",
+      "proposed_load": "lightweight_signal_then_on_view"
+    },
+    {
+      "feature_id": "mimi_memory",
+      "existing_owner": "U05",
+      "index_section": "lines",
+      "proposed_domain": "assistant",
+      "proposed_load": "on_intent_or_view"
+    },
+    {
+      "feature_id": "mimi_feed_source",
+      "existing_owner": "U06",
+      "index_section": "lines",
+      "proposed_domain": "media",
+      "proposed_load": "on_view"
+    },
+    {
+      "feature_id": "connections",
+      "existing_owner": "U07",
+      "index_section": "lines",
+      "proposed_domain": "settings",
+      "proposed_load": "on_view"
+    },
+    {
+      "feature_id": "preferences",
+      "existing_owner": "U08",
+      "index_section": "lines",
+      "proposed_domain": "settings",
+      "proposed_load": "on_view"
+    },
+    {
+      "feature_id": "attachments",
+      "existing_owner": "U09",
+      "index_section": "lines",
+      "proposed_domain": "media",
+      "proposed_load": "on_intent"
+    },
+    {
+      "feature_id": "asr",
+      "existing_owner": "U10",
+      "index_section": "lines",
+      "proposed_domain": "media",
+      "proposed_load": "on_intent"
+    },
+    {
+      "feature_id": "approval",
+      "existing_owner": "U11",
+      "index_section": "lines",
+      "proposed_domain": "approval",
+      "proposed_load": "lightweight_signal_then_on_view"
+    },
+    {
+      "feature_id": "notifications",
+      "existing_owner": "U12",
+      "index_section": "lines",
+      "proposed_domain": "notifications",
+      "proposed_load": "lightweight_signal_then_on_view"
+    },
+    {
+      "feature_id": "gu_renderer",
+      "existing_owner": "U13",
+      "index_section": "lines",
+      "proposed_domain": "assistant",
+      "proposed_load": "bootstrap_dependency_review"
+    },
+    {
+      "feature_id": "gu_actions",
+      "existing_owner": "U14",
+      "index_section": "lines",
+      "proposed_domain": "assistant",
+      "proposed_load": "bootstrap_dependency_review"
+    },
+    {
+      "feature_id": "org_formal",
+      "existing_owner": "U15",
+      "index_section": "lines",
+      "proposed_domain": "workshop",
+      "proposed_load": "on_view"
+    },
+    {
+      "feature_id": "org_actual",
+      "existing_owner": "U16",
+      "index_section": "lines",
+      "proposed_domain": "workshop",
+      "proposed_load": "on_view"
+    },
+    {
+      "feature_id": "workshop_hold_stop",
+      "existing_owner": "U17",
+      "index_section": "lines",
+      "proposed_domain": "workshop",
+      "proposed_load": "on_view"
+    },
+    {
+      "feature_id": "workshop_redo",
+      "existing_owner": "U18",
+      "index_section": "lines",
+      "proposed_domain": "workshop",
+      "proposed_load": "on_view"
+    },
+    {
+      "feature_id": "workshop_accept",
+      "existing_owner": "U19",
+      "index_section": "lines",
+      "proposed_domain": "workshop",
+      "proposed_load": "on_view"
+    },
+    {
+      "feature_id": "workshop_deliver",
+      "existing_owner": "U20",
+      "index_section": "lines",
+      "proposed_domain": "workshop",
+      "proposed_load": "on_view"
+    },
+    {
+      "feature_id": "workshop_flags",
+      "existing_owner": "U21",
+      "index_section": "lines",
+      "proposed_domain": "workshop",
+      "proposed_load": "on_view"
+    },
+    {
+      "feature_id": "routines_guard",
+      "existing_owner": "U22",
+      "index_section": "lines",
+      "proposed_domain": "automation",
+      "proposed_load": "on_view"
+    },
+    {
+      "feature_id": "mimi_goals",
+      "existing_owner": "U23",
+      "index_section": "lines",
+      "proposed_domain": "assistant",
+      "proposed_load": "on_view"
+    },
+    {
+      "feature_id": "mimi_feed_state",
+      "existing_owner": "U24",
+      "index_section": "lines",
+      "proposed_domain": "media",
+      "proposed_load": "on_view"
+    },
+    {
+      "feature_id": "chat_feedback",
+      "existing_owner": "U25",
+      "index_section": "lines",
+      "proposed_domain": "assistant",
+      "proposed_load": "bootstrap_dependency_review"
+    },
+    {
+      "feature_id": "gu_injection",
+      "existing_owner": "U26",
+      "index_section": "lines",
+      "proposed_domain": "assistant",
+      "proposed_load": "bootstrap_dependency_review"
+    },
+    {
+      "feature_id": "enterprise_finance",
+      "existing_owner": "I0",
+      "index_section": "lines",
+      "proposed_domain": "enterprise_finance",
+      "proposed_load": "on_view"
+    },
+    {
+      "feature_id": "enterprise_meetings",
+      "existing_owner": "I0",
+      "index_section": "lines",
+      "proposed_domain": "enterprise_meetings",
+      "proposed_load": "on_view"
+    },
+    {
+      "feature_id": "browser_runtime",
+      "existing_owner": "I0",
+      "index_section": "lines",
+      "proposed_domain": "browser",
+      "proposed_load": "on_intent_or_view"
+    },
+    {
+      "feature_id": "enterprise_access",
+      "existing_owner": "I0",
+      "index_section": "lines",
+      "proposed_domain": "enterprise_access",
+      "proposed_load": "on_enterprise_scope"
+    },
+    {
+      "feature_id": "mimi_chat",
+      "existing_owner": "U01",
+      "index_section": "direct_reuse",
+      "proposed_domain": "assistant",
+      "proposed_load": "bootstrap_dependency_review"
+    },
+    {
+      "feature_id": "mimi_side",
+      "existing_owner": "U02",
+      "index_section": "direct_reuse",
+      "proposed_domain": "assistant",
+      "proposed_load": "bootstrap_dependency_review"
+    },
+    {
+      "feature_id": "mimi_waiting",
+      "existing_owner": "U04",
+      "index_section": "direct_reuse",
+      "proposed_domain": "assistant",
+      "proposed_load": "on_view"
+    },
+    {
+      "feature_id": "mimi_schedule",
+      "existing_owner": "U03",
+      "index_section": "direct_reuse",
+      "proposed_domain": "assistant",
+      "proposed_load": "on_view"
+    },
+    {
+      "feature_id": "links_preview",
+      "existing_owner": "U09",
+      "index_section": "direct_reuse",
+      "proposed_domain": "media",
+      "proposed_load": "on_intent"
+    },
+    {
+      "feature_id": "workshop_overview",
+      "existing_owner": "U17",
+      "index_section": "direct_reuse",
+      "proposed_domain": "workshop",
+      "proposed_load": "on_view"
+    },
+    {
+      "feature_id": "workshop_tasks",
+      "existing_owner": "U18",
+      "index_section": "direct_reuse",
+      "proposed_domain": "workshop",
+      "proposed_load": "on_view"
+    },
+    {
+      "feature_id": "workshop_workers",
+      "existing_owner": "U17",
+      "index_section": "direct_reuse",
+      "proposed_domain": "workshop",
+      "proposed_load": "on_view"
+    },
+    {
+      "feature_id": "workshop_collect",
+      "existing_owner": "U18",
+      "index_section": "direct_reuse",
+      "proposed_domain": "workshop",
+      "proposed_load": "on_view"
+    },
+    {
+      "feature_id": "workshop_quota",
+      "existing_owner": "U22",
+      "index_section": "direct_reuse",
+      "proposed_domain": "automation",
+      "proposed_load": "on_view"
+    },
+    {
+      "feature_id": "workshop_artifacts",
+      "existing_owner": "U20",
+      "index_section": "direct_reuse",
+      "proposed_domain": "workshop",
+      "proposed_load": "on_view"
+    }
+  ],
+  "special_boundaries": {
+    "core": "Split mixed tool ownership without a second database/writer; old unscoped rows are not shared-tenant isolation.",
+    "approval": "Trusted human/host proof, not model-supplied approval labels.",
+    "mimi_desk": "Do not turn the current WeCom-only trusted origin into an unverified web dispatcher.",
+    "github": "Not part of the filename inventory. Preserve any existing authorized binding and enumerate it before changing exposure.",
+    "trading": "Not enterprise_finance; this map neither enables nor retires it.",
+    "native_enterprise_and_browser": "Keep original trusted host ports; no mandatory MCP rewrite.",
+    "ui_navigation": "Not authorization. Leaving a view does not stop accepted background work."
+  },
+  "pending_decisions": [
+    "Approve concrete default navigation and bootstrap dependencies after comparison with PR #4 and the live-host worktree.",
+    "Choose per-domain physical isolation only where credential/filesystem/network requirements justify it.",
+    "Reconcile PR #350 generator against the fixed integrated source and current authorized configuration; do not merge its stale branch wholesale."
+  ]
+}
