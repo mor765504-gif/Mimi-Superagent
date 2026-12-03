@@ -72,8 +72,11 @@ TOOL_SPECS = [
      "inputSchema": {"type": "object", "properties": {
          "assignment_ids": {"type": ["array", "null"], "items": {"type": "string"}},
          "course": {"type": ["string", "null"]}}, "additionalProperties": False}},
-    {"name": "get_tasks", "description": "Open secretary tasks grouped as overdue / today (UTC+8) / upcoming / "
-     "undated, plus snoozed ones. Use task_id from here for complete_task, snooze and reschedule_task.",
+    {"name": "get_tasks", "description": "Read the user's durable personal to-do / secretary task list in Core "
+     "(用户待办), grouped as overdue / today (UTC+8) / upcoming / undated, plus snoozed ones. Use task_id from "
+     "here for complete_task, snooze and reschedule_task. Distinct from timed schedule commitments (get_schedule), "
+     "background managed orchestration tasks (mimi_list_tasks / mimi_status), and your ephemeral session working "
+     "checklist (todo_list).",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "record_task", "description": "Record one of the user's own to-dos or deadlines in Core (e.g. "
      "'记一下周五交报告', '提醒我要…'). This is the durable task list; Hermes's own todo tool is only your working "
@@ -116,9 +119,10 @@ TOOL_SPECS = [
          "status": {"type": "string", "enum": ["waiting", "received", "needs_more", "done", "cancelled"]},
          "note": {"type": ["string", "null"]}, "expected_version": {"type": ["integer", "null"]}},
          "required": ["waiting_id", "status"], "additionalProperties": False}},
-    {"name": "get_schedule", "description": "Timed commitments and day-assigned work from now through the next "
-     "`days` local days, plus what the last planning run could not fit. The same plan is synced to the "
-     "user's Google Calendar 「秘书（AssistHub）」 every 15 minutes.",
+    {"name": "get_schedule", "description": "Read timed commitments and day-assigned schedule blocks (日程安排) "
+     "in Core from now through the next `days` local days, plus what the last planning run could not fit. The same "
+     "plan is synced to the user's Google Calendar 「秘书（AssistHub）」 every 15 minutes. Distinct from user to-dos "
+     "(get_tasks), background managed orchestration tasks (mimi_list_tasks / mimi_status), and ephemeral todo_list.",
      "inputSchema": {"type": "object", "properties": {"days": {"type": ["integer", "null"]}},
                      "additionalProperties": False}},
     {"name": "record_event", "description": "Record a real commitment (class, meeting, appointment). FIXED is "
@@ -341,11 +345,8 @@ def _error(msg_id, code, message):
 
 def visible_tools(dispatcher):
     if isinstance(dispatcher, CoreDispatcher):
-        try:
-            authorized = set(dispatcher.client.tool_discovery())
-            return tuple(n for n in EXPOSED_TOOLS if n in authorized)
-        except Exception:
-            return ()
+        authorized = set(dispatcher.client.tool_discovery())
+        return tuple(n for n in EXPOSED_TOOLS if n in authorized)
     return tuple(n for n in EXPOSED_TOOLS if n not in MOODLE_TOOLS)
 
 
@@ -383,7 +384,14 @@ def handle_message(msg, dispatcher):
         except Exception:
             return _error(msg_id, -32602, 'host_binding_unavailable')
     if method == "tools/list":
-        visible = set(visible_tools(dispatcher))
+        try:
+            visible = set(visible_tools(dispatcher))
+        except CoreUnavailable:
+            return _error(msg_id, -32000, "core_unreachable")
+        except CoreError as exc:
+            return _error(msg_id, -32000, "core_error: %s" % exc.code)
+        except Exception:  # noqa: BLE001 - discovery failure must never masquerade as healthy empty catalog
+            return _error(msg_id, -32000, "tool_discovery_failed")
         return _result(msg_id, {"tools": [s for s in TOOL_SPECS if s["name"] in visible]})
     if method == "tools/call":
         name = params.get("name")

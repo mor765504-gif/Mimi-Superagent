@@ -216,7 +216,7 @@ class MCPGateRunner(unittest.TestCase):
     def test_first_failure_and_tail_context_are_bounded_and_redacted(self):
         import contextlib, io
         console = io.StringIO()
-        script = "print('at join-browser.mjs:9:146'); print('Error: missing target SECRET_TOKEN'); print('at join-browser.mjs:25:85'); print('BrokenPipeError: private'); print('CalledProcessError: private'); raise SystemExit(7)"
+        script = "print('at join-browser.mjs:9:146'); print('Error: missing target SECRET_TOKEN'); print('at join-browser.mjs:25:85'); print('BrokenPipeError: REDACTED_PIPE_DETAIL'); print('CalledProcessError: REDACTED_PIPE_DETAIL'); raise SystemExit(7)"
         with contextlib.redirect_stdout(console):
             code = self.runner.run_stage('meetings', [sys.executable, '-c', script], 5,
                 root=self.root, env=dict(os.environ), output=self.root)
@@ -226,7 +226,7 @@ class MCPGateRunner(unittest.TestCase):
         self.assertIn('test location: join-browser.mjs:25:85', output)
         self.assertIn('BrokenPipeError during cleanup or transport', output)
         self.assertNotIn('SECRET_TOKEN', output)
-        self.assertNotIn('private', output)
+        self.assertNotIn('REDACTED_PIPE_DETAIL', output)
 
     def test_independent_failures_do_not_skip_later_stages(self):
         from unittest.mock import patch

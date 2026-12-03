@@ -1,0 +1,467 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		100000000000000000000101 /* MimiApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000201 /* MimiApp.swift */; };
+		200000000000000000000003 /* ExecutionDeviceSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000003 /* ExecutionDeviceSheet.swift */; };
+		200000000000000000000002 /* NativeChatStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000002 /* NativeChatStore.swift */; };
+		200000000000000000000001 /* NativeChatAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000001 /* NativeChatAPI.swift */; };
+		200000000000000000000000 /* NativeChatScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000000 /* NativeChatScreen.swift */; };
+		100000000000000000000102 /* MimiWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000202 /* MimiWebView.swift */; };
+		100000000000000000000103 /* SessionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000203 /* SessionManager.swift */; };
+		100000000000000000000104 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000204 /* KeychainStore.swift */; };
+		100000000000000000000105 /* ShareAndFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000205 /* ShareAndFiles.swift */; };
+		100000000000000000000106 /* NotificationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000206 /* NotificationManager.swift */; };
+		100000000000000000000107 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000207 /* Assets.xcassets */; };
+		100000000000000000000108 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000208 /* PrivacyInfo.xcprivacy */; };
+		200000000000000000000005 /* MobileIcons-Licenses.txt in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000005 /* MobileIcons-Licenses.txt */; };
+		200000000000000000000006 /* QuickLookPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000006 /* QuickLookPreview.swift */; };
+		200000000000000000000007 /* MultiAgentActivityModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000007 /* MultiAgentActivityModel.swift */; };
+		200000000000000000000008 /* MultiAgentActivityView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000008 /* MultiAgentActivityView.swift */; };
+		100000000000000000000109 /* MimiTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000209 /* MimiTests.swift */; };
+		200000000000000000000004 /* NativeChatTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000004 /* NativeChatTests.swift */; };
+		200000000000000000000009 /* MultiAgentActivityModelCLIRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000009 /* MultiAgentActivityModelCLIRunner.swift */; };
+		20000000000000000000000A /* AppleEcosystemBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000A /* AppleEcosystemBridge.swift */; };
+		20000000000000000000000B /* PaymentHandoffBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000000B /* PaymentHandoffBridge.swift */; };
+		400000000000000000000005 /* DeviceKit in Frameworks */ = {isa = PBXBuildFile; productRef = 400000000000000000000003 /* DeviceKit */; };
+		400000000000000000000006 /* SFSafeSymbols in Frameworks */ = {isa = PBXBuildFile; productRef = 400000000000000000000004 /* SFSafeSymbols */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		100000000000000000000301 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 100000000000000000000900 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 100000000000000000000701;
+			remoteInfo = Mimi;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		100000000000000000000001 /* Mimi.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Mimi.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		100000000000000000000002 /* MimiTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MimiTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		100000000000000000000201 /* MimiApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MimiApp.swift; sourceTree = "<group>"; };
+		300000000000000000000003 /* ExecutionDeviceSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExecutionDeviceSheet.swift; sourceTree = "<group>"; };
+		300000000000000000000002 /* NativeChatStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeChatStore.swift; sourceTree = "<group>"; };
+		300000000000000000000001 /* NativeChatAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeChatAPI.swift; sourceTree = "<group>"; };
+		300000000000000000000000 /* NativeChatScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeChatScreen.swift; sourceTree = "<group>"; };
+		300000000000000000000007 /* MultiAgentActivityModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiAgentActivityModel.swift; sourceTree = "<group>"; };
+		300000000000000000000008 /* MultiAgentActivityView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiAgentActivityView.swift; sourceTree = "<group>"; };
+		100000000000000000000202 /* MimiWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MimiWebView.swift; sourceTree = "<group>"; };
+		300000000000000000000006 /* QuickLookPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickLookPreview.swift; sourceTree = "<group>"; };
+		100000000000000000000203 /* SessionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionManager.swift; sourceTree = "<group>"; };
+		100000000000000000000204 /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainStore.swift; sourceTree = "<group>"; };
+		100000000000000000000205 /* ShareAndFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareAndFiles.swift; sourceTree = "<group>"; };
+		100000000000000000000206 /* NotificationManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationManager.swift; sourceTree = "<group>"; };
+		100000000000000000000207 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		100000000000000000000208 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		300000000000000000000005 /* MobileIcons-Licenses.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = MobileIcons-Licenses.txt; sourceTree = "<group>"; };
+		100000000000000000000209 /* MimiTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MimiTests.swift; sourceTree = "<group>"; };
+		300000000000000000000004 /* NativeChatTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeChatTests.swift; sourceTree = "<group>"; };
+		300000000000000000000009 /* MultiAgentActivityModelCLIRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiAgentActivityModelCLIRunner.swift; sourceTree = "<group>"; };
+		30000000000000000000000A /* AppleEcosystemBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleEcosystemBridge.swift; sourceTree = "<group>"; };
+		30000000000000000000000B /* PaymentHandoffBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaymentHandoffBridge.swift; sourceTree = "<group>"; };
+		10000000000000000000020A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		400000000000000000000007 /* Mimi.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Mimi.entitlements; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		100000000000000000000401 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				400000000000000000000005 /* DeviceKit in Frameworks */,
+				400000000000000000000006 /* SFSafeSymbols in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		100000000000000000000402 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		100000000000000000000500 = {
+			isa = PBXGroup;
+			children = (
+				100000000000000000000501 /* Mimi */,
+				100000000000000000000502 /* MimiTests */,
+				100000000000000000000503 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		100000000000000000000501 /* Mimi */ = {
+			isa = PBXGroup;
+			children = (
+				100000000000000000000201 /* MimiApp.swift */,
+				300000000000000000000003 /* ExecutionDeviceSheet.swift */,
+				300000000000000000000002 /* NativeChatStore.swift */,
+				300000000000000000000001 /* NativeChatAPI.swift */,
+				300000000000000000000000 /* NativeChatScreen.swift */,
+				300000000000000000000007 /* MultiAgentActivityModel.swift */,
+				300000000000000000000008 /* MultiAgentActivityView.swift */,
+				100000000000000000000202 /* MimiWebView.swift */,
+				300000000000000000000006 /* QuickLookPreview.swift */,
+				100000000000000000000203 /* SessionManager.swift */,
+				100000000000000000000204 /* KeychainStore.swift */,
+				100000000000000000000205 /* ShareAndFiles.swift */,
+				100000000000000000000206 /* NotificationManager.swift */,
+				30000000000000000000000A /* AppleEcosystemBridge.swift */,
+				30000000000000000000000B /* PaymentHandoffBridge.swift */,
+				100000000000000000000207 /* Assets.xcassets */,
+				100000000000000000000208 /* PrivacyInfo.xcprivacy */,
+				300000000000000000000005 /* MobileIcons-Licenses.txt */,
+				10000000000000000000020A /* Info.plist */,
+				400000000000000000000007 /* Mimi.entitlements */,
+			);
+			path = Mimi;
+			sourceTree = "<group>";
+		};
+		100000000000000000000502 /* MimiTests */ = {
+			isa = PBXGroup;
+			children = (
+				100000000000000000000209 /* MimiTests.swift */,
+				300000000000000000000004 /* NativeChatTests.swift */,
+				300000000000000000000009 /* MultiAgentActivityModelCLIRunner.swift */,
+			);
+			path = MimiTests;
+			sourceTree = "<group>";
+		};
+		100000000000000000000503 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				100000000000000000000001 /* Mimi.app */,
+				100000000000000000000002 /* MimiTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		100000000000000000000701 /* Mimi */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 100000000000000000000801 /* Build configuration list for PBXNativeTarget "Mimi" */;
+			buildPhases = (
+				100000000000000000000602 /* Sources */,
+				100000000000000000000401 /* Frameworks */,
+				100000000000000000000603 /* Resources */,
+				100000000000000000000601 /* Bundle Mimi WebAssets */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Mimi;
+			packageProductDependencies = (
+				400000000000000000000003 /* DeviceKit */,
+				400000000000000000000004 /* SFSafeSymbols */,
+			);
+			productName = Mimi;
+			productReference = 100000000000000000000001 /* Mimi.app */;
+			productType = "com.apple.product-type.application";
+		};
+		100000000000000000000702 /* MimiTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 100000000000000000000802 /* Build configuration list for PBXNativeTarget "MimiTests" */;
+			buildPhases = (
+				100000000000000000000604 /* Sources */,
+				100000000000000000000402 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				100000000000000000000703 /* PBXTargetDependency */,
+			);
+			name = MimiTests;
+			productName = MimiTests;
+			productReference = 100000000000000000000002 /* MimiTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		100000000000000000000900 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					100000000000000000000701 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					100000000000000000000702 = {
+						TestTargetID = 100000000000000000000701;
+					};
+				};
+			};
+			buildConfigurationList = 100000000000000000000800 /* Build configuration list for PBXProject "Mimi" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				zh-Hans,
+				Base,
+			);
+			mainGroup = 100000000000000000000500;
+			packageReferences = (
+				400000000000000000000001 /* XCRemoteSwiftPackageReference "DeviceKit" */,
+				400000000000000000000002 /* XCRemoteSwiftPackageReference "SFSafeSymbols" */,
+			);
+			productRefGroup = 100000000000000000000503 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				100000000000000000000701 /* Mimi */,
+				100000000000000000000702 /* MimiTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		100000000000000000000603 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				100000000000000000000107 /* Assets.xcassets in Resources */,
+				100000000000000000000108 /* PrivacyInfo.xcprivacy in Resources */,
+				200000000000000000000005 /* MobileIcons-Licenses.txt in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		100000000000000000000601 /* Bundle Mimi WebAssets */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Bundle Mimi WebAssets";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "bash \"${PROJECT_DIR}/scripts/bundle_assets.sh\" \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/WebAssets\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		100000000000000000000602 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				100000000000000000000101 /* MimiApp.swift in Sources */,
+				200000000000000000000003 /* ExecutionDeviceSheet.swift in Sources */,
+				200000000000000000000002 /* NativeChatStore.swift in Sources */,
+				200000000000000000000001 /* NativeChatAPI.swift in Sources */,
+				200000000000000000000000 /* NativeChatScreen.swift in Sources */,
+				200000000000000000000007 /* MultiAgentActivityModel.swift in Sources */,
+				200000000000000000000008 /* MultiAgentActivityView.swift in Sources */,
+				100000000000000000000102 /* MimiWebView.swift in Sources */,
+				200000000000000000000006 /* QuickLookPreview.swift in Sources */,
+				100000000000000000000103 /* SessionManager.swift in Sources */,
+				100000000000000000000104 /* KeychainStore.swift in Sources */,
+				100000000000000000000105 /* ShareAndFiles.swift in Sources */,
+				100000000000000000000106 /* NotificationManager.swift in Sources */,
+				20000000000000000000000A /* AppleEcosystemBridge.swift in Sources */,
+				20000000000000000000000B /* PaymentHandoffBridge.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		100000000000000000000604 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				100000000000000000000109 /* MimiTests.swift in Sources */,
+				200000000000000000000004 /* NativeChatTests.swift in Sources */,
+				200000000000000000000009 /* MultiAgentActivityModelCLIRunner.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		100000000000000000000703 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 100000000000000000000701 /* Mimi */;
+			targetProxy = 100000000000000000000301 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		100000000000000000000810 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.8.0;
+				CURRENT_PROJECT_VERSION = 1800;
+				MIMI_BUNDLE_IDENTIFIER = com.mimi.ios;
+				PRODUCT_BUNDLE_IDENTIFIER = com.mimi.ios;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				ENABLE_TESTABILITY = YES;
+			};
+			name = Debug;
+		};
+		100000000000000000000811 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.8.0;
+				CURRENT_PROJECT_VERSION = 1800;
+				MIMI_BUNDLE_IDENTIFIER = com.mimi.ios;
+				MIMI_CODE_SIGN_IDENTITY = "Apple Development";
+				MIMI_CODE_SIGN_STYLE = Automatic;
+				MIMI_PROVISIONING_PROFILE_SPECIFIER = "";
+				PRODUCT_BUNDLE_IDENTIFIER = com.mimi.ios;
+				SDKROOT = iphoneos;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		100000000000000000000812 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Mimi/Mimi.entitlements;
+				MIMI_APS_ENVIRONMENT = development;
+				INFOPLIST_FILE = Mimi/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(MIMI_BUNDLE_IDENTIFIER)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Debug;
+		};
+		100000000000000000000813 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Mimi/Mimi.entitlements;
+				CODE_SIGN_IDENTITY = "$(MIMI_CODE_SIGN_IDENTITY)";
+				CODE_SIGN_STYLE = "$(MIMI_CODE_SIGN_STYLE)";
+				MIMI_APS_ENVIRONMENT = production;
+				INFOPLIST_FILE = Mimi/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(MIMI_BUNDLE_IDENTIFIER)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "$(MIMI_PROVISIONING_PROFILE_SPECIFIER)";
+			};
+			name = Release;
+		};
+		100000000000000000000814 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.mimi.ios.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Mimi.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Mimi";
+			};
+			name = Debug;
+		};
+		100000000000000000000815 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.mimi.ios.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Mimi.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Mimi";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		100000000000000000000800 /* Build configuration list for PBXProject "Mimi" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				100000000000000000000810 /* Debug */,
+				100000000000000000000811 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		100000000000000000000801 /* Build configuration list for PBXNativeTarget "Mimi" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				100000000000000000000812 /* Debug */,
+				100000000000000000000813 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		100000000000000000000802 /* Build configuration list for PBXNativeTarget "MimiTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				100000000000000000000814 /* Debug */,
+				100000000000000000000815 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		400000000000000000000001 /* XCRemoteSwiftPackageReference "DeviceKit" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/devicekit/DeviceKit";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 5.0.0;
+			};
+		};
+		400000000000000000000002 /* XCRemoteSwiftPackageReference "SFSafeSymbols" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/SFSafeSymbols/SFSafeSymbols";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 6.0.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		400000000000000000000003 /* DeviceKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 400000000000000000000001 /* XCRemoteSwiftPackageReference "DeviceKit" */;
+			productName = DeviceKit;
+		};
+		400000000000000000000004 /* SFSafeSymbols */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 400000000000000000000002 /* XCRemoteSwiftPackageReference "SFSafeSymbols" */;
+			productName = SFSafeSymbols;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 100000000000000000000900 /* Project object */;
+}

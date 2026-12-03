@@ -522,3 +522,211 @@ def test_explicit_missed_requirement_hands_off_only_after_quiet():
     event(r, a, 'execution_quiet')
     run(r)
     assert s.get('tasks', ids['a'])['generation'] == 2
+
+def test_completion_barrier_rejects_incomplete_or_partial_denominator():
+    r, n, s, ctx = setup()
+    a, b = node('a'), node('b')
+    gate = dict(node('final'), completion_barrier=True)
+    edges = [{'upstream': key, 'downstream': 'final'} for key in ('a', 'b')]
+    cases = [
+        ([a, b, gate], edges[:1]),
+        ([a, b, dict(gate, fan_in_policy='best_effort')], edges),
+        ([a, b, gate], [dict(edges[0], result_gate='result_available'), edges[1]]),
+        ([a, b, gate], [dict(edges[0], optional=True), edges[1]]),
+        ([a, b, gate], [dict(edges[0], fan_in_policy='quorum'), edges[1]]),
+        ([a, b, gate], edges + [edges[0]]),
+        ([dict(a, completion_barrier=True), b, gate], edges),
+        ([a, b, dict(gate, completion_barrier='true')], edges),
+    ]
+    for i, (nodes, deps) in enumerate(cases):
+        result = r.submit_plan(ctx, 'invalid-barrier-' + str(i), 1, nodes, deps)
+        assert result['outcome'] == 'REJECTED', result
+        assert result['waiting_reason'] == 'COMPLETION_BARRIER_INVALID'
+        assert s.all('tasks') == []
+
+
+def test_completion_barrier_waits_for_all_without_stalling_independent_work():
+    r, n, s, ctx = setup(capacity=3)
+    gate = dict(node('final'), completion_barrier=True)
+    ids = submit(r, ctx, [node('a'), node('b'), node('c'), gate],
+                 [{'upstream': key, 'downstream': 'final'} for key in ('a', 'b', 'c')])
+    run(r)
+    assert all(attempt(s, ids[key]) for key in ('a', 'b', 'c'))
+    b = s.get('tasks', ids['b'])
+    assert r.stop_task(ctx, 'stop-b', ids['b'], b['generation'], 'external wait')['outcome'] == 'ACCEPTED'
+    finish(r, attempt(s, ids['a']))
+    finish(r, attempt(s, ids['c']))
+    run(r, 2)
+    final = s.get('tasks', ids['final'])
+    assert final['fan_in_policy'] == 'all'
+    assert final['disposition'] == 'OPEN'
+    assert final['waiting_reason'] == 'WAIT_DEPENDENCY'
+    assert final['current_attempt'] is None
+    assert s.get('tasks', ids['c'])['disposition'] == 'SATISFIED'
+
+
+def test_completion_barrier_requires_current_verified_results_and_reopens_on_revision():
+    r, n, s, ctx = setup(capacity=3)
+    ids = submit(r, ctx, [node('a'), node('b'), dict(node('final'), completion_barrier=True)],
+                 [{'upstream': key, 'downstream': 'final'} for key in ('a', 'b')])
+    run(r)
+    finish(r, attempt(s, ids['a']))
+    run(r)
+    assert s.get('tasks', ids['final'])['current_attempt'] is None
+    finish(r, attempt(s, ids['b']))
+    run(r)
+    final_attempt = attempt(s, ids['final'])
+    assert final_attempt is not None
+    assert set(final_attempt['basis']['dependency_results']) == {ids['a'], ids['b']}
+    assert r.amend_task(ctx, 'revise-a', ids['a'], 1, 'amend-a', {'goal': 'new requirement'})['outcome'] == 'ACCEPTED'
+    final = s.get('tasks', ids['final'])
+    assert final['disposition'] == 'OPEN'
+    assert final['result_id'] is None
+    assert r._basis(final) is None
+
+
+def test_completion_barrier_rework_rebind_restart_and_four_state_termination():
+    import sqlite3
+    import tempfile
+    from pathlib import Path
+    from mimi_orchestration.runtime import Runtime
+    from mimi_orchestration.schema import migrate
+    from mimi_orchestration.store import Store
+
+    with tempfile.TemporaryDirectory(prefix='mimi-orch-conv-') as tmp:
+        db_path = Path(tmp) / 'orch.sqlite3'
+        conn1 = sqlite3.connect(str(db_path))
+        migrate(conn1)
+        conn1.commit()
+        s1 = Store(conn1)
+        n1 = FakeNative()
+        checks = {'a_pass': False}
+
+        def verify(task, result):
+            if task['goal'] == 'a':
+                return checks['a_pass']
+            return True
+
+        r1 = Runtime(
+            s1, n1, writer_epoch=s1.acquire_writer('w1'),
+            resolve_binding=lambda task: {'resource_capacities': {'cpu': 4}},
+            verifiers={'check': verify}, interval=0.01,
+        )
+        ctx = {'principal_ref': 'owner', 'scope_ref': 'chat-1', 'origin_event_id': 'orig-1', 'writer_epoch': r1.writer_epoch}
+        ids = submit(
+            r1, ctx,
+            [node('a'), node('b'), node('c'), dict(node('final'), completion_barrier=True)],
+            [{'upstream': k, 'downstream': 'final'} for k in ('a', 'b', 'c')],
+        )
+        run(r1)
+        assert r1.convergence_status(ctx, ids['final'])['state'] == 'IN_PROGRESS'
+
+        # 1. Task b hits local hold/pause; a & c keep running independently.
+        b_task = s1.get('tasks', ids['b'])
+        assert r1.set_hold(ctx, 'hold-b', ids['b'], b_task['revision'], 0, True, 'waiting_user_approval')['outcome'] == 'ACCEPTED'
+        finish(r1, attempt(s1, ids['c']))
+        run(r1)
+        assert s1.get('tasks', ids['c'])['disposition'] == 'SATISFIED'
+
+        # 2. Task a fails verification on attempt 1; failed result stays permanently in store['results'].
+        att_a1 = attempt(s1, ids['a'])
+        finish(r1, att_a1)
+        event(r1, att_a1, 'execution_quiet')
+        run(r1)
+        a_after_fail = s1.get('tasks', ids['a'])
+        assert a_after_fail['disposition'] == 'OPEN'
+        assert a_after_fail['repair_needed']['kind'] == 'result_verification_failed'
+        failed_res_id = a_after_fail['result_id']
+        assert s1.get('results', failed_res_id)['verified'] is False
+
+        # Local b is stopped while holding -> make b quiet so all running tasks settle before restart.
+        b_att = attempt(s1, ids['b'])
+        event(r1, b_att, 'execution_quiet')
+        assert r1.stop_task(ctx, 'stop-b', ids['b'], s1.get('tasks', ids['b'])['generation'], 'external_wait')['outcome'] == 'ACCEPTED'
+        run(r1)
+
+        # While a is awaiting rework & b is stopped, barrier must NOT complete; state is WAITING_EXTERNAL.
+        st_mid = r1.convergence_status(ctx, ids['final'])
+        assert st_mid['state'] == 'WAITING_EXTERNAL'
+        assert st_mid['denominator_total'] == 4
+        assert st_mid['denominator_satisfied'] == 1
+        assert s1.get('tasks', ids['final'])['current_attempt'] is None
+        conn1.close()
+
+        # 3. Simulated host restart: fresh Runtime over the SAME SQLite DB & new writer epoch.
+        class RestartNative(FakeNative):
+            async def observe(self, attempt_id):
+                self.observations.append(attempt_id)
+                return {'status': 'NOT_FOUND', 'evidence_ref': 'obs:quiet'}
+
+        conn2 = sqlite3.connect(str(db_path))
+        s2 = Store(conn2)
+        n2 = RestartNative()
+        checks['a_pass'] = True
+        r2 = Runtime(
+            s2, n2, writer_epoch=s2.acquire_writer('w2'),
+            resolve_binding=lambda task: {'resource_capacities': {'cpu': 4}},
+            verifiers={'check': verify}, interval=0.01,
+        )
+        ctx2 = dict(ctx, writer_epoch=r2.writer_epoch)
+
+        # Resume a for rework (failed result row must still remain permanently in results table!).
+        assert r2.resume_task(ctx2, 'rework-a', ids['a'], s2.get('tasks', ids['a'])['revision'])['outcome'] == 'ACCEPTED'
+        run(r2, 3)
+        att_a2 = attempt(s2, ids['a'])
+        assert att_a2 is not None and att_a2['attempt_id'] != att_a1['attempt_id']
+        assert s2.get('results', failed_res_id) is not None  # permanent failure evidence retained
+        finish(r2, att_a2)
+        event(r2, att_a2, 'execution_quiet')
+        run(r2)
+        assert s2.get('tasks', ids['a'])['disposition'] == 'SATISFIED'
+
+        def complete_attempt(rt, st, att, trace_suffix):
+            basis = rt.current_basis(att['attempt_id'])
+            deliveries = [d for d in st.all('deliveries') if d['attempt_id'] == att['attempt_id']]
+            if deliveries:
+                trace = f'trace:{trace_suffix}'
+                event(rt, att, 'step_observed', suffix=trace_suffix, request_trace_id=trace)
+                event(rt, att, 'request_included', suffix=trace_suffix, request_trace_id=trace,
+                      delivery_ids=[d['delivery_id'] for d in deliveries], basis=basis)
+            event(rt, att, 'execution_finished', suffix=trace_suffix,
+                  receipt_id=f'receipt:{att["attempt_id"]}', result_ref=f'artifact:{trace_suffix}',
+                  basis=basis, verified=True)
+            event(rt, att, 'execution_quiet', suffix=trace_suffix)
+
+        # Release hold + resume b -> b finishes -> barrier runs & completes -> COMPLETE!
+        b_now = s2.get('tasks', ids['b'])
+        assert r2.set_hold(ctx2, 'unhold-b', ids['b'], b_now['revision'], b_now.get('hold_revision', 0), False, 'cleared')['outcome'] == 'ACCEPTED'
+        assert r2.resume_task(ctx2, 'resume-b', ids['b'], s2.get('tasks', ids['b'])['revision'])['outcome'] == 'ACCEPTED'
+        run(r2, 3)
+        att_b2 = attempt(s2, ids['b'])
+        assert att_b2 is not None and att_b2['attempt_id'] != b_att['attempt_id']
+        complete_attempt(r2, s2, att_b2, 'b2')
+        run(r2, 3)
+        final_att = attempt(s2, ids['final'])
+        assert final_att is not None
+        complete_attempt(r2, s2, final_att, 'final1')
+        run(r2)
+        assert s2.get('tasks', ids['final'])['goal_satisfied'] is True
+        st_done = r2.convergence_status(ctx2, ids['final'])
+        assert st_done['state'] == 'COMPLETE'
+        assert st_done['denominator_satisfied'] == 4
+
+        # 4. Amending an upstream resets goal_satisfied=False and rebinding lets barrier re-converge.
+        assert r2.amend_task(ctx2, 'amend-a-v2', ids['a'], 1, 'm-amend-a2', {'goal': 'a'})['outcome'] == 'ACCEPTED'
+        assert s2.get('tasks', ids['final'])['goal_satisfied'] is False
+        assert r2.convergence_status(ctx2, ids['final'])['state'] != 'COMPLETE'
+        run(r2, 3)
+        att_a3 = attempt(s2, ids['a'])
+        complete_attempt(r2, s2, att_a3, 'a3')
+        run(r2)
+        assert r2.rebind_dependency_revisions(ctx2, 'rebind-final', ids['final'], s2.get('tasks', ids['final'])['revision'])['outcome'] == 'ACCEPTED'
+        run(r2, 3)
+        final_att2 = attempt(s2, ids['final'])
+        assert final_att2 is not None and final_att2['attempt_id'] != final_att['attempt_id']
+        complete_attempt(r2, s2, final_att2, 'final2')
+        run(r2)
+        assert r2.convergence_status(ctx2, ids['final'])['state'] == 'COMPLETE'
+        conn2.close()
+
+

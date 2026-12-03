@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { posix as path, sep } from 'node:path';
 const manifest = JSON.parse(await readFile('web/shell/import-manifest.json', 'utf8'));
 const sha = value => createHash('sha256').update(value).digest('hex');
 test('original CSS and reviewed workspace body match recorded baselines', async () => {
@@ -19,4 +20,35 @@ test('every original data-act switch action remains wired and mapped', async () 
     assert.ok(mapping.some(row => row.action === action), action);
   }
   assert.equal(manifest.original_actions.length, 86);
+});
+
+test('shell and feature module dependencies match the manifest and resolve locally', async () => {
+  const references = [
+    /^[ \t]*import\s*(?:[^;'"]+?\s+from\s*)?(['"])([^'"\r\n]+)\1/gm,
+    /^\s*export\s+(?:\{[^}]*\}|\*(?:\s+as\s+\w+)?)\s+from\s+(['"])([^'"\r\n]+)\1/gm,
+    /\bimport\s*\(\s*(['"])([^'"\r\n]+)\1/g,
+  ];
+  // Enterprise's computed import receives module paths through these calls.
+  const enterpriseLoads = /\b(?:load\s*\(\s*|mount\s*\(\s*['"][^'"]+['"]\s*,\s*)(['"])([^'"\r\n]+)\1/g;
+  const observed = {};
+  for (const directory of ['web/shell', 'web/features']) {
+    for (const entry of await readdir(directory, { recursive: true })) {
+      if (!/\.m?js$/.test(entry) || /(?:^|\/)tests\/|\.test\.m?js$/.test(entry.split(sep).join("/"))) continue;
+      const file = path.join(directory, entry.split(sep).join('/'));
+      const source = await readFile(file, 'utf8');
+      const patterns = file === 'web/shell/enterprise.js' ? [...references, enterpriseLoads] : references;
+      const specifiers = [...new Set(patterns.flatMap(pattern =>
+        Array.from(source.matchAll(pattern), match => match[2])))].sort();
+      if (specifiers.length) observed[file] = specifiers;
+      for (const specifier of specifiers) {
+        const isWebAbsolute = specifier.startsWith('/web/');
+        assert.ok(isWebAbsolute || specifier.startsWith('./') || specifier.startsWith('../'), `${file}: ${specifier}`);
+        const target = isWebAbsolute ? path.normalize(specifier.slice(1))
+          : path.normalize(path.join(path.dirname(file), specifier));
+        assert.ok(target.startsWith('web/'), `${file}: ${specifier} leaves web/`);
+        assert.ok((await stat(target)).isFile(), `${file}: ${specifier} must resolve to a file`);
+      }
+    }
+  }
+  assert.deepEqual(observed, manifest.module_dependencies);
 });

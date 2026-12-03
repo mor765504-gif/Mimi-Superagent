@@ -403,6 +403,52 @@ class SubprocessRoundTripCoreTest(unittest.TestCase):
         self.assertEqual(payload["status"], "unavailable")
         self.assertEqual(payload["error"], "core_unreachable")
 
+    def test_tools_list_over_subprocess_with_no_core_returns_jsonrpc_error_not_empty(self):
+        # Core unreachable during tools/list must return JSON-RPC error, never result.tools=[]
+        responses = self._run([{"jsonrpc": "2.0", "id": 11, "method": "tools/list"}])
+        self.assertEqual(len(responses), 1)
+        self.assertIn("error", responses[0])
+        self.assertNotIn("result", responses[0])
+        self.assertEqual(responses[0]["error"]["message"], "core_unreachable")
+
+    def test_tools_list_distinguishes_core_error_from_healthy_empty_catalog(self):
+        # 1) CoreError on tool_discovery -> JSON-RPC error
+        err_server = _FakeCoreServer(
+            self.sock_path,
+            lambda req: p.make_response(req["id"], error_code="INTERNAL", message="boom"),
+        )
+        try:
+            d = srv.CoreDispatcher(self.sock_path, timeout=2)
+            resp = srv.handle_message({"jsonrpc": "2.0", "id": 12, "method": "tools/list"}, d)
+        finally:
+            err_server.close()
+        self.assertIn("error", resp)
+        self.assertNotIn("result", resp)
+        self.assertIn("core_error: INTERNAL", resp["error"]["message"])
+
+        # 2) Healthy empty tool_discovery -> result.tools == []
+        empty_sock = os.path.join(self.tmpdir, "core-empty.sock")
+        empty_server = _FakeCoreServer(
+            empty_sock,
+            lambda req: p.make_response(req["id"], []),
+        )
+        try:
+            d_empty = srv.CoreDispatcher(empty_sock, timeout=2)
+            resp_empty = srv.handle_message({"jsonrpc": "2.0", "id": 13, "method": "tools/list"}, d_empty)
+        finally:
+            empty_server.close()
+        self.assertNotIn("error", resp_empty)
+        self.assertEqual(resp_empty["result"], {"tools": []})
+
+    def test_four_inventory_descriptions_distinguish_tasks_schedule_managed_and_todo(self):
+        by_name = {s["name"]: s["description"] for s in srv.TOOL_SPECS}
+        self.assertIn("get_schedule", by_name["get_tasks"])
+        self.assertIn("mimi_list_tasks", by_name["get_tasks"])
+        self.assertIn("todo_list", by_name["get_tasks"])
+        self.assertIn("get_tasks", by_name["get_schedule"])
+        self.assertIn("mimi_list_tasks", by_name["get_schedule"])
+        self.assertIn("todo_list", by_name["get_schedule"])
+
 
 if __name__ == "__main__":
     unittest.main()

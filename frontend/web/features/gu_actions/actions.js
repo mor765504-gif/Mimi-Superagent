@@ -1,6 +1,17 @@
 // U14 action semantics. U13 alone validates markup and owns state/expressions.
+// Plain-text projection delegates to the shared pure V17M-W06 semantic projector.
+import {
+ PLAIN_PROJECTION_VERSION,
+ projectBlockPlainText,
+ projectMessagePlainText,
+} from '../../shared/genui/plain-projector.js';
+export { PLAIN_PROJECTION_VERSION };
 const clone=value=>structuredClone(value);
 const keyOf=e=>JSON.stringify([e.session_id,e.message_id,e.block_id,e.action_key]);
+const sigOf=e=>JSON.stringify([e.session_id,e.message_id,e.block_id,e.state_revision,e.action_key,e.kind]);
+export function buildControlRequestKey({session_id,message_id,block_id,state_revision,act,name,value}) {
+ return JSON.stringify([String(session_id||''),String(message_id||''),String(block_id||''),Number(state_revision??0),String(act||''),String(name||''),value??null]);
+}
 export function enabled(b) {
  return b?.action_ready!==false && b?.actions_enabled===true && b.valid===true && b.closed===true && b.status==='complete';
 }
@@ -12,30 +23,23 @@ export function actionKind(action) {
 export function turnText(turn,state) {
  return `${turn}\n\n当前控件状态：${JSON.stringify(state)}`;
 }
-export function plainBlock(b) {
- const body=(b?.plain_text||b?.raw_markup||'').split('\n').filter(line=>!line.startsWith('可以回我：')&&line!=='（在面板里打开可以直接点）').join('\n').trim();
- if(!enabled(b)) return `${body}\n（本块未成功完成，动作不可用）`;
- const lines=[body];
- for(const [key,action] of Object.entries(b.actions||{})) {
-  try {
-   const kind=actionKind(action);
-   lines.push(kind==='turn'?`可以回复以下完整文字（动作 ${key}）：\n${turnText(action.turn,b.state)}`:`可复制内容（动作 ${key}，不会发送消息）：\n${action.copy}`);
-  } catch {lines.push(`动作 ${key} 声明冲突或缺失，不可执行`)}
- }
- return lines.join('\n\n');
+export function plainBlock(b,options={}) {
+ return projectBlockPlainText(b,{includeActions:true,...options});
 }
 export function createActionController({getBlock,authorize,submit,lookup,writeText,notify=()=>{}}) {
- const entries=new Map();
+ const entries=new Map(), byRequestKey=new Map();
  async function reconcile(entry) {
   try { const receipt=await lookup(entry.envelope);entry.receipt=receipt;return receipt; }
   catch(error) {entry.receipt={status:'unknown',error:error.message};return entry.receipt}
  }
  async function execute(envelope) {
-  const entry={envelope};entries.set(keyOf(envelope),entry);
+  const entry={envelope,sig:sigOf(envelope)};
+  entries.set(keyOf(envelope),entry);
+  byRequestKey.set(envelope.request_key,entry);
   entry.promise=(async()=>{
    try {entry.receipt=await submit(envelope);return entry.receipt}
    catch(error){
-    if(error.status>=400&&error.status<500){entries.delete(keyOf(envelope));throw error}
+    if(error.status>=400&&error.status<500){entries.delete(keyOf(envelope));byRequestKey.delete(envelope.request_key);throw error}
     entry.error=error;return reconcile(entry)
    }
   })();
@@ -48,15 +52,29 @@ export function createActionController({getBlock,authorize,submit,lookup,writeTe
    if(!authorize(d.sessionId)) throw new Error('当前身份无权操作此会话');
    const b=getBlock(d.sessionId,d.messageId,d.blockId);
    if(!enabled(b)) throw new Error('生成尚未成功完成或 UI 校验失败');
+   if(b.session_id && b.session_id!==d.sessionId) throw new Error('当前身份无权操作此会话');
    if(!Number.isSafeInteger(Number(d.stateRevision))||Number(d.stateRevision)!==b.state_revision) throw new Error('控件状态已更新，请使用当前按钮');
    const action=b.actions?.[d.k],kind=actionKind(action);
+   const defaultReqKey=JSON.stringify([b.session_id,b.message_id,b.block_id,b.state_revision,d.k,kind]);
+   const explicitReqKey=typeof payload.request_key==='string'&&payload.request_key.trim()?payload.request_key.trim():(typeof d.requestKey==='string'&&d.requestKey.trim()?d.requestKey.trim():null);
    const envelope={kind,session_id:b.session_id,message_id:b.message_id,block_id:b.block_id,state_revision:b.state_revision,action_key:d.k,
-    request_key:JSON.stringify([b.session_id,b.message_id,b.block_id,b.state_revision,d.k,kind])};
+    request_key:explicitReqKey||defaultReqKey};
+   const sig=sigOf(envelope);
+   const existingByReq=byRequestKey.get(envelope.request_key);
+   if(existingByReq && existingByReq.sig!==sig) {
+    throw Object.assign(new Error('请求幂等键冲突'),{status:409,code:'REQUEST_KEY_CONFLICT'});
+   }
    if(kind==='copy') {
-    try{await writeText(action.copy);notify('已复制');return {...envelope,status:'copied'}}
+    if(existingByReq?.receipt?.status==='copied') return existingByReq.receipt;
+    try{
+     await writeText(action.copy);notify('已复制');
+     const copied={...envelope,status:'copied'};
+     byRequestKey.set(envelope.request_key,{envelope,sig,receipt:copied});
+     return copied;
+    }
     catch(error){notify('复制失败：'+error.message);throw error}
    }
-   const prior=entries.get(keyOf(envelope));
+   const prior=existingByReq||entries.get(keyOf(envelope));
    if(prior?.promise) return prior.promise;
    if(prior && ['unknown','sending','pending'].includes(prior.receipt?.status)) return reconcile(prior);
    if(prior?.envelope.state_revision===b.state_revision) return prior.receipt;
@@ -134,11 +152,6 @@ export function createControlQueue({write}) {
  };
 }
 
-export function recordText(record) {
- if(Array.isArray(record.segments)) {
-  return record.segments.map(segment=>segment.kind==='ui'
-   ? plainBlock(record.blocks.find(b=>b.block_id===segment.block_id))+(record.content.slice(segment.start,segment.end).endsWith('\n')?'\n':'')
-   : record.content.slice(segment.start,segment.end)).join('');
- }
- return [record.text||'',...(record.blocks||[]).map(plainBlock)].filter(Boolean).join('\n\n');
+export function recordText(record,options={}) {
+ return projectMessagePlainText(record,{includeActions:true,...options});
 }

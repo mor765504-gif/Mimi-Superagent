@@ -28,6 +28,13 @@ from .seam01 import (
     StreamingRestorer,
     build_seam01_hook,
 )
+from .egress import (
+    PrivacyProtectedAsyncHttpxTransport,
+    PrivacyProtectedHttpxTransport,
+    ProductPrivacyController,
+    build_product_privacy_hook,
+    install_outbound_provider_privacy_guard,
+)
 
 __all__ = [
     "DEFAULT_PRESIDIO_LABELS",
@@ -41,7 +48,10 @@ __all__ = [
     "MimiPrivacyHook",
     "PREFIX",
     "PiighostDetector",
+    "PrivacyProtectedAsyncHttpxTransport",
+    "PrivacyProtectedHttpxTransport",
     "PrivacyRefusal",
+    "ProductPrivacyController",
     "SECRET_LABELS",
     "SSEStreamRestorer",
     "SafeStreamDecoder",
@@ -51,6 +61,8 @@ __all__ = [
     "Vault",
     "build_detector",
     "build_presidio_analyzer",
+    "build_product_privacy_hook",
     "build_seam01_hook",
+    "install_outbound_provider_privacy_guard",
     "stream_decoder",
 ]

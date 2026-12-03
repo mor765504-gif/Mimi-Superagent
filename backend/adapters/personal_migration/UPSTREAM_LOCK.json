@@ -1,0 +1,86 @@
+{
+  "schema_version": "v18-migration-upstream-lock/1",
+  "pinned_at": "2026-12-01T04:15:00Z",
+  "upstreams": {
+    "hermes_agent_core": {
+      "repo": "https://github.com/NousResearch/hermes-agent",
+      "tag": "canary.20261201T024413Z-v0.23.5",
+      "commit": "68a579f098e57b22e4b7d768735af81cd8246059",
+      "license": "MIT",
+      "inspected_paths": [
+        "plugin-catalog/agent-importers.yaml",
+        "hermes_cli/setup_agent_import.py",
+        "LICENSE"
+      ]
+    },
+    "hermes_agent_importers": {
+      "repo": "https://github.com/NousResearch/hermes-official-plugins",
+      "subdir": "agent-importers",
+      "version": "1.2.3",
+      "catalog_pinned_commit": "f814c83d070944b376f44f16b20379867d64cef3d4b",
+      "inspected_head_commit": "6620f7ca295d86cc622e9dc4d5817fd5a695297f",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2026 Nous Research",
+      "adapted_modules": [
+        "agent-importers/importer.py",
+        "agent-importers/sync.py",
+        "agent-importers/openclaw.py",
+        "agent-importers/grok_bot.py",
+        "agent-importers/skills/openclaw-migration/scripts/openclaw_to_hermes.py"
+      ],
+      "supported_sources": [
+        "openclaw",
+        "claude-code",
+        "codex",
+        "cursor",
+        "grok-bot"
+      ],
+      "verification_status": {
+        "openclaw": "fixture_verified",
+        "claude-code": "fixture_verified",
+        "codex": "fixture_verified",
+        "cursor": "fixture_verified",
+        "grok-bot": "fixture_verified",
+        "local_host_notes": "Local ~/.hermes runtime files observed on host; live external OpenClaw/Claude Code/Codex/Cursor/Grok Bot desktop binaries are not installed on this host, so importer behavior is verified against realistic exported fixtures derived from upstream schemas."
+      }
+    },
+    "librechat_conversation_importers": {
+      "repo": "https://github.com/danny-avila/LibreChat",
+      "subdir": "api/server/utils/import",
+      "commit": "b59574c6a65270b08475bd3abaa23d1dcabb312d",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2026 LibreChat",
+      "adapted_modules": [
+        "api/server/utils/import/importers.js"
+      ],
+      "supported_formats": [
+        "chatgpt",
+        "claude"
+      ],
+      "verification_status": {
+        "chatgpt": "fixture_verified",
+        "claude": "fixture_verified",
+        "local_host_notes": "Verified against upstream LibreChat ChatGPT fixture structures and realistic Claude conversation export fixtures."
+      }
+    },
+    "google_takeout_gemini": {
+      "origin": "Mimi built-in Google Takeout Gemini parser",
+      "license": "MIT",
+      "supported_formats": [
+        "my_activity_json",
+        "my_activity_html",
+        "gemini_takeout_json"
+      ],
+      "verification_status": {
+        "gemini": "fixture_verified"
+      }
+    },
+    "quick_memory_import": {
+      "origin": "Mimi Quick Memory text extractor & 4-layer memory classifier",
+      "license": "MIT",
+      "verification_status": {
+        "quick_memory": "fixture_verified"
+      }
+    }
+  }
+}

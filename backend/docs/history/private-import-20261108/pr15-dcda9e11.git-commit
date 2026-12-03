@@ -1,0 +1,10 @@
+tree b1ac3d615f1d3fe6d7bb2cb226b484ba5ca37f6c
+parent 71411e03ba9e4b18139a669d116b6dd5e5249d0e
+author Jeon_runca1 <mor765504@gmail.com> 1794087202 +0800
+committer Jeon_runca1 <mor765504@gmail.com> 1794087202 +0800
+
+test: expose bounded Python traceback diagnostics for MCP join
+
+Report allowlisted exception types and stack locations from the failed join fixture and Core child logs. Keep raw log values private and preserve all mandatory stages, timeouts, authorization checks and exit statuses.
+
+Add five regression tests for startup diagnostics, child failures, redaction, bounded output and chained cleanup errors. Local root suite: 82 tests passed; existing join diagnostic suite: 4 tests passed. Full local integration remains blocked by the environment's AF_UNIX restriction. This diagnostic change does not claim to fix the original CI join failure.

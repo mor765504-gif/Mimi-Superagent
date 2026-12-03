@@ -1,0 +1,25 @@
+# Local WPE runtime. Start with limactl start deploy/lima/mimi-v18-guest.yaml.
+vmType: vz
+arch: aarch64
+cpus: 2
+memory: 2GiB
+disk: 6GiB
+mounts: []
+portForwards:
+- guestPortRange: [1, 65535]
+  proto: any
+  ignore: true
+containerd:
+  system: false
+  user: false
+images:
+- location: https://cloud.debian.org/images/cloud/forky/daily/20261130-2678/debian-14-generic-arm64-daily-20261130-2678.qcow2
+  arch: aarch64
+  digest: sha512:78cab17a08f7aa022879c39550e3de52578371118735a9359bcab51bc53d3f9779c27655dcb262f3ea2c6eb24c6d5cecc191eaff7a2034c5292949335547b913
+provision:
+- mode: system
+  script: |
+    #!/bin/sh
+    set -eu
+    apt-get -o Acquire::Retries=2 update -qq
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wpewebkit-webdriver libwpewebkit-2.0-1 libgl1-mesa-dri libwpebackend-fdo-1.0-1 libgles2 fonts-noto-cjk

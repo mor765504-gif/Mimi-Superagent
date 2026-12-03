@@ -18,6 +18,7 @@ import stat
 import tempfile
 import time
 import uuid
+from urllib.parse import quote_from_bytes
 
 from assisthub_core import backup, contracts
 
@@ -34,6 +35,7 @@ MAX_TABLES = 256
 FULL_DOMAINS = ('mail', 'spool', 'memory', 'multimodal', 'calendar', 'product', 'delivery')
 _SHA = re.compile(r'[0-9a-f]{64}')
 _TABLE = re.compile(r'[A-Za-z_][A-Za-z0-9_]{0,127}')
+_SQLITE_SIDECARS = ('-wal', '-shm', '-journal')
 
 
 def _report(state='failed', **facts):
@@ -103,7 +105,8 @@ def _scan(path, *, limit=MAX_FILE_BYTES, content=False):
 def _database(path):
     path = _safe(path)
     started = time.monotonic()
-    with closing(sqlite3.connect(path.as_uri()+'?mode=ro&immutable=1', uri=True, timeout=1)) as conn:
+    uri = path.as_uri() + '?mode=ro&immutable=1'
+    with closing(sqlite3.connect(uri, uri=True, timeout=1)) as conn:
         conn.execute('PRAGMA query_only=ON')
         conn.execute('PRAGMA trusted_schema=OFF')
         conn.set_progress_handler(lambda: time.monotonic()-started > 20, 1000)
@@ -156,6 +159,8 @@ def _inspect(snapshot_dir):
     hashes = {'manifest.json': manifest_hash}
     hashes['core.db'], size, _ = _scan(root/'core.db')
     total += size
+    if total > MAX_PACKAGE_BYTES:
+        raise ValueError('core_snapshot_size_limit')
     for sha in manifest['blobs']:
         digest, size, _ = _scan(blobs/sha)
         total += size
@@ -201,15 +206,23 @@ def _trust(root, fence):
     return stamp, {str(p): v[0] for p, v in paths.items()}
 
 
+def _require_no_sidecars(db):
+    for suffix in _SQLITE_SIDECARS:
+        try:
+            db.with_name(db.name + suffix).lstat()
+        except FileNotFoundError:
+            continue
+        raise ValueError('core_source_journal_unresolved')
+
+
 def _source(root):
     db, blobs = _safe(root/'data/core.sqlite3'), _directory(root/'data/blobs')
-    if any(c in str(db) for c in ('?', '#', '%')):
-        raise ValueError('core_backup_uri_path_unsupported')
-    if any(_safe(Path(str(db)+suffix)).exists() for suffix in ('-wal', '-shm', '-journal')):
-        raise ValueError('core_source_journal_unresolved')
-    hashes = {'data/core.sqlite3': _scan(db)[0]}
+    _require_no_sidecars(db)
+    digest, total, _ = _scan(db)
+    if total > MAX_PACKAGE_BYTES:
+        raise ValueError('core_snapshot_size_limit')
+    hashes = {'data/core.sqlite3': digest}
     data = _database(db)
-    total = db.stat().st_size
     for sha in data['blobs']:
         digest, size, _ = _scan(blobs/sha)
         if digest != sha:
@@ -218,7 +231,29 @@ def _source(root):
         if total > MAX_PACKAGE_BYTES:
             raise ValueError('core_snapshot_size_limit')
         hashes['data/blobs/'+sha] = digest
+    _require_no_sidecars(db)
     return data, hashes
+
+
+class _SQLiteBackupPath(os.PathLike):
+    """Adapt Core's URI interpolation while preserving its filesystem checks."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def __fspath__(self):
+        return os.fspath(self.path)
+
+    def __str__(self):
+        return quote_from_bytes(os.fsencode(self.path), safe='/')
+
+
+def _backup_source(path):
+    path = _safe(path)
+    # Core builds file:<str(path)>?mode=ro. Path(path) is also used to locate
+    # the original inode and its Memory controls before opening SQLite.
+    adapted = _SQLiteBackupPath(path)
+    return path if str(adapted) == os.fspath(path) else adapted
 
 
 def _destination(path, source):
@@ -228,6 +263,9 @@ def _destination(path, source):
     _directory(path.parent)
     if path.exists():
         raise ValueError('recovery_target_exists')
+    # Lexically distinct paths can name the same directory on macOS volumes.
+    if any(parent.samefile(source) for parent in path.parents):
+        raise ValueError('isolated_destination_required')
     return path
 
 
@@ -253,8 +291,8 @@ def _outputs(root, refs, owned, *, db='core.db', manifest=True):
 
 
 def _sqlite_sidecars(db, owned):
-    for suffix in ('-wal', '-shm', '-journal'):
-        _remember(Path(str(db)+suffix), owned)
+    for suffix in _SQLITE_SIDECARS:
+        _remember(db.with_name(db.name + suffix), owned)
 
 
 def _cleanup(owned):
@@ -345,7 +383,7 @@ def _backup_core(root, destination, *, fence, core_locked=False, memory_contract
                 _remember(seed, seed_owned)
             try:
                 if bound is None:
-                    backup.snapshot(seed, root/'data/blobs', stage)
+                    backup.snapshot(_backup_source(seed), root/'data/blobs', stage)
                 else:
                     # The guard is bound to the ORIGINAL DB, never the hard-link seed.
                     memory_contract.snapshot(root/'data/core.sqlite3', root/'data/blobs', stage)
@@ -426,11 +464,11 @@ def _restore_core_isolated(snapshot_dir, target_root, *, memory_contract=None, p
             _sqlite_sidecars(stage/'core.db', stage_owned)
         if restored is not True:
             raise ValueError('core_restore_failed')
-        controls = _memory_outputs(memory_contract, target/'data/core.sqlite3')
         # A False/raised Core restore does not attest ownership of a target another
         # writer created. Core already cleans its own failed copies; preserve all
         # remaining unclaimed targets instead of adopting them during cleanup.
         _outputs(target/'data', refs, owned, db='core.sqlite3', manifest=False)
+        controls = _memory_outputs(memory_contract, target/'data/core.sqlite3')
         os.chmod(target/'data/blobs', 0o700)
         for path in (target/'data/core.sqlite3', *(target/'data/blobs'/s for s in refs)):
             os.chmod(_safe(path), 0o600)
@@ -474,7 +512,7 @@ class CoreMemoryContract:
 
     def snapshot(self, db, blobs, destination):
         guard = self.bound_guard(db)
-        return backup.snapshot(db, blobs, destination, recovery_guard=guard)
+        return backup.snapshot(_backup_source(db), blobs, destination, recovery_guard=guard)
 
     def source_guard(self, db, blobs):
         guard = self.bound_guard(db)

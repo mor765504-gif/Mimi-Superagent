@@ -99,10 +99,11 @@ class HostTest(unittest.TestCase):
   with self.assertRaises(BrowserHostError) as e:self.call('frame',dict(handle=h,generation=1))
   self.assertEqual(e.exception.status,503)
  def test_cancelled_agent_effect_marks_authority_unknown(self):
+  _,obs=asyncio.run_coroutine_threadsafe(self.service.agent_call(principal='p',profile='q',session_id='s',reference=self.ref,operation='screenshot',payload={}),self.loop).result(3)
   entered=threading.Event()
   async def blocked(key):entered.set();await asyncio.Event().wait()
   self.engine.key=blocked
-  future=asyncio.run_coroutine_threadsafe(self.service.agent_call(principal='p',profile='q',session_id='s',reference=self.ref,operation='key',payload={'key':'A'}),self.loop)
+  future=asyncio.run_coroutine_threadsafe(self.service.agent_call(principal='p',profile='q',session_id='s',reference=self.ref,operation='key',payload={'key':'A','observation_id':obs['observation_id']}),self.loop)
   self.assertTrue(entered.wait(2));future.cancel()
   async def status():
    for _ in range(100):
@@ -183,13 +184,40 @@ class HostTest(unittest.TestCase):
 
  def test_agent_navigation_uses_same_authority_and_ownership(self):
   async def go(ref):return await self.service.agent_call(principal='p',profile='q',session_id='s',reference=ref,operation='navigate',payload={'url':'https://fixture.invalid'})
-  result,_=asyncio.run_coroutine_threadsafe(go(self.ref),self.loop).result(3)
-  self.assertEqual(result['outcome'],'success');self.assertEqual(self.engine.calls,[('navigate',self.thread.ident,'https://fixture.invalid')])
+  result,receipt=asyncio.run_coroutine_threadsafe(go(self.ref),self.loop).result(3)
+  self.assertEqual(result['outcome'],'success')
+  self.assertEqual((receipt['operation'],receipt['confirmed']),('navigate',True))
+  self.assertEqual(self.engine.calls,[('frame',self.thread.ident),('navigate',self.thread.ident,'https://fixture.invalid'),('frame',self.thread.ident)])
   handle=self.call('open',{'session_id':'s'})['handle'];current=self.call('takeover',dict(handle=handle,generation=1))
   ref=asyncio.run_coroutine_threadsafe(self.authority.query(),self.loop).result(3)['session']
   with self.assertRaises(BrowserHostError) as e:asyncio.run_coroutine_threadsafe(go(ref),self.loop).result(3)
-  self.assertEqual(e.exception.status,403);self.assertEqual(len(self.engine.calls),1)
+  self.assertEqual(e.exception.status,403);self.assertEqual(len(self.engine.calls),3)
   self.assertEqual(current['generation'],2)
+
+ def test_handle_navigate_respects_ownership_handoff_and_validation(self):
+  a=self.call('open',{'session_id':'s'});b=self.call('open',{'session_id':'s'})
+  # Agent ownership allows handle navigate at current generation
+  nav1=self.call('navigate',{'handle':a['handle'],'generation':1,'url':'https://example.test/one'})
+  self.assertEqual((nav1['generation'],nav1['control'],nav1['status']),(1,'agent','confirmed'))
+  # Invalid URL schemes / whitespace fail closed
+  for bad_url in ('javascript:alert(1)','file:///etc/passwd',' http://example.test','https://'):
+   with self.subTest(bad_url=bad_url),self.assertRaises(BrowserHostError) as err:
+    self.call('navigate',{'handle':a['handle'],'generation':1,'url':bad_url})
+   self.assertEqual(err.exception.code,'BROWSER_BAD_REQUEST')
+  # Handoff pause blocks handle navigate while under agent control
+  hoff=self.call('handoff_request',{'session_id':'s','reason':'login','target_url':'https://example.test/login'})
+  with self.assertRaises(BrowserHostError) as paused:
+   self.call('navigate',{'handle':a['handle'],'generation':1,'url':'https://example.test/two'})
+  self.assertEqual(paused.exception.code,'HANDOFF_REQUIRED')
+  self.call('handoff_cancel',{'session_id':'s','handoff_id':hoff['handoff_id']})
+  # Takeover by handle a allows a to navigate and denies b
+  owned=self.call('takeover',{'handle':a['handle'],'generation':1})
+  nav2=self.call('navigate',{'handle':a['handle'],'generation':owned['generation'],'url':'https://example.test/three'})
+  self.assertEqual((nav2['generation'],nav2['control']),(2,'self'))
+  with self.assertRaises(BrowserHostError) as denied:
+   self.call('navigate',{'handle':b['handle'],'generation':owned['generation'],'url':'https://example.test/four'})
+  self.assertEqual(denied.exception.code,'BROWSER_DENIED')
+  self.assertEqual([c for c in self.engine.calls if c[0]=='navigate'],[('navigate',self.thread.ident,'https://example.test/one'),('navigate',self.thread.ident,'https://example.test/three')])
  def test_changed_engine_binding_is_latched_unknown(self):
   handle=self.call('open',{'session_id':'s'})['handle'];self.bound.engine=Engine()
   with self.assertRaises(BrowserHostError) as e:self.call('frame',dict(handle=handle,generation=1))

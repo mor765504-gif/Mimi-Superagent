@@ -270,10 +270,411 @@
   ],
   "original_css_length": 86998,
   "original_body_sha256": "14411047748058872f23314ec5aafcc5d6ef42c0c6368eec7fce72ccc5449c92",
-  "reviewed_body_sha256": "f946014f588abcc065737eb8106a58ea8c85a79c5a5f8d06dded14f65754f49e",
-  "reviewed_body_reason": "Reviewed workspace change replaces the embedded personal-name fallback with the neutral Chinese label 你; body structure and layout remain unchanged.",
+  "reviewed_body_sha256": "ed5525e1559ad2175945baff4a66e177579f2b1323f10e88fca7d06860d25d9e",
+  "reviewed_body_reason": "Reviewed workspace body includes the neutral Chinese label 你, the explicit generation-stop button [data-act=\"chat:stop\"], and the roster header .brand-actions class introduced by the sidebar overflow fix.",
   "local_changes": [
     "Visible non-layout mode label",
     "Clipboard success only after completed write"
-  ]
+  ],
+  "module_dependencies": {
+    "web/features/account_auth/feature.js": [
+      "../../shared/i18n.js"
+    ],
+    "web/features/agent_creator/feature.js": [
+      "../../shared/avatar/wanzi.js"
+    ],
+    "web/features/asr/feature.js": [
+      "../../shared/i18n.js",
+      "./capture.js",
+      "./client.js",
+      "./recovery.js"
+    ],
+    "web/features/attachments/feature.js": [
+      "../../shared/dsh_resources/document-preview.js",
+      "../../shared/dsh_resources/mimi-router.js",
+      "../../shared/i18n.js",
+      "../../shared/materials/client.js",
+      "../../shared/materials/links.js"
+    ],
+    "web/features/browser_runtime/feature.js": [
+      "../../shared/browser_runtime/handoff.js",
+      "../../shared/i18n.js",
+      "../../shell/enterprise.js"
+    ],
+    "web/features/chat_feedback/feature.js": [
+      "../../shared/i18n.js"
+    ],
+    "web/features/commercial/feature.js": [
+      "../../shared/i18n.js",
+      "../../shared/workshop/quota.js"
+    ],
+    "web/features/connections/feature.js": [
+      "../../shared/i18n.js"
+    ],
+    "web/features/enterprise_finance/answers.js": [
+      "../../shared/i18n.js",
+      "./exports.js"
+    ],
+    "web/features/enterprise_finance/feature.js": [
+      "../../shell/enterprise.js"
+    ],
+    "web/features/enterprise_finance/materials.js": [
+      "../../shared/i18n.js",
+      "./review.js"
+    ],
+    "web/features/enterprise_finance/upload_import.js": [
+      "../../shared/i18n.js"
+    ],
+    "web/features/enterprise_meetings/actions.js": [
+      "../../shared/i18n.js",
+      "./minutes.js"
+    ],
+    "web/features/enterprise_meetings/feature.js": [
+      "../../shell/enterprise.js"
+    ],
+    "web/features/enterprise_meetings/transcripts.js": [
+      "../../shared/i18n.js",
+      "./player.js"
+    ],
+    "web/features/enterprise_meetings/workspace.js": [
+      "./actions.js",
+      "./intent_store.js"
+    ],
+    "web/features/groups/feature.js": [
+      "../../shared/chat/sides.js",
+      "../../shared/i18n.js"
+    ],
+    "web/features/gu_actions/actions.js": [
+      "../../shared/genui/plain-projector.js"
+    ],
+    "web/features/gu_actions/feature.js": [
+      "../../shared/chat/turn-context.js",
+      "../../shared/genui/renderer.js",
+      "../gu_renderer/feature.js",
+      "./actions.js"
+    ],
+    "web/features/gu_renderer/feature.js": [
+      "../../shared/activity/index.js",
+      "../../shared/genui-state.js",
+      "../../shared/genui/blocks.js",
+      "../../shared/genui/markdown.js",
+      "../../shared/genui/plain-projector.js",
+      "../../shared/genui/renderer.js",
+      "../../shared/genui/templates/apple-maps-client.js",
+      "../../shared/genui/templates/life-apple-cloud.js",
+      "../../shared/i18n.js"
+    ],
+    "web/features/mimi_feed_source/feature.js": [
+      "../../shared/feed/content.js",
+      "../../shared/i18n.js",
+      "./view.js"
+    ],
+    "web/features/mimi_feed_source/view.js": [
+      "../../shared/feed/content.js",
+      "../../shared/i18n.js"
+    ],
+    "web/features/mimi_feed_state/feature.js": [
+      "../../shared/i18n.js"
+    ],
+    "web/features/mimi_goals/feature.js": [
+      "../../shared/i18n.js",
+      "./adapter.js"
+    ],
+    "web/features/mimi_memory/feature.js": [
+      "../../shared/i18n.js",
+      "../personal_migration/index.js"
+    ],
+    "web/features/mimi_profiles/feature.js": [
+      "./progress.js"
+    ],
+    "web/features/mimi_tasks/client.js": [
+      "../../shared/tracking/waiting.js"
+    ],
+    "web/features/mimi_tasks/feature.js": [
+      "../../shared/i18n.js",
+      "./client.js",
+      "./view.js"
+    ],
+    "web/features/mimi_tasks/view.js": [
+      "../../shared/i18n.js",
+      "../../shared/workshop/monitor.js"
+    ],
+    "web/features/mimi_today_brief/copy.js": [
+      "../../shared/i18n.js"
+    ],
+    "web/features/mimi_today_brief/feature.js": [
+      "../../shared/i18n.js",
+      "../../shared/tracking/schedule.js",
+      "./copy.js",
+      "./view.js"
+    ],
+    "web/features/mimi_today_brief/view.js": [
+      "../../shared/i18n.js",
+      "../../shared/tracking/schedule.js",
+      "./copy.js"
+    ],
+    "web/features/notifications/feature.js": [
+      "../../shared/i18n.js"
+    ],
+    "web/features/org_actual/feature.js": [
+      "../../shared/i18n.js",
+      "../../shared/ui/motion.js"
+    ],
+    "web/features/org_formal/feature.js": [
+      "../../shared/i18n.js"
+    ],
+    "web/features/ota/feature.js": [
+      "../../shared/i18n.js"
+    ],
+    "web/features/payment_sandbox/feature.js": [
+      "../../shared/genui/templates/commerce-payment.js",
+      "../../shared/i18n.js"
+    ],
+    "web/features/personal_migration/feature.js": [
+      "../../shared/i18n.js",
+      "../../shared/icons/resolve.js"
+    ],
+    "web/features/personal_migration/index.js": [
+      "./feature.js"
+    ],
+    "web/features/personalization/feature.js": [
+      "../../shared/i18n.js",
+      "../personal_migration/index.js"
+    ],
+    "web/features/personalization/index.js": [
+      "./feature.js"
+    ],
+    "web/features/plugin_apps/activity-bridge.js": [
+      "../../shared/activity/index.js",
+      "../../shared/chat/activity-projector.js",
+      "../../shared/chat/mimi-ui-events.js",
+      "../../shared/genui/artifacts/mcp-apps-bridge.js",
+      "../../shared/workshop/artifacts.js"
+    ],
+    "web/features/plugin_apps/app-container.js": [
+      "../../shared/genui/artifacts/mcp-apps-bridge.js",
+      "../../shared/i18n.js",
+      "../../shared/workshop/artifacts.js"
+    ],
+    "web/features/plugin_apps/index.js": [
+      "../../shared/genui/artifacts/mcp-apps-bridge.js",
+      "./activity-bridge.js",
+      "./app-container.js"
+    ],
+    "web/features/plugins/feature.js": [
+      "../../shared/capabilities/plugin-catalog.js",
+      "../../shared/i18n.js",
+      "../plugin_apps/app-container.js",
+      "./panel.js"
+    ],
+    "web/features/plugins/index.js": [
+      "../../shared/capabilities/plugin-catalog.js",
+      "./feature.js",
+      "./modals.js",
+      "./panel.js"
+    ],
+    "web/features/plugins/modals.js": [
+      "../../shared/capabilities/plugin-catalog.js"
+    ],
+    "web/features/plugins/panel.js": [
+      "../../shared/icons/resolve.js",
+      "./modals.js"
+    ],
+    "web/features/preferences/feature.js": [
+      "../../shared/i18n.js",
+      "../account_auth/feature.js",
+      "../commercial/feature.js",
+      "../ota/feature.js",
+      "../personalization/index.js",
+      "../settings_center/index.js",
+      "../vault/feature.js"
+    ],
+    "web/features/routines_guard/feature.js": [
+      "../../shared/i18n.js",
+      "../../shared/workshop/copy.js",
+      "../../shared/workshop/quota.js"
+    ],
+    "web/features/settings_center/feature.js": [
+      "../../shared/browser_runtime/port.js",
+      "../../shared/browser_runtime/preview.js",
+      "../../shared/i18n.js",
+      "./render.js",
+      "./state.js"
+    ],
+    "web/features/settings_center/index.js": [
+      "./feature.js",
+      "./icons.js",
+      "./state.js"
+    ],
+    "web/features/settings_center/render.js": [
+      "./icons.js",
+      "./state.js"
+    ],
+    "web/features/target_role/conversations.js": [
+      "../../shared/chat/session.js"
+    ],
+    "web/features/target_role/drafts.js": [
+      "../../shared/chat/session.js"
+    ],
+    "web/features/target_role/feature.js": [
+      "../../shared/chat/feedback-context.js",
+      "../../shared/chat/mimi-ui-events.js",
+      "../../shared/chat/multi-agent-card.js",
+      "../../shared/chat/queue.js",
+      "../../shared/chat/send.js",
+      "../../shared/chat/session.js",
+      "../../shared/chat/turn-context.js",
+      "../../shared/genui/blocks.js",
+      "../../shared/genui/templates/map-route.js",
+      "../../shared/genui/templates/mappers.js",
+      "../plugin_apps/index.js",
+      "./activity-panel.js",
+      "./composer-control.js",
+      "./conversations.js",
+      "./drafts.js",
+      "./material-presentation.js"
+    ],
+    "web/features/target_role/material-presentation.js": [
+      "../attachments/feature.js"
+    ],
+    "web/features/vault/feature.js": [
+      "../../shared/i18n.js"
+    ],
+    "web/features/workshop/artifacts.js": [
+      "../../shared/chat/session.js",
+      "../../shared/chat/turn-context.js",
+      "../../shared/workshop/artifacts.js"
+    ],
+    "web/features/workshop_accept/actions.js": [
+      "../../shared/i18n.js",
+      "./adapter.js"
+    ],
+    "web/features/workshop_accept/feature.js": [
+      "../../shared/i18n.js",
+      "./actions.js"
+    ],
+    "web/features/workshop_deliver/feature.js": [
+      "../../shared/i18n.js",
+      "../../shared/workshop/artifacts.js"
+    ],
+    "web/features/workshop_flags/feature.js": [
+      "../../shared/i18n.js"
+    ],
+    "web/features/workshop_hold_stop/feature.js": [
+      "../../shared/i18n.js",
+      "../../shared/workshop/copy.js",
+      "../../shared/workshop/monitor.js",
+      "../../shared/workshop/workers.js"
+    ],
+    "web/features/workshop_redo/feature.js": [
+      "../../shared/i18n.js",
+      "../../shared/ui/motion.js",
+      "../../shared/workshop/collect.js",
+      "../../shared/workshop/copy.js",
+      "../../shared/workshop/tasks.js"
+    ],
+    "web/shell/capability-center.js": [
+      "../features/connections/feature.js",
+      "../features/plugins/index.js",
+      "../features/plugins/modals.js",
+      "../features/plugins/panel.js",
+      "../shared/capabilities/catalog.js",
+      "../shared/i18n.js",
+      "../shared/icons/resolve.js"
+    ],
+    "web/shell/enterprise.js": [
+      "../features/attachments/feature.js",
+      "../features/enterprise_finance/answers.js",
+      "../features/enterprise_finance/materials.js",
+      "../features/enterprise_finance/upload_import.js",
+      "../features/enterprise_meetings/actions.js",
+      "../features/enterprise_meetings/intent_store.js",
+      "../features/enterprise_meetings/transcripts.js",
+      "../features/enterprise_meetings/workspace.js",
+      "../shared/browser_runtime/producer.js",
+      "../shared/i18n.js",
+      "./enterprise-surface.js"
+    ],
+    "web/shell/feature-registry.generated.js": [
+      "/web/features/approval/feature.js",
+      "/web/features/asr/feature.js",
+      "/web/features/attachments/feature.js",
+      "/web/features/browser_runtime/feature.js",
+      "/web/features/chat_feedback/feature.js",
+      "/web/features/connections/feature.js",
+      "/web/features/enterprise_finance/feature.js",
+      "/web/features/enterprise_meetings/feature.js",
+      "/web/features/groups/feature.js",
+      "/web/features/gu_actions/feature.js",
+      "/web/features/gu_renderer/feature.js",
+      "/web/features/mimi_feed_source/feature.js",
+      "/web/features/mimi_feed_state/feature.js",
+      "/web/features/mimi_goals/feature.js",
+      "/web/features/mimi_memory/feature.js",
+      "/web/features/mimi_tasks/feature.js",
+      "/web/features/mimi_today_brief/feature.js",
+      "/web/features/notifications/feature.js",
+      "/web/features/org_actual/feature.js",
+      "/web/features/org_formal/feature.js",
+      "/web/features/preferences/feature.js",
+      "/web/features/routines_guard/feature.js",
+      "/web/features/target_role/feature.js",
+      "/web/features/workshop_accept/feature.js",
+      "/web/features/workshop_deliver/feature.js",
+      "/web/features/workshop_flags/feature.js",
+      "/web/features/workshop_hold_stop/feature.js",
+      "/web/features/workshop_redo/feature.js"
+    ],
+    "web/shell/main.js": [
+      "../features/agent_creator/feature.js",
+      "../features/asr/feature.js",
+      "../features/commercial/feature.js",
+      "../features/mimi_profiles/feature.js",
+      "../features/payment_handoff/feature.js",
+      "../features/payment_sandbox/feature.js",
+      "../features/plugin_apps/index.js",
+      "../shared/activity/index.js",
+      "../shared/browser_runtime/handoff.js",
+      "../shared/genui/artifacts/index.js",
+      "../shared/genui/media/index.js",
+      "../shared/genui/research/index.js",
+      "../shared/genui/templates/index.js",
+      "../shared/http.js",
+      "../shared/i18n.js",
+      "../shared/icons/resolve.js",
+      "../shared/motion/opening-splash.js",
+      "../shared/ui/motion.js",
+      "./capability-center.js",
+      "./enterprise-surface.js",
+      "./enterprise.js",
+      "./feature-registry.generated.js",
+      "./overview.js",
+      "./prototype.js",
+      "./runtime.js"
+    ],
+    "web/shell/overview.js": [
+      "../features/personal_migration/index.js",
+      "../shared/i18n.js",
+      "../shared/icons/resolve.js",
+      "../shared/ui/motion.js"
+    ],
+    "web/shell/prototype.js": [
+      "../features/asr/feature.js",
+      "../shared/avatar/wanzi.js",
+      "../shared/dsh_resources/mimi-router.js",
+      "../shared/genui/templates/apple-maps-client.js",
+      "../shared/i18n.js",
+      "../shared/icons/filetype.js",
+      "../shared/icons/resolve.js",
+      "../shared/ui/motion.js",
+      "../shared/ui/thread-scroll.js",
+      "../shared/workshop/tasks.js",
+      "./mascot-motion.js",
+      "./overview.js"
+    ],
+    "web/shell/runtime.js": [
+      "../shared/ui/events.js",
+      "./action-map.js"
+    ]
+  }
 }

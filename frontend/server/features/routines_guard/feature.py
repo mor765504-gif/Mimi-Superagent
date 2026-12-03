@@ -36,7 +36,16 @@ def register(app):
     @app.route('GET', '/api/features/routines_guard/usage')
     def usage(request):
         try:
-            return service(request).usage(request.auth)
+            payload = service(request).usage(request.auth)
+            metering = app.services.get('hosted_metering')
+            if metering is not None and isinstance(payload, dict) and 'hosted_balance' not in payload:
+                try:
+                    bal = metering.balance_readback(request.auth) if hasattr(metering, 'balance_readback') else None
+                except Exception:
+                    bal = {'billing_mode': 'unknown', 'balance_usd': None, 'currency': None, 'status': 'unknown'}
+                if isinstance(bal, dict):
+                    payload = {**payload, 'hosted_balance': bal}
+            return payload
         except Exception as error:
             if hasattr(error, 'code') and hasattr(error, 'status'):
                 raise ApiError(error.status, error.code, str(error)) from error

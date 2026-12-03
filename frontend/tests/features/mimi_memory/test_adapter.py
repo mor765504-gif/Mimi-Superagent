@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT/'.local/backend/core')]
+sys.path[:0] = [str(ROOT), str(ROOT.parent), str(ROOT.parent / 'core')]
 from assisthub_core.store import Store
 from assisthub_core.memory_service import MemoryService, bind_host_memory
 
@@ -140,6 +140,57 @@ class AdapterTests(unittest.TestCase):
     def test_missing_authority_is_not_fixture_success(self):
         self.host.services.clear()
         self.assertEqual(self.call('snapshot')[0], 503)
+
+    def test_sensitive_values_never_reach_core_memory_or_receipts(self):
+        pan = '4242  4242  4242  4242'
+        cvv = '937'
+        key = 'sk-test-syntheticcanary1234567890'
+        short_key = 'abc123'
+        result = self.remember(summary=f'Prefer mint. {pan}; CVV: {cvv}; {key}; SERVICE_API_KEY="{short_key}"')
+        self.assertTrue(result['receipt']['applied'])
+        self.assertEqual(result['snapshot']['facts'][0]['summary'],
+                         'Prefer mint. [REDACTED]; [REDACTED]; [REDACTED]; [REDACTED]')
+        for table in ('context_items', 'context_events'):
+            self.assertEqual(self.store.conn.execute(f'SELECT summary FROM {table}').fetchone()[0],
+                             result['snapshot']['facts'][0]['summary'])
+        for canary in (pan, cvv, key, short_key):
+            self.assertNotIn(canary, result['receipt']['context']['summary'])
+
+    def test_secret_identifiers_are_rejected_before_any_write(self):
+        for field, value in [('subject_key', 'CVV:937'), ('request_key', '4242424242424242')]:
+            status, error = self.remember(**{field: value})
+            self.assertEqual((status, error['error']['code']), (400, 'SENSITIVE_IDENTIFIER'))
+            self.assertNotIn(value, str(error))
+        self.assertEqual(self.call('snapshot')['facts'], [])
+        self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM context_events').fetchone()[0], 0)
+
+    def test_memory_import_redacts_before_truncation_and_deduplicates_sanitized_text(self):
+        canary = 'sk-test-syntheticcanary1234567890'
+        text = 'x' * 462 + ' ' + canary + ' end'
+        entries = [{'summary': text}, {'summary': text}]
+        result = self.backend.import_four_layer_memories(AUTH, entries, migration_id='test-import')
+        self.assertEqual(len(result['imported']), 1)
+        self.assertEqual(len(result['deduplicated']), 1)
+        saved = result['imported'][0]['summary']
+        self.assertIn('[REDACTED]', saved)
+        self.assertEqual(self.call('snapshot')['facts'][0]['summary'], saved)
+        self.assertFalse('sk-test-' in '\n'.join(self.store.conn.iterdump()))
+        self.assertNotIn('sk-test-', str(result))
+
+    def test_memory_import_stops_on_unconfirmed_write(self):
+        original = self.client.memory
+
+        def lose_ack(operation, args, *, selector):
+            result = original(operation, args, selector=selector)
+            if operation == 'upsert_context':
+                raise TimeoutError('test lost acknowledgement after Core committed')
+            return result
+
+        with patch.object(self.client, 'memory', side_effect=lose_ack):
+            result = self.backend.import_four_layer_memories(AUTH, ['first', 'second'], migration_id='test-import')
+        self.assertEqual(result['imported'], [])
+        self.assertEqual(result['skipped'], [{'index': 0, 'reason': 'outcome_unknown'}])
+        self.assertEqual([item['summary'] for item in self.call('snapshot')['facts']], ['[L3:Knowledge] first'])
 
 
 if __name__ == '__main__': unittest.main()

@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory(prefix='conversation-',dir='/tmp') as tmp:
      length=int(self.headers.get('Content-Length','0'));raw=self.rfile.read(length);posts.append(dict(path=self.path,body=json.loads(raw)));import io;self.rfile=io.BytesIO(raw)
     super().do_POST()
   server.RequestHandlerClass=Handler;threading.Thread(target=server.serve_forever,daemon=True).start()
-  chrome=subprocess.Popen([chrome_executable,'--headless=new','--no-first-run','--disable-background-networking','--no-proxy-server','--remote-debugging-port=0','--user-data-dir='+str(root/'chrome'),'about:blank'],stdout=(out/'chrome.log').open('w'),stderr=subprocess.STDOUT)
+  chrome=subprocess.Popen([chrome_executable,'--headless=new','--no-first-run','--disable-background-networking','--no-proxy-server','--password-store=basic','--use-mock-keychain','--remote-debugging-port=0','--user-data-dir='+str(root/'chrome'),'about:blank'],stdout=(out/'chrome.log').open('w'),stderr=subprocess.STDOUT)
   port=root/'chrome/DevToolsActivePort'
   debugging_port=wait_devtools(chrome,port)
   subprocess.run(['node',str(here.with_name('conversation-browser.mjs')),debugging_port,str(out),str(server.server_port)],check=True,timeout=120)

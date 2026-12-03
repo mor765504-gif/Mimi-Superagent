@@ -1,0 +1,136 @@
+{
+  "run_id": 42486157679,
+  "source_head": "07d28f1a7c5ee12eaf99ca6baae3da4a0fefdf2e",
+  "expiration_utc": "2027-02-06T13:41:32Z",
+  "expiration_beijing": "2027-02-06 21:41:32 +08:00",
+  "artifact_count": 14,
+  "all_under_512_MiB": true,
+  "artifacts": [
+    {
+      "id": 13620075309,
+      "name": "private-import-bundle-part-002-42486157679-1",
+      "size_in_bytes": 268435600,
+      "digest": "sha256:e88b973c3db8c9fc37286fe8c8cd95fa8faab2645d9e3b462c8a916e905a2742",
+      "created_at": "2026-11-08T13:43:08Z",
+      "expires_at": "2027-02-06T13:41:32Z",
+      "expired": false
+    },
+    {
+      "id": 13620075255,
+      "name": "private-import-source-asli-video-pipeline-workspace-42486157679-1",
+      "size_in_bytes": 482004610,
+      "digest": "sha256:c5f652fbad052c053ee591907be714b3502ec5673149bc08ef6873976b7dc74e",
+      "created_at": "2026-11-08T13:42:43Z",
+      "expires_at": "2027-02-06T13:41:32Z",
+      "expired": false
+    },
+    {
+      "id": 13620055297,
+      "name": "private-import-source-research-agent-v2-42486157679-1",
+      "size_in_bytes": 29491754,
+      "digest": "sha256:ecce3467ca653ff72bb6a31884b7567b6ae18a6c33d5e17594e23ca055f6098e",
+      "created_at": "2026-11-08T13:42:52Z",
+      "expires_at": "2027-02-06T13:41:32Z",
+      "expired": false
+    },
+    {
+      "id": 13620050413,
+      "name": "private-import-bundle-part-000-42486157679-1",
+      "size_in_bytes": 268435600,
+      "digest": "sha256:23c5cd7ca892c2762261ba7eed728513b4726925385cadcbf5ed557b8f839a25",
+      "created_at": "2026-11-08T13:43:01Z",
+      "expires_at": "2027-02-06T13:41:32Z",
+      "expired": false
+    },
+    {
+      "id": 13619970727,
+      "name": "private-import-source-school-research-materials-42486157679-1",
+      "size_in_bytes": 894765,
+      "digest": "sha256:cea12aebec89205ceaf9a3fbb974678fd5f9f23d76069fa52d1381425b69630c",
+      "created_at": "2026-11-08T13:42:57Z",
+      "expires_at": "2027-02-06T13:41:32Z",
+      "expired": false
+    },
+    {
+      "id": 13619970701,
+      "name": "private-import-source-Mimi-Superagent-42486157679-1",
+      "size_in_bytes": 77706150,
+      "digest": "sha256:45499f62587e8196f900541dd52cf4b683a8ac87800bc915fdefec90741761d3",
+      "created_at": "2026-11-08T13:42:49Z",
+      "expires_at": "2027-02-06T13:41:32Z",
+      "expired": false
+    },
+    {
+      "id": 13619965802,
+      "name": "private-import-bundle-part-003-42486157679-1",
+      "size_in_bytes": 177554777,
+      "digest": "sha256:8f96545d19b10c6fa756c66ddc4e6803c71e0fccd23abace56f6a93fb3ba5d00",
+      "created_at": "2026-11-08T13:43:11Z",
+      "expires_at": "2027-02-06T13:41:32Z",
+      "expired": false
+    },
+    {
+      "id": 13619930910,
+      "name": "private-import-metadata-42486157679-1",
+      "size_in_bytes": 108763,
+      "digest": "sha256:de64d0aab93346b0cd7d25975951e8ecf6b986c06571d6774c4c0ed46599a782",
+      "created_at": "2026-11-08T13:43:12Z",
+      "expires_at": "2027-02-06T13:41:32Z",
+      "expired": false
+    },
+    {
+      "id": 13619861221,
+      "name": "private-import-source-mimi-reports-42486157679-1",
+      "size_in_bytes": 10091900,
+      "digest": "sha256:fc0c078b5e2e20dab6e666d069d0ee760880a7c704da8df9e3affebfbd198925",
+      "created_at": "2026-11-08T13:42:56Z",
+      "expires_at": "2027-02-06T13:41:32Z",
+      "expired": false
+    },
+    {
+      "id": 13619716555,
+      "name": "private-import-bundle-part-001-42486157679-1",
+      "size_in_bytes": 268435600,
+      "digest": "sha256:3ae8adfc9b2db732d1835c829831666220e7c8acae05b3c700e21b382494e484",
+      "created_at": "2026-11-08T13:43:05Z",
+      "expires_at": "2027-02-06T13:41:32Z",
+      "expired": false
+    },
+    {
+      "id": 13619691664,
+      "name": "private-import-source-mimi-ui-integration-lab-42486157679-1",
+      "size_in_bytes": 33598078,
+      "digest": "sha256:71a8ad3fdf55d12d87e7424dec5c262f6ee89e7c257fa4b67261f047cbc520b2",
+      "created_at": "2026-11-08T13:42:50Z",
+      "expires_at": "2027-02-06T13:41:32Z",
+      "expired": false
+    },
+    {
+      "id": 13619676703,
+      "name": "private-import-source-Jeon-version1-42486157679-1",
+      "size_in_bytes": 344208704,
+      "digest": "sha256:1656f111d452e103ae6be05af0dcb9f24f6ded02fca7912cb8a553f85c57c0ea",
+      "created_at": "2026-11-08T13:42:46Z",
+      "expires_at": "2027-02-06T13:41:32Z",
+      "expired": false
+    },
+    {
+      "id": 13619507495,
+      "name": "private-import-source-freecast-ios-42486157679-1",
+      "size_in_bytes": 9225955,
+      "digest": "sha256:cd63ad621e4c47cebd56253c7341bbf3b64b8a4f0e165201ee2a4762734dcaaf",
+      "created_at": "2026-11-08T13:42:55Z",
+      "expires_at": "2027-02-06T13:41:32Z",
+      "expired": false
+    },
+    {
+      "id": 13619438171,
+      "name": "private-import-source-2026-11-07-06-24-49-42486157679-1",
+      "size_in_bytes": 5993,
+      "digest": "sha256:d270e5c77512d6b9d93135706d28f1afa5314540827c99dff29659fc92b8baed",
+      "created_at": "2026-11-08T13:42:58Z",
+      "expires_at": "2027-02-06T13:41:32Z",
+      "expired": false
+    }
+  ]
+}

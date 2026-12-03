@@ -15,9 +15,10 @@ spec.loader.exec_module(rules)
 ROOT_BINDING = '${esc(seat("run")?.name||"")}'
 LEGACY_GREETING = "const ms=THREADS[view]||[]; let h=view==='mimi'?`<div class=\"hero\">${dango('idle',104,96)}<b>你好，PRIVATE_DISPLAY</b><span></span></div>`:'', last=null;"
 CURRENT_GREETING = """ const ms=THREADS[view]||[];
+ if(view==='a2'&&!ms.some(m=>!m.stamp)){ thread.innerHTML=libraryEmptyHTML(); syncHelperModeBarVisibility(); applyCalm(); return; }
  if(!ctx.fixture&&ctx.genuiFlags?.incremental_rendering&&ms.every(m=>m.presentation_key||m.local_key)){reconcileThreadMessages(ms);return;}
- let h=view==='mimi'?`<div class="hero">${dango('idle',104,96)}<b>${esc(L('秘秘','Mimi'))}</b><span></span></div>`:'', last=null;"""
-NATIVE_GREETING = """else if(!hero){const welcome=doc.createElement('div');welcome.className='hero';welcome.innerHTML=`${dango('idle',104,96)}<b>秘秘</b><span></span>`;thread.append(welcome);}"""
+ let h=view==='mimi'?`<div class="hero">${heroGreeting()}</div>`:'', last=null;"""
+NATIVE_GREETING = """else if(!hero){const welcome=doc.createElement('div');welcome.className='hero';welcome.innerHTML=`<b>秘秘</b><span></span>`;thread.append(welcome);}"""
 
 
 def fixture(current):
@@ -85,7 +86,7 @@ assert.equal(render(), '&lt;runtime identity>');
         unknown = (
             source.replace(ROOT_BINDING, '${privateIdentity.name}'),
             source.replace(ROOT_BINDING, '${esc(seat("other")?.name||"")}'),
-            source.replace("L('秘秘','Mimi')", "L('PRIVATE_DISPLAY','Mimi')"),
+            source.replace("${heroGreeting()}", "${dango('idle',104,96)}<b>${esc(L('PRIVATE_DISPLAY','Mimi'))}</b><span></span>"),
             source.replace('<b>秘秘</b>', '<b>PRIVATE_DISPLAY</b>'),
             source.replace('reconcileThreadMessages(ms);return;', 'renderOther(ms);return;'),
             source.replace(NATIVE_GREETING, ''),

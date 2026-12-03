@@ -61,7 +61,7 @@ def include(path: str) -> bool:
     """Explicit product roots; historical test artifacts are not product code."""
     path = _path(path)
     p = PurePosixPath(path)
-    if re.fullmatch(r"(?i)(?:licen[sc]e|notice|authors|copying|copyright)(?:[._-].*)?", p.name):
+    if re.fullmatch(r"(?i)(?:(?:.*-)?licen[sc]e(?:\.(?:txt|md))?|(?:licen[sc]e|notice|authors|copying|copyright)(?:[._-].*)?|third_party_notices\.md)", p.name):
         return True
     if re.fullmatch(r"contracts/common/i0-attempt[0-9]+-(?:candidate|verification)\.json", path):
         return False
@@ -70,6 +70,8 @@ def include(path: str) -> bool:
     if path in ROOT_FILES | CONTRACT_FILES | TOOL_FILES | TEST_FILES | {"docs/worklines/index.json", "contracts/common/feature-lifecycle.json"}:
         return True
     if path.startswith("web/"):
+        if path.startswith("web/assets/icons/") and p.suffix == ".svg":
+            return True
         return p.suffix in {".js", ".mjs", ".css", ".png", ".json"}
     if p.parent.as_posix() in {"tests/integration/i0", "tests/features/mcp_lifecycle", "tests/features/meeting_authority", "tests/integration/ui26", "tests/integration/fixtures"}:
         if p.suffix in {".py", ".mjs"}:
@@ -211,9 +213,10 @@ def transform(path: str, text: str) -> str:
         # GenUI has two welcome paths. Both contain product copy, while the
         # intervening incremental-rendering dispatch must survive byte-for-byte.
         current_greeting = """ const ms=THREADS[view]||[];
+ if(view==='a2'&&!ms.some(m=>!m.stamp)){ thread.innerHTML=libraryEmptyHTML(); syncHelperModeBarVisibility(); applyCalm(); return; }
  if(!ctx.fixture&&ctx.genuiFlags?.incremental_rendering&&ms.every(m=>m.presentation_key||m.local_key)){reconcileThreadMessages(ms);return;}
- let h=view==='mimi'?`<div class="hero">${dango('idle',104,96)}<b>${esc(L('秘秘','Mimi'))}</b><span></span></div>`:'', last=null;"""
-        native_greeting = """else if(!hero){const welcome=doc.createElement('div');welcome.className='hero';welcome.innerHTML=`${dango('idle',104,96)}<b>秘秘</b><span></span>`;thread.append(welcome);}"""
+ let h=view==='mimi'?`<div class="hero">${heroGreeting()}</div>`:'', last=null;"""
+        native_greeting = """else if(!hero){const welcome=doc.createElement('div');welcome.className='hero';welcome.innerHTML=`<b>秘秘</b><span></span>`;thread.append(welcome);}"""
         if text.count(current_greeting) == 1 and text.count(native_greeting) == 1:
             if re.search(legacy_greeting, text):
                 raise ValueError("frontend-display-profile-shape-changed")

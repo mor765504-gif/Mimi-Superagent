@@ -3,9 +3,29 @@ import {writeFile} from 'node:fs/promises';
 import {setTimeout as pause} from 'node:timers/promises';
 const [port,out,httpPort,phase]=process.argv.slice(2),base=`http://127.0.0.1:${httpPort}`;
 const page=(await(await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(x=>x.type==='page');
-const ws=new WebSocket(page.webSocketDebuggerUrl);await new Promise(r=>ws.addEventListener('open',r));let seq=0;const pending=new Map(),requests=[],bodies=[];
+if(!page?.webSocketDebuggerUrl)throw Error('CDP page target missing webSocketDebuggerUrl');
+const ws=new WebSocket(page.webSocketDebuggerUrl);let seq=0,wsFailure=null;const pending=new Map(),requests=[],bodies=[];
+const rejectPending=err=>{
+ const error=err instanceof Error?err:Error(String(err));
+ if(!wsFailure)wsFailure=error;
+ for(const [id,p] of pending){pending.delete(id);p.reject(wsFailure);}
+};
+ws.addEventListener('close',e=>rejectPending(Error(`CDP WebSocket closed unexpectedly (code=${e.code}, reason=${e.reason||'none'})`)));
+ws.addEventListener('error',e=>rejectPending(Error(`CDP WebSocket error: ${e?.message||e?.error?.message||'connection error'}`)));
+await new Promise((resolve,reject)=>{
+ if(wsFailure)return reject(wsFailure);
+ const onOpen=()=>{cleanup();resolve();};
+ const onClose=e=>{cleanup();reject(wsFailure||Error(`CDP WebSocket closed before open (code=${e.code}, reason=${e.reason||'none'})`));};
+ const onError=e=>{cleanup();reject(wsFailure||Error(`CDP WebSocket error before open: ${e?.message||e?.error?.message||'connection error'}`));};
+ const cleanup=()=>{ws.removeEventListener('open',onOpen);ws.removeEventListener('close',onClose);ws.removeEventListener('error',onError);};
+ ws.addEventListener('open',onOpen);ws.addEventListener('close',onClose);ws.addEventListener('error',onError);
+});
 ws.addEventListener('message',e=>{const m=JSON.parse(e.data);if(m.method==='Network.responseReceived')requests.push(m.params);if(m.method==='Network.loadingFinished')bodies.push(m.params);if(m.method==='Fetch.requestPaused')globalThis.pausedResponse=m.params;const p=pending.get(m.id);if(p){pending.delete(m.id);m.error?p.reject(Error(JSON.stringify(m.error))):p.resolve(m.result);}});
-const call=(method,params={})=>new Promise((resolve,reject)=>{const id=++seq;pending.set(id,{resolve,reject});ws.send(JSON.stringify({id,method,params}));});
+const call=(method,params={})=>new Promise((resolve,reject)=>{
+ if(wsFailure||ws.readyState>=WebSocket.CLOSING){reject(wsFailure||Error(`CDP WebSocket not open (readyState=${ws.readyState})`));return;}
+ const id=++seq;pending.set(id,{resolve,reject});
+ try{ws.send(JSON.stringify({id,method,params}));}catch(err){pending.delete(id);reject(err);}
+});
 const ev=async expression=>{const r=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;};
 const wait=async e=>{for(let i=0;i<750;i++){if(await ev(e))return;await pause(40);}throw Error('timeout '+e);};
 let pointerStep=0;
@@ -60,4 +80,4 @@ try {
  await pointer(`document.querySelector('#pbtn')`);await pause(200);await pointer(`document.querySelector('.enterprise-nav')`);await pointer(byText('Meetings'));await select();await wait(`document.body.textContent.includes('Legacy records need original-profile reconciliation')`);if(await ev(`${byText('Check receipt')}!=null`))throw Error('profile B adopted A intent');await pointer(`document.querySelector('.enterprise-nav')`);await wait('__db.live===0');
  await ev(`window.__holdIDB=true`);await pointer(`document.querySelector('.enterprise-nav')`);await select();await wait('__idbPending.length>0');await pointer(`document.querySelector('.enterprise-nav')`);await ev(`window.__holdIDB=false;__idbPending.splice(0).forEach(fn=>fn())`);await wait('__db.live===0');await wait(`fetch('/fixture-state').then(r=>r.json()).then(x=>x.watches===0)`);
  const stored=await ev(`(async()=>{const {createMeetingIntentStore}=await import('/web/features/enterprise_meetings/intent_store.js');const s=createMeetingIntentStore();const domain=JSON.stringify(['customer','owner']);const legacy=await s.getItem('meeting-action:v2:'+JSON.stringify(['session-a',domain,'t']));const a=await s.getItem('meeting-action:v3:'+JSON.stringify(['session-a',domain,'profile-a','t']));const b=await s.getItem('meeting-action:v3:'+JSON.stringify(['session-a',domain,'profile-b','t']));s.close();return{legacy,aReceipt:a?JSON.parse(a).receipt_id:null,b};})()`);if(stored.legacy!=='legacy-unassigned'||stored.aReceipt!==receipt.receipt_id||stored.b!==null)throw Error('profile/legacy storage preservation failed');await wait('__db.live===0');const final=await state();if((final.counts['/api/features/enterprise_meetings/audio/open']||0)!==0)throw Error('unconfigured audio opened');if(final.tasks!==1)throw Error('task total changed');await writeFile(out+'/result.json',JSON.stringify({status:'PASS',receipt,generated,afterCommit,recovered,stored,final,idb:await ev('__db'),audioHost:'unconfigured'},null,2));console.log('PASS actual native-bound Core/App/Chrome meeting save/minutes/confirm/receipt-only/profile/cleanup');
-} catch(error){await writeFile(out+'/failure.txt',String(error)+'\n'+await ev('document.body.innerText'));await shot('failure');throw error;} finally{ws.close();}
+} catch(error){let body='';if(!wsFailure&&ws.readyState===WebSocket.OPEN){try{body='\n'+await ev('document.body.innerText');await shot('failure');}catch{}}await writeFile(out+'/failure.txt',String(error)+body);throw error;} finally{ws.close();}

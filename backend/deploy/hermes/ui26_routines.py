@@ -18,9 +18,28 @@ class HermesJobs:
     def list(self):
         return self.request('/api/jobs?include_disabled=true')['jobs']
 
+    @staticmethod
+    def _is_not_found_error(exc):
+        status = getattr(exc, 'status', None)
+        code = getattr(exc, 'code', None)
+        if status == 404 or code == 404:
+            return True
+        msg = str(exc).lower()
+        return '404' in msg or 'not found' in msg
+
     def read(self, job_id):
-        job = self.request('/api/jobs/' + quote(job_id, safe=''))['job']
-        if type(job.get('enabled')) is not bool:
+        try:
+            reply = self.request('/api/jobs/' + quote(job_id, safe=''))
+        except RoutineError:
+            raise
+        except Exception as exc:
+            if self._is_not_found_error(exc):
+                raise RoutineError('JOB_DELETED', f'Hermes job not found: {job_id}', 404) from exc
+            raise
+        job = reply.get('job') if isinstance(reply, dict) else None
+        if job is None:
+            raise RoutineError('JOB_DELETED', f'Hermes job not found: {job_id}', 404)
+        if not isinstance(job, dict) or type(job.get('enabled')) is not bool:
             raise RoutineError('INVALID_SOURCE', 'Hermes job omitted enabled', 502)
         enabled = job['enabled'] and not job.get('paused', False)
         # Runtime stats do not change configuration identity. Preserve native revision when supplied.
@@ -32,7 +51,14 @@ class HermesJobs:
         return {**before, 'enabled': enabled}
 
     def set_enabled(self, job_id, enabled):
-        return self.request('/api/jobs/' + quote(job_id, safe='') + ('/resume' if enabled else '/pause'), method='POST', body={})
+        try:
+            return self.request('/api/jobs/' + quote(job_id, safe='') + ('/resume' if enabled else '/pause'), method='POST', body={})
+        except RoutineError:
+            raise
+        except Exception as exc:
+            if self._is_not_found_error(exc):
+                raise RoutineError('JOB_DELETED', f'Hermes job not found: {job_id}', 404) from exc
+            raise
 
     def read_result(self, job_id, result_ref):
         # Jobs API has no result-body endpoint. Use host's actual artifact/result reader.

@@ -20,6 +20,10 @@ from .evidence import can_reuse
 from .monitor import classify_event, P1Monitor
 from .metrics import summarize_metrics
 from .evaluator import verify_receipt
+from .t0_unified_controller import (
+    T0UnifiedController, UNIFIED_CONTROLLER_MODEL, UNIFIED_CONTROLLER_EFFORT,
+    ControllerUnavailableError, CodexAuthStatus, probe_codex_subscription,
+)
 
 FEATURES = ('auto_dispatch', 'auto_succession', 'auto_integration', 'controlled_effects')
 
@@ -53,6 +57,8 @@ __all__ = (
     'ControlHost', 'ControlClient', 'ControlService', 'Store', 'Supervisor', 'EffectPort', 'Succession',
     'ContextSample', 'ContextPolicy', 'context_action', 'choose_ready', 'adjust_capacity',
     'Integration', 'can_reuse', 'classify_event', 'P1Monitor', 'summarize_metrics', 'verify_receipt',
+    'T0UnifiedController', 'UNIFIED_CONTROLLER_MODEL', 'UNIFIED_CONTROLLER_EFFORT',
+    'ControllerUnavailableError', 'CodexAuthStatus', 'probe_codex_subscription',
 )
 
 

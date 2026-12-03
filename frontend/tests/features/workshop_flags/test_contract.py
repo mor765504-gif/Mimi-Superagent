@@ -5,10 +5,7 @@ import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
-I0 = ROOT.parent / 'I0'
-sys.path.insert(0, str(ROOT / '.local/backend'))
-sys.path.insert(0, str(ROOT / '.local/backend/core/tests'))
-sys.path.insert(0, str(I0))
+sys.path[:0] = [str(ROOT), str(ROOT.parent / 'core'), str(ROOT.parent / 'core/tests')]
 from server.app import App, Request
 from server.shared.transport import ApiError
 import test_ui26_workshop_flags as fixture
@@ -34,7 +31,7 @@ class AdapterTests(fixture.IsolatedFlagsCase):
     # Reuse the isolated source construction, not business logic.
     def setUp(self):
         super().setUp()
-        self.app = App(root=I0, services={'workshop_control': BoundControl(self.writer, self.ctx), 'workshop_flags_repo_id':'r'})
+        self.app = App(root=ROOT, services={'workshop_control': BoundControl(self.writer, self.ctx), 'workshop_flags_repo_id':'r'})
         self.app.set_auth_provider(lambda req: {'authenticated': True, 'principal': 'c0'})
         feature.register(self.app)
 

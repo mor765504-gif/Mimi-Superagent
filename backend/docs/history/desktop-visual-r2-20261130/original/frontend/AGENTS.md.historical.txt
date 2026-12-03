@@ -1,0 +1,9 @@
+# 前端现行施工入口
+
+根 [AGENTS](../AGENTS.md) 与 [NEXT](../docs/program/NEXT.md) 为现行工程权威；VNext18 沿同一T0=C0=秘秘、原账本及32逻辑席位，读 [START](../docs/plans/2026-11-28-v18-ios-testflight-motion/START.md)、[EXECUTION_HANDOFF](../docs/plans/2026-11-28-v18-ios-testflight-motion/EXECUTION_HANDOFF.md) 与 [design-system](../design-system/README.md)。macOS以[当前桌面布局](../design-system/desktop/LAYOUT.md)及原32项确认作为设计依据，移动端原12组冻结值不变。
+
+旧UI26 22+3+1编排、旧模型路由和旧C0状态路径只在[归档](../docs/history/desktop-visual-20261130/README.md)追溯，不是现行指令。原有Uxx功能/接口、owner与测试继续通过现行合同指定的具体组件接缝和版本引用，不复活旧总控账本。
+
+- 仅在实际授权写集内修改，单owner共享路径；复用Mimi HTML/CSS/JS、Hermes/AssistHub及真实renderer、会话、权限、事件投影。不另建Core业务数据库、调度器或状态源。
+- 现有样式和真实宿主桥负责桌面几何；其他平台原样式保留，不叠第三套全局样式。不得用fixture、固定返回、隐藏按钮、静态预览或仅编译替代真实功能。
+- 全部既有功能和适用验收分母保留，真实运行、截图、动态录屏、独立回执及永久回归。未验证如实记录，不吞错误或削弱断言。遵守原签名、发布仓映射、Git和生产批准规则。

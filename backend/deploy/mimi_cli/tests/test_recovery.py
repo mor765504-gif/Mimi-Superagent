@@ -10,11 +10,25 @@ import tempfile
 import threading
 import time
 import unittest
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from unittest.mock import patch
 
 from deploy.mimi_cli.config import safe_path
 from deploy.mimi_cli.install import install, install_fence
+
+
+def _install_source(root, config):
+    from assisthub_core.store import Store
+
+    install(root, config)
+    store = Store(root/'data/core.sqlite3', root/'data/blobs')
+    try:
+        sha = store.put_blob(b'synthetic retained original', 'text/plain')['sha256']
+        store.conn.execute('CREATE TABLE recovery_probe(value TEXT)')
+        store.conn.execute("INSERT INTO recovery_probe VALUES ('retained')")
+    finally:
+        store.close()
+    return sha
 
 
 class RecoveryTests(unittest.TestCase):
@@ -151,15 +165,7 @@ class RecoveryTests(unittest.TestCase):
         desired['model']['provider'] = 'synthetic'
         self.config = self.base/'desired.json'
         self.config.write_text(json.dumps(desired,sort_keys=True))
-        install(self.root,self.config)
-        from assisthub_core.store import Store
-        store = Store(self.root/'data/core.sqlite3',self.root/'data/blobs')
-        try:
-            self.sha = store.put_blob(b'synthetic retained original','text/plain')['sha256']
-            store.conn.execute('CREATE TABLE recovery_probe(value TEXT)')
-            store.conn.execute("INSERT INTO recovery_probe VALUES ('retained')")
-        finally:
-            store.close()
+        self.sha = _install_source(self.root, self.config)
         self.receipt = self.root.with_name(self.root.name+'.ownership.json')
 
     def tearDown(self):
@@ -217,6 +223,35 @@ class RecoveryTests(unittest.TestCase):
             # Successful offline byte restoration cannot admit a live host.
             with self.assertRaisesRegex(ValueError, 'memory_continuity_missing'):
                 preflight_host_memory(restored_db, self.target/'data/blobs', adopt=True)
+
+    def test_core_round_trip_with_literal_uri_characters_in_all_paths(self):
+        from deploy.mimi_cli.recovery import backup_core, restore_core_isolated, verify_core_snapshot
+        for literal in ('#', '%2F', '?mode=rw'):
+            with self.subTest(literal=literal):
+                parent = self.base / f'parent{literal}literal'
+                parent.mkdir(mode=0o700)
+                root, snapshot, target = (parent / name for name in ('installed', 'snapshot', 'restored'))
+                sha = _install_source(root, self.config)
+                db = root/'data/core.sqlite3'
+                original = db.read_bytes()
+                with install_fence(root) as fence:
+                    backed_up = backup_core(root, snapshot, fence=fence)
+                self.assertEqual(backed_up['state'], 'backed_up_core', backed_up)
+                verified = verify_core_snapshot(snapshot)
+                self.assertEqual(verified['state'], 'verified_core_snapshot', verified)
+                self.assertEqual(verified['fingerprint'], backed_up['fingerprint'])
+                restored = restore_core_isolated(snapshot, target)
+                self.assertEqual(restored['state'], 'restored_offline_core', restored)
+                restored_db = target/'data/core.sqlite3'
+                with closing(sqlite3.connect(restored_db.as_uri()+'?mode=ro&immutable=1', uri=True)) as conn:
+                    self.assertEqual(conn.execute('SELECT value FROM recovery_probe').fetchall(), [('retained',)])
+                self.assertEqual((target/'data/blobs'/sha).read_bytes(), b'synthetic retained original')
+                self.assertEqual(db.read_bytes(), original)
+                self.assertEqual(verify_core_snapshot(snapshot), verified)
+                for database in (db, snapshot/'core.db', restored_db):
+                    for suffix in ('-wal', '-shm', '-journal'):
+                        self.assertFalse(database.with_name(database.name + suffix).exists())
+                self.assertEqual(list(parent.glob('.core-*')), [])
 
     def test_offline_memory_controls_refuse_before_seed_in_both_scopes(self):
         from deploy.mimi_cli import recovery
@@ -439,10 +474,89 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(self.restore()['state'],'failed')
         self.assertEqual((self.target/'user-data').read_bytes(),b'keep')
 
-    def test_unresolved_source_wal_refuses_instead_of_immutable_stale_read(self):
-        (self.root/'data/core.sqlite3-wal').write_bytes(b'unknown uncheckpointed writer state')
-        self.assertEqual(self.backup()['state'],'failed')
+    def test_unresolved_offline_sidecars_refuse_without_mutation(self):
+        from deploy.mimi_cli import recovery
+        self.snapshot()
+        for suffix in ('-wal', '-shm', '-journal'):
+            with self.subTest(suffix=suffix):
+                source = self.root/'data'/('core.sqlite3' + suffix)
+                sidecar = self.snap/('core.db' + suffix)
+                source.write_bytes(b'unresolved source state')
+                sidecar.symlink_to(self.base/'absent')
+                try:
+                    with patch.object(recovery, '_database') as read_db:
+                        with install_fence(self.root) as fence:
+                            backed_up = recovery.backup_core(self.root, self.base/'second-snapshot', fence=fence)
+                        self.assertEqual(backed_up['reason'], 'core_source_journal_unresolved', backed_up)
+                        restored = self.restore()
+                        self.assertEqual(restored['reason'], 'core_snapshot_unrecognized_files', restored)
+                        read_db.assert_not_called()
+                    self.assertEqual(source.read_bytes(), b'unresolved source state')
+                    self.assertTrue(sidecar.is_symlink())
+                    self.assertFalse((self.base/'second-snapshot').exists())
+                    self.assertFalse(self.target.exists())
+                finally:
+                    source.unlink()
+                    sidecar.unlink()
+
+    def test_source_dangling_sidecar_refuses(self):
+        (self.root/'data/core.sqlite3-journal').symlink_to(self.base/'absent')
+        report = self.backup()
+        self.assertEqual(report['reason'], 'core_source_journal_unresolved', report)
         self.assertFalse(self.snap.exists())
+
+    def test_aggregate_limit_checked_for_database_before_restore_or_backup(self):
+        from deploy.mimi_cli import recovery
+        self.snapshot()
+        with patch.object(recovery, 'MAX_PACKAGE_BYTES', 1), patch.object(recovery, '_database') as read_db:
+            report = self.restore()
+            self.assertEqual(report['reason'], 'core_snapshot_size_limit', report)
+            with install_fence(self.root) as fence:
+                report = recovery.backup_core(self.root, self.base/'second-snapshot', fence=fence)
+            self.assertEqual(report['reason'], 'core_snapshot_size_limit', report)
+            read_db.assert_not_called()
+        self.assertFalse(self.target.exists())
+        self.assertFalse((self.base/'second-snapshot').exists())
+
+    def test_aliased_destination_inside_source_refuses(self):
+        from deploy.mimi_cli.recovery import backup_core
+        alias = Path('/' + str(self.root)) / 'nested-backup'
+        with install_fence(self.root) as fence:
+            report = backup_core(self.root, alias, fence=fence)
+        self.assertEqual(report['reason'], 'isolated_destination_required', report)
+        self.assertFalse(alias.exists())
+
+    def test_post_publication_restore_error_rolls_back_data_and_retains_quarantine(self):
+        from deploy.mimi_cli import recovery
+        self.snapshot()
+        self.target = self.base/'restore#%2F?'
+        verified = self.verify()
+        db = self.target/'data/core.sqlite3'
+        original_outputs = recovery._memory_outputs
+        publication_verified = []
+
+        def fail_after_publication(contract, path):
+            if not publication_verified:
+                self.assertEqual(path, db)
+                self.assertTrue(db.is_file())
+                self.assertTrue((self.target/'data/blobs'/self.sha).is_file())
+                publication_verified.append(path)
+                raise OSError('synthetic control output readback failure')
+            return original_outputs(contract, path)
+
+        with patch.object(recovery, '_memory_outputs', side_effect=fail_after_publication) as read_outputs:
+            report = self.restore()
+        self.assertEqual(read_outputs.call_count, 2)
+        self.assertEqual(report['state'], 'failed', report)
+        self.assertEqual(report['reason'], 'OSError', report)
+        self.assertFalse(db.exists())
+        self.assertFalse((self.target/'data/blobs').exists())
+        marker = db.with_name(db.name + '.memory-control.json')
+        self.assertEqual(json.loads(marker.read_bytes())['state'], 'QUARANTINED')
+        self.assertEqual([entry['path'] for entry in report['control_outputs']], [str(marker)])
+        self.assertTrue(report['cleanup_required'])
+        self.assertEqual(self.verify(), verified)
+        self.assertEqual(list(self.base.glob('.core-restore-*')), [])
 
     def test_actual_source_change_during_snapshot_refuses_publication(self):
         from assisthub_core.backup import snapshot

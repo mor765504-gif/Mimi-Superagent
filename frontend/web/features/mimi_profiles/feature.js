@@ -6,6 +6,11 @@ const text=k=>words[document.documentElement.lang.toLowerCase().startsWith('en')
 const base='/api/features/mimi_profiles';
 const current=ctx=>['mimi','a3'].includes(ctx.prototype.get('view'))?ctx.prototype.get('view'):'mimi';
 function key(s,slot){let k=s.storage.getItem(s.prefix+slot);if(!k){k=crypto.randomUUID();s.storage.setItem(s.prefix+slot,k);}return k;}
+const ACTIVE_RUN_STATUSES=new Set(['submitting','running','stopping']);
+function hasActiveRun(s,bot,sid){
+ const live=s.liveRuns?.get(bot);
+ return Boolean(live && live.session_id===sid && ACTIVE_RUN_STATUSES.has(live.status));
+}
 async function refresh(ctx,bootstrap=false){
  const s=states.get(ctx);
  if(bootstrap)await ctx.http(base+'/bootstrap',{method:'POST',body:{request_key:key(s,'bootstrap')}});
@@ -15,6 +20,7 @@ async function refresh(ctx,bootstrap=false){
   const selected=s.storage.getItem(s.prefix+'selected:'+bot);
   const route=rows.find(r=>r.native_sid===selected)||rows[0];
   if(route){
+   if(hasActiveRun(s,bot,route.native_sid)){delete s.errors[bot];continue;}
    try{const opened=await ctx.dispatch('chat:open',{view:bot,session_id:route.native_sid,background:true});if(!opened)throw Error('HISTORY_UNAVAILABLE');delete s.errors[bot];}
    catch(error){s.errors[bot]=error.code||'HISTORY_UNAVAILABLE';}
   }
@@ -24,15 +30,19 @@ async function refresh(ctx,bootstrap=false){
 export default {id:'mimi_profiles',async mount(ctx){
  const style=document.createElement('link');style.rel='stylesheet';style.href='/web/features/mimi_profiles/style.css';document.head.append(style);
  const storage=ctx.root.ownerDocument.defaultView.sessionStorage;
- const s={storage,prefix:'ui26-profiles:'+JSON.stringify([ctx.auth.principal,ctx.auth.profile])+':',routes:[],bindings:{},errors:{}};states.set(ctx,s);
+ const s={storage,prefix:'ui26-profiles:'+JSON.stringify([ctx.auth.principal,ctx.auth.profile])+':',routes:[],bindings:{},errors:{},liveRuns:new Map(),lastSig:null};states.set(ctx,s);
  const panel=document.createElement('span');panel.dataset.profileStatus='';panel.setAttribute('role','status');
  s.render=()=>{
   const bot=ctx.prototype.get('view');
-  if(!['mimi','a3'].includes(bot)){panel.remove();return;}
+  if(!['mimi','a3'].includes(bot)){s.lastSig=null;panel.remove();return;}
   const small=ctx.slots.ident?.querySelector('small');if(!small)return;
   const rows=s.routes.filter(r=>r.bot_id===bot);
   const route=rows.find(r=>r.native_sid===storage.getItem(s.prefix+'selected:'+bot))||rows[0];
   const status=route?.available===false?'disabled':route?.state||(s.bindings[bot]?'pending_native':'disabled');
+  const lang=document.documentElement.lang.toLowerCase().startsWith('en')?'en':'zh';
+  const sig=JSON.stringify([bot,status,Boolean(route),Boolean(s.chatEntry?.configured),s.chatEntry?.reason||'',s.errors[bot]||'',lang]);
+  if(s.lastSig===sig && panel.parentElement===small)return;
+  s.lastSig=sig;
   const restoreFocus=panel.contains(document.activeElement);
   panel.replaceChildren();panel.dataset.profileBot=bot;panel.dataset.routeState=status;
   const label=document.createElement('span');
@@ -49,8 +59,12 @@ export default {id:'mimi_profiles',async mount(ctx){
   small.replaceChildren(panel);
   if(restoreFocus)panel.querySelector('button')?.focus({preventScroll:true});
  };
- const off=[ctx.on('chat:session',p=>{if(['mimi','a3'].includes(p.view)){storage.setItem(s.prefix+'selected:'+p.view,p.session_id);s.render();}}),
-  ...['shell:view','shell:render-thread','chat:projection'].map(name=>ctx.on(name,()=>queueMicrotask(s.render)))];
+ const off=[
+  ctx.on('chat:session',p=>{if(['mimi','a3'].includes(p?.view)){storage.setItem(s.prefix+'selected:'+p.view,p.session_id);const prev=s.liveRuns.get(p.view);if(prev&&prev.session_id!==p.session_id)s.liveRuns.delete(p.view);s.render();}}),
+  ctx.on('chat:projection',p=>{if(['mimi','a3'].includes(p?.view)&&p.session_id){s.liveRuns.set(p.view,{session_id:p.session_id,status:p.status||'idle'});}queueMicrotask(s.render);}),
+  ctx.on('chat:recovered',p=>{if(p?.session_id){for(const [bot,live] of s.liveRuns){if(live.session_id===p.session_id)live.status=p.status||'idle';}}}),
+  ...['shell:view','shell:render-thread'].map(name=>ctx.on(name,()=>queueMicrotask(s.render))),
+ ];
  document.addEventListener('mimi:language',s.render);
  const disposeProgress=installManagedProgress(ctx);
  try{await refresh(ctx,true);}catch{try{ctx.ui.toast(text('error'));s.render();}catch(error){disposeProgress();throw error;}}
@@ -63,3 +77,7 @@ export default {id:'mimi_profiles',async mount(ctx){
  await ctx.dispatch('chat:open',{view:bot,session_id:result.session.id});
  await refresh(ctx);return result;
 }}};
+
+export async function fetchProfileModelRouting(ctx) {
+  return ctx.http(`${base}/model-routing`);
+}

@@ -1,0 +1,87 @@
+{
+  "schema": "assisthub-upstream-provenance/1",
+  "workPackage": "V17P-W08",
+  "upstreamRepository": "deepseek-ai/deepseek-harness",
+  "upstreamUrl": "https://github.com/deepseek-ai/deepseek-harness",
+  "upstreamCommit": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96",
+  "upstreamVersion": "0.2.3-alpha.2",
+  "license": "MIT",
+  "licenseFile": "LICENSE",
+  "licenseSha256": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
+  "targetNodeRuntime": "v26.13.1",
+  "externalNpmDependencies": [],
+  "extractedModules": [
+    {
+      "upstreamPath": "packages/util/plugin-market-index/src/index.ts",
+      "upstreamSha256": "6556b393d2670fc2e8d2976e335751bb068eda7699d248dc90b99770f62eaa56",
+      "vendoredPath": "plugin-market-index.mjs",
+      "adaptation": "Erased TypeScript annotations and replaced semver import with local ./semver.mjs"
+    },
+    {
+      "upstreamPath": "packages/util/plugin-market-index/src/source.ts",
+      "upstreamSha256": "47833c7a8fd6c2c9cbc436fc0548b38663d0f1137c8d345b94a437800260dead",
+      "vendoredPath": "source.mjs",
+      "adaptation": "Erased TypeScript annotations for direct Node ESM execution"
+    },
+    {
+      "upstreamPath": "packages/util/plugin-market-index/src/types.ts",
+      "upstreamSha256": "2a3ebe81280f958cae33456ff9361a2bd90c70c1118d647f395c4a022fa3870d",
+      "vendoredPath": "plugin-market-index.mjs",
+      "adaptation": "Type-only definitions preserved as JSDoc contracts"
+    },
+    {
+      "upstreamPath": "packages/util/package-manifest/src/types.ts",
+      "upstreamSha256": "d4a86fe76d8aacd3d9bf1e6787c69c243b3b84c6d5efd3f88f8a59f62bb84321",
+      "vendoredPath": "package-manifest.mjs",
+      "adaptation": "Preserved DshPackageManifest contract rules and added non-executing manifest validator"
+    },
+    {
+      "upstreamPath": "packages/boot/plugin-market/src/index-url.ts",
+      "upstreamSha256": "7600fc137fd445e1c76ef8c948273d040884cc1a4552e1290747535a4e32364e",
+      "vendoredPath": "index-url.mjs",
+      "adaptation": "Replaced @deepseek-ai/dsh-typert-protocol RemoteError with local ./error.mjs RemoteError"
+    },
+    {
+      "upstreamPath": "packages/boot/plugin-market/src/parse.ts",
+      "upstreamSha256": "4fa426e55c4a11196d465b7ab43777f4cec8da87be6bd2345294fc173baef16d",
+      "vendoredPath": "parse.mjs",
+      "adaptation": "Erased TypeScript annotations and imported ./plugin-market-index.mjs"
+    },
+    {
+      "upstreamPath": "packages/boot/plugin-market/src/search.ts",
+      "upstreamSha256": "d88db9df16dcfe1ebde1c5924ed348ef009376a50a8dec949e11bc4f5a5a985c",
+      "vendoredPath": "search.mjs",
+      "adaptation": "Preserved NFKC/CJK tokenizer and sort logic; replaced external minisearch with zero-dependency BM25/prefix/Levenshtein engine"
+    },
+    {
+      "upstreamPath": "packages/boot/plugin-market/src/error.ts",
+      "upstreamSha256": "3e22d4675e6adbef105044a9883fbf670debb615474708bde39bbd4afabc7ee8",
+      "vendoredPath": "error.mjs",
+      "adaptation": "Replaced @deepseek-ai/dsh-error and @deepseek-ai/dsh-typert-protocol with standalone HarnessError and RemoteError classes"
+    },
+    {
+      "upstreamPath": "packages/boot/app-boot/src/plugin-compatibility.ts",
+      "upstreamSha256": "3aaddccc788734dbcea920f078ae7f8209f57b3330e8431d2f4a5936cf65558f",
+      "vendoredPath": "plugin-compatibility.mjs",
+      "adaptation": "Pinned default runtime version 0.2.3-alpha.2 and replaced semver import with ./semver.mjs"
+    },
+    {
+      "upstreamPath": "packages/boot/app-boot/src/bundle-platform.ts",
+      "upstreamSha256": "d42fb3fa4ae424be9af87aca015b65b7119dcb2c860e167e67035c9cf2dc0846",
+      "vendoredPath": "plugin-compatibility.mjs",
+      "adaptation": "Combined with isWsl from packages/util/native-command/src/host-environment.ts"
+    },
+    {
+      "upstreamPath": "packages/util/native-command/src/host-environment.ts",
+      "upstreamSha256": "4afc8d41742e026468f8f24d5a8caba961f417f1e2a5732dc7f70eaaf9dadb3e",
+      "vendoredPath": "plugin-compatibility.mjs",
+      "adaptation": "Inlined isWsl helper for bundle platform evaluation"
+    },
+    {
+      "upstreamPath": "packages/boot/plugin-manager/src/install-spec.ts",
+      "upstreamSha256": "20754f87be65a0af2c5cfbd758e8deb9220a57994d0c496e1469ad869e4ef3a2",
+      "vendoredPath": "install-spec.mjs",
+      "adaptation": "Erased TypeScript annotations for direct Node ESM execution"
+    }
+  ]
+}

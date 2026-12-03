@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 
-ALLOWED=('node','npm','npx','pdftotext','pdfinfo','ffmpeg','ffprobe','agent-browser','browser-use','uvx')
+ALLOWED=('node','npm','npx','cua-driver','pdftotext','pdfinfo','ffmpeg','ffprobe','limactl','uvx')
 SYSTEM='/usr/bin:/bin:/usr/sbin:/sbin'
 FFMPEG_WHEEL_SHA256='5636d691e36e5274b13fe38182b1f627b2e35dcecc63944012c2470f9484fc45'
 
@@ -53,7 +53,7 @@ def register(home, assignments):
         p=p.resolve(strict=True)
         if not p.is_file() or not os.access(p,os.X_OK):raise ValueError('tool_not_executable: '+name)
         arg='-v' if name in ('pdftotext','pdfinfo') else '-version' if name in ('ffmpeg','ffprobe') else '--version'
-        env={'HOME':str(Path.home()),'PATH':str(source_directory)+':'+str(p.parent)+':'+SYSTEM}
+        env={'HOME':str(Path.home()),'PATH':str(source_directory)+':'+str(p.parent)+':'+SYSTEM,'CUA_DRIVER_RS_TELEMETRY_ENABLED':'0'}
         q=subprocess.run([str(p),arg],env=env,text=True,capture_output=True,timeout=20)
         if q.returncode:raise ValueError('tool_version_failed: '+name)
         line=(q.stdout+'\n'+q.stderr).strip().splitlines()
@@ -91,15 +91,26 @@ def status(home):
                 invalid.append(name);continue
             valid[name]={'path':str(p),'version':record['version']}
         except (OSError,KeyError,TypeError):invalid.append(name)
+    cua_path = valid['cua-driver']['path'] if 'cua-driver' in valid else None
+    if cua_path is None:
+        rt_bin = home/'runtime/bin/cua-driver'
+        if rt_bin.is_file() and os.access(rt_bin, os.X_OK):
+            cua_path = str(rt_bin)
+    extra_bins = [str(base/name) for name in ALLOWED if name in valid]
+    if (home/'runtime/bin').is_dir() and str(home/'runtime/bin') not in extra_bins:
+        extra_bins.append(str(home/'runtime/bin'))
     return {'tools':valid,'invalid':invalid,'required_missing':[] if 'node' in valid else ['node'],
-            'optional_missing':[n for n in ('pdftotext','pdfinfo','ffmpeg','ffprobe','agent-browser') if n not in valid],
-            'path':':'.join([str(base/name) for name in ALLOWED if name in valid]+[SYSTEM])}
+            'optional_missing':[n for n in ('cua-driver','pdftotext','pdfinfo','ffmpeg','ffprobe','limactl') if n not in valid],
+            'hermes_cua_driver_cmd':cua_path,
+            'cua_driver':{'installed':cua_path is not None,'path':cua_path,'registered':'cua-driver' in valid,
+                          'version':valid['cua-driver']['version'] if 'cua-driver' in valid else None},
+            'path':':'.join(extra_bins+[SYSTEM])}
 
 def discover(home):
     # Never replace a user's existing selection, even if it now needs repair.
     existing=load(home)['tools']
     candidates={}
-    prefixes=[Path.home()/'.local/opt/node/bin',Path('/opt/homebrew/opt/node@22/bin'),Path('/usr/local/opt/node@22/bin'),Path('/opt/homebrew/bin'),Path('/usr/local/bin'),Path.home()/'.cache/codex-runtimes/codex-primary-runtime/dependencies/native/poppler/poppler/bin']
+    prefixes=[home/'runtime/bin',Path.home()/'.local/opt/node/bin',Path('/opt/homebrew/opt/node@22/bin'),Path('/usr/local/opt/node@22/bin'),Path('/opt/homebrew/bin'),Path('/usr/local/bin'),Path('/usr/bin'),Path('/Applications/CuaDriver.app/Contents/MacOS'),Path.home()/'.local/bin',Path.home()/'.cache/codex-runtimes/codex-primary-runtime/dependencies/native/poppler/poppler/bin']
     for name in ALLOWED:
         if name in existing: continue
         for prefix in prefixes:
@@ -111,6 +122,38 @@ def discover(home):
         except (OSError,ValueError,subprocess.SubprocessError): failed.append(name)
     result=status(home);result['discovery_failed']=failed
     return result
+
+
+def _load_cua_driver_bundle():
+    import importlib.util
+    mac_parent = Path(__file__).resolve().parent.parent
+    for rel in (
+        'Mimi.app/Contents/Resources/source/backend/deploy/mimi_cli/cua_driver_bundle.py',
+        'Mimi.app/Contents/Resources/source/deploy/mimi_cli/cua_driver_bundle.py',
+        'backend/deploy/mimi_cli/cua_driver_bundle.py',
+        'deploy/mimi_cli/cua_driver_bundle.py',
+    ):
+        cand = mac_parent / rel
+        if cand.is_file():
+            spec = importlib.util.spec_from_file_location('mimi_cua_driver_bundle', cand)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+    raise FileNotFoundError('cua_driver_bundle_module_missing')
+
+
+def install_cua_driver(home, *, archive=None, expected_sha256=None, allow_unsigned_test=False):
+    check_dirs(home)
+    cua_mod = _load_cua_driver_bundle()
+    installed = cua_mod.install_bundle(
+        home/'runtime',
+        archive_path=Path(archive) if archive else None,
+        expected_sha256=expected_sha256,
+        allow_unsigned_test=allow_unsigned_test,
+    )
+    reg = register(home, {'cua-driver': installed['binary']})
+    reg['cua_driver_install'] = installed
+    return reg
 
 def install_ffmpeg(home):
     if sys.platform!='darwin' or os.uname().machine!='arm64':raise ValueError('optional_ffmpeg_installer_supports_arm64_only')
@@ -138,7 +181,9 @@ def install_ffmpeg(home):
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--home',required=True);sub=p.add_subparsers(dest='op',required=True)
     c=sub.add_parser('configure');c.add_argument('--tool',action='append',default=[])
-    sub.add_parser('discover');sub.add_parser('status');sub.add_parser('install-ffmpeg');a=p.parse_args()
+    sub.add_parser('discover');sub.add_parser('status');sub.add_parser('install-ffmpeg')
+    cua=sub.add_parser('install-cua-driver');cua.add_argument('--archive',default=None);cua.add_argument('--expected-sha256',default=None);cua.add_argument('--allow-unsigned-test',action='store_true')
+    a=p.parse_args()
     try:
         home=private_home(a.home)
         if a.op=='configure':
@@ -147,6 +192,7 @@ def main():
             result=register(home,dict(pairs))
         elif a.op=='discover':result=discover(home)
         elif a.op=='install-ffmpeg':result=install_ffmpeg(home)
+        elif a.op=='install-cua-driver':result=install_cua_driver(home,archive=a.archive,expected_sha256=a.expected_sha256,allow_unsigned_test=a.allow_unsigned_test)
         else:result=status(home)
         print(json.dumps(result,ensure_ascii=False,indent=2));return 0
     except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError) as error:

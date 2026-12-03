@@ -1,8 +1,0 @@
-# HY2 UDP port hopping: clients pick any port in 20000-40000 (subs.HY2_HOP_PORTS);
-# redirect it to sing-box on UDP 443. Loaded by runcaihub-hy2-hop.service.
-table inet runcaihub_hop {
-	chain prerouting {
-		type nat hook prerouting priority dstnat; policy accept;
-		iifname "eth0" udp dport 20000-40000 redirect to :443
-	}
-}

@@ -5,8 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
-I0 = ROOT.parent / 'I0'
-sys.path[:0] = [str(ROOT), str(I0), str(ROOT / '.local/backend/core')]
+sys.path[:0] = [str(ROOT), str(ROOT.parent / 'core')]
 from server.app import App, Request
 from server.shared.transport import ApiError
 from server.features.mimi_goals.feature import register, BASE
@@ -22,7 +21,7 @@ class AdapterTest(unittest.TestCase):
         self.temp = TemporaryDirectory()
         self.path = Path(self.temp.name)
         self.store = Store(self.path / 'core.db', self.path / 'blobs')
-        self.store.conn.executescript((ROOT / '.local/backend/core/assisthub_core/ui26_schema_mimi_goals.sql').read_text())
+        self.store.conn.executescript((ROOT.parent / 'core/assisthub_core/ui26_schema_mimi_goals.sql').read_text())
         self.app = App(services={'mimi_goals': GoalsService(self.store)})
         self.identity = dict(IDENTITY)
         self.app.set_auth_provider(lambda request: self.identity)

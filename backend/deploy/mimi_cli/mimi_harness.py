@@ -137,10 +137,12 @@ def status(state_root, frontend_root, config_path):
     return result
 
 
-def start(state_root, frontend_root, config_path, port):
+def start(state_root, frontend_root, config_path, port, *, remote_config=None):
     import signal
     if frontend_root is None:
         raise ValueError('frontend_root_required_for_web_server')
+    if remote_config is not None:
+        remote_config.validate()
     root = private_dir(state_root)
     frontend = Path(frontend_root).expanduser().resolve(strict=True)
     config = Path(config_path).expanduser().absolute()
@@ -169,6 +171,8 @@ def start(state_root, frontend_root, config_path, port):
         sys.path.insert(0, str(frontend))
     from .mimi_onboarding import Onboarding
     configured = Onboarding(root, config).status()['configured']
+    if remote_config is not None and remote_config.enabled and not configured:
+        raise ValueError('remote_https_requires_configured_product_runtime')
     runtime = None
     server = None
     old_handler = signal.getsignal(signal.SIGTERM)
@@ -181,8 +185,16 @@ def start(state_root, frontend_root, config_path, port):
             from server.app import create_server
             runtime = ProductRuntime(state_root=root, frontend_root=frontend, config_path=config)
             app = runtime.start()
-            server = create_server(app, port)
-            print('Mimi runtime: http://127.0.0.1:' + str(server.server_port), flush=True)
+            if remote_config is not None and remote_config.enabled:
+                if not all(callable(app.services.get(name)) for name in ('local_login', 'remote_principal', 'remote_identity_for')):
+                    raise ValueError('remote_https_requires_trusted_owner_services')
+                server = create_server(app, port, remote_config=remote_config)
+                host = remote_config.bind_host
+                authority = '[' + host + ']' if ':' in host else host
+                print('Mimi runtime: https://' + authority + ':' + str(server.server_port), flush=True)
+            else:
+                server = create_server(app, port)
+                print('Mimi runtime: http://127.0.0.1:' + str(server.server_port), flush=True)
         else:
             from .mimi_setup_web import create_setup_server
             server = create_setup_server(root, config, port)
@@ -206,7 +218,12 @@ def main():
         sub=commands.add_parser(name)
         sub.add_argument('--state-root', required=True); sub.add_argument('--frontend-root', required=False, default=None); sub.add_argument('--config', required=True)
         if name=='setup': sub.add_argument('--kernel-source')
-        if name=='start': sub.add_argument('--port', type=int, default=18260)
+        if name=='start':
+            sub.add_argument('--port', type=int, default=18260)
+            sub.add_argument('--bind', default=None, help='Explicit narrow interface/hostname for opt-in HTTPS')
+            sub.add_argument('--remote-host', action='append', default=[], help='Exact allowed HTTPS host (repeatable)')
+            sub.add_argument('--tls-cert')
+            sub.add_argument('--tls-key')
     chat = commands.add_parser('chat', help='Standalone natural-language CLI without requiring frontend.')
     chat.add_argument('chat_args', nargs=argparse.REMAINDER)
     migration = commands.add_parser('migrate-official')
@@ -240,6 +257,18 @@ def main():
         elif args.command=='setup':
             out=setup(args.state_root,args.frontend_root,args.config,args.kernel_source)
         elif args.command=='start':
+            remote = None
+            if args.bind is not None or args.remote_host or args.tls_cert or args.tls_key:
+                if not (args.bind and args.remote_host and args.tls_cert and args.tls_key):
+                    raise ValueError('remote_https_requires_explicit_bind_remote_host_tls_cert_tls_key')
+                if args.frontend_root:
+                    sys.path.insert(0, str(Path(args.frontend_root).expanduser().resolve(strict=True)))
+                from server.app import RemoteAccessConfig
+                remote = RemoteAccessConfig(enabled=True, bind_host=args.bind,
+                    allowed_hosts=tuple(args.remote_host), tls_cert=args.tls_cert,
+                    tls_key=args.tls_key, allow_loopback=False)
+            if remote is not None:
+                return start(args.state_root,args.frontend_root,args.config,args.port,remote_config=remote)
             return start(args.state_root,args.frontend_root,args.config,args.port)
         else:
             out=status(args.state_root,args.frontend_root,args.config)

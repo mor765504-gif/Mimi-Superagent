@@ -14,6 +14,15 @@ from deploy.mimi_cli.config import safe_path
 from deploy.mimi_cli.payload import CLI_FILES, DISTRIBUTION_FILES, PLUGIN_FILES, payload
 
 REPO = Path(__file__).resolve().parents[3]
+SIBLING_ROOT = (REPO.parent if REPO.name == 'backend' and not (REPO/'frontend').exists()
+                and (REPO.parent/'frontend').is_dir() else REPO)
+
+
+def _repo_file(name):
+    base = SIBLING_ROOT if name.startswith(('frontend/', 'mac/', 'tools/')) else REPO
+    return base/name
+
+
 SCRIPT = REPO/'.github/scripts/check_public_extract.py'
 spec = importlib.util.spec_from_file_location('public_extract_check', SCRIPT)
 check = importlib.util.module_from_spec(spec)
@@ -36,7 +45,7 @@ class _PublicExtractFixture:
         for name in PATHS:
             target = source/name
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(REPO/name, target)
+            shutil.copyfile(_repo_file(name), target)
         return source
 
 
@@ -166,7 +175,7 @@ class PublicExtractTests(_PublicExtractFixture, unittest.TestCase):
         self.assertEqual({str(p.relative_to(self.destination)) for p in self.destination.rglob('*')
                           if p.is_file()}, set(PATHS))
         for name in PATHS:
-            self.assertEqual((self.destination/name).read_bytes(), (REPO/name).read_bytes())
+            self.assertEqual((self.destination/name).read_bytes(), _repo_file(name).read_bytes())
         home = self.base/'origin-home'; home.mkdir(mode=0o700)
         child = subprocess.run([sys.executable, '-B', '-c', '''
 import importlib, json, os
@@ -222,9 +231,52 @@ print(json.dumps(origins, sort_keys=True))
         self.assertIn('deploy/mimi_cli/console.py', PATHS)
         self.assertIn('deploy/mimi_cli/chat_cli.py', PATHS)
         self.assertIn('deploy/mimi_cli/hosted_metering.py', PATHS)
-        self.assertEqual(len(PATHS), 578)
+        self.assertIn('deploy/mimi_cli/cua_driver_bundle.py', PATHS)
+        self.assertIn('deploy/mimi_cli/native_gui_runtime.py', PATHS)
+        self.assertIn('adapters/plugin_gateway/gateway.py', PATHS)
+        self.assertIn('adapters/plugin_gateway/chat_tools.py', PATHS)
+        self.assertIn('adapters/personal_migration/scanner.py', PATHS)
+        self.assertIn('deploy/hermes/plugins/mimi_orchestration/agent_discovery.py', PATHS)
+        self.assertIn('deploy/hermes/plugins/mimi_tavern/mode_policy.py', PATHS)
+        self.assertIn('deploy/hermes/patch_hermes_v17r_reliability.py', PATHS)
+        self.assertIn('adapters/search_evidence/service.py', PATHS)
+        self.assertIn('adapters/search_evidence/providers/__init__.py', PATHS)
+        self.assertIn('deploy/hermes/plugins/mimi_media_evidence/projector.py', PATHS)
+        self.assertIn('engineering/parallel_control/t0_unified_controller.py', PATHS)
+        self.assertIn('adapters/plugin_gateway/security/vault.py', PATHS)
+        self.assertIn('adapters/browser_runtime/wpe_driver.py', PATHS)
+        self.assertIn('deploy/mimi_cli/mac_confidential.py', PATHS)
+        self.assertIn('deploy/mimi_cli/native_service_registry.py', PATHS)
+        self.assertIn('deploy/mimi_cli/payment_sandbox.py', PATHS)
+        self.assertIn('engineering/parallel_control/repair_bench.py', PATHS)
+        self.assertIn('engineering/parallel_control/closure_gates.py', PATHS)
+        self.assertIn('deploy/mimi_cli/kb_disposition.py', PATHS)
+        for v18_mod in (
+            'core/assisthub_core/clock.py',
+            'deploy/mimi_cli/account_auth.py',
+            'deploy/mimi_cli/commercial_payments.py',
+            'deploy/mimi_cli/commercial_ops.py',
+            'deploy/mimi_cli/official_services.py',
+            'deploy/mimi_cli/ota_tuf.py',
+            'deploy/mimi_cli/ota_publisher.py',
+            'deploy/mimi_cli/ota_client.py',
+            'deploy/hermes/privacy_gateway/egress.py',
+            'deploy/hermes/privacy_gateway/persistent_vault.py',
+            'engineering/parallel_control/endurance_harness.py',
+            'adapters/search_evidence/site_icons.py',
+            'adapters/personal_migration/destination_router.py',
+            'adapters/android_phone_agent/policy.py',
+            'deploy/mimi_cli/desktop_window_grant.py',
+            'deploy/mimi_cli/maps_routing.py',
+            'frontend/web/assets/wanzi/manifest.json',
+            'frontend/web/shared/avatar/wanzi.js',
+            'frontend/web/shared/chat/multi-agent-card.js',
+            'frontend/web/features/agent_creator/feature.js',
+        ):
+            self.assertIn(v18_mod, PATHS)
+        self.assertEqual(len(PATHS), 854)
         self.assertEqual(len(set(PATHS)), len(PATHS))
-        self.assertEqual(len(compiled), 585)
+        self.assertEqual(len(compiled), 861)
         self.assertEqual(compiled, expected_compiled)
         for name in PLUGIN_FILES:
             self.assertEqual(compiled[self.base/'install/profiles/synthetic/plugins/mimi_memory'/name],
@@ -280,7 +332,7 @@ print(json.dumps(origins, sort_keys=True))
     def test_source_symlink_leaf_refuses_before_read(self):
         source = self.source_fixture()
         leaf = source/PATHS[0]
-        leaf.unlink(); leaf.symlink_to(REPO/PATHS[0])
+        leaf.unlink(); leaf.symlink_to(_repo_file(PATHS[0]))
         result = check.extract_payload(source, self.destination, profile='synthetic')
         self.assertEqual(result['reason'], 'unsafe_path')
         self.assertFalse(self.destination.exists())
@@ -399,6 +451,36 @@ print(json.dumps(origins, sort_keys=True))
         self.assertTrue(result['gate']['data_preserved'])
         if supplied:
             (output/'result.json').write_text(json.dumps(result, indent=2)+'\n')
+
+
+class PairedPayloadLayoutTests(_PublicExtractFixture, unittest.TestCase):
+    def test_paired_payload_preserves_install_paths_and_bytes(self):
+        source = self.source_fixture()
+        extra = ('mac/fixture.txt', 'tools/fixture.txt')
+        for name in extra:
+            path = source/name
+            path.parent.mkdir()
+            path.write_text(name)
+        root = self.base/'installed'
+        with patch('deploy.mimi_cli.payload.DISTRIBUTION_FILES', DISTRIBUTION_FILES + extra):
+            with patch('deploy.mimi_cli.payload.__file__', str(source/'deploy/mimi_cli/payload.py')):
+                canonical = payload(root, 'synthetic')
+
+            paired = self.base/'paired'
+            paired.mkdir()
+            backend = source.rename(paired/'backend')
+            for directory in ('frontend', 'mac', 'tools'):
+                (backend/directory).rename(paired/directory)
+            with patch('deploy.mimi_cli.payload.__file__', str(backend/'deploy/mimi_cli/payload.py')):
+                self.assertEqual(payload(root, 'synthetic'), canonical)
+
+                leaf = paired/'frontend/web/assets/wanzi/acc-anger.png'
+                backup = leaf.rename(paired/'original.png')
+                with self.assertRaisesRegex(ValueError, '^payload_source_missing$'):
+                    payload(root, 'synthetic')
+                leaf.symlink_to(backup)
+                with self.assertRaisesRegex(ValueError, '^unsafe_path$'):
+                    payload(root, 'synthetic')
 
 
 if __name__ == '__main__':

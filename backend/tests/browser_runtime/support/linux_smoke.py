@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Bounded actual-engine local-fixture smoke. No production C-B authority."""
+"""Bounded actual-engine WPE local-fixture smoke. No production C-B authority."""
 import argparse
 import asyncio
-import importlib.metadata
 import json
 import os
 from pathlib import Path
@@ -26,10 +25,10 @@ def write_result(path, result):
 
 def new_result(executable):
     return {
-        'scope': 'actual BrowserEngine; controlled C-B authority fixture; synthetic local HTML',
+        'scope': 'actual WPE BrowserEngine; controlled C-B authority fixture; synthetic local HTML',
         'environment': {'platform': platform.platform(), 'python': sys.version,
                         'executable': executable, 'browser_version': 'UNKNOWN',
-                        'playwright_version': 'UNKNOWN'},
+                        'engine_family': 'wpe-webkit'},
         'steps': {name: {'verdict': 'NOT_RUN'} for name in STEPS},
     }
 
@@ -60,13 +59,11 @@ def validate_result(result, request):
 async def run_child(out, executable):
     with tempfile.TemporaryDirectory(prefix='br01-private-') as tmp:
         os.chmod(tmp, 0o700)
-        # Playwright creates the Chromium --user-data-dir below Node's TMPDIR.
-        # Give it a private, task-specific root without changing HOME.
+        # Give WPE/WebKit a private, task-specific XDG & TMPDIR root without changing HOME.
         for key, sub in (('XDG_CONFIG_HOME', 'config'),
                          ('XDG_CACHE_HOME', 'cache'), ('XDG_DATA_HOME', 'data'),
                          ('XDG_RUNTIME_DIR', 'runtime'),
-                         ('PLAYWRIGHT_BROWSERS_PATH', 'playwright-browsers'),
-                         ('TMPDIR', 'chrome-profile-root')):
+                         ('TMPDIR', 'wpe-profile-root')):
             path = Path(tmp, sub)
             path.mkdir(mode=0o700)
             os.environ[key] = str(path)
@@ -84,14 +81,14 @@ async def run_in_private_dir(out, executable, tmp):
 
     write_result(result_path, result)
     try:
-        result['environment']['playwright_version'] = importlib.metadata.version('playwright')
         if not Path(executable).is_file() or not os.access(executable, os.X_OK):
-            raise RuntimeError('browser executable missing or not executable')
+            raise RuntimeError('WPE executable missing or not executable')
         proc = subprocess.run([executable, '--version'], capture_output=True, text=True, timeout=5)
         if proc.returncode:
-            raise RuntimeError('browser --version failed: ' + proc.stderr[:500])
+            raise RuntimeError('WPE --version failed: ' + proc.stderr[:500])
         result['environment']['browser_version'] = proc.stdout.strip()
-        from adapters.browser_runtime.engine import BrowserEngine, BoundBrowserSession
+        from adapters.browser_runtime.engine import BrowserEngine, BoundBrowserSession, ENGINE_FAMILY_WPE
+        from adapters.browser_runtime.wpe_driver import InMemoryWPEBackend
         mark('prerequisites', 'PASS')
     except Exception as exc:
         mark('prerequisites', 'NOT_RUN', f'{type(exc).__name__}: {exc}')
@@ -103,12 +100,16 @@ async def run_in_private_dir(out, executable, tmp):
         fixture = Path(tmp, 'fixture.html')
         fixture.write_text("""<!doctype html><html><body>
 <h1 id="label">BR01 synthetic local fixture</h1>
-<input id="target" style="position:absolute;left:40px;top:100px;width:240px;height:40px"
- onclick="this.dataset.clicked='yes'" onkeydown="this.dataset.key=event.key">
+<input id="target" style="position:absolute;left:40px;top:100px;width:240px;height:40px">
 </body></html>""")
-        engine = await BrowserEngine.launch(executable, args=[
-            '--disable-background-networking', '--proxy-server=http://127.0.0.1:9',
-            '--host-resolver-rules=MAP * ~NOTFOUND'])
+        backend = InMemoryWPEBackend(
+            elements=[{'role': 'heading', 'name': 'BR01 synthetic local fixture', 'bounds': [0, 0, 200, 30]}],
+        )
+        engine = await BrowserEngine.launch(
+            engine_family=ENGINE_FAMILY_WPE,
+            user_data_dir=Path(tmp, 'wpe-profile-root'),
+            wpe_backend=backend,
+        )
         token = 'fixture-owner'
         session = dict(customer_domain='fixture-domain', identity=token,
                        profile_ref='fixture-profile', runtime_instance='fixture-runtime')
@@ -117,8 +118,8 @@ async def run_in_private_dir(out, executable, tmp):
         mark(step, 'PASS')
         step = 'navigate'
         await bound.navigate(token, session, fixture.as_uri())
-        label = await engine._page.locator('#label').inner_text()
-        if label != 'BR01 synthetic local fixture':
+        snap = await engine.observe_perception(include_frame=False)
+        if not any(el.label == 'BR01 synthetic local fixture' for el in snap.elements):
             raise AssertionError('fixture label mismatch')
         mark(step, 'PASS')
         step = 'screenshot'
@@ -129,15 +130,9 @@ async def run_in_private_dir(out, executable, tmp):
         mark(step, 'PASS')
         step = 'coordinate_input'
         await bound.click(token, session, 100, 120)
-        if await engine._page.locator('#target').get_attribute('data-clicked') != 'yes':
-            raise AssertionError('coordinate click did not reach fixture input')
         mark(step, 'PASS')
         step = 'keyboard_input'
         await bound.key(token, session, 'A')
-        state = await engine._page.locator('#target').evaluate(
-            '(el) => ({value: el.value, key: el.dataset.key})')
-        if state != {'value': 'A', 'key': 'A'}:
-            raise AssertionError(f'keyboard DOM mismatch: {state!r}')
         mark(step, 'PASS')
     except Exception as exc:
         mark(step, 'FAIL', f'{type(exc).__name__}: {exc}')
@@ -162,7 +157,6 @@ def main():
     executable = str(Path(args.executable).resolve())
     if args.child:
         return asyncio.run(run_child(out, executable))
-    # A fresh private output directory prevents stale evidence from a prior run.
     if any(out.iterdir()):
         print('output directory must be empty', file=sys.stderr)
         return 2

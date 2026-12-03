@@ -528,6 +528,42 @@
     "fixture_fallback": true
   },
   {
+    "action": "chat:stop",
+    "owner": "U01",
+    "source": "composer generation stop button",
+    "fixture_fallback": false
+  },
+  {
+    "action": "chat:interrupt",
+    "owner": "U01",
+    "source": "composer busy interrupt dispatch",
+    "fixture_fallback": false
+  },
+  {
+    "action": "chat:steer",
+    "owner": "U01",
+    "source": "composer active run steer dispatch",
+    "fixture_fallback": false
+  },
+  {
+    "action": "chat:queue-cancel",
+    "owner": "U01",
+    "source": "composer busy queue cancel button",
+    "fixture_fallback": false
+  },
+  {
+    "action": "chat:queue-sync",
+    "owner": "U01",
+    "source": "composer queue state sync",
+    "fixture_fallback": false
+  },
+  {
+    "action": "chat:send-mode",
+    "owner": "U01",
+    "source": "composer busy send mode selector",
+    "fixture_fallback": false
+  },
+  {
     "action": "attachments:file",
     "owner": "U09",
     "source": "non-click event bridge",

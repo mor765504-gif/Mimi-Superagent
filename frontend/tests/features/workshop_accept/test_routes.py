@@ -1,38 +1,17 @@
-"""Actual I0 App and U17 WorkshopControl, with proposed U19 host extension.
-The U17 patch is applied only to an in-memory module for contract verification.
-"""
+"""Acceptance routes over the integrated workshop control boundary."""
 from pathlib import Path
 import importlib.util
 import sys
-import types
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
-I0 = ROOT.parent/'I0'
-U17 = ROOT.parent/'U17'
-sys.path.insert(0,str(I0))
+sys.path.insert(0, str(ROOT))
 from server.app import App, Request
 from server.shared.transport import ApiError
+from server.shared.workshop_control import WorkshopControl, HostBinding
 
 spec=importlib.util.spec_from_file_location('u19_feature',ROOT/'server/features/workshop_accept/feature.py')
 feature=importlib.util.module_from_spec(spec); spec.loader.exec_module(feature)
-source=(U17/'server/shared/workshop_control.py').read_text()
-source=source.replace('    client: object\n','    client: object\n    acceptance: object = None\n')
-needle="        try:\n            if operation == 'snapshot':"
-replacement="""        try:
-            if operation in ('workshop_accept.current', 'workshop_accept.dispatch'):
-                if binding.acceptance is None:
-                    raise WorkshopError(503, 'ACCEPTANCE_COMPANION_UNAVAILABLE', 'U19 acceptance companion is not bound')
-                if operation == 'workshop_accept.current':
-                    return binding.acceptance.context(payload['task_id'], identity, payload.get('attempt_id'))
-                return binding.acceptance.dispatch_acceptance(payload, identity)
-            if operation == 'snapshot':"""
-if needle not in source: raise RuntimeError('U17 source changed; patch needs producer review')
-source=source.replace(needle,replacement)
-producer=types.ModuleType('u19_patched_u17'); sys.modules[producer.__name__]=producer
-exec(compile(source,str(U17/'server/shared/workshop_control.py'),'exec'),producer.__dict__)
-
-
 class CompanionFixture:
     def __init__(self): self.calls=[]
     def context(self,task_id,identity,attempt_id):
@@ -47,7 +26,7 @@ class RouteTests(unittest.TestCase):
     def setUp(self):
         self.companion=CompanionFixture()
         self.identity={'authenticated':True,'principal':'trusted','profile':{},'allowed_sessions':[],'allowed_seats':[]}
-        self.control=producer.WorkshopControl({('trusted','r'):producer.HostBinding(client=object(),acceptance=self.companion)})
+        self.control=WorkshopControl({('trusted','r'):HostBinding(client=object(),acceptance=self.companion)})
         self.app=App(root=ROOT,services={'workshop_control':self.control,'workshop_accept_repo_id':'r'})
         self.app.set_auth_provider(lambda r:self.identity)
         feature.register(self.app)

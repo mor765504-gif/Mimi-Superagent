@@ -4,8 +4,9 @@
 
 ## Canonical source and paired exports
 
-This directory is the canonical frontend source in `assisthub`. The preserved
-`incoming/` snapshots are migration provenance. Historical UI26 guidance below
+This directory is the canonical frontend source in `assisthub`. Historical
+`incoming/` snapshots have been retired from the active tree to
+[`ARCHIVE_LOCATOR_INDEX.json`](../docs/history/retirement-20261129/ARCHIVE_LOCATOR_INDEX.json) and their pinned origin commits. Historical UI26 guidance below
 retains its original evidence scope.
 
 From this directory, source-layout checks select the repository-root backend

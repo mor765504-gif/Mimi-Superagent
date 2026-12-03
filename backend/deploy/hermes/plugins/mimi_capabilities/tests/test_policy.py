@@ -80,6 +80,123 @@ class PolicyTests(unittest.TestCase):
             self.assertIn('本次实际由 deepseek 完成', self.policy.annotate_delegate_result(
                 json.dumps(payload), ALL['delegate_model']))
 
+    def test_dynamic_plugin_tool_summary_and_secret_scrubbing(self):
+        projection = {
+            'contract_version': 'v17p-plugin-contract/1',
+            'tools': [
+                {
+                    'tool_key': 'plugin::mcp.notes::mcp::notes::search',
+                    'plugin_id': 'mcp.notes',
+                    'raw_provider_id': 'mcp',
+                    'raw_server_id': 'notes',
+                    'raw_tool_name': 'search',
+                    'runtime_kind': 'mcp',
+                    'description': 'Search notes Bearer sk-secret-1234567890abcdef',
+                }
+            ],
+            'uncallable_summary': [
+                {
+                    'plugin_id': 'mcp.mail',
+                    'runtime_state': 'stopped',
+                    'reason': 'stopped',
+                }
+            ],
+        }
+        summary = self.policy.summarize_plugin_chat_tools(projection)
+        self.assertEqual(summary['ready_ids'], ['mcp.notes'])
+        self.assertEqual(summary['callable_tool_count'], 1)
+        self.assertNotIn('sk-secret-1234567890abcdef', json.dumps(summary))
+
+        text = self.policy.capability_statement(dict(ALL, plugins_summary=summary), SESSION)
+        self.assertIn('mcp.notes', text)
+        self.assertIn('plugin::mcp.notes::mcp::notes::search', text)
+        self.assertIn('mcp.mail(stopped)', text)
+        self.assertLessEqual(len(text), 4000)
+
+        # None / invalid projection fails closed cleanly
+        empty = self.policy.summarize_plugin_chat_tools(None)
+        self.assertEqual(empty, {'ready_ids': [], 'callable_tools': [], 'callable_tool_count': 0, 'uncallable': []})
+
+    def test_project_plugin_bridge_summary_surfaces_error_state_without_leaking_secrets(self):
+        class ContractErr(Exception):
+            def __init__(self, code, msg):
+                super().__init__(msg)
+                self.code = code
+
+        class FailingBridge:
+            def list_callable_tools(self, *_a, **_kw):
+                raise ContractErr('E_STALE_GENERATION', 'Bearer sk-secret-should-not-leak-99999999')
+
+        err_summary = self.policy.project_plugin_bridge_summary(FailingBridge(), {'principal': 'owner'})
+        self.assertEqual(err_summary['bridge_status'], 'unavailable')
+        self.assertEqual(err_summary['error_code'], 'E_STALE_GENERATION')
+        self.assertEqual(err_summary['ready_ids'], [])
+        self.assertNotIn('sk-secret-should-not-leak', json.dumps(err_summary))
+
+        stmt = self.policy.capability_statement(dict(ALL, plugins_summary=err_summary), SESSION)
+        self.assertIn('E_STALE_GENERATION', stmt)
+        self.assertIn('不可用', stmt)
+        self.assertNotIn('已就绪插件：无', stmt)
+
+        class GenericFailingBridge:
+            def list_callable_tools(self, *_a, **_kw):
+                raise RuntimeError('Bearer sk-other-secret-99999999')
+
+        generic_summary = self.policy.project_plugin_bridge_summary(GenericFailingBridge(), {'principal': 'owner'})
+        self.assertEqual(generic_summary['bridge_status'], 'unavailable')
+        self.assertEqual(generic_summary['error_code'], 'BRIDGE_UNAVAILABLE')
+        self.assertNotIn('sk-other-secret', json.dumps(generic_summary))
+
+    def test_availability_populates_plugins_summary_when_bridge_present(self):
+        import sys
+        pkg_dir = Path(__file__).parents[1]
+        spec = importlib.util.spec_from_file_location(
+            'mimi_caps_w01_test',
+            pkg_dir / '__init__.py',
+            submodule_search_locations=[str(pkg_dir)],
+        )
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod
+        try:
+            spec.loader.exec_module(mod)
+            # Without bridge, plugins_summary is omitted
+            avail_none = mod._availability()
+            self.assertNotIn('plugins_summary', avail_none)
+
+            class FakeBridge:
+                def list_callable_tools(self, identity, session_id=None, run_id=None):
+                    return {
+                        'tools': [{
+                            'tool_key': 'plugin::mcp.demo::mcp::demo::echo',
+                            'plugin_id': 'mcp.demo',
+                            'raw_provider_id': 'mcp',
+                            'raw_server_id': 'demo',
+                            'raw_tool_name': 'echo',
+                            'runtime_kind': 'mcp',
+                            'description': 'Echo',
+                        }],
+                        'uncallable_summary': [{
+                            'plugin_id': 'mcp.down',
+                            'runtime_state': 'failed',
+                            'reason': 'failed',
+                            'error_code': 'E_DEADLINE',
+                        }],
+                    }
+
+            mod.bind_plugin_bridge(FakeBridge(), {'principal': 'owner'})
+            try:
+                avail = mod._availability({'session_id': 's1'})
+                self.assertIn('plugins_summary', avail)
+                ps = avail['plugins_summary']
+                self.assertEqual(ps['ready_ids'], ['mcp.demo'])
+                self.assertEqual(ps['uncallable'][0]['error_code'], 'E_DEADLINE')
+                stmt = self.policy.capability_statement(avail, SESSION)
+                self.assertIn('mcp.down(failed:E_DEADLINE)', stmt)
+            finally:
+                mod.bind_plugin_bridge(None)
+        finally:
+            sys.modules.pop(spec.name, None)
+
 
 if __name__ == '__main__':
     unittest.main()

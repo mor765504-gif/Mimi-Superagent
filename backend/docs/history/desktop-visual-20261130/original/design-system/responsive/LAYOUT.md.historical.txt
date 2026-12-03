@@ -1,0 +1,16 @@
+# Responsive · 同组件，不同设备布局
+
+依据 [Layout](https://developer.apple.com/design/human-interface-guidelines/layout.md)、[Designing for iPhone Duo](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo.md)、[Toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars.md) 及Mimi [DESIGN_REFERENCE §1.1–1.3](../../docs/plans/2026-11-28-v18-ios-testflight-motion/DESIGN_REFERENCE.md)。
+
+| 形态 | 布局基准 | 控制轴 |
+|---|---|---|
+| Mac/Windows/Linux/桌面宽窗口 | 28s原版三栏、中央悬浮主板、轻两侧、收束阅读/输入；窄窗折叠侧栏 | 桌面紧凑工具/键盘鼠标；不全面放大胶囊 |
+| iPad横向、Duo展开内屏有足够宽度 | 先导片触控布局，会话+主区，详情按需滑出；可容纳才第三栏 | 依平台实际轴向及系统栏 |
+| iPad竖向/窄分屏、Duo半折叠 | 双栏/单栏自适应，折叠区避开交互 | 按容器/reserved region，不重新排整个应用 |
+| 常规手机、Duo外屏 | 单栏、会话抽屉、详情/审批可达 | 常规iPhone原生浮动导航；Duo外屏按系统纵向侧栏 |
+
+Duo外屏、横向内屏为纵向侧边toolbar/tab/navigation；内屏竖向为横向栏。Split View多任务各用对应外缘，跟随系统，考虑摄像头、Dynamic Island、状态和半折叠reserved regions；必要时用ReservedRegion / UIView.ReservedRegion，依真实27 SDK支持。分栏优先系统NavigationSplitView/UISplitViewController，适合局部双面关系时研究ArrangementView/UIArrangementViewController。保持导航容器与内容容器职责，工具仍靠近其所作用内容。保留图标和文字语义/相对顺序，次要操作走实际系统溢出菜单。
+
+布局选择取决于可用容器、原生size class、输入方式/触控、折叠保留区、窗口状态和已选侧栏，而非只靠3个断点、UA或机型。现有Web桥传真实尺寸及可用信息；不支持信息则保守回退，不模拟不存在的fold sensor。模式切换时保留同一会话、草稿、scroll anchor、GenUI状态、任务身份、授权、原有界面操作入口。不为屏幕折叠复制任务/消息。当前先导片仅HTML，23张图片/完整长视频缺失，iPad/Duo精确比例需取回1:44–1:48原画和实机测量；当前可按定性规则施工，精确比对待验。
+
+侧栏/抽屉的内容层级与触控/桌面不同密度见 [NAVIGATION](../components/NAVIGATION.md)。Duo按真实轴向，不能为参考手机底栏破坏原平台布局。

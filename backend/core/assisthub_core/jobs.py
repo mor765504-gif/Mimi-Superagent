@@ -79,9 +79,9 @@ def _row_to_job(row):
     }
 
 
-def _lease_unfenced(store, kind, lease_seconds):
-    now_dt = _now()
-    now = _iso(now_dt)
+def _lease_unfenced(store, kind, lease_seconds, now=None):
+    now_dt = _now() if now is None else now
+    now_iso = _iso(now_dt)
     lease_until = _iso(now_dt + timedelta(seconds=lease_seconds))
     attempt_id = str(uuid.uuid4())
 
@@ -92,7 +92,7 @@ def _lease_unfenced(store, kind, lease_seconds):
                 "SELECT * FROM jobs WHERE kind=? AND run_after<=? AND "
                 "(state='queued' OR (state='leased' AND lease_until<?)) "
                 "ORDER BY id LIMIT 1",
-                (kind, now, now),
+                (kind, now_iso, now_iso),
             ).fetchone()
             if row is None:
                 store.conn.execute("COMMIT")
@@ -101,7 +101,7 @@ def _lease_unfenced(store, kind, lease_seconds):
             store.conn.execute(
                 "UPDATE jobs SET state='leased', attempt_id=?, attempts=attempts+1, "
                 "lease_until=?, updated_at=? WHERE id=?",
-                (attempt_id, lease_until, now, row["id"]),
+                (attempt_id, lease_until, now_iso, row["id"]),
             )
             updated = store.conn.execute(
                 "SELECT * FROM jobs WHERE id=?", (row["id"],)
@@ -113,16 +113,17 @@ def _lease_unfenced(store, kind, lease_seconds):
     return _row_to_job(updated)
 
 
-def lease(store, kind, lease_seconds):
+def lease(store, kind, lease_seconds, now=None):
+    now_dt = _now() if now is None else now
     if kind != 'schedule_reminder':
-        return _lease_unfenced(store, kind, lease_seconds)
+        return _lease_unfenced(store, kind, lease_seconds, now=now_dt)
     if getattr(store.notification_fence._local, 'fd', None) is None:
         raise PermissionError('schedule_lease_requires_effect_fence')
     with store.notification_fence.hold():
-        now = _iso(_now())
+        now_iso = _iso(now_dt)
         with store._lock:
-            store.conn.execute("UPDATE jobs SET state='uncertain',lease_until=NULL,last_error='schedule_dispatch_outcome_unknown',updated_at=? WHERE kind='schedule_reminder' AND (state='queued' OR (state='leased' AND lease_until<=?)) AND id IN (SELECT job_id FROM schedule_native_admissions WHERE state IN ('dispatch_started','reserved'))", (now, now))
-        return _lease_unfenced(store, kind, lease_seconds)
+            store.conn.execute("UPDATE jobs SET state='uncertain',lease_until=NULL,last_error='schedule_dispatch_outcome_unknown',updated_at=? WHERE kind='schedule_reminder' AND (state='queued' OR (state='leased' AND lease_until<=?)) AND id IN (SELECT job_id FROM schedule_native_admissions WHERE state IN ('dispatch_started','reserved'))", (now_iso, now_iso))
+        return _lease_unfenced(store, kind, lease_seconds, now=now_dt)
 
 
 def _complete_unfenced(store, job_id, attempt_id, result):

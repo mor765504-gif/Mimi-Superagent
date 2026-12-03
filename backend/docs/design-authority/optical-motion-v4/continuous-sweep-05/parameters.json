@@ -1,0 +1,166 @@
+{
+  "version": "V4.5-curve-05-60Hz",
+  "units": "CSS px, ms",
+  "rest": {
+    "nominal_diameter": 6.5,
+    "sigma": [
+      1.16,
+      1.96,
+      3.65
+    ],
+    "peak_alpha": [
+      0.99,
+      0.87,
+      0.19
+    ],
+    "gamma": 2.2,
+    "fade_start": 8.5,
+    "fade_end": 11.0,
+    "composition": "core over body over halo; gamma-2.2 color mixing"
+  },
+  "palette": {
+    "violet": [
+      [
+        255,
+        249,
+        255
+      ],
+      [
+        190,
+        126,
+        216
+      ],
+      [
+        180,
+        103,
+        207
+      ]
+    ],
+    "blue": [
+      [
+        247,
+        252,
+        255
+      ],
+      [
+        127,
+        174,
+        241
+      ],
+      [
+        119,
+        160,
+        231
+      ]
+    ]
+  },
+  "motion": {
+    "v_idle": 0.025,
+    "v_full_delta": 1.65,
+    "v_curvature_min": 0.06,
+    "v_direction_min": 0.015,
+    "kappa_max": 0.045,
+    "q_compression": [
+      18,
+      38
+    ],
+    "nominal_length": [
+      6.5,
+      112.0
+    ],
+    "morph_start": 0.12,
+    "morph_span": 0.88,
+    "max_bend_per_q": 9.0,
+    "position_lag_ms": 0,
+    "orientation_lag_ms": 0,
+    "idle_timeout_ms": 25
+  },
+  "field_candidate": {
+    "support_radius": 11.0,
+    "micro_stretch_per_q": 2.0,
+    "axial_exponent": 2.0,
+    "upper_peak": 3.9,
+    "lower_peak": 7.2,
+    "taper_skew": 1.16,
+    "taper_power": 1.06,
+    "asym_amplitude": 0.018,
+    "asym_phase": 0.4,
+    "bend": "9q*tanh(0.5*kappa*x^2/(9q))",
+    "caustic": "not separate; lower energy distributed by asymmetric field; requires visual approval"
+  },
+  "render": {
+    "texture_css": [
+      400,
+      76
+    ],
+    "supersampling": 3,
+    "color_mix": "gamma 2.2 approximate linear; source-over weights; straight RGBA PNG, premultiply at resampling/composite",
+    "reference_backgrounds": [
+      "#19171E",
+      "#F7F5F8"
+    ]
+  },
+  "longtail": {
+    "q_start": 0.45,
+    "q_span": 0.55,
+    "speed_start_px_ms": 0.85,
+    "speed_span_px_ms": 0.825,
+    "extra_rear_support_max": 1.8,
+    "stretch_knee": 0.22,
+    "stretch_exponent": 2,
+    "forward_support_multiplier": 1,
+    "history_frames": 0,
+    "texture_css_axis_aligned": [
+      400,
+      76
+    ]
+  },
+  "swipe": {
+    "speed_start_px_ms": 0.85,
+    "speed_full_px_ms": 1.675,
+    "q_start": 0.35,
+    "q_full": 0.92,
+    "max_rear_support_px": 330,
+    "speed_to_length_ms": 165,
+    "curvature_length_compression_px": 125,
+    "axial_falloff_power": 2.35,
+    "width_taper_power": 0.92,
+    "rear_blend_start_px": 7,
+    "rear_blend_end_px": 26,
+    "max_bend_per_q_px": 18,
+    "retained_visible_history_frames": 0,
+    "position_lag_ms": 0,
+    "orientation_lag_ms": 0,
+    "texture_css_axis_aligned": [
+      720,
+      112
+    ]
+  },
+  "curve_motion": {
+    "history_horizon_ms": 220,
+    "sample_interval_ms": 1,
+    "arc_step_css_px": 2,
+    "max_accumulated_turn_rad": 2.35,
+    "bend_mix_speed_start_px_ms": 0.85,
+    "bend_mix_speed_full_px_ms": 1.675,
+    "max_rear_support_px": 330,
+    "position_lag_ms": 0,
+    "orientation_lag_ms": 0,
+    "no_future_path_samples": true,
+    "history_is_geometry_not_persistent_pixels": true,
+    "render_mode": "swept arc-length coordinates; source optical material retained; offline reference",
+    "idle_timeout_ms": 25
+  },
+  "head_join": {
+    "blend": "quintic speed-weighted actual rear arc, no fixed 12px straight neck",
+    "front_local_bend_limit_px": 6,
+    "front_local_decay_px": 32,
+    "history_window_ms": 220,
+    "rear_max_px": 330,
+    "arc_sample_step_px": 2,
+    "pos_lag_ms": 0,
+    "orientation_lag_ms": 0,
+    "max_cached_coefficient_sets": 96,
+    "render_fps_preview": 60
+  }
+}

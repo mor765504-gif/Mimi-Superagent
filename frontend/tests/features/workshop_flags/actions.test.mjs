@@ -151,3 +151,15 @@ test('recovery rejects a reference outside this incident without sending it',asy
  h.dispose();
 });
 test('localized redispatch states preserve the original claim and decision reference',()=>{const item=baseItem();item.current={action:'redo',decision_ref:'stable-ref',version:1};item.effects={'stable-ref':{status:'unknown'}};const state={expanded:new Set(),errors:new Map()},en=flagHTML(item,state,{documentElement:{lang:'en'}}),zh=flagHTML(item,state,{documentElement:{lang:'zh'}});assert.match(en,/Redispatch outcome unknown/);assert.match(zh,/重派结果未知/);for(const html of [en,zh]){assert.match(html,/stable-ref/);assert.match(html,/Source &lt;evidence&gt;/)}});
+
+test('supervisor defensive-construction and fake-acceptance kinds localize cleanly',()=>{
+  for (const [kind, zhLabel, enLabel] of [
+    ['suspected_defensive_construction', '疑似防御性施工', 'Suspected defensive construction'],
+    ['suspected_fake_acceptance', '疑似假验收', 'Suspected fake acceptance'],
+  ]) {
+    const item={...baseItem(),kind};
+    const state={expanded:new Set(),errors:new Map()};
+    assert.match(flagHTML(item,state,{documentElement:{lang:'zh'}}), new RegExp(zhLabel));
+    assert.match(flagHTML(item,state,{documentElement:{lang:'en'}}), new RegExp(enLabel));
+  }
+});

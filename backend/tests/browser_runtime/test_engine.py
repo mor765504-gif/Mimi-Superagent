@@ -1,7 +1,8 @@
 import unittest
 from unittest.mock import AsyncMock
 
-from adapters.browser_runtime.engine import BrowserEngine
+from adapters.browser_runtime.engine import BrowserEngine, EnvironmentTransportError
+from adapters.browser_runtime.wpe_driver import InMemoryWPEBackend, WPENativeDriver
 
 
 class SmokeEnvironmentTest(unittest.IsolatedAsyncioTestCase):
@@ -17,7 +18,7 @@ class SmokeEnvironmentTest(unittest.IsolatedAsyncioTestCase):
         spec.loader.exec_module(smoke)
         protected = {key: os.environ.get(key) for key in ('HOME', 'home', 'CODEX_HOME')}
         keys = ('XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME',
-                'XDG_RUNTIME_DIR', 'PLAYWRIGHT_BROWSERS_PATH', 'TMPDIR')
+                'XDG_RUNTIME_DIR', 'TMPDIR')
         original = {key: os.environ.get(key) for key in keys}
         observed = []
 
@@ -29,7 +30,7 @@ class SmokeEnvironmentTest(unittest.IsolatedAsyncioTestCase):
                 value = Path(os.environ[key])
                 self.assertEqual(value.parent, root)
                 self.assertEqual(value.stat().st_mode & 0o777, 0o700)
-            self.assertEqual(Path(os.environ['TMPDIR']).name, 'chrome-profile-root')
+            self.assertEqual(Path(os.environ['TMPDIR']).name, 'wpe-profile-root')
             return 0
 
         try:
@@ -48,58 +49,62 @@ class SmokeEnvironmentTest(unittest.IsolatedAsyncioTestCase):
 
 class EngineTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.page = unittest.mock.Mock()
-        self.page.goto = AsyncMock()
-        self.page.screenshot = AsyncMock(return_value=b'png')
-        self.page.mouse.click = AsyncMock()
-        self.page.keyboard.press = AsyncMock()
-        self.context = unittest.mock.Mock(close=AsyncMock())
-        self.browser = unittest.mock.Mock(close=AsyncMock())
-        self.engine = BrowserEngine(self.page, self.context, self.browser)
+        self.backend = InMemoryWPEBackend()
+        self.driver = WPENativeDriver(backend=self.backend)
+        await self.driver.start()
+        self.engine = BrowserEngine(self.driver)
 
     async def test_observation_and_input(self):
-        self.assertEqual(await self.engine.screenshot(), b'png')
+        shot = await self.engine.screenshot()
+        self.assertTrue(shot.startswith(b'\x89PNG\r\n\x1a\n'))
         await self.engine.click(12, 34)
         await self.engine.key('Enter')
-        self.page.mouse.click.assert_awaited_once_with(12, 34)
-        self.page.keyboard.press.assert_awaited_once_with('Enter')
+        await self.engine.type_text('hello')
+        await self.engine.scroll(0, 120)
+        self.assertIn(('click', (12.0, 34.0)), self.backend.calls)
+        self.assertIn(('key', 'Enter'), self.backend.calls)
+        self.assertIn(('type', 5), self.backend.calls)
+        self.assertIn(('scroll', (0, 120)), self.backend.calls)
 
     async def test_navigation_and_closed_fence(self):
         await self.engine.navigate('file:///tmp/fixture.html')
-        self.page.goto.assert_awaited_once_with('file:///tmp/fixture.html', wait_until='load')
+        self.assertIn(('navigate', 'file:///tmp/fixture.html'), self.backend.calls)
         with self.assertRaises(ValueError):
             await self.engine.navigate('')
         await self.engine.close()
+        self.assertTrue(self.backend.closed)
         with self.assertRaises(RuntimeError):
             await self.engine.navigate('file:///tmp/fixture.html')
 
-    async def test_invalid_input_does_not_reach_page(self):
+    async def test_invalid_input_does_not_reach_backend(self):
+        before = len(self.backend.calls)
         for value in (-1, float('nan'), True):
             with self.assertRaises(ValueError):
                 await self.engine.click(value, 1)
         with self.assertRaises(ValueError):
             await self.engine.key('')
-        self.page.mouse.click.assert_not_awaited()
-        self.page.keyboard.press.assert_not_awaited()
+        with self.assertRaises(EnvironmentTransportError) as err:
+            await self.engine.key('UnsupportedMultiKey')
+        self.assertEqual(err.exception.status, 400)
+        self.assertEqual(err.exception.code, 'WPE_OPERATION_UNSUPPORTED')
+        self.assertEqual(len(self.backend.calls), before)
 
     async def test_failure_does_not_disable_session(self):
-        self.page.screenshot.side_effect = [RuntimeError('temporary'), b'png']
+        orig_shot = self.backend.screenshot
+        self.backend.screenshot = AsyncMock(side_effect=[RuntimeError('temporary'), await orig_shot()])
         with self.assertRaises(RuntimeError):
             await self.engine.screenshot()
-        self.assertEqual(await self.engine.screenshot(), b'png')
+        shot = await self.engine.screenshot()
+        self.assertTrue(shot.startswith(b'\x89PNG\r\n\x1a\n'))
 
-    async def test_close_failure_still_closes_browser_and_fences_effects(self):
-        self.context.close.side_effect = RuntimeError('cleanup')
-        with self.assertRaises(RuntimeError):
-            await self.engine.close()
-        self.browser.close.assert_awaited_once()
+    async def test_close_failure_still_fences_effects(self):
+        self.backend.close = AsyncMock(side_effect=RuntimeError('cleanup'))
         with self.assertRaisesRegex(RuntimeError, '^cleanup$'):
             await self.engine.close()
-        self.assertEqual(self.context.close.await_count, 2)
-        self.browser.close.assert_awaited_once()
+        self.backend.close.assert_awaited_once()
         with self.assertRaises(RuntimeError):
             await self.engine.click(1, 1)
-        self.page.mouse.click.assert_not_awaited()
+        self.assertNotIn(('click', (1.0, 1.0)), self.backend.calls)
 
 
 class BindingTest(unittest.IsolatedAsyncioTestCase):

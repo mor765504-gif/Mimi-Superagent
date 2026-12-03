@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleDisplayName</key>
+	<string>Mimi</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.8.0</string>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.mimi.ios.deeplink</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>mimi</string>
+			</array>
+		</dict>
+	</array>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>weixin</string>
+		<string>weixinULAPI</string>
+		<string>alipay</string>
+		<string>alipays</string>
+		<string>paypal</string>
+	</array>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>连接你选择的局域网秘秘工作区，发送消息并接收已授权设备的结果。</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<false/>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>允许秘秘在拍照或上传图片时访问相机。 / Allow Mimi to access the camera when capturing photos.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>允许秘秘在语音输入时访问麦克风。 / Allow Mimi to access the microphone for voice input.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>允许秘秘选择并上传图片附件。 / Allow Mimi to select images for attachment.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>允许秘秘在使用 Apple 地图定位或附近地点查询时访问您的位置。 / Allow Mimi to access your location for Apple Maps and nearby place lookups.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>允许秘秘在敏感操作与支付交接确认时使用面容 ID 验证身份。 / Allow Mimi to use Face ID to verify sensitive approvals and payment handoff confirmations.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>允许秘秘在您明确授权后访问日历日程。 / Allow Mimi to access your calendar events after your explicit consent.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>允许秘秘在您明确授权后访问和管理日历日程。 / Allow Mimi to access and manage calendar events after your explicit consent.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>允许秘秘在您明确授权后查找联系人信息。 / Allow Mimi to look up contacts after your explicit consent.</string>
+	<key>MimiAssociatedDomain</key>
+	<string>$(MIMI_ASSOCIATED_DOMAIN)</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+	</dict>
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>AccentColor</string>
+	</dict>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+</dict>
+</plist>

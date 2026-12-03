@@ -5,8 +5,302 @@ native modules. This object owns only the runtime it starts, never a gateway
 installation or a Core Store.
 """
 import asyncio
+from contextlib import contextmanager
+import fcntl
 import inspect
 import os
+from pathlib import Path
+import stat
+import sys
+import tempfile
+
+
+def web_turn_tool_kwargs(agent_kwargs):
+    """Select the owned browser on Mimi's ordinary API surface only.
+
+    Keep the bridge's registered handler/schema and all unrelated selections.
+    Subtract the browser toolset at tool-name resolution, since composite
+    Hermes bundles can otherwise reintroduce the old browser tools.
+    """
+    from .native_browser_bridge import TOOLSET
+    enabled = list(agent_kwargs['enabled_toolsets'])
+    disabled = list(agent_kwargs.get('disabled_toolsets') or ())
+    if TOOLSET not in enabled:
+        enabled.append(TOOLSET)
+    if 'browser' not in disabled:
+        disabled.append('browser')
+    return dict(enabled_toolsets=enabled, disabled_toolsets=disabled)
+
+
+def preserve_web_browser_definition(assembled, selected):
+    """Keep the existing selected built-in schema direct after Tool Search.
+
+    Selection and registry availability have already run. Never introduce a
+    tool that was absent there, or manufacture a schema/handler substitute.
+    """
+    from .native_browser_bridge import TOOL_NAME
+    # Native desktop must also remain direct when selected by the existing
+    # registry/toolsets; a window-only turn cannot use the generic search bridge.
+    result = assembled
+    for name in (TOOL_NAME, 'desktop_gui'):
+        if not any(td['function']['name'] == name for td in result):
+            direct = [td for td in selected if td['function']['name'] == name]
+            if direct:
+                result = [*result, *direct]
+    return result
+
+
+_WEB_BROWSER_API_ANCHOR = '        from ui26_native_turn import factory_kwargs  # ui26-native-turn-v1\n'
+_WEB_BROWSER_API_INSERTION = (
+    '        # mimi-web-browser-v18: ordinary API turns use the owned browser.\n'
+    '        if room_dispatch is None:\n'
+    '            from deploy.mimi_cli.mimi_kernel import web_turn_tool_kwargs\n'
+    '            agent_kwargs.update(web_turn_tool_kwargs(agent_kwargs))\n')
+
+
+def unpatch_web_turn_browser_api(source):
+    """Remove only our exact bytes before the upstream composed-hash check."""
+    if 'mimi-web-browser-v18' not in source:
+        return source
+    if source.count(_WEB_BROWSER_API_INSERTION + _WEB_BROWSER_API_ANCHOR) != 1:
+        raise ValueError('changed_native_browser_patch:mimi-web-browser-v18')
+    return source.replace(_WEB_BROWSER_API_INSERTION, '', 1)
+
+
+def patch_web_turn_browser_sources(api_source, model_tools_source):
+    """Plan guarded, idempotent edits for an owned disposable kernel copy."""
+    edits = (
+        (api_source,
+         _WEB_BROWSER_API_ANCHOR, _WEB_BROWSER_API_INSERTION,
+         'mimi-web-browser-v18'),
+        (model_tools_source,
+         '            filtered_tools = assembly.tool_defs\n',
+         '            # mimi-web-browser-direct-v18: retain the selected built-in schema.\n'
+         '            from deploy.mimi_cli.mimi_kernel import preserve_web_browser_definition\n'
+         '            assembly.tool_defs = preserve_web_browser_definition(assembly.tool_defs, filtered_tools)\n',
+         'mimi-web-browser-direct-v18'),
+    )
+    result = []
+    for source, anchor, insertion, marker in edits:
+        if marker in source:
+            if source.count(insertion + anchor) != 1 or source.count(marker) != 1:
+                raise ValueError('changed_native_browser_patch:' + marker)
+        else:
+            if source.count(anchor) != 1:
+                raise ValueError('missing_native_browser_seam:' + marker)
+            source = source.replace(anchor, insertion + anchor, 1)
+        result.append(source)
+    return tuple(result)
+
+
+@contextmanager
+def owned_web_turn_browser_sources(state_root):
+    """Upgrade browser and window dispatch in the owned copy before imports.
+
+    Fence all readers for the runtime lifetime.
+
+    Keep the lease until ProductRuntime closes (native imports may be lazy).
+    All edits are planned/compiled and staged before atomic replacements.
+    A crash between replacements is repaired by the same idempotent planner on
+    next entry; no configuration projection or whole-kernel reprepare is needed.
+    """
+    root = Path(state_root).absolute()
+
+    def owned(path, directory=False):
+        info = path.lstat()
+        expected = stat.S_ISDIR if directory else stat.S_ISREG
+        if (not expected(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_mode & 0o022 or (not directory and info.st_nlink != 1)):
+            raise ValueError('owned_browser_kernel_path_required: ' + str(path))
+        return info
+
+    owned(root, True)
+    kernel = root/'kernel'
+    owned(kernel, True)
+    # Lock the directory inode, without creating a symlinkable lock path. All
+    # ordinary product entries hold this exclusive lease through shutdown.
+    fd = os.open(kernel, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    staged = []
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if os.fstat(fd).st_ino != kernel.stat().st_ino:
+            raise ValueError('owned_browser_kernel_changed')
+        marker = kernel/'.ui26-isolated-native'
+        owned(marker)
+        if marker.read_bytes() != b'mimi-owned\n':
+            raise ValueError('product_owned_browser_kernel_marker_required')
+        for directory in (kernel/'gateway', kernel/'gateway/platforms', kernel/'agent'):
+            owned(directory, True)
+        relative = ('gateway/platforms/api_server.py', 'model_tools.py',
+                    'agent/tool_executor.py', 'agent/agent_runtime_helpers.py', 'ui26_native_turn.py',
+                    'gateway/platforms/api_server_runs.py')
+        targets = tuple(kernel/path for path in relative)
+        modes = [stat.S_IMODE(owned(path).st_mode) for path in targets]
+        before = [path.read_bytes() for path in targets]
+        sources = dict(zip(relative, (data.decode('utf-8') for data in before)))
+        sources['gateway/platforms/api_server.py'], sources['model_tools.py'] = patch_web_turn_browser_sources(
+            sources['gateway/platforms/api_server.py'], sources['model_tools.py'])
+        sources = patch_window_turn_sources(sources)
+        sources['ui26_native_turn.py'] = patch_window_conversation_source(sources['ui26_native_turn.py'])
+        planned = tuple(sources[path] for path in relative)
+        for path, source in zip(targets, planned):
+            compile(source, str(path), 'exec')
+        changes = [(path, old, source.encode('utf-8'), mode)
+                   for path, old, source, mode in zip(targets, before, planned, modes)
+                   if old != source.encode('utf-8')]
+        if changes:
+            for name in ('gateway.platforms.api_server', 'model_tools', 'agent.tool_executor',
+                         'agent.agent_runtime_helpers', 'ui26_native_turn', 'gateway.platforms.api_server_runs'):
+                module = sys.modules.get(name)
+                if module is not None:
+                    raise ValueError('browser_kernel_upgrade_requires_fresh_imports: ' + name)
+        for path, old, data, mode in changes:
+            temp_fd, temp_name = tempfile.mkstemp(prefix='.mimi-browser-', dir=path.parent)
+            staged.append((path, Path(temp_name)))
+            with os.fdopen(temp_fd, 'wb') as stream:
+                os.fchmod(stream.fileno(), mode)
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+        # Recheck the full pair before publishing. Never overwrite a concurrent
+        # operator edit made while staging, even outside our cooperating lease.
+        for path, old in zip(targets, before):
+            owned(path)
+            if path.read_bytes() != old:
+                raise ValueError('browser_kernel_source_changed_retry')
+        for path, temporary in staged:
+            os.replace(temporary, path)
+            parent_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(parent_fd)
+            finally:
+                os.close(parent_fd)
+        yield kernel
+    finally:
+        try:
+            for _, temporary in staged:
+                temporary.unlink(missing_ok=True)
+        finally:
+            os.close(fd)
+
+
+def patch_window_conversation_source(source):
+    """Upgrade only the owned conversation seam, preserving unrelated helpers."""
+    canonical = (Path(__file__).parents[1]/'hermes/ui26_native_turn.py').read_text()
+    start = canonical.index('    # Host-only selection service')
+    end = canonical.index('    with operation_scope(binding), memory_evidence_scope', start)
+    block = canonical[start:end]
+    prior_block = block.replace('    if binding is None or desktop is None:\n        agent._mimi_window_tool_guard = None\n', '')
+    old = '    with memory_evidence_scope(agent, binding), _media_cm:\n'
+    prior = '    with memory_evidence_scope(agent, binding), _media_cm, desktop_cm:\n'
+    base_current = '    with operation_scope(binding), memory_evidence_scope(agent, binding), _media_cm, desktop_cm:\n'
+    chat_current = (
+        '    with operation_scope(binding), memory_evidence_scope(agent, binding), '
+        '_media_cm, desktop_cm, chat_app_capture(binding, turn, agent):\n'
+    )
+    target = chat_current if 'def chat_app_capture(' in source else base_current
+    if block not in source:
+        if source.count(prior_block) == 1:
+            source = source.replace(prior_block, block, 1)
+        elif source.count(old) == 1 and 'desktop_cm' not in source:
+            source = source.replace(old, block + target, 1)
+        else:
+            raise ValueError('unsupported_window_conversation_seam')
+    for legacy_scope in (prior, base_current):
+        if legacy_scope != target and legacy_scope in source:
+            source = source.replace(legacy_scope, target)
+    source = source.replace('        with operation_scope(binding), gateway_turn(binding.runner, turn, agent):',
+                            '        with gateway_turn(binding.runner, turn, agent):')
+    if source.count(target) != 1 or source.count('        with gateway_turn(binding.runner, turn, agent):') != 1:
+        raise ValueError('unsupported_window_conversation_scope')
+    compile(source, 'ui26_native_turn.py', 'exec')
+    return source
+
+
+_WINDOW_SEAMS = {
+    'agent/tool_executor.py': (
+        ('_parse_tool_call', 'enforce_window_turn_tool(tool_call.function.name, agent)'),
+        ('_dispatch_authorized_once', 'enforce_window_turn_tool(ref.name, agent)'),
+        ('_dispatch_authorized_once._mimi_execute', 'enforce_window_turn_tool(ref.name, agent)'),
+        ('_run_agent_tool_execution_middleware', 'enforce_window_turn_tool(function_name, agent)'),
+    ),
+    'agent/agent_runtime_helpers.py': (('invoke_tool', 'enforce_window_turn_tool(function_name, agent)'),),
+    'model_tools.py': (('handle_function_call', 'enforce_window_turn_tool(function_name)'),
+                       ('_execute_tool._dispatch', 'enforce_window_turn_tool(function_name)'),),
+}
+
+
+def _window_insertion(expression, indent=4):
+    text = ('    # mimi-window-dispatch-v18\n'
+            '    from deploy.mimi_cli.native_gui_runtime import enforce_window_turn_tool\n'
+            '    ' + expression + '\n')
+    return ''.join(' ' * (indent - 4) + line for line in text.splitlines(keepends=True))
+
+
+def unpatch_window_turn_source(source, path):
+    if path == 'gateway/platforms/api_server_runs.py':
+        field = '    _mimi_window_tool_guard: Any = None  # host-owned desktop turn fence\n'
+        if source.count(field) > 1:
+            raise ValueError('duplicate_window_run_field')
+        source = source.replace(field, '', 1)
+    from collections import Counter
+    counts = Counter(expression for _, expression in _WINDOW_SEAMS.get(path, ()))
+    for expression, count in counts.items():
+        import re
+        pattern = r'(?m)^([ ]*)# mimi-window-dispatch-v18\n\1from deploy.mimi_cli.native_gui_runtime import enforce_window_turn_tool\n\1' + re.escape(expression) + r'\n'
+        found = len(re.findall(pattern, source))
+        if found:
+            if found != count:
+                raise ValueError('duplicate_window_dispatch_seam:' + path)
+            source = re.sub(pattern, '', source)
+    if 'mimi-window-dispatch-v18' in source:
+        raise ValueError('changed_window_dispatch_seam:' + path)
+    return source
+
+
+def patch_window_turn_sources(sources):
+    """Owned kernel entry points only; an unknown/missing seam aborts startup."""
+    import ast
+    result = dict(sources)
+    runs_path = 'gateway/platforms/api_server_runs.py'
+    if runs_path in sources:
+        source = sources[runs_path]
+        anchor = '    turn_author: Optional[Dict[str, Any]] = None  # memory-attribution label only; grants nothing\n'
+        field = '    _mimi_window_tool_guard: Any = None  # host-owned desktop turn fence\n'
+        if source.count(anchor) != 1 or (field in source and anchor + field not in source):
+            raise ValueError('unexpected_native_launch_descriptor')
+        if field not in source:
+            result[runs_path] = source.replace(anchor, anchor + field)
+    for path, seams in _WINDOW_SEAMS.items():
+        source = sources[path]
+        clean = unpatch_window_turn_source(source, path)
+        tree = ast.parse(clean)
+        inserts = []
+        for name, expression in seams:
+            parent = tree
+            nodes = []
+            for part in name.split('.'):
+                nodes = [n for n in ast.walk(parent) if n is not parent and isinstance(n, ast.FunctionDef) and n.name == part]
+                if len(nodes) != 1:
+                    break
+                parent = nodes[0]
+            if len(nodes) != 1:
+                raise ValueError('missing_window_dispatch_seam:' + path + ':' + name)
+            node = nodes[0]
+            body = node.body
+            first = 1 if isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) and isinstance(body[0].value.value, str) else 0
+            if len(body) <= first:
+                raise ValueError('empty_window_dispatch_seam:' + name)
+            inserts.append((body[first].lineno - 1, _window_insertion(expression, body[first].col_offset)))
+        lines = clean.splitlines(keepends=True)
+        for offset, insertion in sorted(inserts, reverse=True):
+            lines.insert(offset, insertion)
+        planned = ''.join(lines)
+        if 'mimi-window-dispatch-v18' in source and source != planned:
+            raise ValueError('changed_window_dispatch_placement:' + path)
+        compile(planned, path, 'exec')
+        result[path] = planned
+    return result
 
 
 async def _maybe_await(value):
@@ -17,13 +311,16 @@ async def _maybe_await(value):
 
 class MimiKernel:
     def __init__(self, *, host, port, api_key, owner, core_socket, lineage_socket, socket_recovery=None,
-                 execution_catalog=None, execution_authorize=None, restore_heartbeat=True):
+                 execution_catalog=None, execution_authorize=None, restore_heartbeat=True,
+                 privacy_controller=None, collab_event_sink=None):
         if host != '127.0.0.1' or type(port) is not int or not 1 <= port <= 65535:
             raise ValueError('kernel_loopback_listener_required')
         if not isinstance(api_key, str) or len(api_key) < 32 or not owner:
             raise ValueError('kernel_owned_identity_required')
         if type(restore_heartbeat) is not bool:
             raise ValueError('kernel_restore_heartbeat_boolean_required')
+        if collab_event_sink is not None and not callable(collab_event_sink):
+            raise ValueError('kernel_collab_event_sink_callable_required')
         self.host, self.port, self.api_key, self.owner = host, port, api_key, owner
         self.core_socket, self.lineage_socket = core_socket, lineage_socket
         self.runner = self.adapter = self.lineage = None
@@ -32,7 +329,23 @@ class MimiKernel:
             raise ValueError('execution_catalog_requires_current_authorizer')
         self.execution_catalog, self.execution_authorize = execution_catalog, execution_authorize
         self.restore_heartbeat = restore_heartbeat
+        self.privacy_controller = privacy_controller
+        self._collab_event_sink = collab_event_sink
         self._heartbeat_started = False
+
+    def set_collab_event_sink(self, sink):
+        """Attach or replace the host collaboration SSE sink without restarting the kernel."""
+        if sink is not None and not callable(sink):
+            raise ValueError('kernel_collab_event_sink_callable_required')
+        self._collab_event_sink = sink
+        if self.runner is not None:
+            self.runner._mimi_collab_event_sink = self._dispatch_collab_event
+
+    def _dispatch_collab_event(self, event_type, envelope):
+        sink = self._collab_event_sink
+        if callable(sink):
+            return sink(event_type, envelope)
+        return False
 
     def _bind_api_adapter(self):
         if self.runner is None or self.adapter is None:
@@ -318,6 +631,8 @@ class MimiKernel:
             self.runner._primary_profile_name = 'default'
             self.runner._mimi_execution_catalog = self.execution_catalog
             self.runner._mimi_execution_authorize = self.execution_authorize
+            self.runner._mimi_privacy_controller = self.privacy_controller
+            self.runner._mimi_collab_event_sink = self._dispatch_collab_event
             if self.runner._session_db is None:
                 raise RuntimeError('kernel_session_database_unavailable')
             from .mimi_context_features import session_dbs

@@ -200,11 +200,14 @@ def prepare_native_sources(root):
     from deploy.hermes import patch_hermes_memory_prompt as memory
     from deploy.hermes import patch_hermes_approval as approval
     from deploy.hermes import ui26_connections_bridge as connections
+    from .mimi_kernel import unpatch_web_turn_browser_api, unpatch_window_turn_source, patch_window_turn_sources
     root = Path(root).resolve()
     if not (root/'.ui26-isolated-native').is_file():
         raise ValueError('explicit_isolated_native_source_marker_required')
+    def read_native(path):
+        return unpatch_window_turn_source((root/path).read_text(), path)
     paths = ('gateway/platforms/api_server.py', 'agent/turn_finalizer.py', 'agent/turn_context.py')
-    planned = identity.patched_sources({path: native_turn.unpatch((root/path).read_text()) if path.endswith('api_server.py') else (root/path).read_text() for path in paths})
+    planned = identity.patched_sources({path: native_turn.unpatch(unpatch_web_turn_browser_api(read_native(path))) if path.endswith('api_server.py') else read_native(path) for path in paths})
     planned['gateway/platforms/api_server.py'] = approval.patch_native_session_source(planned['gateway/platforms/api_server.py'])
     planned['agent/turn_context.py'] = memory.patched_source(planned['agent/turn_context.py'])
     from deploy.hermes.patch_hermes_orchestration_input import EDITS as INPUT_EDITS
@@ -223,10 +226,10 @@ def prepare_native_sources(root):
         ('tools/approval_gateway_wait.py', approval.patch_native_waiter_source),
         ('tools/terminal_tool.py', approval.patch_native_terminal_source),
     ):
-        planned[path] = patch((root/path).read_text())
+        planned[path] = patch(read_native(path))
     planned['ui26_message_identity.py'] = Path(identity.__file__).read_text()
     for path, kind in (('gateway/run_startup.py', 'startup'), ('gateway/run_shutdown.py', 'shutdown')):
-        planned[path] = connections.patched_source((root/path).read_text(), kind)
+        planned[path] = connections.patched_source(read_native(path), kind)
     planned['gateway/ui26_connections_bridge.py'] = Path(connections.__file__).read_text()
     for path, source in planned.items():
         compile(source, path, 'exec')
@@ -238,7 +241,7 @@ def prepare_native_sources(root):
         staged=Path(directory)
         for path in ('cron/executions.py','cron/scheduler.py','cron/scheduler_tick.py'):
             target=staged/path;target.parent.mkdir(parents=True,exist_ok=True)
-            source=(root/path).read_text()
+            source=read_native(path)
             target.write_text(_without_proactive(source) if path=='cron/scheduler.py' else source)
         patch_native(staged,apply=True)
         for path in ('cron/executions.py','cron/scheduler.py','cron/scheduler_tick.py'):
@@ -252,7 +255,7 @@ def prepare_native_sources(root):
         for path in CHANGES:
             target = staged/path
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text((root/path).read_text())
+            target.write_text(read_native(path))
         orchestration_patch(staged)
         for path in CHANGES:
             planned[path] = (staged/path).read_text()
@@ -266,7 +269,7 @@ def prepare_native_sources(root):
             target.parent.mkdir(parents=True, exist_ok=True)
             # Use an isolated syntactic sentinel for the shared approval seam;
             # combine the two exact patches below without weakening either guard.
-            target.write_text('def sentinel(agent, ref, execute):\n' + original + '\n' if path == 'agent/tool_executor.py' else (planned[path] if path in planned else (root/path).read_text()))
+            target.write_text('def sentinel(agent, ref, execute):\n' + original + '\n' if path == 'agent/tool_executor.py' else (planned[path] if path in planned else read_native(path)))
         input_patch(staged)
         for path in EDITS:
             if path == 'agent/tool_executor.py':
@@ -279,6 +282,17 @@ def prepare_native_sources(root):
     planned['gateway/platforms/api_server_runs.py'] = native_turn.patched_runs_source(planned['gateway/platforms/api_server_runs.py'])
     planned['agent/memory_manager.py'] = native_turn.patch_memory_manager((root/'agent/memory_manager.py').read_text())
     planned['ui26_native_turn.py'] = Path(native_turn.__file__).with_name('ui26_native_turn.py').read_text()
+    from .mimi_kernel import patch_web_turn_browser_sources
+    planned['gateway/platforms/api_server.py'], planned['model_tools.py'] = patch_web_turn_browser_sources(
+        planned['gateway/platforms/api_server.py'], (root/'model_tools.py').read_text())
+    from deploy.hermes import patch_hermes_v17r_reliability as v17r_reliability
+    for rel_path in v17r_reliability.PATCHERS:
+        base_source = planned[rel_path] if rel_path in planned else read_native(rel_path)
+        planned[rel_path] = v17r_reliability.patch(base_source, rel_path)
+    for path, source in planned.items():
+        compile(source, path, 'exec')
+    planned = patch_window_turn_sources({**{path: read_native(path) for path in
+        ('agent/tool_executor.py', 'agent/agent_runtime_helpers.py', 'model_tools.py')}, **planned})
     for path, source in planned.items():
         compile(source, path, 'exec')
     for path, source in planned.items():

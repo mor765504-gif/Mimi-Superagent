@@ -1,5 +1,5 @@
 {
-  "bundle_digest": "3306815b7c5a215f7aa4a4ab9ad131cda85fd2b2d84ad7a25a042c3f853eccd2",
+  "bundle_digest": "c897eb15221b90dcfb6ad6d15da8e0f6b9c90a231e14b7ae1c2f7f70fcf67ccc",
   "catalog": {
     "Actions": {
       "p": {}
@@ -9,6 +9,21 @@
         "height": "n"
       },
       "raw": 1
+    },
+    "Artifact": {
+      "need": [
+        "name"
+      ],
+      "p": {
+        "bytes": "n",
+        "material_id": "s",
+        "mime": "s",
+        "name": "s",
+        "preview_url": "s",
+        "ref": "s",
+        "status": "s",
+        "version": "s"
+      }
     },
     "Bar": {
       "need": [
@@ -63,6 +78,48 @@
         "value": "s"
       }
     },
+    "Cite": {
+      "need": [
+        "ref"
+      ],
+      "p": {
+        "label": "s",
+        "ref": "s",
+        "scope": "s"
+      }
+    },
+    "Gallery": {
+      "p": {
+        "cols": "n",
+        "layout": [
+          "grid",
+          "carousel"
+        ],
+        "title": "s"
+      }
+    },
+    "GithubCard": {
+      "need": [
+        "title"
+      ],
+      "p": {
+        "branch": "s",
+        "image_ref": "s",
+        "kind": [
+          "repo",
+          "pr",
+          "check",
+          "issue"
+        ],
+        "number": "s",
+        "repo": "s",
+        "source_ref": "s",
+        "status": "s",
+        "summary": "s",
+        "title": "s",
+        "url": "s"
+      }
+    },
     "If": {
       "need": [
         "test"
@@ -71,10 +128,56 @@
         "test": "x"
       }
     },
+    "Image": {
+      "need": [
+        "ref"
+      ],
+      "p": {
+        "align": [
+          "inline",
+          "center",
+          "full"
+        ],
+        "alt": "s",
+        "aspect": "s",
+        "caption": "s",
+        "height": "n",
+        "ref": "s",
+        "source_ref": "s",
+        "source_url": "s",
+        "src": "s",
+        "thumb": "s",
+        "title": "s",
+        "width": "n"
+      }
+    },
     "Item": {
       "p": {
         "done": "b",
         "sub": "s"
+      }
+    },
+    "MediaItem": {
+      "need": [
+        "ref"
+      ],
+      "p": {
+        "caption": "s",
+        "category": "s",
+        "height": "n",
+        "ref": "s",
+        "source": "s",
+        "source_ref": "s",
+        "source_url": "s",
+        "src": "s",
+        "thumb": "s",
+        "title": "s",
+        "width": "n"
+      }
+    },
+    "MediaList": {
+      "p": {
+        "title": "s"
       }
     },
     "Row": {
@@ -92,6 +195,12 @@
         "step": "n",
         "unit": "s",
         "value": "n"
+      }
+    },
+    "Sources": {
+      "p": {
+        "refs": "s",
+        "title": "s"
       }
     },
     "Stat": {
@@ -123,48 +232,80 @@
         "muted": "b"
       }
     },
+    "ToolCard": {
+      "need": [
+        "template",
+        "title"
+      ],
+      "p": {
+        "action": "s",
+        "data": "s",
+        "ref": "s",
+        "status": "s",
+        "template": "s",
+        "title": "s"
+      }
+    },
     "Tr": {
       "p": {
         "hl": "b"
       }
     }
   },
-  "catalog_digest": "97a44a2c05fa6241dc903dd5e2bd26733697fde5a974a0dd631cde2660e4b13e",
+  "catalog_digest": "a3096c3b59a7105c403334bac72f33f4e09f89c62dd3ffb88e47deca08cf7bf0",
   "catalog_version": "mimi-ui/1",
   "component_lines": {
     "Actions": "Actions: (no attributes)",
     "App": "App (raw sandbox): height:n",
+    "Artifact": "Artifact: bytes:n, material_id:s, mime:s, name*:s, preview_url:s, ref:s, status:s, version:s",
     "Bar": "Bar: label*:s, value*:n",
     "Bars": "Bars: unit:s",
     "Button": "Button: copy:s, primary:b, turn:s",
     "Card": "Card: sub:s, title:s, tone:plain|ok|warn",
     "Checklist": "Checklist: name*:id",
     "Choice": "Choice: label:s, name*:id, options*:s, value:s",
+    "Cite": "Cite: label:s, ref*:s, scope:s",
+    "Gallery": "Gallery: cols:n, layout:grid|carousel, title:s",
+    "GithubCard": "GithubCard: branch:s, image_ref:s, kind:repo|pr|check|issue, number:s, repo:s, source_ref:s, status:s, summary:s, title*:s, url:s",
     "If": "If: test*:x",
+    "Image": "Image: align:inline|center|full, alt:s, aspect:s, caption:s, height:n, ref*:s, source_ref:s, source_url:s, src:s, thumb:s, title:s, width:n",
     "Item": "Item: done:b, sub:s",
+    "MediaItem": "MediaItem: caption:s, category:s, height:n, ref*:s, source:s, source_ref:s, source_url:s, src:s, thumb:s, title:s, width:n",
+    "MediaList": "MediaList: title:s",
     "Row": "Row: (no attributes)",
     "Slider": "Slider: label:s, max:n, min:n, name*:id, step:n, unit:s, value:n",
+    "Sources": "Sources: refs:s, title:s",
     "Stat": "Stat: label*:s, sub:s, tone:plain|ok|warn, value*:s",
     "Table": "Table: cols*:s",
     "Text": "Text: muted:b",
+    "ToolCard": "ToolCard: action:s, data:s, ref:s, status:s, template*:s, title*:s",
     "Tr": "Tr: hl:b"
   },
   "components": [
     "Actions",
     "App",
+    "Artifact",
     "Bar",
     "Bars",
     "Button",
     "Card",
     "Checklist",
     "Choice",
+    "Cite",
+    "Gallery",
+    "GithubCard",
     "If",
+    "Image",
     "Item",
+    "MediaItem",
+    "MediaList",
     "Row",
     "Slider",
+    "Sources",
     "Stat",
     "Table",
     "Text",
+    "ToolCard",
     "Tr"
   ],
   "examples": [

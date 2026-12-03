@@ -9,11 +9,21 @@ import asyncio
 from concurrent.futures import Future
 from copy import deepcopy
 import hmac
+import importlib.util
 import json
 import hashlib
+from pathlib import Path
 import re
 from urllib.parse import parse_qs, unquote, urlsplit
 import uuid
+
+try:
+    from . import contracts as _contracts
+except ImportError:
+    _contracts_path = Path(__file__).resolve().with_name('contracts.py')
+    _contracts_spec = importlib.util.spec_from_file_location('mimi_orchestration_contracts_fallback', _contracts_path)
+    _contracts = importlib.util.module_from_spec(_contracts_spec)
+    _contracts_spec.loader.exec_module(_contracts)
 
 
 _ROUTINE_KINDS = ('routine_result', 'mimi_routine_result/1', 'routine_evidence')
@@ -213,11 +223,13 @@ def _strings(value):
 
 
 class InputAdapter:
-    def __init__(self, loop, runtime, emit_event, read_events, *, routine_verifier=None, capsule_reader=None):
+    def __init__(self, loop, runtime, emit_event, read_events, *, routine_verifier=None, capsule_reader=None, grant_verifier=None, artifact_reader=None):
         self.loop, self.runtime = loop, runtime
         self.emit_event, self.read_events = emit_event, read_events
         self.routine_verifier = routine_verifier
         self.capsule_reader = capsule_reader
+        self.grant_verifier = grant_verifier
+        self.artifact_reader = artifact_reader
         self.bindings = {}
         self.children = {}
 
@@ -230,6 +242,94 @@ class InputAdapter:
         if self.capsule_reader is not None:
             return self.capsule_reader
         return getattr(self.runtime, 'capsule_reader', None)
+
+    def _grant_verifier(self):
+        if self.grant_verifier is not None:
+            return self.grant_verifier
+        gv = getattr(self.runtime, 'grant_verifier', None)
+        if gv is not None:
+            return gv
+        return getattr(self.runtime, 'verify_handoff_grant', None)
+
+    def _artifact_reader(self):
+        if self.artifact_reader is not None:
+            return self.artifact_reader
+        return getattr(self.runtime, 'artifact_reader', None)
+
+    @staticmethod
+    def _is_handoff_input(logical):
+        if not isinstance(logical, dict):
+            return False
+        if logical.get('kind') in ('handoff', 'cross_window_handoff', 'discussion_handoff', 'mimi_handoff/1'):
+            return True
+        if isinstance(logical.get('handoff_envelope'), dict):
+            return True
+        inner = logical.get('content_ref', logical.get('content'))
+        return isinstance(inner, dict) and isinstance(inner.get('handoff_envelope'), dict)
+
+    def _verify_handoff_input(self, logical, state):
+        raw_env = logical.get('handoff_envelope')
+        if raw_env is None:
+            inner = logical.get('content_ref', logical.get('content'))
+            if isinstance(inner, dict) and isinstance(inner.get('handoff_envelope'), dict):
+                raw_env = inner['handoff_envelope']
+            else:
+                raw_env = inner
+        try:
+            env = _contracts.validate_handoff_envelope(raw_env)
+        except _contracts.ContractError as exc:
+            raise RuntimeError(str(exc)) from exc
+        verified_capsules = []
+        for cap in env.get('capsule_refs', ()):
+            verified_capsules.append(self._verify_result_capsule(cap))
+        art_reader = self._artifact_reader()
+        verified_artifacts = []
+        for att in env.get('attachments', ()):
+            loaded_sha = att.get('sha256')
+            if callable(art_reader):
+                try:
+                    loaded = art_reader(att['ref'], deepcopy(att), deepcopy(env))
+                except Exception as exc:
+                    raise RuntimeError(f'UNAUTHORIZED_ATTACHMENT:{type(exc).__name__}') from exc
+                if loaded is False or loaded is None:
+                    raise RuntimeError('UNAUTHORIZED_ATTACHMENT')
+                if isinstance(loaded, dict):
+                    if loaded.get('revoked') is True or loaded.get('authorized') is False:
+                        raise RuntimeError('UNAUTHORIZED_ATTACHMENT')
+                    if loaded.get('profile') is not None and env.get('profile') is not None and loaded['profile'] != env['profile']:
+                        raise RuntimeError('CROSS_PROFILE_FORBIDDEN')
+                    if loaded.get('allowed_groups') is not None and env.get('target_group_id') is not None:
+                        if env['target_group_id'] not in loaded['allowed_groups']:
+                            raise RuntimeError('UNAUTHORIZED_ATTACHMENT')
+                    content = loaded.get('bytes') if isinstance(loaded.get('bytes'), (bytes, bytearray)) else (
+                        loaded.get('content').encode('utf-8') if isinstance(loaded.get('content'), str) else None
+                    )
+                    if content is not None:
+                        actual = hashlib.sha256(content).hexdigest()
+                        if loaded_sha and not hmac.compare_digest(actual, loaded_sha):
+                            raise RuntimeError('ARTIFACT_SHA256_MISMATCH')
+                        loaded_sha = actual
+                    elif loaded.get('sha256'):
+                        loaded_sha = str(loaded['sha256']).lower()
+            verified_artifacts.append({
+                'ref': att['ref'],
+                'kind': att.get('kind', 'artifact'),
+                'sha256': loaded_sha,
+                'version': att.get('version', att.get('revision')),
+            })
+        gv = self._grant_verifier()
+        if callable(gv):
+            try:
+                res = gv(deepcopy(env), {'attempt_id': state.get('attempt_id'), 'session_id': state.get('session_id')})
+            except Exception as exc:
+                raise RuntimeError(str(exc)) from exc
+            if res is False:
+                raise RuntimeError('GRANT_REVOKED')
+        return {
+            'envelope': env,
+            'verified_capsules': verified_capsules,
+            'verified_artifacts': verified_artifacts,
+        }
 
     def _is_capsule_dependency(self, logical):
         if not isinstance(logical, dict) or logical.get('kind') != 'dependency_result':
@@ -366,7 +466,8 @@ class InputAdapter:
             return
         state = dict(child=child, attempt_id=attempt_id, native_ref=deepcopy(native_ref),
                      launch_basis=deepcopy(basis), prepared=None, requests={}, observed=None,
-                     observed_routines=[], closed=False, observed_order=-1, session_id=str(child.session_id))
+                     observed_routines=[], observed_capsules=[], observed_handoffs=[],
+                     closed=False, observed_order=-1, session_id=str(child.session_id))
         self.bindings[key] = state
         self.children[id(child)] = state
         child._mimi_input_bridge = self
@@ -425,6 +526,11 @@ class InputAdapter:
             return {'status': 'QUEUED', 'evidence_ref': evidence['evidence_ref']}
         if self._is_capsule_dependency(logical):
             # Verify ResultCapsule live at _prepare/_final/tool_allowed; avoid stale envelope mismatch.
+            evidence = self._emit(state, 'input_queued', dict(delivery_id=delivery_id, message_id=message_id,
+                input=logical, envelope=None, envelope_token=token, session_id=state['session_id']), 'queued:' + delivery_id)
+            return {'status': 'QUEUED', 'evidence_ref': evidence['evidence_ref']}
+        if self._is_handoff_input(logical):
+            # Verify handoff grant/revision/attachments live at _prepare/_final/tool_allowed.
             evidence = self._emit(state, 'input_queued', dict(delivery_id=delivery_id, message_id=message_id,
                 input=logical, envelope=None, envelope_token=token, session_id=state['session_id']), 'queued:' + delivery_id)
             return {'status': 'QUEUED', 'evidence_ref': evidence['evidence_ref']}
@@ -535,6 +641,53 @@ class InputAdapter:
                 if not any(envelope in text for text in present):
                     messages.append({'role': 'user', 'content': envelope})
                 prepared_inbox.append(dict(item, envelope=envelope, capsule_verified=dict(verified, message_id=item['message_id'], delivery_id=item['delivery_id'])))
+            elif self._is_handoff_input(logical):
+                verified_ho = self._verify_handoff_input(logical, state)
+                env = verified_ho['envelope']
+                meta = {
+                    'kind': 'HandoffEnvelope',
+                    'message_id': env['message_id'],
+                    'delivery_id': env['delivery_id'],
+                    'source_session_id': env['source_session_id'],
+                    'target_session_id': env['target_session_id'],
+                    'source_group_id': env.get('source_group_id'),
+                    'target_group_id': env.get('target_group_id'),
+                    'task_id': env.get('task_id'),
+                    'attempt_id': env.get('attempt_id'),
+                    'revision': env['revision'],
+                    'grant_ref': env['grant_ref'],
+                    'envelope_sha256': env['envelope_sha256'],
+                    'artifacts': verified_ho['verified_artifacts'],
+                    'capsules': [
+                        {'result_ref': c['result_ref'], 'sha256': c['sha256']}
+                        for c in verified_ho['verified_capsules']
+                    ],
+                }
+                token = item.get('envelope_token') or item['delivery_id']
+                cap_sections = '\n'.join(
+                    f"[ResultCapsule {json.dumps({'result_ref': c['result_ref'], 'sha256': c['sha256']}, ensure_ascii=False, sort_keys=True)}]\n{c['body']}\n[/ResultCapsule]"
+                    for c in verified_ho['verified_capsules']
+                )
+                body_text = env.get('body') or env.get('summary') or ''
+                inner = body_text + ('\n' + cap_sections if cap_sections else '')
+                envelope = (
+                    '[Managed input ' + token + ']\n'
+                    '[HandoffEnvelope ' + json.dumps(meta, ensure_ascii=False, sort_keys=True) + ']\n'
+                    + inner + '\n[/HandoffEnvelope]\n[/Managed input ' + token + ']'
+                )
+                if not any(envelope in text for text in present):
+                    messages.append({'role': 'user', 'content': envelope})
+                prepared_inbox.append(dict(
+                    item,
+                    envelope=envelope,
+                    handoff_verified={
+                        'message_id': item['message_id'],
+                        'delivery_id': item['delivery_id'],
+                        'envelope': env,
+                        'verified_artifacts': verified_ho['verified_artifacts'],
+                        'verified_capsules': verified_ho['verified_capsules'],
+                    },
+                ))
             else:
                 if logical.get('kind') == 'routine_evidence':
                     raise RuntimeError('ROUTINE_REF_INVALID')
@@ -573,6 +726,14 @@ class InputAdapter:
                 live_cap = self._verify_result_capsule(dep)
                 if live_cap['result_ref'] != cap_rec['result_ref'] or not hmac.compare_digest(live_cap['sha256'], cap_rec['sha256']):
                     raise RuntimeError('RESULT_CAPSULE_SHA256_MISMATCH')
+        handoff_records = []
+        for ho_item in included:
+            ho_rec = ho_item.get('handoff_verified')
+            if ho_rec is not None:
+                live_ho = self._verify_handoff_input(ho_item.get('input', {}), state)
+                if live_ho['envelope']['envelope_sha256'] != ho_rec['envelope']['envelope_sha256']:
+                    raise RuntimeError('HANDOFF_ENVELOPE_CHANGED')
+                handoff_records.append(ho_rec)
         basis = deepcopy(prepared['basis'])
         ids = {i['message_id'] for i in included}
         basis['required_input_ids'] = [i for i in basis['required_input_ids'] if i in ids]
@@ -588,8 +749,28 @@ class InputAdapter:
                 {k: rec[k] for k in ('message_id', 'delivery_id', 'result_ref', 'sha256')}
                 for rec in capsule_records
             ]
+        if handoff_records:
+            fact['handoff_envelopes'] = [
+                {
+                    'message_id': rec['message_id'],
+                    'delivery_id': rec['delivery_id'],
+                    'source_session_id': rec['envelope']['source_session_id'],
+                    'target_session_id': rec['envelope']['target_session_id'],
+                    'source_group_id': rec['envelope'].get('source_group_id'),
+                    'target_group_id': rec['envelope'].get('target_group_id'),
+                    'revision': rec['envelope']['revision'],
+                    'grant_ref': rec['envelope']['grant_ref'],
+                    'envelope_sha256': rec['envelope']['envelope_sha256'],
+                }
+                for rec in handoff_records
+            ]
         self._emit(state, 'request_included', fact, 'request:' + trace)
-        state['requests'][trace] = dict(fact, routine_verified=deepcopy(routine_records), capsule_verified=deepcopy(capsule_records))
+        state['requests'][trace] = dict(
+            fact,
+            routine_verified=deepcopy(routine_records),
+            capsule_verified=deepcopy(capsule_records),
+            handoff_verified=deepcopy(handoff_records),
+        )
         return trace
 
     def observe_response(self, child, trace, response):
@@ -607,6 +788,7 @@ class InputAdapter:
             state['observed'] = deepcopy(request['basis'])
             state['observed_routines'] = deepcopy(request.get('routine_verified', []))
             state['observed_capsules'] = deepcopy(request.get('capsule_verified', []))
+            state['observed_handoffs'] = deepcopy(request.get('handoff_verified', []))
             state['observed_order'] = order
 
     def result_basis(self, child):
@@ -623,6 +805,7 @@ class InputAdapter:
             inbox_by_id = {i['message_id']: i for i in self._inbox(state)}
             expected_routine_ids = set()
             expected_capsule_ids = set()
+            expected_handoff_ids = set()
             for mid in observed_ids:
                 item = inbox_by_id.get(mid)
                 if item is None:
@@ -630,6 +813,8 @@ class InputAdapter:
                 logical = item.get('input', {})
                 if self._is_capsule_dependency(logical):
                     expected_capsule_ids.add(mid)
+                if self._is_handoff_input(logical):
+                    expected_handoff_ids.add(mid)
                 try:
                     if _extract_routine_refs_from_input(logical, include_amendment_context_refs=include_ctx_refs):
                         expected_routine_ids.add(mid)
@@ -663,8 +848,119 @@ class InputAdapter:
                         return False
                 except Exception:
                     return False
+            observed_handoffs = state.get('observed_handoffs', ())
+            if expected_handoff_ids and not expected_handoff_ids <= {h['message_id'] for h in observed_handoffs}:
+                return False
+            for ho_rec in observed_handoffs:
+                item = inbox_by_id.get(ho_rec['message_id'])
+                if item is None:
+                    return False
+                try:
+                    live_ho = self._verify_handoff_input(item.get('input', {}), state)
+                    if live_ho['envelope']['envelope_sha256'] != ho_rec['envelope']['envelope_sha256']:
+                        return False
+                except Exception:
+                    return False
             return True
         return self._host(check)
+
+    def consumption_stage(self, attempt_id, message_id):
+        """Return COL03 4-stage progression (Durable -> Routed -> Consumed -> Accepted) from real events."""
+        def inspect():
+            events = self.read_events(attempt_id)
+            queued = next(
+                (e for e in events if e.get('kind') == 'input_queued' and e.get('message_id') == message_id),
+                None,
+            )
+            durable = queued is not None
+            delivery_id = queued.get('delivery_id') if queued else None
+            missed = any(
+                e.get('kind') == 'input_missed'
+                and (e.get('message_id') == message_id or (delivery_id and e.get('delivery_id') == delivery_id))
+                for e in events
+            )
+            routed = durable and not missed
+            observed_traces = {e.get('request_trace_id') for e in events if e.get('kind') == 'step_observed' and e.get('request_trace_id')}
+            matching_req = None
+            consumed_req = None
+            for ev in events:
+                if ev.get('kind') != 'request_included':
+                    continue
+                dids = set(ev.get('delivery_ids') or ())
+                ho_mids = {h.get('message_id') for h in (ev.get('handoff_envelopes') or ()) if isinstance(h, dict)}
+                cap_mids = {c.get('message_id') for c in (ev.get('capsule_envelopes') or ()) if isinstance(c, dict)}
+                rt_mids = {r.get('message_id') for r in (ev.get('routine_envelopes') or ()) if isinstance(r, dict)}
+                if (delivery_id and delivery_id in dids) or message_id in (ho_mids | cap_mids | rt_mids):
+                    matching_req = ev
+                    if ev.get('request_trace_id') in observed_traces:
+                        consumed_req = ev
+            step_ev = next(
+                (e for e in events if e.get('kind') == 'step_observed' and consumed_req and e.get('request_trace_id') == consumed_req.get('request_trace_id')),
+                None,
+            )
+            consumed = bool(consumed_req is not None and step_ev is not None)
+            finished_ev = next(
+                (e for e in reversed(events) if e.get('kind') == 'execution_finished' and e.get('receipt_id') and e.get('result_ref')),
+                None,
+            )
+            acceptance_ev = next(
+                (e for e in reversed(events) if e.get('kind') == 'handoff_accepted' and e.get('message_id') == message_id),
+                None,
+            )
+            accepted = False
+            acceptance_proof = None
+            if consumed and acceptance_ev is not None:
+                accepted = True
+                acceptance_proof = acceptance_ev.get('acceptance_proof') or {
+                    'event_id': acceptance_ev.get('event_id'),
+                    'request_trace_id': consumed_req.get('request_trace_id'),
+                    'result_ref': acceptance_ev.get('result_ref'),
+                }
+            elif consumed and finished_ev is not None:
+                store = getattr(self.runtime, 'store', None)
+                if store is not None:
+                    res = next(
+                        (r for r in store.all('results')
+                         if r.get('attempt_id') == attempt_id
+                         and r.get('receipt_id') == finished_ev.get('receipt_id')
+                         and r.get('valid') is True and r.get('verified') is True),
+                        None,
+                    )
+                    if res is not None:
+                        accepted = True
+                        acceptance_proof = {
+                            'result_id': res.get('result_id'),
+                            'result_ref': res.get('result_ref'),
+                            'receipt_id': res.get('receipt_id'),
+                            'request_trace_id': consumed_req.get('request_trace_id'),
+                            'capsule_sha256': res.get('capsule_sha256'),
+                        }
+            stage = (
+                'Accepted' if accepted
+                else 'Consumed' if consumed
+                else 'Routed' if routed
+                else 'Durable' if durable
+                else 'PENDING'
+            )
+            return {
+                'stage': stage,
+                'durable': durable,
+                'routed': routed,
+                'consumed': consumed,
+                'accepted': accepted,
+                'message_id': message_id,
+                'delivery_id': delivery_id,
+                'request_included': matching_req is not None,
+                'step_observed': step_ev is not None,
+                'request_trace_id': (consumed_req or matching_req or {}).get('request_trace_id'),
+                'acceptance_proof': acceptance_proof,
+                'delivery_receipt': {
+                    'delivery_id': delivery_id,
+                    'evidence_ref': queued.get('evidence_ref') if queued else None,
+                    'missed': missed,
+                },
+            }
+        return self._host(inspect)
 
     def close_child(self, child):
         return self._host(self._close, child)

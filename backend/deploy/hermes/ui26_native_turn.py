@@ -144,14 +144,103 @@ def executor_context(binding, profile, db=None):
 
 
 @contextmanager
+def chat_app_capture(binding, turn, agent):
+    """Feed the existing signed native conversation into the host-only MCP receipt callback."""
+    from adapters.plugin_gateway.chat_tools import mask_chat_app_capture
+    with mask_chat_app_capture(), _verified_chat_app_capture(binding, turn, agent):
+        yield
+
+
+@contextmanager
+def _verified_chat_app_capture(binding, turn, agent):
+    agent._ui26_chat_app_finalize = None
+    if type(binding) is not NativeBinding or not binding.is_current():
+        yield
+        return
+    bridge = getattr(binding.runner, '_mimi_plugin_chat_tool_bridge', None)
+    identity_for = getattr(binding.runner, '_mimi_plugin_chat_identity_for', None)
+    context = getattr(agent, '_ui26_identity_context', None)
+    method = getattr(bridge, 'capture_chat_apps', None)
+    if not callable(method) or not callable(identity_for) or not isinstance(context, dict):
+        yield
+        return
+    session = getattr(turn, 'session_id', None)
+    profile = getattr(getattr(turn, 'source', None), 'profile', None)
+    run = context.get('run_id')
+    if not all(isinstance(value, str) and value for value in (session, profile, run)):
+        yield
+        return
+
+    def resolve_identity():
+        fresh = binding.validate()
+        if (not isinstance(fresh, dict)
+                or (fresh.get('effective_native_sid'), fresh.get('hermes_profile')) != (session, profile)
+                or getattr(agent, 'session_id', None) != session):
+            return None
+        ident = identity_for(binding.scope)
+        if (isinstance(ident, dict) and ident.get('authenticated') is True
+                and (ident.get('principal'), ident.get('profile')) == binding.scope):
+            return ident
+        return None
+
+    try:
+        identity = resolve_identity()
+    except (ProfileError, PermissionError):
+        identity = None
+    if identity is None:
+        yield
+        return
+
+    def current():
+        try:
+            return resolve_identity() == identity
+        except (ProfileError, PermissionError):
+            return False
+
+    with method(identity=identity, session_id=session, run_id=run, current=current) as finalize:
+        agent._ui26_chat_app_finalize = finalize
+        yield
+
+
+@contextmanager
 def conversation(binding, turn, agent):
     from ui26_message_identity import memory_evidence_scope
-    with memory_evidence_scope(agent, binding):
+    from contextlib import nullcontext
+    _media_cm = nullcontext()
+    try:
+        from mimi_media_evidence import MediaEvidenceProjector, bind_turn_scope
+        from adapters.search_evidence.ref_binding import RefScope
+        _runner = getattr(binding, 'runner', None) if binding is not None else getattr(agent, '_runner', None)
+        _proj = getattr(_runner, '_mimi_media_projector', None) if _runner is not None else None
+        if _proj is None:
+            _proj = getattr(agent, '_mimi_media_projector', None)
+        if _proj is None:
+            _proj = MediaEvidenceProjector()
+            if _runner is not None:
+                _runner._mimi_media_projector = _proj
+            elif agent is not None:
+                agent._mimi_media_projector = _proj
+        _sid = getattr(agent, 'session_id', None) or (getattr(getattr(turn, 'source', None), 'chat_id', None)) or 'default'
+        _owner = getattr(binding, 'owner', None) or getattr(getattr(turn, 'source', None), 'user_id', None) or 'owner'
+        _prof = getattr(getattr(turn, 'source', None), 'profile', None) or 'default'
+        _run_id = getattr(binding, 'operation_id', None) or 'native-turn'
+        _scope = RefScope(owner_ref=str(_owner), profile_id=str(_prof), session_id=str(_sid), run_id=str(_run_id))
+        _media_cm = bind_turn_scope(_scope, projector=_proj)
+    except Exception:
+        _media_cm = nullcontext()
+    # Host-only selection service is attached by ProductRuntime, never turn JSON.
+    # Mask unsigned/unselected turns so an outer GUI context cannot leak inward.
+    from deploy.mimi_cli.native_gui_runtime import bind_turn_gui_context
+    desktop = getattr(getattr(binding, 'runner', None), '_mimi_desktop_targets', None)
+    if binding is None or desktop is None:
+        agent._mimi_window_tool_guard = None
+    desktop_cm = desktop.turn(binding, turn, agent) if binding is not None and desktop is not None else bind_turn_gui_context(None)
+    with operation_scope(binding), memory_evidence_scope(agent, binding), _media_cm, desktop_cm, chat_app_capture(binding, turn, agent):
         if binding is None:
             yield
             return
         from mimi_orchestration.gateway import gateway_turn
-        with operation_scope(binding), gateway_turn(binding.runner, turn, agent):
+        with gateway_turn(binding.runner, turn, agent):
             yield
 
 

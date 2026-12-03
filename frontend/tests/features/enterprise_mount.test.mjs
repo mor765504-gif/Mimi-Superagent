@@ -385,3 +385,66 @@ test('browser context arriving after producer disposal cannot configure a mount'
  ctx.auth={authenticated:true,principal:'p',profile:'default',allowed_sessions:['s']};ctx.prototype={get:()=> 'mimi'};ctx.dispatch=async()=>({session_id:'s'});ctx.on=()=>()=>{};ctx.emit=(name,detail)=>events.push({name,detail});ctx.http=()=>new Promise(r=>finish=r);
  const stop=startEnterpriseProducer(ctx,{domains:['browser_runtime']});for(let i=0;i<50&&!finish;i++)await new Promise(r=>setImmediate(r));assert.equal(typeof finish,'function');stop();finish({version:'browser-ui/1',session_id:'s',availability:'available'});await new Promise(r=>setImmediate(r));assert.ok(!events.some(x=>x.detail?.config?.browser));
 });
+test('WP-1E enterprise surface activate() unhides panel, selects tab, calls showPanelWide/openPanel, and listens to enterprise:activate',async()=>{
+ const {createEnterpriseSurface}=await import('../../web/shell/enterprise.js');
+ class SurfaceEl{
+  constructor(doc){this.ownerDocument=doc;this.children=[];this.dataset={};this.attributes={};this.hidden=false;this.listeners={};}
+  append(...nodes){for(const n of nodes){n.parentElement=this;this.children.push(n);}}
+  setAttribute(k,v){this.attributes[k]=String(v);}
+  getAttribute(k){return this.attributes[k]??null;}
+  addEventListener(k,f){this.listeners[k]=f;}
+  removeEventListener(k){delete this.listeners[k];}
+  querySelector(s){return s==='.t-head'?this.header:null;}
+  remove(){if(this.parentElement)this.parentElement.children=this.parentElement.children.filter(n=>n!==this);}
+ }
+ const makeEnv=(proto)=>{
+  const doc={documentElement:{lang:'zh'},createElement:()=>new SurfaceEl(doc)};
+  const root=new SurfaceEl(doc),panel=new SurfaceEl(doc),header=new SurfaceEl(doc),parent=new SurfaceEl(doc),body=new SurfaceEl(doc);
+  panel.header=header;parent.append(body);
+  const events=new Map(),opened=[],closed=[];
+  const ctx={
+   root,
+   slots:{panel,'p-body':body},
+   prototype:proto,
+   on(k,fn){const s=events.get(k)||new Set();s.add(fn);events.set(k,s);return ()=>s.delete(fn);},
+   emit(k,v){for(const fn of events.get(k)||[])fn(v);},
+  };
+  const stop=createEnterpriseSurface(ctx,{open:id=>opened.push(id),close:id=>closed.push(id)});
+  return {ctx,stop,surface:ctx.slots.enterprise,nav:parent.children[1],body,button:header.children[0],opened,closed};
+ };
+ // Case 1: direct activate + enterprise:activate event with showPanelWide
+ const protoCalls=[];
+ const a=makeEnv({get:name=>name==='showPanelWide'?()=>{}:undefined,call:name=>protoCalls.push(name)});
+ assert.equal(a.surface.hidden,true);
+ assert.equal(a.nav.hidden,true);
+ assert.equal(a.body.hidden,false);
+ assert.equal(a.stop.activate('browser_runtime'),true);
+ assert.equal(a.surface.hidden,false);
+ assert.equal(a.nav.hidden,false);
+ assert.equal(a.body.hidden,true);
+ assert.equal(a.button.getAttribute('aria-pressed'),'true');
+ assert.equal(a.nav.children[2].getAttribute('aria-pressed'),'true');
+ assert.equal(a.nav.children[0].getAttribute('aria-pressed'),'false');
+ assert.deepEqual(protoCalls,['showPanelWide']);
+ assert.deepEqual(a.opened,['browser_runtime']);
+ // Switching via enterprise:activate closes previous and activates target
+ a.ctx.emit('enterprise:activate',{feature:'enterprise_meetings'});
+ assert.deepEqual(a.closed,['browser_runtime']);
+ assert.deepEqual(a.opened,['browser_runtime','enterprise_meetings']);
+ assert.equal(a.nav.children[1].getAttribute('aria-pressed'),'true');
+ // Default feature when enterprise:activate omits feature is browser_runtime
+ a.ctx.emit('enterprise:activate',{});
+ assert.deepEqual(a.closed,['browser_runtime','enterprise_meetings']);
+ assert.deepEqual(a.opened,['browser_runtime','enterprise_meetings','browser_runtime']);
+ assert.equal(a.nav.children[2].getAttribute('aria-pressed'),'true');
+ a.stop();
+ assert.equal(a.stop.activate('browser_runtime'),false);
+
+ // Case 2: fallback to openPanel when showPanelWide is unavailable
+ const fallbackCalls=[];
+ const b=makeEnv({call:name=>{if(name==='showPanelWide')throw Error('unknown');fallbackCalls.push(name);}});
+ assert.equal(b.stop.activate('browser_runtime'),true);
+ assert.deepEqual(fallbackCalls,['openPanel']);
+ assert.deepEqual(b.opened,['browser_runtime']);
+ b.stop();
+});

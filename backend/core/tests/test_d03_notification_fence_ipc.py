@@ -45,7 +45,8 @@ class DeliveryWire(unittest.TestCase):
             server.start()
             sock = fd = None
             try:
-                msg = {'id':'mid', 'to':'chat:test', 'dedupe_key':'outbox-key', 'source':'ui26', 'kind':'markdown'}
+                msg = {'id':'mid', 'to':'chat:test', 'dedupe_key':'outbox-key', 'source':'ui26', 'kind':'markdown',
+                       'body': {'content': 'delivery fence fixture'}}
                 sock, fd, _ = CoreClient(root/'host.sock').notification_acquire('mid', msg)
                 source = Source()
                 service = ConnectionService(server.store, {('alice','profile'):{'wecom':source}},

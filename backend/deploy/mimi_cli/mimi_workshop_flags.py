@@ -24,15 +24,31 @@ class NativeFlags:
         with closing(sqlite3.connect(self.workshop.journal_path)) as db:
             previous={r[0] for r in db.execute('SELECT DISTINCT incident FROM native_flags')}
         for e in events:
-            if e.get('kind') not in ('execution_error','input_missed'): continue
+            raw_kind = e.get('kind')
+            if raw_kind not in (
+                'execution_error',
+                'input_missed',
+                'suspected_defensive_construction',
+                'defensive_construction',
+                'suspected_fake_acceptance',
+                'fake_acceptance',
+                'supervisor_flag',
+            ):
+                continue
             a=attempts[e['attempt_id']]
             if not a.get('native_ref') or e.get('native_ref') != a['native_ref']:
                 continue
             ref=e.get('evidence_ref') or e.get('event_id')
             ident='native-event:'+str(e['event_id'])
+            kind=e.get('flag_kind') if raw_kind=='supervisor_flag' and e.get('flag_kind') in (
+                'suspected_defensive_construction','defensive_construction',
+                'suspected_fake_acceptance','fake_acceptance',
+            ) else raw_kind
+            claim=e.get('claim') if isinstance(e.get('claim'),str) and e['claim'].strip() else ('Observed native event: '+kind)
+            evidence=[ev for ev in e.get('evidence',[]) if isinstance(ev,dict)] if isinstance(e.get('evidence'),list) else []
             items[ident]=dict(incident_id=ident,task_id=a['task_id'],attempt_id=a['attempt_id'],
-                kind=e['kind'],claim='Observed native event: '+e['kind'],evidence_refs=[ref],
-                source_event_ids=[e['event_id']],evidence=[],occurred_at=None,observed_at=None)
+                kind=kind,claim=claim,evidence_refs=[ref],
+                source_event_ids=[e['event_id']],evidence=evidence,occurred_at=e.get('occurred_at'),observed_at=None)
         for r in results:
             ident='native-result:'+r['result_id']
             if (r.get('valid') is False or (r.get('valid') is True and r.get('verified') is False)) or self._incident_key(ident) in previous:
@@ -50,13 +66,49 @@ class NativeFlags:
                 if row: effects[d['decision_ref']]=json.loads(row[0])
         return dict(incident_id=incident,version=len(history),current=history[-1] if history else None,history=history,effects=effects)
 
+    def _decision_log(self, db, items):
+        by_key = {self._incident_key(ident): item for ident, item in items.items()}
+        entries = []
+        for row_inc, raw_body in db.execute('SELECT incident, body FROM native_flags ORDER BY rowid DESC'):
+            item = by_key.get(row_inc)
+            if not item:
+                continue
+            d = json.loads(raw_body)
+            effect_row = None
+            if d.get('action') == 'redo':
+                effect_row = db.execute('SELECT body FROM native_flag_effects WHERE id=?', (d['decision_ref'],)).fetchone()
+            effect = json.loads(effect_row[0]) if effect_row else None
+            entries.append({
+                'decision_ref': d.get('decision_ref'),
+                'incident_id': d.get('incident_id'),
+                'kind': item.get('kind'),
+                'task_id': d.get('task_id'),
+                'attempt_id': d.get('attempt_id'),
+                'action': d.get('action'),
+                'version': d.get('version'),
+                'supersedes': d.get('supersedes'),
+                'reason': d.get('reason'),
+                'author_ref': d.get('author_ref'),
+                'created_at': d.get('created_at'),
+                'effect_status': effect.get('status') if isinstance(effect, dict) else None,
+            })
+        return entries
+
+    def decision_log(self, identity):
+        items = self._incidents(identity)
+        with closing(sqlite3.connect(self.workshop.journal_path, timeout=10)) as db:
+            return self._decision_log(db, items)
+
     def call(self, operation, payload, identity):
         items=self._incidents(identity); body={k:v for k,v in payload.items() if k!='repo_id'}
         with closing(sqlite3.connect(self.workshop.journal_path,timeout=10)) as db, db:
             db.execute('BEGIN IMMEDIATE')
             if operation=='read_ui_incidents':
                 if body: raise WorkshopError(400,'INVALID_REQUEST','Unexpected fields')
-                return {'incidents':[dict(item,**self._projection(db,ident)) for ident,item in items.items()]}
+                return {
+                    'incidents':[dict(item,**self._projection(db,ident)) for ident,item in items.items()],
+                    'decision_log':self._decision_log(db, items),
+                }
             if operation=='read_ui_decisions':
                 if set(body)!={'incident_id'} or body['incident_id'] not in items: raise WorkshopError(404,'NOT_FOUND','Incident unavailable')
                 return self._projection(db,body['incident_id'])

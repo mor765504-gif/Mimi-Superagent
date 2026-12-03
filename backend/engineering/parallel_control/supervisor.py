@@ -464,7 +464,14 @@ def _guard(path: Path):
             cancelling = None
             last_tree = None
             while True:
-                table = _table()
+                try:
+                    table = _table()
+                except (OSError, subprocess.SubprocessError):
+                    # A failed observation is not an empty process tree. Keep
+                    # every known identity and receipt unchanged until a fresh
+                    # sample succeeds; never infer exit or signal from failure.
+                    time.sleep(.02)
+                    continue
                 # Reparented children in the worker's own group remain owned;
                 # descendants which create a new session are tracked by ancestry.
                 live = {pid: ident for pid, ident in tracked.items() if _identity(pid) == ident}

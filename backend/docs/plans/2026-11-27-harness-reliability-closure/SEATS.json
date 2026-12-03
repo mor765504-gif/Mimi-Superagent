@@ -1,0 +1,163 @@
+{
+  "schema": "v17r-planning-seats/1",
+  "status": "PLANNED",
+  "not_dispatch_schema": true,
+  "base_sha": "45809ae4848657ce43e6c2317268fc349e27639f",
+  "proposed_integration_branch": "integration/v17r-harness-reliability-20261127",
+  "capacity_proposed": 15,
+  "existing_ledger_only": true,
+  "source_read_only_initial": true,
+  "seats": [
+    {
+      "id": "C0",
+      "goal": "唯一总控、共享合同、精确写集、集成、Git/发布",
+      "model_recommendation": "dynamic",
+      "integration_dependencies": [],
+      "seam": "control",
+      "source_read_only": false
+    },
+    {
+      "id": "W01",
+      "goal": "权威对象发现、工具目录及 MCP 接线",
+      "model_recommendation": "Gemini 4 Neon High",
+      "integration_dependencies": [
+        "E01:相关机制",
+        "E04:真实轨迹"
+      ],
+      "seam": "S1",
+      "source_read_only": false
+    },
+    {
+      "id": "W02",
+      "goal": "搜索、正文、分页及证据回注",
+      "model_recommendation": "Gemini 4 Neon High",
+      "integration_dependencies": [
+        "E01:相关机制",
+        "E04:真实轨迹"
+      ],
+      "seam": "S2",
+      "source_read_only": false
+    },
+    {
+      "id": "W03",
+      "goal": "记忆、历史、压缩及模型请求",
+      "model_recommendation": "Gemini 4 Neon High",
+      "integration_dependencies": [
+        "E03:继承审计"
+      ],
+      "seam": "S3",
+      "source_read_only": false
+    },
+    {
+      "id": "W04",
+      "goal": "调度、唤醒、持续委托与冷恢复",
+      "model_recommendation": "Gemini 4 Neon High",
+      "integration_dependencies": [
+        "E03:继承审计",
+        "E01:故障窗口"
+      ],
+      "seam": "S4",
+      "source_read_only": false
+    },
+    {
+      "id": "W05",
+      "goal": "并行结果、父任务消费、通知、交付",
+      "model_recommendation": "Gemini 4 Neon High",
+      "integration_dependencies": [
+        "W04:attempt/wake 合同",
+        "E01:故障窗口"
+      ],
+      "seam": "S5",
+      "source_read_only": false
+    },
+    {
+      "id": "W06",
+      "goal": "停止、审批、身份、事件与副作用",
+      "model_recommendation": "Gemini 4 Neon High",
+      "integration_dependencies": [
+        "W01:authority 合同",
+        "W04:attempt 合同"
+      ],
+      "seam": "S6",
+      "source_read_only": false
+    },
+    {
+      "id": "W07",
+      "goal": "CI、平台、依赖、打包与双仓配对",
+      "model_recommendation": "Gemini 4 Carbon High",
+      "integration_dependencies": [],
+      "seam": "S7",
+      "source_read_only": false
+    },
+    {
+      "id": "E01",
+      "goal": "三轮证据归并、机制复现与注入用例",
+      "model_recommendation": "GPT-6.1 Terra High",
+      "integration_dependencies": [],
+      "seam": "test",
+      "source_read_only": true
+    },
+    {
+      "id": "E02",
+      "goal": "旧题库回查、批量派发清单、结果与聚类",
+      "model_recommendation": "GPT-6.1 Terra High",
+      "integration_dependencies": [],
+      "seam": "test",
+      "source_read_only": true
+    },
+    {
+      "id": "E03",
+      "goal": "Hermes 钉扎、上游继承与补丁差异",
+      "model_recommendation": "GPT-6.1 Terra High",
+      "integration_dependencies": [],
+      "seam": "research",
+      "source_read_only": true
+    },
+    {
+      "id": "E04",
+      "goal": "真实入口、环境、实际请求及运行轨迹复现",
+      "model_recommendation": "GPT-6.1 Terra High",
+      "integration_dependencies": [],
+      "seam": "test",
+      "source_read_only": true
+    },
+    {
+      "id": "T01",
+      "goal": "独立机制回归、负例与副作用检查",
+      "model_recommendation": "GPT-6.1 Terra High",
+      "integration_dependencies": [
+        "C0:固定候选"
+      ],
+      "seam": "acceptance",
+      "source_read_only": true
+    },
+    {
+      "id": "T02",
+      "goal": "独立自然语言、真模型、跨入口及盲题",
+      "model_recommendation": "GPT-6.1 Terra High",
+      "integration_dependencies": [
+        "C0:固定候选"
+      ],
+      "seam": "acceptance",
+      "source_read_only": true
+    },
+    {
+      "id": "T03",
+      "goal": "独立安装、完整双仓 CI 与远端回读",
+      "model_recommendation": "GPT-6.1 Terra High",
+      "integration_dependencies": [
+        "C0:固定候选",
+        "W07:配对候选"
+      ],
+      "seam": "acceptance",
+      "source_read_only": true
+    }
+  ],
+  "notes": "All W begin read-only; C0 grants exact writes only after reproduced failure or demonstrated missing contract. E/T product source read-only; actual launcher binding validated by C0.",
+  "delivery": {
+    "owner": "C0",
+    "local_ci": "W07",
+    "independent_verifier": "T03",
+    "production_authorized": false
+  }
+}

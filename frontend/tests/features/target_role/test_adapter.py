@@ -62,6 +62,8 @@ class AdapterTests(unittest.TestCase):
     if self.path=='/api/sessions':
      parent.sessions.append({'id':'snew'});raw=json.dumps({'session':{'id':'snew'}}).encode();self.send_response(201);self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw);return
     parent.messages.extend([{'id':33+2*(len(parent.posts)-1),'session_id':'s1','role':'user','content':body['message']},{'id':34+2*(len(parent.posts)-1),'session_id':'s1','role':'assistant','content':'全文'}])
+    admitted=getattr(parent,'on_chat_admitted',None)
+    if callable(admitted):admitted(body,parent.messages[-1])
     self.send_response(200);self.send_header('Content-Type','text/event-stream');self.end_headers()
     events=parent.frames or [('run.started',{'user_message':{'content':body['message'],'role':'user'}}),('assistant.delta',{'message_id':'msg-1','delta':'增量'}),('assistant.completed',{'message_id':'msg-1','content':'全文'}),('run.completed',{'message_id':'msg-1'}),('done',{})]
     for i,(name,p) in enumerate(events):

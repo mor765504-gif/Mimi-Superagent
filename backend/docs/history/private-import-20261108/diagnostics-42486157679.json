@@ -1,0 +1,658 @@
+{
+  "format": 1,
+  "target": "mor765504-gif/assisthub",
+  "source_run": 42321589319,
+  "candidate_ref": "refs/heads/consolidation/private-only-20261107",
+  "candidate": "c09f0a9a7f4d0c238aff740e272384240274dfc8",
+  "tree": "0923dac3a383885d40cf6265be3094f1805079ae",
+  "remote_published": false,
+  "safe_to_delete_sources": false,
+  "phase": "ATOMIC_PUSH_ATTEMPTED",
+  "prepared": true,
+  "sources": 9,
+  "bundle_parts": 4,
+  "bundle_sha256": "65e537d53cb1fd6d0da4e429753924c0466a9e00ffffda91b0cfcb3e7b7d17f1",
+  "archive_refs": 434,
+  "step_result": "FAIL",
+  "backup_artifacts": [
+    {
+      "id": 13620075255,
+      "name": "private-import-source-asli-video-pipeline-workspace-42486157679-1",
+      "size_in_bytes": 482004610,
+      "digest": "sha256:c5f652fbad052c053ee591907be714b3502ec5673149bc08ef6873976b7dc74e",
+      "created_at": "2026-11-08T13:42:43Z",
+      "expires_at": "2027-02-06T13:41:32Z"
+    },
+    {
+      "id": 13619676703,
+      "name": "private-import-source-Jeon-version1-42486157679-1",
+      "size_in_bytes": 344208704,
+      "digest": "sha256:1656f111d452e103ae6be05af0dcb9f24f6ded02fca7912cb8a553f85c57c0ea",
+      "created_at": "2026-11-08T13:42:46Z",
+      "expires_at": "2027-02-06T13:41:32Z"
+    },
+    {
+      "id": 13619970701,
+      "name": "private-import-source-Mimi-Superagent-42486157679-1",
+      "size_in_bytes": 77706150,
+      "digest": "sha256:45499f62587e8196f900541dd52cf4b683a8ac87800bc915fdefec90741761d3",
+      "created_at": "2026-11-08T13:42:49Z",
+      "expires_at": "2027-02-06T13:41:32Z"
+    },
+    {
+      "id": 13619691664,
+      "name": "private-import-source-mimi-ui-integration-lab-42486157679-1",
+      "size_in_bytes": 33598078,
+      "digest": "sha256:71a8ad3fdf55d12d87e7424dec5c262f6ee89e7c257fa4b67261f047cbc520b2",
+      "created_at": "2026-11-08T13:42:50Z",
+      "expires_at": "2027-02-06T13:41:32Z"
+    },
+    {
+      "id": 13620055297,
+      "name": "private-import-source-research-agent-v2-42486157679-1",
+      "size_in_bytes": 29491754,
+      "digest": "sha256:ecce3467ca653ff72bb6a31884b7567b6ae18a6c33d5e17594e23ca055f6098e",
+      "created_at": "2026-11-08T13:42:52Z",
+      "expires_at": "2027-02-06T13:41:32Z"
+    },
+    {
+      "id": 13619507495,
+      "name": "private-import-source-freecast-ios-42486157679-1",
+      "size_in_bytes": 9225955,
+      "digest": "sha256:cd63ad621e4c47cebd56253c7341bbf3b64b8a4f0e165201ee2a4762734dcaaf",
+      "created_at": "2026-11-08T13:42:55Z",
+      "expires_at": "2027-02-06T13:41:32Z"
+    },
+    {
+      "id": 13619861221,
+      "name": "private-import-source-mimi-reports-42486157679-1",
+      "size_in_bytes": 10091900,
+      "digest": "sha256:fc0c078b5e2e20dab6e666d069d0ee760880a7c704da8df9e3affebfbd198925",
+      "created_at": "2026-11-08T13:42:56Z",
+      "expires_at": "2027-02-06T13:41:32Z"
+    },
+    {
+      "id": 13619970727,
+      "name": "private-import-source-school-research-materials-42486157679-1",
+      "size_in_bytes": 894765,
+      "digest": "sha256:cea12aebec89205ceaf9a3fbb974678fd5f9f23d76069fa52d1381425b69630c",
+      "created_at": "2026-11-08T13:42:57Z",
+      "expires_at": "2027-02-06T13:41:32Z"
+    },
+    {
+      "id": 13619438171,
+      "name": "private-import-source-2026-11-07-06-24-49-42486157679-1",
+      "size_in_bytes": 5993,
+      "digest": "sha256:d270e5c77512d6b9d93135706d28f1afa5314540827c99dff29659fc92b8baed",
+      "created_at": "2026-11-08T13:42:58Z",
+      "expires_at": "2027-02-06T13:41:32Z"
+    },
+    {
+      "id": 13620050413,
+      "name": "private-import-bundle-part-000-42486157679-1",
+      "size_in_bytes": 268435600,
+      "digest": "sha256:23c5cd7ca892c2762261ba7eed728513b4726925385cadcbf5ed557b8f839a25",
+      "created_at": "2026-11-08T13:43:01Z",
+      "expires_at": "2027-02-06T13:41:32Z"
+    },
+    {
+      "id": 13619716555,
+      "name": "private-import-bundle-part-001-42486157679-1",
+      "size_in_bytes": 268435600,
+      "digest": "sha256:3ae8adfc9b2db732d1835c829831666220e7c8acae05b3c700e21b382494e484",
+      "created_at": "2026-11-08T13:43:05Z",
+      "expires_at": "2027-02-06T13:41:32Z"
+    },
+    {
+      "id": 13620075309,
+      "name": "private-import-bundle-part-002-42486157679-1",
+      "size_in_bytes": 268435600,
+      "digest": "sha256:e88b973c3db8c9fc37286fe8c8cd95fa8faab2645d9e3b462c8a916e905a2742",
+      "created_at": "2026-11-08T13:43:08Z",
+      "expires_at": "2027-02-06T13:41:32Z"
+    },
+    {
+      "id": 13619965802,
+      "name": "private-import-bundle-part-003-42486157679-1",
+      "size_in_bytes": 177554777,
+      "digest": "sha256:8f96545d19b10c6fa756c66ddc4e6803c71e0fccd23abace56f6a93fb3ba5d00",
+      "created_at": "2026-11-08T13:43:11Z",
+      "expires_at": "2027-02-06T13:41:32Z"
+    },
+    {
+      "id": 13619930910,
+      "name": "private-import-metadata-42486157679-1",
+      "size_in_bytes": 108763,
+      "digest": "sha256:de64d0aab93346b0cd7d25975951e8ecf6b986c06571d6774c4c0ed46599a782",
+      "created_at": "2026-11-08T13:43:12Z",
+      "expires_at": "2027-02-06T13:41:32Z"
+    }
+  ],
+  "backups_verified": true,
+  "bundle_verified": true,
+  "imported_subtrees_verified": 9,
+  "large_blobs": [],
+  "payload_audit": {
+    "scope": "All objects reachable from every ref restored from the pinned bundle",
+    "reachable_objects": 280731,
+    "reachable_small_blobs_scanned": 55437,
+    "reachable_trees_scanned": 99695,
+    "lfs_pointer_max_bytes": 1024,
+    "lfs_pointers": [],
+    "gitlinks": [
+      {
+        "tree": "06e57d280a6c06eae7a43463bfcc702c68f92fb1",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "08c35e57801c3f373a9410b0197b3067ce6f2971",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "0a4172bec80184ba27ba50988976d0db24e8f92d",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "1b991fb63c7d87564f1e7c0d00b2afe0ec5bbc33",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "271e023c9f8ca9264821c2bde923a755cce2c032",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "2a0ed2b35a074f02426dd1843f25ac295fc1327f",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "2a7ecdb648a398b3d983d416171189da2d793717",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "2c09913c698fd65b0f51ecf174eeb286a3c0c70c",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "2d28b40d5ccb047850ad60c876d9d5bc58ddba89",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "30abcaa9d34e232a125ee25a7d0d8992c2a55260",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "321f8659b4d475942868e108023d1cdeacde08b4",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "32cc51df0605236216f39d325911cffe061adefa",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "34c968890bed2de00bfb31d110a3c04f4bdd9656",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "398188c6eb73fbf687297a01b5e547644497f1f9",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "3a7ebbaf2a557d3b67e5ca1d73100d92dbf23c60",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "3b302085da76ed84f72b1a3e97d41afe7c5c429d",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "3cf36e2dbd2ce3b58b7b56a080976f37e9bc38a4",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "41619cdb2778d18bba08b2c9e206eb9f40e57b13",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "417cdb538f7f51045bcaabb9cba9bdfb593bdeae",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "471fefb09a6b946c2977956498db57de85f9d271",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "4b66ac88739a486cd5f88fe61d53da7fbf12f194",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "4ee4839f032101c2303bb9a93891740f9caeac63",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "5176e9579c22115f734e1864b9f95783c4dcfa9b",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "51f43efd43be35e682d5b7555849c3169e5e6ca6",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "52483abf23a4d43146e08e1cd9ddebf98ca6b357",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "554170b9f6fedbd85cafac9ff29a5b2edb07eb1d",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "571caa93fe08af674c9b99b322ef2351d728491f",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "578e6b1fff85a48904d437e0ff6d131cb219c15a",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "5ee5916932f330b1795b5f06c70c0af5a760d990",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "6397a98f81dc27e403c680453872d2fffc7f9ec7",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "698ad1e8d1f28bb680e7c8b7ac7c71ae4bcce178",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "73dce4c9a98b9310b0c06d34dbdbd9f40b23f398",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "74c1c8d8821e89e65eb7bd9c81efda7adf8e5629",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "757ccacd09fd7fff688c8721fff61cfe507fc018",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "829a21fe086ddbbe704399df95d5b16c0a67deb0",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "863718360ea97fc4232ef2bd514b595dfddeb78e",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "8ce5386c986ffd170c216dda0e55bb9d031c23d3",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "8fedc37fadbfea62d77cc0a44d283872d543d135",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "950dc6b04720176ea02e992ed37ef8a7cb7fac82",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "9692c5a40f940e8fc2d836b9c96f17bcd0ec85e7",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "97e23442aa04aba5990c4149682eba1e3fdbb589",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "9845f4c2808214c61f281ff1ec339d2495a05d6f",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "9856a804f5affa5079d167d75dc2dd1b110f41a5",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "98a0ab87fe5599a6ed19a731653903685e741db6",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "998e36f7384597791272971f76501a3a39a36c39",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "9e0032388cd98793ccd8864c51c0e1a132d58405",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "a23c25881a56159943958b4c28e8e261116bb4ce",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "a25778d6438eda5c254d0fcd2313b08c22eaeaa2",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "aa9b986f7464d6a06b0f3523ebcf052d1a6e7858",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "af8c6975bbd0f62133b0d79c93ac2dac2c0ac926",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "b5174bef6c9a21a27956490cc5dd60516473a488",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "bbeee0a8a58551355b5a15718cef67ad846f580f",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "bc713c6360f793bfb0fb2b46ace4d7faecaada69",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "bd48d56d2f2e7f4549a447a33c805819af155119",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "be38d94c8aecf000b7b21878ba7968859072a374",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "bf72da5fec585fbe577156c5fa423fdb7b3d9985",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "c110b049b9e7679d6965c1a7fa9cd7f14ad0f1d1",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "c122ea7f93a9bac53fce07fad997f558d2510af1",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "c25e282ee4a9862f8c3883ab8c819233b98db63b",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "c60312f64dc104ce41f1954edadeebf57847c457",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "c603415ca55bdbe61518dbfac229ef2354f6c207",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "c652bac5d1ef1836b74b468140cfc71c76f0bceb",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "ca6b1e92c9f7f354c71bde99e22dd9c56e3afe56",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "cbafa6598b71b2921e6bbdbb32e9e179c510bd3f",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "cd5d2ead9f0baebe168f6cb70765851d9319f77b",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "cfedbfd7520e57aec6b7347b9d65a44680bc5f2b",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "d281548bcc65464a1259d5828bfd268d1888a459",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "d61f086f6ca9c06c1ace5bb69b67f44f17052ff2",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "d85c3cf294c99e7bf1ee61089abc015e42d03f9b",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "dc059f8c7563916f29e8a791dcfd4045663273c8",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "e182131ad55cb8d448bdaf118de9fb64b35316b0",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "e521d0170b2d4c123a610941951ff90d2a68ee84",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "e7ae5d1a53b7f358c30e7637037cc66ad392baa5",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "ebdc9a6a7ba70a749b01c277a92436da08482bc1",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "ec295d7715b2c60233928212f1ed4c428d1f92da",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "ed61cd11c711fe66765050fbf8755b5ffb86978b",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "effb27cc5e9493f7274716a3b2bc63185d5c85ef",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "f0f5436eb34af7577930da0c81d8715eb0cbea88",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "f186d232e9b11dad4d4f0b53aa876ee9e80bfbb6",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "f321b6e3cec6e2799930bffd1368058c02416c07",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "f93f4c8a37b9231f513f2c0a1722124dbe7a6fb2",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      },
+      {
+        "tree": "fba7ea4461b2ab663b783269cec0fed598f744a9",
+        "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+        "entry_name_sha256": "5a3bcbcef5b4e4d069cf81db423a5de624c6d0bc32c227cd32d4bc9ee9145ec1",
+        "submodule_repository_verified": false
+      }
+    ],
+    "external_payloads_status": "UNVERIFIED"
+  },
+  "existing_matching_refs": 1,
+  "missing_refs": 434,
+  "target_main_before": "f091f6316b5d5eb7c200732517bf292627bc72b3",
+  "push_attempted": true,
+  "push_exit_code": 1,
+  "push_failure": {
+    "classes": [
+      "WORKFLOW_SCOPE_REQUIRED",
+      "AUTHORIZATION_DENIED",
+      "REMOTE_REJECTED"
+    ],
+    "redacted_rejections": [
+      "remote rejection: [redacted-ref]; original reason represented by fixed classes",
+      "remote: workflow update refused at [redacted-workflow-path]"
+    ]
+  },
+  "remote_readback_verified": 1,
+  "expected_ref_count": 435,
+  "target_main_after": "f091f6316b5d5eb7c200732517bf292627bc72b3",
+  "failure_class": "PUSH_REJECTED"
+}

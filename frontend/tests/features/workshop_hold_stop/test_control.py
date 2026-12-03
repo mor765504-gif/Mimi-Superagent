@@ -1,6 +1,6 @@
 """Actual U17 adapters with actual isolated P1 SQLite/socket/Supervisor.
 
-I0 host source is read-only; use namespace search paths, no copied host logic.
+Uses the integrated host source and short-lived local processes.
 """
 from pathlib import Path
 import sys
@@ -12,13 +12,7 @@ import uuid
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
-BACKEND = ROOT / '.local/backend'
-I0 = ROOT.parent / 'I0'
-sys.path[:0] = [str(ROOT), str(BACKEND), str(I0)]
-import server
-server.__path__ = [str(ROOT / 'server'), str(I0 / 'server')]
-import server.shared
-server.shared.__path__ = [str(ROOT / 'server/shared'), str(I0 / 'server/shared')]
+sys.path[:0] = [str(ROOT), str(ROOT.parent)]
 from engineering.parallel_control.authority import Authority, PrincipalBinding, RepoBinding
 from engineering.parallel_control.contracts import (TaskSpec, RegisterTask, Transition, ClaimTask,
     ControlRequest, Attempt, from_wire, to_wire)

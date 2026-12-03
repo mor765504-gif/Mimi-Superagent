@@ -1,0 +1,91 @@
+{
+  "schema": "mimi.optical.reference-evidence/1",
+  "source": "Original final offline previews and local flattened source comparison; synthetic input only",
+  "reference_blob": "ac1bb69c07dc4fec5dfa7218bfbf10c533b18cc1",
+  "parameters_blob": "9bcd9e77829edffe0d808d95e6469cef837c1106",
+  "environment": {
+    "python": "3.13.5",
+    "numpy": "2.3.5",
+    "numba": "0.65.1",
+    "pillow": "12.3.0",
+    "threads": 4
+  },
+  "actual_product_acceptance": "UNVERIFIED",
+  "light_surface": "WAIT_USER_VISUAL_CONFIRM",
+  "original_preview": {
+    "violet": {
+      "fps": 60,
+      "frames": 144,
+      "rest_low_speed_max_delta": 0,
+      "max_hotspot_geometry_error_px": 0,
+      "warm_cpu_offline_ms": {
+        "median": 3.134,
+        "p95": 4.299,
+        "p99": 6.518,
+        "max": 13.485,
+        "over_16_67ms_pct": 0,
+        "over_2ms_pct": 61.806
+      }
+    },
+    "blue": {
+      "fps": 60,
+      "frames": 144,
+      "rest_low_speed_max_delta": 0,
+      "max_hotspot_geometry_error_px": 0,
+      "warm_cpu_offline_ms": {
+        "median": 3.464,
+        "p95": 4.241,
+        "p99": 5.266,
+        "max": 5.706,
+        "over_16_67ms_pct": 0,
+        "over_2ms_pct": 65.972
+      }
+    }
+  },
+  "flattened_reference_equivalence": {
+    "method": "Re-render original and flattened pipelines directly for each frame; compare uint8 RGB before video encoding, sha256 of concatenated RGB bytes",
+    "frames_total": 288,
+    "violet": {
+      "frames": 144,
+      "exact_frames": 144,
+      "max_channel_delta": 0,
+      "max_frame_mae": 0,
+      "max_fraction_pixels_gt4": 0,
+      "rest_low_speed_max_delta": 0,
+      "original_rgb_sequence_sha256": "b927b12afe65f990d27adb1593bff09ecf0d87b9f32eff786a7bda80c6776989",
+      "flattened_rgb_sequence_sha256": "b927b12afe65f990d27adb1593bff09ecf0d87b9f32eff786a7bda80c6776989"
+    },
+    "blue": {
+      "frames": 144,
+      "exact_frames": 144,
+      "max_channel_delta": 0,
+      "max_frame_mae": 0,
+      "max_fraction_pixels_gt4": 0,
+      "rest_low_speed_max_delta": 0,
+      "original_rgb_sequence_sha256": "30b38e55d5da153e0d6747bc9e441401d7bcd3b4f8571e564ccb12865ec9b78c",
+      "flattened_rgb_sequence_sha256": "30b38e55d5da153e0d6747bc9e441401d7bcd3b4f8571e564ccb12865ec9b78c"
+    }
+  },
+  "original_conversation_artifacts": {
+    "import_status": "not committed; exact executable equivalent committed",
+    "source_archive": {
+      "name": "mimi_optical_v45_curve05_source.zip",
+      "sha256": "86939dda7a151bb7d75c84e91e14e03cf9adb43282a7255fd1575cafd923eb32"
+    },
+    "violet_mp4": {
+      "name": "motion_60fps.mp4",
+      "sha256": "3b57388fc0023ed960adfd1a785e767109a2f63ef357b145854eae9c65d391cb"
+    },
+    "blue_mp4": {
+      "name": "motion_blue_60fps.mp4",
+      "sha256": "89c657d59534ddc7b3a3e4c441335c9906cb90d1e8fbdc7eb907660d86d2a850"
+    }
+  },
+  "limits": [
+    "No real device frame timing, network or latency measurements.",
+    "No actual production code changed or tested.",
+    "Earlier 2ms internal target not met.",
+    "Synthetic figure-eight only; do not use as live input.",
+    "Light theme and click appearance not revalidated."
+  ]
+}

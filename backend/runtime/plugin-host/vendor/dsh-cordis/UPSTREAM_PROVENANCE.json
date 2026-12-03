@@ -1,0 +1,65 @@
+{
+  "schema": "assisthub-upstream-provenance/1",
+  "workPackage": "V17P-W04",
+  "upstreamRepository": "deepseek-ai/deepseek-harness",
+  "upstreamUrl": "https://github.com/deepseek-ai/deepseek-harness",
+  "upstreamCommit": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96",
+  "upstreamVersion": "0.2.3-alpha.2",
+  "license": "MIT",
+  "licenseFile": "LICENSE",
+  "upstreamRootLicenseSha256": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
+  "vendoredLicenseSha256": "2854b922763569d9e1e3128d48de75372a8e5ca9ffc0de0e4b662c14195d3a10",
+  "targetNodeRuntime": "v26.13.1",
+  "compiler": "bun build 1.4.4 (--target=node --format=esm)",
+  "externalNpmDependencies": [],
+  "extractedModules": [
+    {
+      "name": "@deepseek-ai/cosmokit",
+      "version": "1.10.0-alpha.1",
+      "upstreamOrigin": "https://github.com/shigma/cosmokit@02e691c5aa7f37f6e0b1cee7ee8f4a21c2e34507",
+      "upstreamPath": "vendor/cosmokit",
+      "upstreamLicense": "MIT",
+      "upstreamLicenseSha256": "034fb52b1d57360ecbae6cb1632a88f86fd7c3d3f5631a5f082710203dda0be7",
+      "upstreamSrcTreeSha256": "156f66113c3cafffdfe4c63a966451cf8384cfaa49aabd21aed1ec42ef52ecb6",
+      "vendoredPath": "cosmokit.mjs",
+      "vendoredSha256": "ca939d4ed429a37880787a539910dd95d5e9a3f5f795cb373cf24fd67d0c175a",
+      "adaptation": "Compiled from upstream TypeScript source to standalone Node ESM (.mjs) with internal @deepseek-ai/* specifiers mapped to sibling ESM files and zero external runtime npm dependencies."
+    },
+    {
+      "name": "@deepseek-ai/schemastery",
+      "version": "3.20.0-alpha.1",
+      "upstreamOrigin": "https://github.com/shigma/schemastery@cf0b7e5481d0e31d10cdc30bc45c09366c332f27",
+      "upstreamPath": "vendor/schemastery",
+      "upstreamLicense": "MIT",
+      "upstreamLicenseSha256": "034fb52b1d57360ecbae6cb1632a88f86fd7c3d3f5631a5f082710203dda0be7",
+      "upstreamSrcTreeSha256": "e26aa5f25e107e4efd96b792a2d6d4c35d90cd7945d2a1366e28177ea20a903e",
+      "vendoredPath": "schemastery.mjs",
+      "vendoredSha256": "24c572995ac4b5b4a551e2a07e4d23c6d2036a757242151c192e78e6be7066e2",
+      "adaptation": "Compiled from upstream TypeScript source to standalone Node ESM (.mjs) with internal @deepseek-ai/* specifiers mapped to sibling ESM files and zero external runtime npm dependencies."
+    },
+    {
+      "name": "@deepseek-ai/cordis",
+      "version": "4.2.0-alpha.1",
+      "upstreamOrigin": "https://github.com/cordiverse/cordis@01b396240ce47cf2779c40af9bc445bb748fe112",
+      "upstreamPath": "vendor/cordis",
+      "upstreamLicense": "MIT",
+      "upstreamLicenseSha256": "034fb52b1d57360ecbae6cb1632a88f86fd7c3d3f5631a5f082710203dda0be7",
+      "upstreamSrcTreeSha256": "aab311f2b14328413a519ac8027cbecd8766ab9657876b29eeb231c377fe74e3",
+      "vendoredPath": "cordis.mjs",
+      "vendoredSha256": "396766552d4a23f6ad044019abafe14bf7cd412c5e67d01c27ecbed67eacee73",
+      "adaptation": "Compiled from upstream TypeScript source to standalone Node ESM (.mjs) with internal @deepseek-ai/* specifiers mapped to sibling ESM files and zero external runtime npm dependencies."
+    },
+    {
+      "name": "@deepseek-ai/cordis-plugin-timer",
+      "version": "1.3.0-alpha.1",
+      "upstreamOrigin": "https://github.com/cordiverse/cordis@01b396240ce47cf2779c40af9bc445bb748fe112",
+      "upstreamPath": "vendor/timer",
+      "upstreamLicense": "MIT",
+      "upstreamLicenseSha256": "034fb52b1d57360ecbae6cb1632a88f86fd7c3d3f5631a5f082710203dda0be7",
+      "upstreamSrcTreeSha256": "fb9a2cbfabae254d89b3b249b70c63990420065184cc293f7eca24c48b50238f",
+      "vendoredPath": "timer.mjs",
+      "vendoredSha256": "1abf4dfb0a682e83bb7358f5870997b8ec3c428ef5e99324444f0b3a61f28ffc",
+      "adaptation": "Compiled from upstream TypeScript source to standalone Node ESM (.mjs) with internal @deepseek-ai/* specifiers mapped to sibling ESM files and zero external runtime npm dependencies."
+    }
+  ]
+}

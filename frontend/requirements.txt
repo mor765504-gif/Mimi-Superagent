@@ -2,3 +2,5 @@
 httpx==0.28.1
 # U15 supports existing YAML organization registries.
 PyYAML==6.0.3
+# VNext18 OTA/TUF, Apple services, Cloud SSH & Local Vault cryptography.
+cryptography>=42.0.0

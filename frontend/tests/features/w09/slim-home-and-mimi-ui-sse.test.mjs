@@ -42,7 +42,7 @@ test('W09 SEAM-01: all 9 mimi-ui/1 event types stream cleanly into ChatSender, G
     makeUiEvent('auth.required', { provider_id: 'tencent_docs', auth_mode: 'oauth', reason: 'AUTH_REQUIRED', secret: 'must-strip' }),
     makeUiEvent('browser.handoff', {
       handoff_id: 'ho-1',
-      browser_app: 'ego_lite',
+      browser_app: 'mimi_browser',
       session_id: 'sess-1',
       reason: 'mfa',
       target_url_origin: 'https://docs.qq.com/login?token=secret',

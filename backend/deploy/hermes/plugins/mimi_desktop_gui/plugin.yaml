@@ -1,0 +1,8 @@
+name: mimi_desktop_gui
+version: "1.0.0"
+description: "Built-in native desktop GUI runtime via Cua Driver >=0.20.0 with Seam-4 environment/window binding, background-first execution, per-desktop conflict lock, takeover, and mimi-ui/1 activity events. Not a Skill."
+provides_tools:
+  - desktop_gui
+provides_hooks:
+  - on_session_end
+  - agent_loop_stopped

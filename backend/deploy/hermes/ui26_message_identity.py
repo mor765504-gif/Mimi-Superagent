@@ -12,11 +12,36 @@ import re
 
 MARK = '# ui26-chat-identity-v1'
 META = 'ui26_chat_identity_v1'
+TREE_META = 'ui26_message_tree_v1'
+MEDIA_META = 'mimi_media_evidence_v1'
+CHAT_APP_META = 'ui26_chat_app_receipts_v1'
 
 
-def bind_turn(agent, *, origin_session_id, run_id, stream_message_id):
+def _normalize_id(value):
+    if isinstance(value, str):
+        stripped = value.strip()
+        return stripped or None
+    if type(value) is int:
+        return str(value)
+    return None
+
+
+def bind_turn(agent, *, origin_session_id, run_id, stream_message_id,
+              parent_message_id=None, branch_id=None, edited_from_id=None):
     agent._ui26_identity_context = dict(origin_session_id=origin_session_id,
         run_id=run_id, stream_message_id=stream_message_id)
+    tree_ctx = {}
+    norm_parent = _normalize_id(parent_message_id)
+    norm_branch = _normalize_id(branch_id)
+    norm_edited = _normalize_id(edited_from_id)
+    if norm_parent is not None:
+        tree_ctx['parent_message_id'] = norm_parent
+    if norm_branch is not None:
+        tree_ctx['branch_id'] = norm_branch
+    if norm_edited is not None:
+        tree_ctx['edited_from_id'] = norm_edited
+    agent._ui26_tree_context = tree_ctx or None
+    agent._ui26_chat_app_finalize = None
     agent._ui26_final_message = None
     agent._ui26_user_message = None
 
@@ -31,6 +56,121 @@ def select_user_message(agent, message):
     agent._ui26_user_message = message if isinstance(message, dict) and message.get('role') == 'user' else None
 
 
+def _query_one(db_or_conn, sql, params):
+    reader = getattr(db_or_conn, '_read_one', None)
+    if callable(reader):
+        return reader(sql, params)
+    return db_or_conn.execute(sql, params).fetchone()
+
+
+def _is_compression_ancestor(db_or_conn, ancestor_sid, descendant_sid):
+    """True when ancestor_sid closed with end_reason='compression' on descendant_sid's parent chain."""
+    cur = descendant_sid
+    seen = set()
+    while cur and cur not in seen and len(seen) < 64:
+        seen.add(cur)
+        row = _query_one(db_or_conn, 'SELECT parent_session_id FROM sessions WHERE id=?', (cur,))
+        if row is None:
+            return False
+        parent = row['parent_session_id']
+        if not parent:
+            return False
+        parent_row = _query_one(db_or_conn, 'SELECT end_reason FROM sessions WHERE id=?', (parent,))
+        if parent_row is None or parent_row['end_reason'] != 'compression':
+            return False
+        if parent == ancestor_sid:
+            return True
+        cur = parent
+    return False
+
+
+def _resolve_active_user_row(db_or_conn, sid, old_id, *, before_id=None):
+    """Resolve an active, non-hidden user row for old_id, following in-place or rotated compaction."""
+    old_row = _query_one(
+        db_or_conn,
+        'SELECT id, session_id, role, content, active, compacted, display_kind FROM messages WHERE id=?',
+        (old_id,),
+    )
+    if old_row is None or old_row['role'] != 'user' or old_row['display_kind'] == 'hidden':
+        return None
+    if old_row['session_id'] == sid and old_row['active'] == 1 and old_row['compacted'] == 0:
+        return old_row
+    content = old_row['content']
+    if content is None:
+        return None
+    if old_row['session_id'] == sid and old_row['active'] == 0:
+        # In-place archive_and_compact archived old_id and inserted a fresh active copy with id > old_id.
+        sql = (
+            "SELECT id, session_id, role, content, active, compacted, display_kind FROM messages "
+            "WHERE session_id=? AND role='user' AND active=1 AND compacted=0 "
+            "AND COALESCE(display_kind,'')!='hidden' AND id>? AND content=?"
+        )
+        params = [sid, old_id, content]
+        if before_id is not None:
+            sql += ' AND id<?'
+            params.append(before_id)
+        sql += ' ORDER BY id DESC LIMIT 1'
+        return _query_one(db_or_conn, sql, tuple(params))
+    if old_row['session_id'] != sid and _is_compression_ancestor(db_or_conn, old_row['session_id'], sid):
+        # Rotated publish_compression_child closed parent with end_reason='compression' and cloned/carried rows.
+        sql = (
+            "SELECT id, session_id, role, content, active, compacted, display_kind FROM messages "
+            "WHERE session_id=? AND role='user' AND active=1 AND compacted=0 "
+            "AND COALESCE(display_kind,'')!='hidden' AND content=?"
+        )
+        params = [sid, content]
+        if before_id is not None:
+            sql += ' AND id<?'
+            params.append(before_id)
+        sql += ' ORDER BY id DESC LIMIT 1'
+        return _query_one(db_or_conn, sql, tuple(params))
+    return None
+
+
+def reanchor_user_message(agent, messages=None, *, before_id=None):
+    """Re-anchor agent._ui26_user_message onto the active compacted user row after in-place or rotated compaction."""
+    from agent.context_compressor import _DB_PERSISTED_MARKER
+
+    current = getattr(agent, '_ui26_user_message', None)
+    if not isinstance(current, dict) or current.get('role') != 'user':
+        return None
+
+    db = getattr(agent, '_session_db', None)
+    sid = getattr(agent, 'session_id', None)
+
+    if isinstance(messages, (list, tuple)):
+        target_content = current.get('content')
+        if target_content is None and db is not None and type(current.get('_row_id')) is int:
+            orig = _query_one(db, 'SELECT content FROM messages WHERE id=?', (current['_row_id'],))
+            if orig is not None:
+                target_content = orig['content']
+        if target_content is not None:
+            for candidate in reversed(messages):
+                if (isinstance(candidate, dict) and candidate.get('role') == 'user'
+                        and not candidate.get('_compressed_summary')
+                        and candidate.get('display_kind') != 'hidden'
+                        and candidate.get('content') == target_content):
+                    agent._ui26_user_message = candidate
+                    return candidate
+
+    if db is None or not sid or not current.get(_DB_PERSISTED_MARKER) or type(current.get('_row_id')) is not int:
+        return None
+    resolved = _resolve_active_user_row(db, sid, current['_row_id'], before_id=before_id)
+    if resolved is None:
+        return None
+    if resolved['id'] == current['_row_id']:
+        return current
+    # Never mutate the pre-compaction dict in place; rebind agent onto a fresh descriptor.
+    rebound = {
+        'role': 'user',
+        'content': resolved['content'],
+        _DB_PERSISTED_MARKER: True,
+        '_row_id': resolved['id'],
+    }
+    agent._ui26_user_message = rebound
+    return rebound
+
+
 def saved_identity(agent, *, run_status=None):
     """Commit links on existing native rows via SessionDB's transaction API.
 
@@ -38,6 +178,7 @@ def saved_identity(agent, *, run_status=None):
     never inferred from final text, chronology, or the newest SQLite row.
     """
     context = getattr(agent, '_ui26_identity_context', None)
+    tree_context = getattr(agent, '_ui26_tree_context', None)
     db = getattr(agent, '_session_db', None)
     sid = getattr(agent, 'session_id', None)
     if not context or db is None or not sid:
@@ -50,9 +191,19 @@ def saved_identity(agent, *, run_status=None):
             candidates[role] = msg['_row_id']
     if not candidates:
         return {}
+    rebound_user = {}
     def commit(conn):
+        resolved = {}
+        if 'assistant' in candidates:
+            resolved['assistant'] = candidates['assistant']
+        if 'user' in candidates:
+            user_row = _resolve_active_user_row(conn, sid, candidates['user'], before_id=resolved.get('assistant'))
+            if user_row is not None:
+                resolved['user'] = user_row['id']
+                if user_row['id'] != candidates['user']:
+                    rebound_user['row'] = {'id': user_row['id'], 'content': user_row['content']}
         evidence = {}
-        for role, mid in candidates.items():
+        for role, mid in resolved.items():
             row = conn.execute('SELECT display_metadata,display_kind FROM messages WHERE id=? AND session_id=? AND role=? AND active=1',
                                (mid, sid, role)).fetchone()
             if row is None or row['display_kind'] == 'hidden':
@@ -64,23 +215,199 @@ def saved_identity(agent, *, run_status=None):
             if previous is not None and previous != link:
                 continue
             meta[META] = link
+            finalize_chat_app = getattr(agent, '_ui26_chat_app_finalize', None)
+            if role == 'assistant' and run_status == 'completed' and CHAT_APP_META not in meta and callable(finalize_chat_app):
+                receipts = finalize_chat_app(link)
+                if receipts:
+                    # Opaque and process-local. Never copy app bytes, a grant, or a tool result into history.
+                    meta[CHAT_APP_META] = receipts
+            if isinstance(tree_context, dict) and tree_context:
+                tree_link = {
+                    'session_id': sid,
+                    'message_id': mid,
+                    'role': role,
+                    'branch_id': tree_context.get('branch_id', 'main'),
+                }
+                if role == 'user':
+                    if 'parent_message_id' in tree_context:
+                        tree_link['parent_message_id'] = tree_context['parent_message_id']
+                    if 'edited_from_id' in tree_context:
+                        tree_link['edited_from_id'] = tree_context['edited_from_id']
+                else:
+                    if 'user' in resolved:
+                        tree_link['parent_message_id'] = str(resolved['user'])
+                    elif 'parent_message_id' in tree_context:
+                        tree_link['parent_message_id'] = tree_context['parent_message_id']
+                prev_tree = meta.get(TREE_META)
+                if prev_tree is None or prev_tree == tree_link:
+                    meta[TREE_META] = tree_link
             conn.execute('UPDATE messages SET display_metadata=? WHERE id=? AND session_id=?',
                          (json.dumps(meta), mid, sid))
             evidence[role] = link
         return evidence
-    return db._execute_write(commit)
+    result = db._execute_write(commit)
+    if 'row' in rebound_user:
+        agent._ui26_user_message = {
+            'role': 'user',
+            'content': rebound_user['row']['content'],
+            _DB_PERSISTED_MARKER: True,
+            '_row_id': rebound_user['row']['id'],
+        }
+    return result
+
+
+_CHAT_APP_SECRET_KEYS = frozenset({
+    'grant_id', 'grant_ref', 'access_token', 'refresh_token', 'id_token', 'session_token',
+    'secret', 'password', 'passwd', 'pwd', 'api_key', 'apikey', 'private_key', 'client_secret',
+    'credentials', 'credential', 'headers', 'env', 'bearer', 'authorization', 'cookie', 'cookies',
+    'raw_secret', 'raw_token', 'secret_value',
+})
+_CHAT_APP_SECRET_RE = re.compile(
+    r'(?:\bBearer\s+[A-Za-z0-9._~+/=-]{8,}|\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{12,}|xox[baprs]-[A-Za-z0-9-]{10,})\b|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b)',
+    re.IGNORECASE,
+)
+_CHAT_APP_DESCRIPTOR_KEYS = frozenset({
+    'token', 'receipt', 'plugin_id', 'server_id', 'tool_name', 'resource_uri', 'protocol',
+    'generation', 'version', 'title', 'name', 'session_id', 'run_id', 'message_id',
+    'mutating', 'ext_app_meta',
+})
+
+
+def _sanitize_chat_app_value(val, *, depth=0):
+    if depth > 4:
+        return None
+    if val is None or isinstance(val, (bool, int)):
+        return val
+    if isinstance(val, float):
+        return val if val == val else None
+    if isinstance(val, str):
+        s = val.strip()
+        if not s or len(s) > 512 or any(ord(c) < 32 or ord(c) == 127 for c in s):
+            return None
+        if _CHAT_APP_SECRET_RE.search(s):
+            return None
+        return s
+    if isinstance(val, dict):
+        cleaned = {}
+        for k, v in val.items():
+            if not isinstance(k, str) or k.lower() in _CHAT_APP_SECRET_KEYS:
+                continue
+            sv = _sanitize_chat_app_value(v, depth=depth + 1)
+            if sv is not None:
+                cleaned[k] = sv
+        return cleaned
+    if isinstance(val, (list, tuple)):
+        out = []
+        for item in val[:16]:
+            sv = _sanitize_chat_app_value(item, depth=depth + 1)
+            if sv is not None:
+                out.append(sv)
+        return out
+    return None
+
+
+def _sanitize_chat_app_receipts(raw_receipts):
+    if not isinstance(raw_receipts, (list, tuple)):
+        return []
+    safe = []
+    for item in raw_receipts[:8]:
+        if isinstance(item, str):
+            tok = item.strip()
+            if tok and len(tok) <= 256 and not any(ord(c) < 32 or ord(c) == 127 for c in tok) and not _CHAT_APP_SECRET_RE.search(tok):
+                safe.append(tok)
+        elif isinstance(item, dict):
+            entry = {}
+            for key in _CHAT_APP_DESCRIPTOR_KEYS:
+                if key not in item or key.lower() in _CHAT_APP_SECRET_KEYS:
+                    continue
+                val = _sanitize_chat_app_value(item[key])
+                if val is not None:
+                    if key in ('token', 'receipt') and isinstance(val, str):
+                        val = val[:256]
+                    entry[key] = val
+            if entry:
+                safe.append(entry)
+    return safe
 
 
 def project_identity(message):
-    """Expose only a validated native metadata link, not arbitrary metadata."""
-    meta = message.get('display_metadata') or {}
-    link = meta.get(META) if isinstance(meta, dict) else None
-    if (not isinstance(link, dict) or link.get('native_identity') != 'verified'
-        or link.get('message_id') != message.get('id') or link.get('session_id') != message.get('session_id')
-        or link.get('role') != message.get('role') or message.get('display_kind') == 'hidden'
-        or not all(isinstance(link.get(k), str) and link[k] for k in ('origin_session_id','run_id','stream_message_id'))):
+    """Expose only validated native metadata links, tree lineage, and scoped media evidence."""
+    if not isinstance(message, dict) or message.get('display_kind') == 'hidden':
         return {}
-    return {'native_message_identity':dict(link)}
+    raw_meta = message.get('display_metadata')
+    if isinstance(raw_meta, str):
+        try:
+            meta = json.loads(raw_meta) if raw_meta.strip() else {}
+        except (ValueError, TypeError):
+            meta = {}
+    elif isinstance(raw_meta, dict):
+        meta = raw_meta
+    else:
+        meta = {}
+    if not isinstance(meta, dict):
+        return {}
+
+    out = {}
+    link = meta.get(META)
+    if (isinstance(link, dict) and link.get('native_identity') == 'verified'
+        and link.get('message_id') == message.get('id') and link.get('session_id') == message.get('session_id')
+        and link.get('role') == message.get('role')
+        and all(isinstance(link.get(k), str) and link[k] for k in ('origin_session_id', 'run_id', 'stream_message_id'))):
+        out['native_message_identity'] = dict(link)
+
+    tree = meta.get(TREE_META)
+    if (isinstance(tree, dict)
+        and (tree.get('session_id') in (None, message.get('session_id')))
+        and (tree.get('message_id') in (None, message.get('id')))
+        and (tree.get('role') in (None, message.get('role')))):
+        projected_tree = {}
+        for key in ('parent_message_id', 'branch_id', 'edited_from_id'):
+            norm = _normalize_id(tree.get(key))
+            if norm is not None:
+                projected_tree[key] = norm
+        if projected_tree:
+            out.update(projected_tree)
+            out['message_tree_identity'] = dict(projected_tree)
+
+    media = meta.get(MEDIA_META)
+    if isinstance(media, dict):
+        scope = media.get('scope')
+        scope_sid = scope.get('session_id') if isinstance(scope, dict) else None
+        if scope_sid is None or scope_sid == message.get('session_id'):
+            out['display_metadata'] = {MEDIA_META: dict(media)}
+
+    if (out.get('native_message_identity') and message.get('role') == 'assistant'
+            and out['native_message_identity'].get('run_status') in (None, 'completed')):
+        safe_receipts = _sanitize_chat_app_receipts(meta.get(CHAT_APP_META))
+        if safe_receipts:
+            out.setdefault('display_metadata', {})[CHAT_APP_META] = safe_receipts
+
+    return out
+
+
+def validate_frame_identity(frame, *, expected_origin_session_id=None, expected_session_id=None,
+                            expected_run_id=None, last_seq=None):
+    """Validate Seam-2 stream frame identity (session_id, origin_session_id, run_id, message_id?, seq)."""
+    if not isinstance(frame, dict):
+        return False, 'INVALID_FRAME'
+    sid = _normalize_id(frame.get('session_id'))
+    origin = _normalize_id(frame.get('origin_session_id'))
+    rid = _normalize_id(frame.get('run_id'))
+    if not sid or not rid:
+        return False, 'MISSING_IDENTITY'
+    if expected_origin_session_id is not None and origin is not None and origin != expected_origin_session_id:
+        return False, 'ORIGIN_SESSION_MISMATCH'
+    if expected_session_id is not None and sid != expected_session_id and origin != expected_origin_session_id:
+        return False, 'SESSION_MISMATCH'
+    if expected_run_id is not None and rid != expected_run_id:
+        return False, 'RUN_MISMATCH'
+    seq = frame.get('seq')
+    if seq is not None:
+        if type(seq) is not int or seq < 0:
+            return False, 'INVALID_SEQ'
+        if last_seq is not None and seq <= last_seq:
+            return False, 'STALE_OR_DUPLICATE_SEQ'
+    return True, 'OK'
 
 
 # Opaque Core source_ref, containing only the operation, native row, span and
@@ -203,6 +530,11 @@ class NativeMessageEvidence:
                 or not isinstance(quote, str) or not quote.strip() or len(quote) > 500):
             return None
         row = self._row(message['_row_id'], source)
+        if row is None or row['session_id'] != self.agent.session_id:
+            reanchored = reanchor_user_message(self.agent)
+            if (isinstance(reanchored, dict) and reanchored.get('role') == 'user'
+                    and reanchored.get(_DB_PERSISTED_MARKER) and type(reanchored.get('_row_id')) is int):
+                row = self._row(reanchored['_row_id'], source)
         if (row is None or row['session_id'] != self.agent.session_id
                 or hashlib.sha256(row['content'].encode()).hexdigest() != self.binding.user_text_digest):
             return None
@@ -262,6 +594,8 @@ def patched_sources(sources):
     finalizer = 'agent/turn_finalizer.py'
     context = 'agent/turn_context.py'
     api_edits = [
+      ('        payload.setdefault("session_id", self.session_id)\n        payload.setdefault("run_id", self.run_id)',
+       '        payload.setdefault("session_id", self.session_id)\n        payload.setdefault("origin_session_id", self.session_id)  '+MARK+'\n        payload.setdefault("run_id", self.run_id)'),
       ('        result, usage = await self._run_agent(conversation_history=history, **ctx["run_kwargs"])',
        '        ui26_turn = {"origin_session_id":request.match_info["session_id"], "run_id":f"run_{uuid.uuid4().hex}", "stream_message_id":f"msg_{uuid.uuid4().hex}"}  # ui26-chat-identity-v1\n        result, usage = await self._run_agent(conversation_history=history, ui26_identity=ui26_turn, **ctx["run_kwargs"])'),
       ('                conversation_history=history, resume_unanswered_turn=True, **ctx["run_kwargs"])',

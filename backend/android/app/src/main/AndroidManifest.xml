@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!--
+        Strict least-privilege manifest for Mimi Android Phone Agent Host.
+        Explicitly EXCLUDED by policy:
+        - NO READ_SMS / RECEIVE_SMS / SEND_SMS
+        - NO CALL_PHONE / READ_CALL_LOG / ANSWER_PHONE_CALLS
+        - NO RECORD_AUDIO (no ASR UI in launch scope)
+        - NO BIND_NOTIFICATION_LISTENER_SERVICE (no notification scraping)
+        - NO QUERY_ALL_PACKAGES (strict allowlist only)
+        - NO root / shell escalation permissions
+    -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+
+    <queries>
+        <package android:name="com.tencent.mm" />
+        <package android:name="com.eg.android.AlipayGphone" />
+        <package android:name="com.paypal.android.p2pmobile" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:usesCleartextTraffic="false">
+
+        <activity
+            android:name=".MimiPhoneAgentActivity"
+            android:exported="true"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="mimi" android:host="payment-handoff" android:path="/return" />
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="${paymentAppLinkHost}"
+                    android:path="/payment-handoff/return" />
+            </intent-filter>
+        </activity>
+
+        <!-- Explicit user-opted Accessibility bridge for safe UI observation & bounded input -->
+        <service
+            android:name=".bridge.MimiAccessibilityBridgeService"
+            android:exported="false"
+            android:label="@string/accessibility_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/mimi_accessibility_config" />
+        </service>
+    </application>
+</manifest>

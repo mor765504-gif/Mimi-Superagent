@@ -258,6 +258,94 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(conflicted['strength'], 'conflicted')
         self.assertFalse(conflicted['verified'])
 
+    async def test_superseded_revision_cannot_verify_full_and_reports_revision_and_read_range(self):
+        from adapters.search_evidence.ref_binding import RefScope, ScopedRefRegistry
+        mod = load(self, 'evidence')
+        url = 'https://example.org/policy'
+        v1 = await self.candidate(b'<p>Approval limit is 1000 USD.</p>', url=url)
+        v2 = await self.candidate(
+            b'<p>Approval limit is 2500 USD.</p>',
+            url=url,
+            revises=v1['material_ref']['revision'],
+        )
+        pack = self.pack([v1, v2], checked_within_scope=True)
+        self.assertEqual(pack.coverage['status'], 'complete')
+        # Round-trip through EvidencePack serialization preserves validity annotations.
+        pack = EvidencePack.from_dict(pack.to_dict())
+
+        old_rb = mod.assess_citation_readback(pack, url=url, quote='Approval limit is 1000 USD.')
+        self.assertEqual(old_rb['strength'], 'superseded')
+        self.assertFalse(old_rb['verified'])
+        self.assertEqual(old_rb['matched_revisions'], [v1['material_ref']['revision']])
+        self.assertTrue(old_rb['read_ranges'])
+        self.assertEqual(old_rb['validity']['status'], 'has_superseded')
+        self.assertIn(v1['material_ref']['revision'], old_rb['validity']['superseded_revisions'])
+
+        new_rb = mod.assess_citation_readback(pack, url=url, quote='Approval limit is 2500 USD.')
+        self.assertEqual(new_rb['strength'], 'verified_full')
+        self.assertTrue(new_rb['verified'])
+        self.assertEqual(new_rb['matched_revisions'], [v2['material_ref']['revision']])
+        self.assertTrue(new_rb['read_ranges'])
+
+        reg = ScopedRefRegistry(hmac_key=b'0123456789abcdef')
+        sc = RefScope('owner-a', 'default', 'sess-sup')
+        bound = mod.bind_evidence_pack_refs(pack, scope=sc, registry=reg)
+        by_excerpt = {r['excerpt']: r for r in bound['evidence_refs']}
+        self.assertEqual(by_excerpt['Approval limit is 1000 USD.']['claim_support'], 'superseded')
+        self.assertEqual(by_excerpt['Approval limit is 2500 USD.']['claim_support'], 'verified_full')
+
+    async def test_retraction_via_http_410_404_and_explicit_retracts_invalidates_old_claims(self):
+        from adapters.search_evidence.ref_binding import RefScope, ScopedRefRegistry
+        mod = load(self, 'evidence')
+        extract = load(self, 'extract')
+        url = 'https://example.org/policy'
+        retract_url = 'https://example.org/retraction'
+        later_stamp = '2026-10-03T01:00:00+00:00'
+        earlier_stamp = '2026-10-02T23:00:00+00:00'
+
+        v1_res = await extract.read(url, 'policy', {}, host_ctx=host(), fetch_port=Fetch(b'<p>Limit is 1000 USD.</p>', final_url=url))
+        gone_res = await extract.read(url, 'policy', {}, host_ctx=host(), fetch_port=Fetch(status_code=410, retrieved_at=later_stamp))
+        pack_410 = self.pack([v1_res, gone_res], checked_within_scope=True)
+        rb_410 = mod.assess_citation_readback(pack_410, url=url, quote='Limit is 1000 USD.')
+        self.assertEqual(rb_410['strength'], 'retracted')
+        self.assertFalse(rb_410['verified'])
+        self.assertEqual(rb_410['validity']['status'], 'retracted')
+
+        not_found_res = await extract.read(url, 'policy', {}, host_ctx=host(), fetch_port=Fetch(status_code=404, retrieved_at=later_stamp))
+        pack_404 = self.pack([v1_res, not_found_res], checked_within_scope=True)
+        rb_404 = mod.assess_citation_readback(pack_404, url=url, quote='Limit is 1000 USD.')
+        self.assertEqual(rb_404['strength'], 'retracted')
+        self.assertFalse(rb_404['verified'])
+
+        # Earlier 404 before a newer valid read does NOT retract the newer read.
+        old_404 = await extract.read(url, 'policy', {}, host_ctx=host(), fetch_port=Fetch(status_code=404, retrieved_at=earlier_stamp))
+        pack_recovered = self.pack([old_404, v1_res], checked_within_scope=True)
+        rb_recovered = mod.assess_citation_readback(pack_recovered, url=url, quote='Limit is 1000 USD.')
+        self.assertEqual(rb_recovered['strength'], 'verified_partial')
+        self.assertTrue(rb_recovered['verified'])
+
+        # Explicit retracts=revision notice invalidates the old claim while keeping notice verified.
+        v1_row = dict(v1_res.to_dict()['data'], url=url, access='public')
+        notice = await self.candidate(
+            b'<p>Retraction notice: Alpha policy is withdrawn.</p>',
+            url=retract_url,
+            retracts=v1_res.data['material_ref']['revision'],
+        )
+        pack_notice = self.pack([v1_row, notice], checked_within_scope=True)
+        rb_old = mod.assess_citation_readback(pack_notice, url=url, quote='Limit is 1000 USD.')
+        rb_notice = mod.assess_citation_readback(pack_notice, url=retract_url, quote='Alpha policy is withdrawn.')
+        self.assertEqual(rb_old['strength'], 'retracted')
+        self.assertFalse(rb_old['verified'])
+        self.assertEqual(rb_notice['strength'], 'verified_full')
+        self.assertTrue(rb_notice['verified'])
+
+        reg = ScopedRefRegistry(hmac_key=b'0123456789abcdef')
+        sc = RefScope('owner-a', 'default', 'sess-ret')
+        bound = mod.bind_evidence_pack_refs(pack_notice, scope=sc, registry=reg)
+        by_excerpt = {r['excerpt']: r for r in bound['evidence_refs']}
+        self.assertEqual(by_excerpt['Limit is 1000 USD.']['claim_support'], 'retracted')
+        self.assertEqual(by_excerpt['Retraction notice: Alpha policy is withdrawn.']['claim_support'], 'verified_full')
+
 
 class RankingTests(unittest.TestCase):
     def test_private_material_object_requires_plugin_permission_even_with_public_outer_row(self):

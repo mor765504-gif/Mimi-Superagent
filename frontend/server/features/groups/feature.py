@@ -122,3 +122,154 @@ def register(app):
     def messages(request):
         identity=trusted_identity(request)
         return adapter_for(app,identity).messages(request.params['resource_id'], identity)
+
+    def collab_hub():
+        hub = app.services.get('workshop_collaboration')
+        if hub is None:
+            control = app.services.get('workshop_control')
+            hub = getattr(control, 'collaboration', None)
+        if hub is None:
+            raise ApiError(503, 'COLLABORATION_UNAVAILABLE', 'Workshop collaboration hub is not configured')
+        return hub
+
+    def call_hub(fn, *args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except ApiError:
+            raise
+        except Exception as error:
+            if hasattr(error, 'status') and hasattr(error, 'code'):
+                raise ApiError(error.status, error.code, str(error), getattr(error, 'details', None)) from error
+            raise
+
+    @app.route('GET', '/api/features/groups/items/<resource_id>/collab')
+    def group_collab(request):
+        identity = trusted_identity(request)
+        item = adapter_for(app, identity).call('get', {'resource_id': request.params['resource_id']}, identity)
+        hub = collab_hub()
+        hub.register_group(
+            identity,
+            group_id=item['resource_id'],
+            session_id=item['session_id'],
+            name=item['name'],
+            members=item.get('members') or (),
+        )
+        return call_hub(hub.inbox, identity, group_id=item['resource_id'])
+
+    @app.route('PATCH', '/api/features/groups/items/<resource_id>/flags')
+    def group_flags(request):
+        identity = trusted_identity(request)
+        body = request.json
+        allowed = {'muted', 'dnd', 'stop_forwarding', 'reply_in_group_only', 'hop_budget'}
+        if not isinstance(body, dict) or set(body) - allowed or not body:
+            raise ApiError(400, 'INVALID_INPUT', 'Expected group collaboration flag fields')
+        item = adapter_for(app, identity).call('get', {'resource_id': request.params['resource_id']}, identity)
+        hub = collab_hub()
+        hub.register_group(
+            identity,
+            group_id=item['resource_id'],
+            session_id=item['session_id'],
+            name=item['name'],
+            members=item.get('members') or (),
+        )
+        return call_hub(hub.set_flags, identity, group_id=item['resource_id'], **body)
+
+    @app.route('POST', '/api/features/groups/items/<resource_id>/discuss')
+    def group_discuss(request):
+        identity = trusted_identity(request)
+        body = request.json
+        allowed = {'text', 'sender_seat', 'mentions', 'reply_to', 'attachments', 'idempotency_key', 'kind', 'takeover_window_id', 'causality_chain', 'allow_everyone', 'window_id'}
+        if not isinstance(body, dict) or set(body) - allowed:
+            raise ApiError(400, 'INVALID_INPUT', 'Unexpected group discussion fields')
+        item = adapter_for(app, identity).call('get', {'resource_id': request.params['resource_id']}, identity)
+        if item.get('state') != 'active':
+            raise ApiError(410, 'GROUP_UNAVAILABLE', 'Resource is not active')
+        hub = collab_hub()
+        hub.register_group(
+            identity,
+            group_id=item['resource_id'],
+            session_id=item['session_id'],
+            name=item['name'],
+            members=item.get('members') or (),
+        )
+        return call_hub(
+            hub.discuss,
+            identity,
+            group_id=item['resource_id'],
+            session_id=item['session_id'],
+            **body,
+        )
+
+    @app.route('POST', '/api/features/groups/handoffs')
+    def send_handoff(request):
+        identity = trusted_identity(request)
+        body = request.json
+        allowed = {
+            'source_session_id', 'target_session_id', 'grant_ref', 'message_id',
+            'source_group_id', 'target_group_id', 'source_window_id', 'target_window_id',
+            'source_seat_id', 'target_seat_id', 'task_id', 'attempt_id', 'revision',
+            'causality_chain', 'hop_budget', 'body', 'summary', 'reply_to', 'mentions',
+            'attachments', 'capsule_refs', 'idempotency_key', 'requires_formal_task', 'steer', 'kind',
+        }
+        if not isinstance(body, dict) or set(body) - allowed:
+            raise ApiError(400, 'INVALID_INPUT', 'Unexpected handoff fields')
+        for sid_key in ('source_session_id', 'target_session_id'):
+            sid = body.get(sid_key)
+            if not isinstance(sid, str) or not sid or not authorize_session(app, identity, sid):
+                raise ApiError(403, 'SESSION_FORBIDDEN', f'{sid_key} is not authorized')
+        for gid_key in ('source_group_id', 'target_group_id'):
+            if body.get(gid_key) is not None:
+                adapter_for(app, identity).call('get', {'resource_id': body[gid_key]}, identity)
+        return 201, call_hub(collab_hub().send_handoff, identity, **body)
+
+    @app.route('GET', '/api/features/groups/handoffs')
+    def list_handoffs(request):
+        identity = trusted_identity(request)
+        session_id = (request.query.get('session_id') or [None])[0]
+        group_id = (request.query.get('group_id') or [None])[0]
+        window_id = (request.query.get('window_id') or [None])[0]
+        if session_id and not authorize_session(app, identity, session_id):
+            raise ApiError(403, 'SESSION_FORBIDDEN', 'Session is not authorized')
+        if group_id:
+            adapter_for(app, identity).call('get', {'resource_id': group_id}, identity)
+        return call_hub(collab_hub().inbox, identity, window_id=window_id, session_id=session_id, group_id=group_id)
+
+    @app.route('POST', '/api/features/groups/handoffs/<delivery_id>/reconcile')
+    def reconcile_handoff(request, ):
+        identity = trusted_identity(request)
+        return call_hub(collab_hub().reconcile_handoff, identity, delivery_id=request.params['delivery_id'])
+
+    @app.route('POST', '/api/features/groups/handoffs/<delivery_id>/consume')
+    def consume_handoff(request):
+        identity = trusted_identity(request)
+        body = request.json or {}
+        if not isinstance(body, dict) or set(body) - {'request_trace_id', 'request_included', 'step_observed', 'proof'}:
+            raise ApiError(400, 'INVALID_INPUT', 'Unexpected consumption proof fields')
+        return call_hub(collab_hub().mark_consumed, identity, request.params['delivery_id'], **body)
+
+    @app.route('POST', '/api/features/groups/handoffs/<delivery_id>/accept')
+    def accept_handoff(request):
+        identity = trusted_identity(request)
+        body = request.json or {}
+        if not isinstance(body, dict) or set(body) - {'result_ref', 'acceptance_proof'}:
+            raise ApiError(400, 'INVALID_INPUT', 'Unexpected acceptance proof fields')
+        return call_hub(collab_hub().mark_accepted, identity, request.params['delivery_id'], **body)
+
+    @app.route('POST', '/api/features/groups/handoffs/revise')
+    def revise_handoff_requirement(request):
+        identity = trusted_identity(request)
+        body = request.json or {}
+        if not isinstance(body, dict) or set(body) - {'source_session_id', 'new_revision', 'task_id', 'source_group_id', 'reason'}:
+            raise ApiError(400, 'INVALID_INPUT', 'Unexpected revision fields')
+        sid = body.get('source_session_id')
+        if not isinstance(sid, str) or not sid or not authorize_session(app, identity, sid):
+            raise ApiError(403, 'SESSION_FORBIDDEN', 'source_session_id is not authorized')
+        return call_hub(collab_hub().revise_requirement, identity, **body)
+
+    @app.route('POST', '/api/features/groups/handoffs/revoke')
+    def revoke_handoff_grant(request):
+        identity = trusted_identity(request)
+        body = request.json or {}
+        if not isinstance(body, dict) or set(body) - {'grant_id', 'reason'}:
+            raise ApiError(400, 'INVALID_INPUT', 'Unexpected revoke fields')
+        return call_hub(collab_hub().revoke_grant, identity, **body)

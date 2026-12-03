@@ -159,3 +159,133 @@ class ExtractTests(unittest.IsolatedAsyncioTestCase):
         got = await self.read(port, ref=MaterialRef.from_dict(material))
         self.assertEqual(got.status, 'needs_authorization')
         self.assertEqual(port.calls, [])
+
+    async def test_http_410_and_404_distinguished_from_5xx_with_source_and_retrieved_at(self):
+        for code, expected_gap, expected_status in (
+            (410, 'source_retracted', 'unavailable'),
+            (404, 'source_not_found', 'unavailable'),
+            (500, 'fetch_failed', 'failed'),
+        ):
+            with self.subTest(code=code):
+                got = await self.read(Fetch(status_code=code))
+                self.assertEqual(got.status, expected_status)
+                self.assertEqual(got.gaps[0]['code'], expected_gap)
+                self.assertEqual(got.gaps[0]['source_ref']['url'], 'https://example.org/policy')
+                self.assertEqual(got.gaps[0]['retrieved_at'], STAMP)
+
+    async def test_text_plain_single_newline_200_lines_paginates_across_continuations(self):
+        mod = load(self, 'extract')
+        lines = [f'LINE_{i:04d}: UNIQUE_TOKEN_{i:04d} payload_alpha_beta_gamma_delta' for i in range(1, 201)]
+        body = '\n'.join(lines).encode('utf-8')
+        port = Fetch(body, mime='text/plain; charset=utf-8', final_url='https://example.org/long-lines.txt')
+        ctx = host()
+        ctx['budget']['max_output_chars'] = 1500
+
+        seen_lines = []
+        cont = None
+        pages = 0
+        while pages < 20:
+            res = await mod.read(
+                'https://example.org/long-lines.txt',
+                'read all lines',
+                {},
+                host_ctx=ctx,
+                fetch_port=port,
+                continuation=cont,
+            )
+            pages += 1
+            self.assertTrue(res.data['body_read'])
+            self.assertGreater(len(res.data['items']), 0)
+            self.assertGreater(len(res.data['text']), 0)
+            rr = res.data['read_range']
+            self.assertEqual(rr['total_blocks'], 200)
+            self.assertLessEqual(rr['returned_chars'], 1500)
+            self.assertGreater(rr['end_block'], rr['start_block'])
+            seen_lines.extend(res.data['text'].splitlines())
+            cont = res.data['continuation']
+            if cont is None:
+                self.assertFalse(rr['truncated'])
+                self.assertEqual(rr['end_block'], 200)
+                break
+            self.assertTrue(rr['truncated'])
+            self.assertEqual(cont['block_index'], rr['end_block'])
+
+        self.assertIsNone(cont)
+        self.assertEqual(seen_lines, lines)
+
+    async def test_oversized_single_block_clamps_with_forward_progress(self):
+        mod = load(self, 'extract')
+        body = ('A' * 250 + '\n\n' + 'B' * 30).encode('utf-8')
+        port = Fetch(body, mime='text/plain', final_url='https://example.org/wide.txt')
+        ctx = host()
+        ctx['budget']['max_output_chars'] = 80
+
+        page1 = await mod.read('https://example.org/wide.txt', 'read', {}, host_ctx=ctx, fetch_port=port)
+        self.assertEqual(page1.status, 'partial')
+        self.assertTrue(page1.data['body_read'])
+        self.assertFalse(page1.data['body_complete'])
+        self.assertEqual(len(page1.data['items']), 1)
+        self.assertEqual(len(page1.data['text']), 80)
+        self.assertTrue(page1.data['blocks'][0].get('truncated_block'))
+        self.assertTrue(page1.data['read_range']['truncated'])
+        self.assertEqual(page1.data['continuation']['block_index'], 1)
+
+        page2 = await mod.read(
+            'https://example.org/wide.txt', 'read', {}, host_ctx=ctx, fetch_port=port,
+            continuation=page1.data['continuation'],
+        )
+        self.assertEqual(page2.status, 'ok')
+        self.assertEqual(page2.data['text'], 'B' * 30)
+        self.assertIsNone(page2.data['continuation'])
+        self.assertFalse(page2.data['read_range']['truncated'])
+
+    async def test_extract_continuation_validates_hash_scope_url_and_bounds(self):
+        mod = load(self, 'extract')
+        body = b'<p>First block.</p><p>Second block.</p>'
+        port = Fetch(body, final_url='https://example.org/policy')
+        ctx = host()
+        ctx['budget']['max_output_chars'] = 15
+        page1 = await mod.read('https://example.org/policy', 'read', {}, host_ctx=ctx, fetch_port=port)
+        valid_cont = page1.data['continuation']
+
+        # URL mismatch rejected before calling fetch_port.
+        bad_port = Fetch(body, final_url='https://example.org/other')
+        mismatch = await mod.read(
+            'https://example.org/other', 'read', {}, host_ctx=ctx, fetch_port=bad_port, continuation=valid_cont
+        )
+        self.assertEqual(mismatch.status, 'unavailable')
+        self.assertEqual(mismatch.gaps[0]['code'], 'invalid_continuation')
+        self.assertEqual(bad_port.calls, [])
+
+        # Snapshot hash tamper rejected.
+        tampered_port = Fetch(b'<p>Mutated body.</p>', final_url='https://example.org/policy')
+        tampered = await mod.read(
+            'https://example.org/policy', 'read', {}, host_ctx=ctx, fetch_port=tampered_port, continuation=valid_cont
+        )
+        self.assertEqual(tampered.status, 'failed')
+        self.assertEqual(tampered.gaps[0]['code'], 'snapshot_hash_mismatch')
+
+        # Foreign private scope inside continuation.material_ref rejected before fetch.
+        foreign_mat = dict(valid_cont['material_ref'])
+        foreign_mat['source_ref'] = {'url': 'https://example.org/policy', 'access': 'private',
+                                     'owner_ref': 'owner-b', 'access_scope': 'secret'}
+        foreign_port = Fetch(body)
+        denied = await mod.read(
+            'https://example.org/policy', 'read', {}, host_ctx=ctx, fetch_port=foreign_port,
+            continuation={'block_index': 1, 'material_ref': foreign_mat},
+        )
+        self.assertEqual(denied.status, 'needs_authorization')
+        self.assertEqual(foreign_port.calls, [])
+
+        # Out-of-bounds block_index, negative/bool block_index, and extra fields rejected.
+        for bad_cont in (
+            {'block_index': 99, 'material_ref': valid_cont['material_ref']},
+            {'block_index': -1, 'material_ref': valid_cont['material_ref']},
+            {'block_index': True, 'material_ref': valid_cont['material_ref']},
+            {'block_index': 1, 'material_ref': valid_cont['material_ref'], 'extra': 1},
+        ):
+            res = await mod.read(
+                'https://example.org/policy', 'read', {}, host_ctx=ctx, fetch_port=port, continuation=bad_cont
+            )
+            self.assertEqual(res.status, 'unavailable')
+            self.assertEqual(res.gaps[0]['code'], 'invalid_continuation')

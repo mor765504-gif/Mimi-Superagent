@@ -1,0 +1,143 @@
+{
+  "version": "V4.5-curve-05-60Hz",
+  "scope": "computer_use_pointer_only",
+  "visual_status": {
+    "dark_violet": "construction_reference",
+    "dark_blue": "construction_reference",
+    "light": "WAIT_USER_VISUAL_CONFIRM",
+    "click": "inherit confirmed click semantics; visual effect not revalidated",
+    "production": "UNVERIFIED"
+  },
+  "units": {
+    "distance": "CSS px",
+    "time": "ms",
+    "speed": "px/ms",
+    "curvature": "px^-1"
+  },
+  "reference": {
+    "size_px": [
+      620,
+      300
+    ],
+    "background": "#19171E",
+    "duration_ms": 2400,
+    "fps": 60,
+    "frames_per_palette": 144,
+    "radiance_lut_intervals": 8192,
+    "radiance_lut_domain": [
+      0,
+      11
+    ],
+    "axial_coefficient_domain": [
+      -368,
+      68
+    ],
+    "axial_coefficient_step": 0.125,
+    "coefficient_cache_max_entries": 96,
+    "nearest_search_radius_px": 24,
+    "roi_margin_px": 30,
+    "composition": "RGBA contribution mix, quantized RGB/alpha source-over against background; no physical HDR claim"
+  },
+  "geometry": {
+    "parameters_file": "parameters.json",
+    "hover_nominal_diameter_px": 6.5,
+    "hover_support_radius_px": 11,
+    "low_speed_curve_cutoff_px_ms": 0.85,
+    "full_speed_curve_px_ms": 1.675,
+    "forward_sample_extent_px": 64,
+    "arc_step_px": 2,
+    "front_local_bend_limit_px": 6,
+    "front_local_decay_px": 32,
+    "maximum_rear_support_px": 330,
+    "history_window_ms": 220,
+    "accumulated_turn_limit_rad": 2.35,
+    "history_sample_reference_ms": 1,
+    "idle_timeout_ms": 25,
+    "position_lag_ms": 0,
+    "orientation_lag_ms": 0,
+    "distinct_focus_dot": false,
+    "separate_caustic": false,
+    "persistent_pixel_history": false,
+    "visible_turn_corner": false
+  },
+  "display": {
+    "policy": "adaptive maximum sustainable actual refresh; honor OS power/thermal/accessibility policies",
+    "fixed_fps_cap": null,
+    "vsync": true,
+    "clock": "monotonic timestamps in presentation clock domain",
+    "frame_backlog": 0,
+    "static_render_loop": false,
+    "display_rate_independent_motion": true,
+    "late_latch_latest_sample": true,
+    "drop_obsolete_presentation_frames_not_confirmed_input_events": true,
+    "per_platform": {
+      "web": "requestAnimationFrame; no setInterval as animation clock; do not claim native refresh from callback count alone",
+      "macos": "supported display-link synchronized to hosting screen; monitor screen/mode changes; compatible fallback only where necessary",
+      "ios_ipados": "CADisplayLink; preferred frame rate range subject to hardware/OS",
+      "android": "Choreographer vsync, actual supported display mode"
+    }
+  },
+  "input": {
+    "authority": "actual acknowledged execution/observed position, not requested or invented history",
+    "coordinate_system": "map authoritative guest coordinate to current visible viewport; CSS pixels; DPR only for raster",
+    "sample_buffer": "bounded by time and arc length, preserve timestamps/sequence and session/owner/generation fences",
+    "resampling": "causal; duplicate/missing samples handled, mark presentation-only interpolation; no invented executed samples",
+    "missing_path": "instantaneous input moves may have presentation interpolation; never fabricate history or delay real operation",
+    "takeover": "clear same frame/next available presentation and restore native pointer",
+    "disconnect": "clear, no stale replay",
+    "click": {
+      "confirmed_only": true,
+      "extra_ring_or_ripple": false,
+      "existing_reference_tighten_ratio": 0.18,
+      "existing_reference_duration_ms": 170,
+      "visual_status": "not revalidated; preserve behavior pending separate review"
+    }
+  },
+  "acceptance": {
+    "offline_reference": {
+      "compare_raw_decoded_rgb": true,
+      "rest_micro_exact": true,
+      "reference_equivalence_max_channel_delta": 0
+    },
+    "production": {
+      "status": "UNVERIFIED",
+      "compare_same_input_and_DPR": true,
+      "proposed_rgb_mae_max_0_to_255": 0.15,
+      "proposed_fraction_pixels_delta_gt4_max": 0.0005,
+      "explain_antialiasing": true,
+      "record_actual_presentation_and_input_timestamps": true,
+      "required_scenarios": [
+        "rest",
+        "micro motion",
+        "slow straight",
+        "long high speed swipe",
+        "continuous S curve",
+        "circle",
+        "rapid reversal",
+        "stop and resume",
+        "confirmed click",
+        "unconfirmed click",
+        "drag",
+        "viewport scroll/resize/DPR changes",
+        "theme switch",
+        "multi-session",
+        "human takeover",
+        "disconnect/reconnect",
+        "reduced motion",
+        "performance mode",
+        "streaming chat with Liquid Glass"
+      ],
+      "mandatory": "real product window and real input/transport; no fixture or headless Chrome as WPE device acceptance; no low-FPS still montage",
+      "cadence": "60Hz actual device first; supported 90/120/144/240Hz and VRR where available, record actual hardware and measured rate",
+      "frame_budget_formula_ms": "1000 / actual refresh_hz",
+      "internal_p95_target_ms_at_60hz": 2,
+      "internal_budget_scaling": "2 * 60 / actual refresh_hz (engineering target, not measured)",
+      "drop_frame_target_fraction": 0.01,
+      "zero_added_position_wait": true,
+      "idle_continuous_callbacks": 0,
+      "report": "P50/P95/P99/max render and present intervals, missed refreshes, event-to-present latency and cache cold/warm; do not equate rAF callbacks or offline render time with delivered frames"
+    },
+    "light": "known issue; obtain user visual signoff, no substitution",
+    "no_claim_if_missing_evidence": true
+  }
+}

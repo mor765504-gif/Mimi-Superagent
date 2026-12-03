@@ -97,7 +97,10 @@ test('backend inconsistent success is visibly UNKNOWN',async()=>{
 });
 
 test('GitHub refresh is read-only and artifact preview only selects producer references',async()=>{
-  const ref={source_ref:{provider:'test',id:'material'},revision:1,sha256:'a'.repeat(64),mime:'text/plain',original_name:'report.txt',blob_ref:'blob1',fetched_at:'2026-10-26T00:00:00Z',locators:[],kind:'original'};
+  const okSha256='2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df';
+  const scriptSha256='5b63e5b2097fc6906601e85e381d998a7db971aca73c9213dc2b107ccab734d4';
+  const ref={source_ref:{provider:'test',id:'material'},revision:1,sha256:okSha256,mime:'text/plain',original_name:'report.txt',blob_ref:'blob1',fetched_at:'2026-10-26T00:00:00Z',locators:[],kind:'original'};
+  const scriptRef={...ref,sha256:scriptSha256};
   const calls=[];const {ctx}=setup(async(path,options)=>{
     calls.push({path,options});
     if(path.includes('/artifacts?'))return {items:[{name:'report.txt',material_ref:ref}]};
@@ -110,7 +113,7 @@ test('GitHub refresh is read-only and artifact preview only selects producer ref
   await feature.actions.art({id:artifactKey({material_ref:ref}),dataset:{taskId:'t1'}},ctx);
   assert.deepEqual(calls.at(-1).options.body.material_ref,ref);
   await assert.rejects(feature.actions.art({id:'/private/secret',dataset:{taskId:'t1'}},ctx),/未授权/);
-  assert.match(renderPreview({material_ref:ref,content_base64:'PHNjcmlwdD4=',bytes:8}),/&lt;script&gt;/);
+  assert.match(renderPreview({material_ref:scriptRef,content_base64:'PHNjcmlwdD4=',bytes:8}),/&lt;script&gt;/);
   assert.throws(()=>renderPreview({preview_url:'javascript:alert(1)'}),/未提供/);
   assert.throws(()=>renderPreview({preview_url:'/api/\\evil'}),/未提供/);
   assert.match(renderArtifacts([{name:'<script>',material_ref:ref}],'t1'),/&lt;script&gt;/);
@@ -127,7 +130,7 @@ test('authoritative refusal stays distinct from uncertain transport loss',async(
 });
 
 test('native run artifact action resolves a real output_ref without a task panel',async()=>{
-  const ref={source_ref:{id:'artifact'},revision:'1',sha256:'a'.repeat(64),mime:'text/plain',original_name:'r.txt',blob_ref:'blob',fetched_at:'2026-10-26T00:00:00Z',locators:[],kind:'original'};
+  const ref={source_ref:{id:'artifact'},revision:'1',sha256:'2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df',mime:'text/plain',original_name:'r.txt',blob_ref:'blob',fetched_at:'2026-10-26T00:00:00Z',locators:[],kind:'original'};
   const calls=[];const {ctx}=setup(async(path,options)=>{
     calls.push({path,options});
     if(path.includes('/artifact?')) return {task_id:'t1',item:{name:'r.txt',output_ref:'output:r',material_ref:ref}};

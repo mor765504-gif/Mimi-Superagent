@@ -1,0 +1,415 @@
+/* V17M-W07 Bounded GenUI Incremental Extension Styles
+ * Harmonizes with Mimi OLED dark (#000000) & light themes via existing CSS tokens.
+ * Zero external imports, zero unescaped HTML dependencies, mobile/desktop responsive.
+ */
+
+/* Grid */
+.gu-grid-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.gu-grid-h {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2, #555);
+}
+.gu-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--gu-grid-cols, auto-fit), minmax(min(100%, var(--gu-grid-min, 180px)), 1fr));
+  gap: var(--gu-grid-gap, 10px);
+  min-width: 0;
+}
+.gu-grid[data-fixed-cols="true"] {
+  grid-template-columns: repeat(var(--gu-grid-cols, 2), minmax(0, 1fr));
+}
+
+/* Tabs */
+.gu-tabs-v17m {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.gu-tabs-h {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2, #555);
+}
+.gu-tabs-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  border-bottom: 1px solid var(--line, rgba(128, 128, 128, 0.2));
+  padding-bottom: 8px;
+}
+.gu-tab-btn {
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--mist, rgba(128, 128, 128, 0.12));
+  color: var(--ink-2, inherit);
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s var(--ease, ease), color 0.15s var(--ease, ease);
+}
+.gu-tab-btn:hover:not(:disabled) {
+  background: var(--mist-2, rgba(128, 128, 128, 0.2));
+  color: var(--ink, inherit);
+}
+.gu-tab-btn[aria-selected="true"] {
+  background: var(--solid, #111);
+  color: var(--on-solid, #fff);
+  font-weight: 600;
+}
+.gu-tab-btn:focus-visible {
+  outline: 2px solid var(--ink, currentColor);
+  outline-offset: 2px;
+}
+.gu-tab-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.gu-tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.gu-tab-panel[hidden] {
+  display: none;
+}
+
+/* Fold */
+.gu-fold {
+  border-radius: 14px;
+  background: var(--mist, rgba(128, 128, 128, 0.08));
+  border: 1px solid var(--line, rgba(128, 128, 128, 0.18));
+  min-width: 0;
+}
+.gu-fold-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink, inherit);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.gu-fold-summary::-webkit-details-marker {
+  display: none;
+}
+.gu-fold-summary::after {
+  content: "+";
+  font-size: 15px;
+  line-height: 1;
+  color: var(--ink-3, #888);
+  flex: none;
+}
+.gu-fold[open] > .gu-fold-summary::after {
+  content: "−";
+}
+.gu-fold-summary:focus-visible {
+  outline: 2px solid var(--ink, currentColor);
+  outline-offset: -2px;
+  border-radius: 14px;
+}
+.gu-fold-body {
+  padding: 0 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* TextInput & NumberInput */
+.gu-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  min-width: 0;
+}
+.gu-field-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2, inherit);
+}
+.gu-field-input {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 38px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line, rgba(128, 128, 128, 0.25));
+  background: var(--sheet, transparent);
+  color: var(--ink, inherit);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.45;
+  transition: border-color 0.15s var(--ease, ease), box-shadow 0.15s var(--ease, ease);
+}
+.gu-field-input:focus-visible {
+  outline: none;
+  border-color: var(--ink, currentColor);
+  box-shadow: 0 0 0 2px var(--mist-2, rgba(128, 128, 128, 0.25));
+}
+.gu-field-input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+textarea.gu-field-input {
+  resize: vertical;
+  min-height: 72px;
+}
+.gu-num-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.gu-num-wrap .gu-field-input {
+  font-variant-numeric: tabular-nums;
+}
+.gu-unit {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-3, #888);
+  white-space: nowrap;
+  flex: none;
+}
+.gu-field-hint {
+  font-size: 12px;
+  color: var(--ink-3, #888);
+}
+
+/* DataList */
+.gu-datalist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.gu-datalist-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink, inherit);
+}
+.gu-datalist-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.gu-datalist[data-layout="grid"] .gu-datalist-items {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px;
+}
+.gu-datalist[data-dense="true"] .gu-datalist-item {
+  padding: 6px 10px;
+}
+.gu-datalist-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--mist, rgba(128, 128, 128, 0.08));
+  border: 1px solid var(--line, rgba(128, 128, 128, 0.14));
+  min-width: 0;
+}
+.gu-datalist-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.gu-datalist-label {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink, inherit);
+  word-break: break-word;
+}
+.gu-datalist-sub {
+  font-size: 12px;
+  color: var(--ink-3, #888);
+  word-break: break-word;
+}
+.gu-datalist-val {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ink-2, inherit);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  flex: none;
+}
+.gu-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: var(--mist-2, rgba(128, 128, 128, 0.16));
+  color: var(--ink-2, inherit);
+}
+.gu-badge[data-tone="ok"] {
+  color: var(--ok, #16a34a);
+}
+.gu-badge[data-tone="warn"],
+.gu-badge[data-tone="error"] {
+  color: var(--busy, #d97706);
+}
+
+/* Chart */
+.gu-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--mist, rgba(128, 128, 128, 0.06));
+  border: 1px solid var(--line, rgba(128, 128, 128, 0.16));
+  min-width: 0;
+}
+.gu-chart-h {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.gu-chart-h b {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink, inherit);
+}
+.gu-chart-h span {
+  font-size: 12px;
+  color: var(--ink-3, #888);
+}
+.gu-chart-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.gu-chart-axis {
+  stroke: var(--line, rgba(128, 128, 128, 0.3));
+  stroke-width: 1;
+}
+.gu-chart-grid {
+  stroke: var(--line, rgba(128, 128, 128, 0.16));
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+.gu-chart-bar {
+  fill: var(--ink, #222);
+  opacity: 0.85;
+  rx: 4;
+}
+.gu-chart-bar[data-tone="ok"] {
+  fill: var(--ok, #16a34a);
+}
+.gu-chart-bar[data-tone="warn"] {
+  fill: var(--busy, #d97706);
+}
+.gu-chart-line {
+  fill: none;
+  stroke: var(--ink, #222);
+  stroke-width: 2.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.gu-chart-dot {
+  fill: var(--sheet, #fff);
+  stroke: var(--ink, #222);
+  stroke-width: 2;
+}
+.gu-chart-lbl {
+  fill: var(--ink-3, #777);
+  font-size: 11px;
+  font-family: var(--font, sans-serif);
+}
+.gu-chart-val {
+  fill: var(--ink, #222);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  font-family: var(--font, sans-serif);
+}
+
+/* Explicit Honest Async / Degraded States */
+.gu-state-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+  color: var(--ink-2, inherit);
+  background: var(--sheet, rgba(128, 128, 128, 0.08));
+  border: 1px dashed var(--line, rgba(128, 128, 128, 0.25));
+}
+.gu-state-error {
+  color: var(--busy, #d97706);
+  border-style: solid;
+}
+.gu-state-loading::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--line, rgba(128, 128, 128, 0.3));
+  border-top-color: var(--ink, currentColor);
+  animation: gu-v17m-spin 0.8s linear infinite;
+  flex: none;
+}
+
+@keyframes gu-v17m-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Responsive 390px mobile adaptation */
+@media (max-width: 520px) {
+  .gu-grid[data-fixed-cols="true"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .gu-datalist-item {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .gu-datalist-val {
+    text-align: left;
+  }
+}
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  .gu-tab-btn,
+  .gu-field-input {
+    transition: none;
+  }
+  .gu-state-loading::before {
+    animation: none;
+  }
+}

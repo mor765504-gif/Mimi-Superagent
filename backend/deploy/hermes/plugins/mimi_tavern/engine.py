@@ -5,6 +5,14 @@ Compaction is inherited unchanged. Hermes does not hand plugin engines the
 parses the profile's own config.yaml with Hermes' parser and passes every value the
 built-in compressor would receive. Everything persona-related is fail-open: any
 error returns None and the host sends its original request.
+
+An instance can opt into private personalization with the boolean
+``context.private_persona_overlay: true`` in its local config.yaml. The
+owner-only ``<hermes_home>/persona.private.json`` contains ``schema_version: 1``,
+the matching ``profile_id`` and optional string fields ``style_preferences`` and
+``personal_context``. Keep the file outside sources and build outputs. Public
+builds use separate base artifacts. Existing conversation and Core
+memory are governed by the host's own profile and memory permissions.
 """
 
 from __future__ import annotations
@@ -16,7 +24,7 @@ from typing import Any, Dict, List, Optional
 
 from agent.context_compressor import ContextCompressor
 
-from .runtime import Bundle, PersonaSession
+from .runtime import Bundle, PersonaSession, PrivateOverlay
 
 logger = logging.getLogger("mimi_tavern")
 ENGINE_NAME = "mimi_tavern"
@@ -118,6 +126,10 @@ class MimiContextEngine(ContextCompressor):
     def name(self) -> str:
         return ENGINE_NAME
 
+    @property
+    def last_budget_failure(self) -> Optional[Dict[str, Any]]:
+        return self._persona.last_budget_failure if self._persona is not None else None
+
     def _warn_once(self, key: str, msg: str) -> None:
         if key not in self._warned:
             self._warned.add(key)
@@ -145,12 +157,27 @@ class MimiContextEngine(ContextCompressor):
         # Inspect the target profile at session boundaries. An ordinary session
         # sees disk updates; compression during a pending turn keeps its bundle.
         bundle = Bundle.load(bundle_path)
+        private_overlay = None
+        private_overlay_status = "disabled"
+        context = _read_config(home).get("context")
+        if isinstance(context, dict) and context.get("private_persona_overlay") is True:
+            try:
+                private_overlay = PrivateOverlay.load(home, bundle.profile_id)
+                private_overlay_status = "loaded"
+            except FileNotFoundError:
+                private_overlay_status = "missing"
+            except (OSError, ValueError):
+                private_overlay_status = "invalid"
+            if private_overlay is None:
+                logger.warning("mimi_tavern: local private persona overlay %s", private_overlay_status)
         previous = self._persona
         port = kwargs.get("memory_port") or kwargs.get("memory_provider") or self._memory_port
         compacted = kwargs.get("boundary_reason") == "compression"
         if (compacted and previous is not None
                 and previous.home == home and previous.bundle.source_kind == "bundle_file"
                 and previous.bundle.profile_id == bundle.profile_id
+                and previous.private_overlay == private_overlay
+                and previous.private_overlay_status == private_overlay_status
                 and (previous.ws is not None
                      or (previous.bundle.source_sha256 == bundle.source_sha256
                          and previous.bundle.revision == bundle.revision))):
@@ -159,6 +186,7 @@ class MimiContextEngine(ContextCompressor):
             from .state import state_path, save_state
             previous.session_id = session_id
             previous.compacted = True
+            previous.last_budget_failure = None
             previous.path = state_path(home, session_id)
             save_state(previous.path, previous.state)
             return
@@ -173,6 +201,8 @@ class MimiContextEngine(ContextCompressor):
             log=logger.warning,
             memory_port=port,
             memory_scope=kwargs.get("memory_scope"),
+            private_overlay=private_overlay,
+            private_overlay_status=private_overlay_status,
             compacted=compacted)
 
     def on_session_reset(self) -> None:
@@ -208,8 +238,7 @@ class MimiContextEngine(ContextCompressor):
             self._warn_once("select", f"mimi_tavern select_context failed, request unchanged: {exc}")
             return None
         if compiled is None:
-            self._warn_once("budget", "mimi_tavern: core persona does not fit; request unchanged")
-            return None
+            return None  # budget rejection was recorded by the session
         self.last_report = compiled.report
         return compiled.messages
 

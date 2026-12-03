@@ -54,7 +54,9 @@ class VisibilityTests(unittest.TestCase):
         d = self.dispatcher(True)
         d.client.tool = lambda *a: (_ for _ in ()).throw(RuntimeError('offline'))
         d.client.tool_discovery=lambda: (_ for _ in ()).throw(RuntimeError('offline'))
-        self.assertFalse(set(TOOL_NAMES) & self.names(d))
+        list_response = mcp.handle_message({'id':1,'method':'tools/list'}, d)
+        self.assertNotIn('result', list_response)
+        self.assertEqual(list_response['error']['code'], -32000)
         for name in TOOL_NAMES:
             response=mcp.handle_message({'id':2,'method':'tools/call','params':{'name':name}},d)
             self.assertTrue(response['result']['isError'])

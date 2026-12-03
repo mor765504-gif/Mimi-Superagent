@@ -113,15 +113,29 @@ def _allowlist():
                   tuple('deploy/hermes/plugins/mimi_memory/'+n for n in values['PLUGIN_FILES']))
 
 
-def _preflight(root, names):
+def _sibling_source_root(root):
+    root = _path(root)
+    if (root.name == 'backend' and not _path(root/'frontend').exists()
+            and _path(root.parent/'frontend').is_dir()):
+        return _path(root.parent)
+    return root
+
+
+def _resolve_source(root, name, sibling_root=None):
+    base = sibling_root if (sibling_root is not None and name.startswith(('frontend/', 'mac/', 'tools/'))) else root
+    return _path(base/name)
+
+
+def _preflight(root, names, *, allow_paired_siblings=False):
     root = _path(root)
     if not root.is_dir():
         raise ValueError('payload_root_missing')
+    sibling_root = _sibling_source_root(root) if allow_paired_siblings else root
     for name in names:
-        path = _path(root/name)
+        path = _resolve_source(root, name, sibling_root)
         if not path.is_file() or not stat.S_ISREG(path.stat().st_mode):
             raise ValueError('payload_source_missing')
-    return root
+    return root, sibling_root
 
 
 _PRIVATE_PARTS = frozenset(('.env', '.ssh', '.hermes', 'persona', 'vps', 'secrets',
@@ -140,7 +154,7 @@ def scan_extracted(root, expected_relative_paths):
     """Exact artifact membership and bounded content scan; never scan source trees."""
     try:
         names = _names(expected_relative_paths)
-        root = _preflight(root, names)
+        root, _ = _preflight(root, names)
         allowed_directories = {str(p) for n in names for p in PurePosixPath(n).parents if str(p) != '.'}
         found = set()
         pending = [root]
@@ -194,11 +208,11 @@ def extract_payload(source_root, destination, *, profile):
         if not destination.parent.is_dir():
             raise ValueError('destination_parent_missing')
         names = _allowlist()
-        _preflight(source, names)  # All ancestors/leaves checked before any payload byte read.
+        source, sibling_root = _preflight(source, names, allow_paired_siblings=True)  # All ancestors/leaves checked before any payload byte read.
         stage = Path(tempfile.mkdtemp(prefix='.public-extract-', dir=destination.parent))
         originals = {}
         for name in names:
-            data = _read(source/name)
+            data = _read(_resolve_source(source, name, sibling_root))
             originals[name] = hashlib.sha256(data).hexdigest()
             target = stage/name
             target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -209,7 +223,7 @@ def extract_payload(source_root, destination, *, profile):
         if scanned['state'] != 'scanned':
             return scanned
         # No success from a mixed source revision or mutated staged payload.
-        if scanned['hashes'] != originals or any(hashlib.sha256(_read(source/n)).hexdigest()!=h for n,h in originals.items()):
+        if scanned['hashes'] != originals or any(hashlib.sha256(_read(_resolve_source(source, n, sibling_root))).hexdigest()!=h for n,h in originals.items()):
             raise ValueError('payload_source_revision_conflict')
         _path(destination)
         if destination.exists():

@@ -1,0 +1,18 @@
+# 几何与尺寸
+
+Apple来源：[Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility.md)、[Buttons](https://developer.apple.com/design/human-interface-guidelines/buttons.md)、[Get to know the new design system](https://developer.apple.com/videos/play/wwdc2025/356/?time=833)。官方值是pt，不能直接等同所有Web CSS px或物理像素。
+
+| APPLE_GUIDANCE | iOS/iPadOS | macOS |
+|---|---:|---:|
+| 默认control size | 44×44pt | 28×28pt |
+| 最小control size | 28×28pt | 20×20pt |
+| custom type推荐默认 | 17pt | 13pt |
+| custom type推荐最小 | 11pt | 10pt |
+| 普通小字号文本最低对比指导 | 4.5:1 | 4.5:1 |
+
+按钮HIG一般推荐44×44pt命中范围；可见轮廓与命中范围分别测量，尤其桌面密集控件不把20pt当通用触控面积。文字对比按实际合成背景、字号和权重核对；大字或相应粗体有独立3:1指导。项目默认普通文字≥4.5:1作为保守验收目标，例外依据官方及测试登记。优先系统Dynamic Type/可放大文本，防字体增大引发不可达。
+
+- Fixed：可见半径固定，适用于密集桌面工具、inspector中的Mini/Small/Medium；Capsule：标准长胶囊圆角取短边一半，主要强调操作、Large/XL和触控导航；Concentric：父子圆角、padding共中心，内半径按外半径减去对应内距（均匀inset时）；不满足几何条件按实际形状/系统API。系统实际组件优先，不强制一套半径贯穿所有页面。
+- Optical center：图标实际可见边界/视觉重心、文字baseline、行高、旋转箭头或不对称图形允许小量光学补偿。记录偏移的具体组件/理由与对照，不对全局字体/所有图标做无依据偏移。命中区不因视觉补偿错位。
+- Mimi原版（MIMI_REFERENCE）：28s视频22s桌面约16/64/20，输入约主板62%；固定#25/#26原型提供真实CSS和可运行布局；这些是近似目标和历史代码，非Apple尺寸。当前VNext18截图21/50/29、输入94%为问题观察，不能将截图百分比硬编码。iPad/Duo本次先导片适配为参考，精确帧尚缺。完整对照见DESIGN_REFERENCE。
+- 桌面/触控分别建立已有token的density映射：可见高度、命中区、文字/图标、间距、容器圆角及内容宽度单独取值，不缩放整个DOM。Kit提取实测数据后冻结；Apple 27系统窗口圆角更紧凑只作用系统窗口与需适配外形，Mimi中央悬浮整板的历史圆角/空间层次保留。不得为匹配系统轮廓而一刀切重写所有组件。

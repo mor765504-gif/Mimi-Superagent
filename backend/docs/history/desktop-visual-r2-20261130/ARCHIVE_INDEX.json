@@ -1,0 +1,110 @@
+{
+  "status": "HISTORICAL_ONLY",
+  "source_commit": "43da527d15efd8ca2c31b8508c240a68f0483156",
+  "current_authority": "design-system/desktop/review-r2/TARGET.json",
+  "count": 17,
+  "records": [
+    {
+      "former_path": "design-system/README.md",
+      "blob_sha": "5bdcb72d62c63349f4fab4087ea24161a621fdb3",
+      "archived_path": "docs/history/desktop-visual-r2-20261130/original/design-system/README.md.historical.txt",
+      "authority": "NON_NORMATIVE"
+    },
+    {
+      "former_path": "frontend/AGENTS.md",
+      "blob_sha": "4a6bfbaebc3ce897e794a953d78677dfa694a10b",
+      "archived_path": "docs/history/desktop-visual-r2-20261130/original/frontend/AGENTS.md.historical.txt",
+      "authority": "NON_NORMATIVE"
+    },
+    {
+      "former_path": "design-system/desktop/LAYOUT.md",
+      "blob_sha": "6ece4415f11bfa621a0408679cd0b4dc58b32936",
+      "archived_path": "docs/history/desktop-visual-r2-20261130/original/design-system/desktop/LAYOUT.md.historical.txt",
+      "authority": "NON_NORMATIVE"
+    },
+    {
+      "former_path": "design-system/desktop/LAYOUT_BASELINE.json",
+      "blob_sha": "6e02a96cef6a5ee483c217035ab8b82f2093c235",
+      "archived_path": "docs/history/desktop-visual-r2-20261130/original/design-system/desktop/LAYOUT_BASELINE.json.historical.txt",
+      "authority": "NON_NORMATIVE"
+    },
+    {
+      "former_path": "design-system/desktop/DESKTOP.md",
+      "blob_sha": "7e3f103aa2d1813a4885418d3af508e438ca9a64",
+      "archived_path": "docs/history/desktop-visual-r2-20261130/original/design-system/desktop/DESKTOP.md.historical.txt",
+      "authority": "NON_NORMATIVE"
+    },
+    {
+      "former_path": "design-system/fixtures/README.md",
+      "blob_sha": "f5f984c70ef04db55c2cfb58225a3a66650afddc",
+      "archived_path": "docs/history/desktop-visual-r2-20261130/original/design-system/fixtures/README.md.historical.txt",
+      "authority": "NON_NORMATIVE"
+    },
+    {
+      "former_path": "design-system/desktop/PIXEL_ACCEPTANCE.md",
+      "blob_sha": "d0ac8e8d70dce8aedf7c7fed6d7a77eb93f37632",
+      "archived_path": "docs/history/desktop-visual-r2-20261130/original/design-system/desktop/PIXEL_ACCEPTANCE.md.historical.txt",
+      "authority": "NON_NORMATIVE"
+    },
+    {
+      "former_path": "AGENTS.md",
+      "blob_sha": "cd1d94784f77778ce774f00df4f29692aad852d4",
+      "archived_path": "docs/history/desktop-visual-r2-20261130/original/AGENTS.md.historical.txt",
+      "authority": "NON_NORMATIVE"
+    },
+    {
+      "former_path": "docs/program/NEXT.md",
+      "blob_sha": "9eea9e90b1af2ae1799860080375e48521d39b45",
+      "archived_path": "docs/history/desktop-visual-r2-20261130/original/docs/program/NEXT.md.historical.txt",
+      "authority": "NON_NORMATIVE"
+    },
+    {
+      "former_path": "docs/plans/2026-11-28-v18-ios-testflight-motion/START.md",
+      "blob_sha": "ab334b5d253abba799b3c2d38a7d9580f2df6799",
+      "archived_path": "docs/history/desktop-visual-r2-20261130/original/docs/plans/2026-11-28-v18-ios-testflight-motion/START.md.historical.txt",
+      "authority": "NON_NORMATIVE"
+    },
+    {
+      "former_path": "docs/plans/2026-11-28-v18-ios-testflight-motion/EXECUTION_HANDOFF.md",
+      "blob_sha": "55544824d9cde3f3d84ddf8b1fa1b79b8cb2d3a4",
+      "archived_path": "docs/history/desktop-visual-r2-20261130/original/docs/plans/2026-11-28-v18-ios-testflight-motion/EXECUTION_HANDOFF.md.historical.txt",
+      "authority": "NON_NORMATIVE"
+    },
+    {
+      "former_path": "docs/plans/2026-11-28-v18-ios-testflight-motion/MACOS_DESKTOP_CLOSURE.md",
+      "blob_sha": "4ae002b08cab8ffec83fb00b6e679b6a3746ae9c",
+      "archived_path": "docs/history/desktop-visual-r2-20261130/original/docs/plans/2026-11-28-v18-ios-testflight-motion/MACOS_DESKTOP_CLOSURE.md.historical.txt",
+      "authority": "NON_NORMATIVE"
+    },
+    {
+      "former_path": "docs/plans/2026-11-28-v18-ios-testflight-motion/UI_FIDELITY.md",
+      "blob_sha": "ca06a66d6fa55147589f45bd868b17948d418538",
+      "archived_path": "docs/history/desktop-visual-r2-20261130/original/docs/plans/2026-11-28-v18-ios-testflight-motion/UI_FIDELITY.md.historical.txt",
+      "authority": "NON_NORMATIVE"
+    },
+    {
+      "former_path": "docs/plans/2026-11-28-v18-ios-testflight-motion/FINAL_RELEASE_FIDELITY.md",
+      "blob_sha": "fc223c90ebd73744d8555867d077db42d1272a77",
+      "archived_path": "docs/history/desktop-visual-r2-20261130/original/docs/plans/2026-11-28-v18-ios-testflight-motion/FINAL_RELEASE_FIDELITY.md.historical.txt",
+      "authority": "NON_NORMATIVE"
+    },
+    {
+      "former_path": "docs/plans/2026-11-28-v18-ios-testflight-motion/DESIGN_REFERENCE.md",
+      "blob_sha": "5d6fa92aa8388ce3d77f9c37c37420a6b21323d4",
+      "archived_path": "docs/history/desktop-visual-r2-20261130/original/docs/plans/2026-11-28-v18-ios-testflight-motion/DESIGN_REFERENCE.md.historical.txt",
+      "authority": "NON_NORMATIVE"
+    },
+    {
+      "former_path": "docs/plans/2026-11-28-v18-ios-testflight-motion/MOTION_REFERENCE.md",
+      "blob_sha": "e4adaa1329d243ae7f94e84cd3e08a148bdeaea1",
+      "archived_path": "docs/history/desktop-visual-r2-20261130/original/docs/plans/2026-11-28-v18-ios-testflight-motion/MOTION_REFERENCE.md.historical.txt",
+      "authority": "NON_NORMATIVE"
+    },
+    {
+      "former_path": "docs/plans/2026-11-28-v18-ios-testflight-motion/assets/README.md",
+      "blob_sha": "d42868aea767788806c416014cbc1edf9f3139ee",
+      "archived_path": "docs/history/desktop-visual-r2-20261130/original/docs/plans/2026-11-28-v18-ios-testflight-motion/assets/README.md.historical.txt",
+      "authority": "NON_NORMATIVE"
+    }
+  ]
+}

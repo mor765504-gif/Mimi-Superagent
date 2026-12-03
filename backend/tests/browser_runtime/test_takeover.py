@@ -139,18 +139,21 @@ def test_async_engine_and_cb_contract():
                    runtime_instance=opaque(4), generation=1, control_owner=opaque(2))
 
     async def exercise():
-        page = Mock()
-        page.screenshot = AsyncMock(return_value=b'png')
-        page.mouse.click = AsyncMock()
-        page.keyboard.press = AsyncMock()
-        context, browser = Mock(close=AsyncMock()), Mock(close=AsyncMock())
-        engine = engine_module.BrowserEngine(page, context, browser)
+        from adapters.browser_runtime.wpe_driver import InMemoryWPEBackend, WPENativeDriver
+        backend = InMemoryWPEBackend()
+        backend.screenshot = AsyncMock(return_value=b'png')
+        backend.click = AsyncMock(return_value={'clicked': [1, 2]})
+        backend.key = AsyncMock(return_value={'key': 'Enter'})
+        backend.close = AsyncMock(return_value=None)
+        driver = WPENativeDriver(backend=backend)
+        await driver.start()
+        engine = engine_module.BrowserEngine(driver)
         fence = module.AtomicSessionAuthority(initial, engine, cb.validate_cb_operational_request,
                                               cb.validate_cb_result, cb.CB_VERSION)
         bound = engine_module.BoundBrowserSession(engine, fence, initial,
                                                  cb.validate_cb_operational_request, cb.validate_cb_result)
         t = module.AsyncTakeover(fence, engine, initial['runtime_instance'])
-        assert not page.screenshot.await_count
+        assert not backend.screenshot.await_count
         assert (await t.preview(opaque(5), initial))[1] == b'png'
         results = await asyncio.gather(t.takeover(opaque(5), initial), t.takeover(opaque(6), initial))
         winner = next(r for r in results if r['outcome'] == 'success')
@@ -160,13 +163,13 @@ def test_async_engine_and_cb_contract():
         assert (await t.click(initial['identity'], human, 1, 2))[0]['reason'] == 'not_owner'
         await t.click(actor, human, 1, 2)
         await t.key(actor, human, 'Enter')
-        page.mouse.click.assert_awaited_once_with(1, 2)
-        page.keyboard.press.assert_awaited_once_with('Enter')
+        backend.click.assert_awaited_once_with(1, 2)
+        backend.key.assert_awaited_once_with('Enter')
         entered, finish = asyncio.Event(), asyncio.Event()
         async def delayed_key(_key):
             entered.set()
             await finish.wait()
-        page.keyboard.press.side_effect = delayed_key
+        backend.key.side_effect = delayed_key
         pending_input = asyncio.create_task(bound.key(actor, human, 'B'))
         await entered.wait()
         pending_release = asyncio.create_task(t.disconnect(actor, human))
@@ -177,22 +180,23 @@ def test_async_engine_and_cb_contract():
         agent = (await pending_release)['session']
         assert (await t.click(actor, human, 3, 4))[0]['reason'] == 'stale'
         assert (await t.disconnect(actor, human))['reason'] == 'stale'
-        assert page.mouse.click.await_count == 1
+        assert backend.click.await_count == 1
         with pytest.raises(ValueError):
             await t.preview(actor, dict(agent, runtime_instance=opaque(99)))
         result, _ = await t.close(initial['identity'], agent)
         assert result['closed'] and result['session']['generation'] == 4
-        context.close.assert_awaited_once()
-        browser.close.assert_awaited_once()
+        backend.close.assert_awaited_once()
         assert (await t.key(initial['identity'], agent, 'A'))[0]['reason'] == 'stale'
-        assert page.keyboard.press.await_count == 2
+        assert backend.key.await_count == 2
         assert (await fence.query())['closed'] is True
 
         # A cleanup error may follow a partial close: keep the last confirmed
         # reference and reject further work until the host reconciles it.
-        broken_context = Mock(close=AsyncMock(side_effect=RuntimeError('partial close')))
-        broken_browser = Mock(close=AsyncMock())
-        broken_engine = engine_module.BrowserEngine(page, broken_context, broken_browser)
+        broken_backend = InMemoryWPEBackend()
+        broken_backend.close = AsyncMock(side_effect=RuntimeError('partial close'))
+        broken_driver = WPENativeDriver(backend=broken_backend)
+        await broken_driver.start()
+        broken_engine = engine_module.BrowserEngine(broken_driver)
         uncertain = module.AtomicSessionAuthority(initial, broken_engine, cb.validate_cb_operational_request,
                                                   cb.validate_cb_result, cb.CB_VERSION)
         u = module.AsyncTakeover(uncertain, broken_engine, initial['runtime_instance'])
@@ -201,12 +205,15 @@ def test_async_engine_and_cb_contract():
         assert (await uncertain.query()) == dict(session=initial, closed=False, status='unknown')
         assert (await u.close(initial['identity'], initial))[0]['outcome'] == 'unknown'
         assert (await u.key(initial['identity'], initial, 'C'))[0]['outcome'] == 'unknown'
-        broken_context.close.assert_awaited_once()
-        broken_browser.close.assert_awaited_once()
+        broken_backend.close.assert_awaited_once()
         with pytest.raises(ValueError):
             module.AsyncTakeover(uncertain, engine, initial['runtime_instance'])
 
-        cancel_engine = engine_module.BrowserEngine(page)
+        cancel_backend = InMemoryWPEBackend()
+        cancel_backend.key = AsyncMock(side_effect=delayed_key)
+        cancel_driver = WPENativeDriver(backend=cancel_backend)
+        await cancel_driver.start()
+        cancel_engine = engine_module.BrowserEngine(cancel_driver)
         cancel_fence = module.AtomicSessionAuthority(initial, cancel_engine, cb.validate_cb_operational_request,
                                                      cb.validate_cb_result, cb.CB_VERSION)
         cancel_t = module.AsyncTakeover(cancel_fence, cancel_engine, initial['runtime_instance'])
@@ -219,6 +226,21 @@ def test_async_engine_and_cb_contract():
             await task
         assert (await cancel_fence.query())['status'] == 'unknown'
         assert (await cancel_t.release(initial['identity'], initial))['outcome'] == 'unknown'
+
+        # Input validation EnvironmentTransportError(400) does NOT latch _unknown.
+        valid_backend = InMemoryWPEBackend()
+        valid_driver = WPENativeDriver(backend=valid_backend)
+        await valid_driver.start()
+        valid_engine = engine_module.BrowserEngine(valid_driver)
+        valid_fence = module.AtomicSessionAuthority(initial, valid_engine, cb.validate_cb_operational_request,
+                                                    cb.validate_cb_result, cb.CB_VERSION)
+        valid_t = module.AsyncTakeover(valid_fence, valid_engine, initial['runtime_instance'])
+        with pytest.raises(engine_module.EnvironmentTransportError) as unsupported_err:
+            await valid_t.key(initial['identity'], initial, 'UnsupportedKeyChord')
+        assert unsupported_err.value.status == 400
+        assert unsupported_err.value.code == 'WPE_OPERATION_UNSUPPORTED'
+        assert (await valid_fence.query())['status'] == 'confirmed'
+        assert (await valid_t.key(initial['identity'], initial, 'Enter'))[0]['outcome'] == 'success'
 
         def reject_result(_result, _request):
             raise ValueError('result validation failed')

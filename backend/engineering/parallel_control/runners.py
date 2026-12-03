@@ -31,11 +31,24 @@ def _explicit_choice(value: object) -> bool:
 
 def _codex_argv(*, cli_path: str, cwd: Path, model_id: str, effort: str,
                 service_tier: str, sandbox: str, prompt: str,
-                acceptance: bool) -> tuple[str, ...]:
+                acceptance: bool, multi_agent: bool | None = None,
+                ephemeral: bool = False,
+                output_schema: Path | None = None,
+                skip_git_repo_check: bool = False) -> tuple[str, ...]:
     # Fixed keys plus TOML-compatible string encoding prevent config injection.
+    extra: list[str] = []
+    if multi_agent is not None:
+        extra.extend(('-c', 'features.multi_agent=' + ('true' if multi_agent else 'false')))
+    if ephemeral:
+        extra.append('--ephemeral')
+    if skip_git_repo_check:
+        extra.append('--skip-git-repo-check')
+    if output_schema is not None:
+        extra.extend(('--output-schema', str(output_schema)))
     return (cli_path, 'exec', '--model', model_id,
             '-c', 'model_reasoning_effort=' + json.dumps(effort, ensure_ascii=False),
             '-c', 'service_tier=' + json.dumps(service_tier, ensure_ascii=False),
+            *extra,
             '--sandbox', sandbox, *(_ACCEPTANCE_POLICY if acceptance else ()),
             '--cd', str(cwd), '--json', '--', prompt)
 
@@ -53,6 +66,10 @@ class RunnerBinding:
     cancel_grants: tuple[str, ...] = ()
     environment: tuple[tuple[str, str], ...] = ()
     acceptance_source: str | None = None
+    multi_agent: bool | None = None
+    ephemeral: bool = False
+    output_schema: str | None = None
+    skip_git_repo_check: bool = False
 
     def __post_init__(self):
         if (not self.runner_ref or not isinstance(self.argv, tuple) or not self.argv
@@ -87,10 +104,16 @@ class RunnerBinding:
                     or workspace.is_relative_to(source.resolve())):
                 raise ValueError('acceptance source must be outside writable workspace')
         if self.kind == 'codex':
+            schema_path = Path(self.output_schema) if self.output_schema is not None else None
+            if schema_path is not None and (not schema_path.is_absolute() or not schema_path.is_file()):
+                raise ValueError('output_schema must be an existing absolute file path')
             if self.argv != _codex_argv(cli_path=self.argv[0], cwd=self.cwd,
                     model_id=self.model_id, effort=self.effort, service_tier=self.service_tier,
                     sandbox=self.sandbox, prompt=self.argv[-1],
-                    acceptance=self.acceptance_source is not None):
+                    acceptance=self.acceptance_source is not None,
+                    multi_agent=self.multi_agent, ephemeral=self.ephemeral,
+                    output_schema=schema_path,
+                    skip_git_repo_check=self.skip_git_repo_check):
                 raise ValueError('model, effort, service tier or sandbox binding mismatch')
 
     def env(self) -> dict[str, str]:
@@ -128,7 +151,11 @@ def codex_binding(*, cli_path: Path, cwd: Path, runner_ref: str, model_id: str,
                   effort: str, service_tier: str, sandbox: str, prompt: str,
                   cancel_grants: tuple[str, ...] = (),
                   environment: tuple[tuple[str, str], ...] = (),
-                  acceptance_source: Path | None = None) -> RunnerBinding:
+                  acceptance_source: Path | None = None,
+                  multi_agent: bool | None = None,
+                  ephemeral: bool = False,
+                  output_schema: Path | None = None,
+                  skip_git_repo_check: bool = False) -> RunnerBinding:
     """Explicit task choices for the host-approved CLI; no model/account fallback.
 
     Existing CLI configuration remains enabled: provider, upstream URL and account
@@ -146,6 +173,11 @@ def codex_binding(*, cli_path: Path, cwd: Path, runner_ref: str, model_id: str,
         raise ValueError('explicit model, effort, service tier, sandbox and literal prompt required')
     if not isinstance(environment, tuple):
         raise ValueError('explicit host environment must be immutable')
+    resolved_schema = None
+    if output_schema is not None:
+        if not isinstance(output_schema, Path) or not output_schema.is_absolute() or not output_schema.is_file():
+            raise ValueError('output_schema must be an existing absolute file path')
+        resolved_schema = output_schema.resolve()
     # Preserve only existing configuration-location selectors by default. Do not
     # inherit credential values or invent a provider/profile/configuration file.
     selected = {'HOME': os.environ.get('HOME', str(Path.home()))}
@@ -156,9 +188,14 @@ def codex_binding(*, cli_path: Path, cwd: Path, runner_ref: str, model_id: str,
                         if key not in explicit_keys) + environment
     argv = _codex_argv(cli_path=str(cli_path), cwd=cwd, model_id=model_id,
         effort=effort, service_tier=service_tier, sandbox=sandbox, prompt=prompt,
-        acceptance=acceptance_source is not None)
+        acceptance=acceptance_source is not None, multi_agent=multi_agent,
+        ephemeral=ephemeral, output_schema=resolved_schema,
+        skip_git_repo_check=skip_git_repo_check)
     return RunnerBinding(runner_ref=runner_ref, argv=argv, cwd=cwd,
                          model_id=model_id, effort=effort, service_tier=service_tier,
                          sandbox=sandbox, kind='codex',
                          cancel_grants=cancel_grants, environment=environment,
-                         acceptance_source=None if acceptance_source is None else str(acceptance_source.resolve()))
+                         acceptance_source=None if acceptance_source is None else str(acceptance_source.resolve()),
+                         multi_agent=multi_agent, ephemeral=ephemeral,
+                         output_schema=None if resolved_schema is None else str(resolved_schema),
+                         skip_git_repo_check=skip_git_repo_check)

@@ -1,7 +1,55 @@
 """Native, session-frozen capability declaration. No turn keyword router."""
 from collections.abc import Mapping
+import sys
 
-from .policy import capability_statement, delegation_fallback_is_silent, annotate_delegate_result
+from .policy import (
+    annotate_delegate_result,
+    capability_statement,
+    delegation_fallback_is_silent,
+    project_plugin_bridge_summary,
+)
+
+_PLUGIN_BRIDGE_BINDING = None
+
+
+def bind_plugin_bridge(bridge, identity=None):
+    """Host-owned hook to bind a PluginChatToolBridge and identity provider for capability projection."""
+    global _PLUGIN_BRIDGE_BINDING
+    _PLUGIN_BRIDGE_BINDING = None if bridge is None else (bridge, identity)
+
+
+def _resolve_plugin_bridge(session=None):
+    bridge = None
+    identity = None
+    if isinstance(session, Mapping):
+        bridge = session.get('plugin_chat_tool_bridge') or session.get('_mimi_plugin_chat_tool_bridge')
+        identity = session.get('plugin_host_identity') or session.get('_mimi_plugin_host_identity')
+        runner = session.get('runner')
+        if bridge is None and runner is not None:
+            bridge = getattr(runner, '_mimi_plugin_chat_tool_bridge', None)
+        if identity is None and runner is not None:
+            identity = getattr(runner, '_mimi_plugin_host_identity', None)
+    if bridge is None and _PLUGIN_BRIDGE_BINDING is not None:
+        bridge, bound_identity = _PLUGIN_BRIDGE_BINDING
+        if identity is None:
+            identity = bound_identity
+    if bridge is None:
+        gw_mod = sys.modules.get('mimi_orchestration.gateway')
+        turn_var = getattr(gw_mod, '_TURN', None) if gw_mod is not None else None
+        binding = turn_var.get() if turn_var is not None else None
+        if binding is not None:
+            service = binding[0]
+            runner = getattr(getattr(service, 'policy', None), 'runner', None)
+            if runner is not None:
+                bridge = getattr(runner, '_mimi_plugin_chat_tool_bridge', None)
+                if identity is None:
+                    identity = getattr(runner, '_mimi_plugin_host_identity', None)
+    if callable(identity):
+        try:
+            identity = identity()
+        except Exception:
+            identity = None
+    return bridge, identity
 
 
 def _delegation_config():
@@ -14,13 +62,23 @@ def _delegation_config():
         return {}
 
 
-def _availability():
+def _availability(session=None):
     availability = dict(delegate_task=False, delegate_model=None, delegate_fallback_silent=False,
                         research_export=False, web_search=False, scholar_raw=False)
     delegation = _delegation_config()
     model = delegation.get('model')
     availability['delegate_model'] = model if isinstance(model, str) and model.strip() else None
     availability['delegate_fallback_silent'] = delegation_fallback_is_silent(delegation)
+    bridge, identity = _resolve_plugin_bridge(session)
+    if bridge is not None:
+        session_id = session.get('session_id') if isinstance(session, Mapping) else None
+        run_id = session.get('run_id') if isinstance(session, Mapping) else None
+        availability['plugins_summary'] = project_plugin_bridge_summary(
+            bridge,
+            identity,
+            session_id=session_id if isinstance(session_id, str) else None,
+            run_id=run_id if isinstance(run_id, str) else None,
+        )
     try:
         from tools.registry import registry
     except Exception:
@@ -46,7 +104,7 @@ def _availability():
 
 
 def _system_section(session: Mapping) -> str:
-    return capability_statement(_availability(), session)
+    return capability_statement(_availability(session), session)
 
 
 def transform_tool_result(tool_name='', args=None, result=None, **kwargs):

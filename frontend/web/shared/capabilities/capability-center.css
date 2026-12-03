@@ -1,0 +1,409 @@
+/* VNext15-UI01: Capability Center & Brand Icons (SEAM-04 / SEAM-UI) */
+
+:root {
+  --cuhk-purple: #6A1B9A;
+  --cuhk-purple-hover: #581582;
+  --cuhk-purple-soft: rgba(106, 27, 154, 0.10);
+  --cuhk-purple-ring: rgba(106, 27, 154, 0.28);
+  --cuhk-on-purple: #FFFFFF;
+  --cap-expired: #C62828;
+  --cap-expired-bg: rgba(198, 40, 40, 0.12);
+}
+
+:root[data-theme="dark"] {
+  --cuhk-purple: #B388FF;
+  --cuhk-purple-hover: #C5A3FF;
+  --cuhk-purple-soft: rgba(179, 136, 255, 0.14);
+  --cuhk-purple-ring: rgba(179, 136, 255, 0.34);
+  --cuhk-on-purple: #17191E;
+  --cap-expired: #FF8A80;
+  --cap-expired-bg: rgba(255, 138, 128, 0.16);
+}
+
+.cap-center {
+  width: min(1080px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: var(--sheet);
+  color: var(--ink);
+  box-shadow: var(--shadow-3);
+}
+.cap-center::backdrop { background: rgba(20, 24, 34, .42); }
+.cap-center :focus-visible {
+  outline: 2px solid var(--cuhk-purple);
+  outline-offset: 2px;
+}
+
+.cap-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 22px;
+  border-bottom: 1px solid var(--line);
+  position: sticky;
+  top: 0;
+  background: var(--sheet);
+  z-index: 2;
+}
+.cap-head-title b { display: block; font-size: 17px; font-weight: 600; }
+.cap-head-title span { font-size: 12.5px; color: var(--ink-2); }
+.cap-head-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.cap-presets {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--mist);
+  gap: 2px;
+}
+.cap-presets button {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+  transition: background .15s, color .15s, box-shadow .15s;
+}
+.cap-presets button[aria-selected="true"] {
+  background: var(--sheet);
+  color: var(--cuhk-purple);
+  box-shadow: 0 0 0 1px var(--cuhk-purple-ring), var(--shadow-1);
+}
+
+.cap-body {
+  padding: 18px 22px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow: auto;
+}
+.cap-honesty-note {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--mist);
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* Batch Selection Bar */
+.cap-batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cap-batch-summary {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.cap-batch-summary strong {
+  color: var(--cuhk-purple);
+}
+.cap-batch-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cap-batch-actions button {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--mist);
+  color: var(--ink);
+  transition: background .15s, color .15s;
+}
+.cap-batch-actions button:hover {
+  background: var(--cuhk-purple-soft);
+  color: var(--cuhk-purple);
+}
+
+/* 5-Column Quick-Select Cards with graceful narrow-viewport degradation */
+.cap-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 980px) {
+  .cap-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 620px) {
+  .cap-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 420px) {
+  .cap-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+.cap-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 16px;
+  background: var(--sheet);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-1);
+  min-width: 0;
+  transition: border-color .15s, background .15s, box-shadow .15s;
+}
+.cap-card[data-selected="true"] {
+  border-color: var(--cuhk-purple);
+  background: var(--cuhk-purple-soft);
+  box-shadow: 0 0 0 1.5px var(--cuhk-purple);
+}
+.cap-card[data-availability="READY"]:not([data-selected="true"]) {
+  border-color: rgba(42, 161, 114, 0.35);
+}
+.cap-card[data-connection-state="EXPIRED"],
+.cap-card[data-connection-state="REVOKED"] {
+  border-color: rgba(198, 40, 40, 0.35);
+}
+.cap-card[data-availability="DISABLED"] {
+  opacity: .66;
+  background: var(--mist);
+}
+
+.cap-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cap-card-ident {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.cap-icon-box {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--mist);
+  border: 1px solid var(--line);
+}
+.cap-icon-box .mimi-icon {
+  width: 20px;
+  height: 20px;
+  display: block;
+  object-fit: contain;
+}
+/* Preserve original brand icon colors; system fallback inherits subtle ink */
+.mimi-icon[data-brand-color="true"] {
+  filter: none;
+}
+.mimi-icon[data-brand-color="false"] {
+  color: var(--ink-2);
+}
+[data-theme="dark"] .mimi-icon[data-icon-monochrome="true"] {
+  filter: invert(0.9) brightness(1.05);
+}
+
+.cap-card-name {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.cap-card-cat {
+  display: block;
+  font-size: 11px;
+  color: var(--ink-3);
+  margin-top: 2px;
+}
+.cap-priority-tag {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--cuhk-purple-soft);
+  color: var(--cuhk-purple);
+}
+
+/* Honest Availability & Connection States */
+.cap-state {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.cap-state[data-availability="READY"] {
+  background: rgba(42, 161, 114, .14);
+  color: var(--ok);
+}
+.cap-state[data-availability="AUTH_REQUIRED"] {
+  background: rgba(224, 138, 30, .15);
+  color: var(--busy);
+}
+.cap-state[data-connection-state="EXPIRED"] {
+  background: rgba(216, 67, 21, 0.13);
+  border: 1px dashed rgba(216, 67, 21, 0.45);
+  color: #C63B14;
+}
+:root[data-theme="dark"] .cap-state[data-connection-state="EXPIRED"] {
+  background: rgba(255, 138, 101, 0.16);
+  border-color: rgba(255, 138, 101, 0.45);
+  color: #FFAB91;
+}
+.cap-state[data-connection-state="REVOKED"] {
+  background: var(--cap-expired-bg);
+  color: var(--cap-expired);
+}
+.cap-state[data-availability="UNVERIFIED"] {
+  background: transparent;
+  border: 1px dashed var(--ink-3);
+  color: var(--ink-2);
+}
+.cap-state[data-availability="DISABLED"] {
+  background: var(--mist-2);
+  color: var(--ink-3);
+}
+
+.cap-card-alts {
+  font-size: 11.5px;
+  color: var(--ink-2);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+.cap-card-alts button {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--mist);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.cap-card-alts button:hover {
+  background: var(--cuhk-purple-soft);
+  color: var(--cuhk-purple);
+}
+
+.cap-card-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.cap-card-actions button {
+  flex: 1 1 auto;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  background: var(--mist);
+  color: var(--ink);
+  transition: background .15s, color .15s;
+}
+.cap-card-actions button.primary {
+  background: var(--cuhk-purple);
+  color: var(--cuhk-on-purple);
+}
+.cap-card-actions button.primary:hover {
+  background: var(--cuhk-purple-hover);
+}
+.cap-card-actions button:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+
+/* Auth Queue & Manual Fallback / Resume / Revoke */
+.cap-queue {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cap-queue-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cap-queue-head h3 { margin: 0; font-size: 14px; font-weight: 600; }
+
+.cap-queue-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--mist);
+  border: 1px solid transparent;
+}
+.cap-queue-item[data-connection-state="EXPIRED"],
+.cap-queue-item[data-connection-state="REVOKED"] {
+  border-color: rgba(198, 40, 40, 0.28);
+}
+.cap-queue-ident {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.cap-queue-meta { flex: 1 1 auto; min-width: 0; }
+.cap-queue-meta b { font-size: 14px; }
+.cap-queue-meta small { display: block; font-size: 12px; color: var(--ink-2); margin-top: 2px; overflow-wrap: anywhere; }
+
+.cap-queue-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.cap-queue-btns button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  background: var(--sheet);
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+.cap-queue-btns button.primary {
+  background: var(--cuhk-purple);
+  color: var(--cuhk-on-purple);
+  border-color: transparent;
+}
+.cap-queue-btns button.primary:hover {
+  background: var(--cuhk-purple-hover);
+}
+.cap-queue-btns button.danger {
+  color: var(--cap-expired);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cap-presets button,
+  .cap-batch-actions button,
+  .cap-card,
+  .cap-card-actions button {
+    transition: none;
+  }
+}

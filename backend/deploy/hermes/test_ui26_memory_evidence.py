@@ -180,3 +180,117 @@ def test_unsupported_input_keeps_native_turn_without_evidence(native):
     assert user_text_digest({'message': [{'type': 'text', 'text':'hello'}]}) is None
     assert user_text_digest({'input': chr(0xd800)}) is None
     assert user_text_digest({'input':'hello'}) == user_text_digest({'message':'hello'})
+
+
+def test_inplace_compaction_reanchors_saved_identity_and_evidence(native):
+    from agent.context_compressor import _DB_PERSISTED_MARKER
+    import ui26_message_identity as umi
+
+    message = 'Always prefer explicit UTC timestamps for audit logs.'
+    agent, binding, _, old_mid = native.turn('compact-inplace', message)
+    umi.bind_turn(
+        agent,
+        origin_session_id=agent.session_id,
+        run_id='run_compact_inplace',
+        stream_message_id='msg_compact_inplace',
+        parent_message_id='root-parent',
+        branch_id='main',
+    )
+    old_user = {'role': 'user', 'content': message, _DB_PERSISTED_MARKER: True, '_row_id': old_mid}
+    umi.select_user_message(agent, old_user)
+
+    compacted_msgs = [
+        {'role': 'user', 'content': '[Compacted summary of earlier turns]', '_compressed_summary': True},
+        {'role': 'user', 'content': message},
+    ]
+    native.db.archive_and_compact(agent.session_id, compacted_msgs, tail_count=1)
+    new_user_id = compacted_msgs[1]['_row_id']
+    assert new_user_id != old_mid
+
+    with evidence(agent, binding) as e:
+        ref = e.capture(**FACT, source_quote='explicit UTC timestamps')
+        assert ref is not None
+        resolved = e.resolve(**FACT, source_ref=ref)
+        assert resolved == {
+            'excerpt': message,
+            'matched_quote': 'explicit UTC timestamps',
+            'role': 'user',
+            'verification': 'excerpt_matched',
+        }
+
+    assistant_msg = {'role': 'assistant', 'content': 'Noted: explicit UTC timestamps.'}
+    native.db.append_messages_batch(agent.session_id, [assistant_msg])
+    assistant_msg[_DB_PERSISTED_MARKER] = True
+    umi.select_final_message(agent, assistant_msg)
+
+    ev = umi.saved_identity(agent, run_status='completed')
+    assert set(ev.keys()) == {'user', 'assistant'}
+    assert ev['user']['message_id'] == new_user_id
+    assert ev['assistant']['message_id'] == assistant_msg['_row_id']
+    assert old_user['_row_id'] == old_mid  # pre-compaction dict not mutated in place
+
+    a_row = native.db._read_one('SELECT display_metadata FROM messages WHERE id=?', (assistant_msg['_row_id'],))
+    a_meta = json.loads(a_row[0])
+    assert a_meta[umi.TREE_META]['parent_message_id'] == str(new_user_id)
+
+
+def test_rotated_compaction_reanchors_saved_identity_and_rejects_unrelated_session(native):
+    from agent.context_compressor import _DB_PERSISTED_MARKER
+    import ui26_message_identity as umi
+
+    s0 = 's-rot-0'
+    s1 = 's-rot-1'
+    s_other = 's-unrelated'
+    native.db.create_session(s0, source='api_server', model='test-model')
+    u_orig = {'role': 'user', 'content': 'Carry this user message across rotation.'}
+    native.db.append_messages_batch(s0, [u_orig])
+    u_orig[_DB_PERSISTED_MARKER] = True
+
+    rotated_msgs = [
+        {'role': 'user', 'content': '[Summary handoff]', '_compressed_summary': True},
+        {'role': 'user', 'content': 'Carry this user message across rotation.'},
+    ]
+    native.db.publish_compression_child(
+        parent_session_id=s0,
+        child_session_id=s1,
+        source='api_server',
+        messages=rotated_msgs,
+        require_compression_lease=False,
+    )
+    rotated_user_id = rotated_msgs[1]['_row_id']
+
+    agent = SimpleNamespace(_session_db=native.db, session_id=s1)
+    umi.bind_turn(
+        agent,
+        origin_session_id=s0,
+        run_id='run_rot',
+        stream_message_id='msg_rot',
+        parent_message_id='parent-0',
+        branch_id='main',
+    )
+    umi.select_user_message(agent, u_orig)
+    a_rot = {'role': 'assistant', 'content': 'Reply in rotated child session.'}
+    native.db.append_messages_batch(s1, [a_rot])
+    a_rot[_DB_PERSISTED_MARKER] = True
+    umi.select_final_message(agent, a_rot)
+
+    ev = umi.saved_identity(agent, run_status='completed')
+    assert set(ev.keys()) == {'user', 'assistant'}
+    assert ev['user']['session_id'] == s1
+    assert ev['user']['message_id'] == rotated_user_id
+    a_row = native.db._read_one('SELECT display_metadata FROM messages WHERE id=?', (a_rot['_row_id'],))
+    assert json.loads(a_row[0])[umi.TREE_META]['parent_message_id'] == str(rotated_user_id)
+
+    # Unrelated session (not a compression child of s0) must NOT re-anchor.
+    native.db.create_session(s_other, source='api_server', model='test-model')
+    native.db.append_messages_batch(s_other, [{'role': 'user', 'content': 'Carry this user message across rotation.'}])
+    foreign_agent = SimpleNamespace(_session_db=native.db, session_id=s_other)
+    umi.bind_turn(
+        foreign_agent,
+        origin_session_id=s0,
+        run_id='run_other',
+        stream_message_id='msg_other',
+    )
+    umi.select_user_message(foreign_agent, u_orig)
+    assert umi.reanchor_user_message(foreign_agent) is None
+    assert umi.saved_identity(foreign_agent, run_status='completed') == {}

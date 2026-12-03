@@ -1,0 +1,23 @@
+{
+  "scope": "Historical mode 160000 attendance gitlink found during private import recovery",
+  "run_id": 42486157679,
+  "diagnostic_artifact_id": 13619218707,
+  "gitlink_tree_count": 82,
+  "unique_entry": "attendance",
+  "target_commit": "baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+  "target_tree": "6df179fa4639c8b3b5e7910781f8017adb614e3b",
+  "target_parent_commits": [
+    "515fea2fbf0a9c2c1d8875e11b97e6a06cbd2725"
+  ],
+  "commit_read_url": "https://api.github.com/repos/mor765504-gif/assisthub/git/commits/baafa8e24e14338d472d33d980d1d6dd2441a1f6",
+  "comparison_url": "https://github.com/mor765504-gif/assisthub/compare/baafa8e24e14338d472d33d980d1d6dd2441a1f6...f091f6316b5d5eb7c200732517bf292627bc72b3",
+  "comparison": {
+    "status": "ahead",
+    "ahead_by": 1852,
+    "behind_by": 0,
+    "total_commits": 1852,
+    "merge_base_sha": "baafa8e24e14338d472d33d980d1d6dd2441a1f6"
+  },
+  "conclusion": "The sole gitlink target is an ancestor of the original assisthub/main preserved in the verified full-history bundle. The 82 entries are historical tree occurrences of one attendance gitlink, not 82 missing external repositories.",
+  "limitations": "This ancestry read does not resolve workflow write authorization, publish the 434 archive tags, or authorize deletion of source repositories."
+}

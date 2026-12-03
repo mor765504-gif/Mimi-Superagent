@@ -46,7 +46,7 @@ jobs:
       - name: Upload release tarball
         run: |
           rev="$(git rev-parse --short=12 HEAD)"
-          git archive --format=tar.gz -o "$RUNNER_TEMP/src.tgz" HEAD
+          python3 tools/public_release/build_vps_deploy_bundle.py --repo-root . --output "$RUNNER_TEMP/src.tgz" --manifest-out "$RUNNER_TEMP/src-manifest.json" --expected-sha "$(git rev-parse HEAD)"
           ssh -F "$SSH_CFG" vps "install -d -m 0755 /var/tmp/gha && cat > /var/tmp/gha/src-$rev.tgz" < "$RUNNER_TEMP/src.tgz"
           echo "SRC_REV=$rev" >> "$GITHUB_ENV"
 
@@ -55,4 +55,4 @@ jobs:
 
       - name: Remove deploy key
         if: always()
-        run: rm -rf "$RUNNER_TEMP/vps-ssh" "$RUNNER_TEMP/src.tgz"
+        run: rm -rf "$RUNNER_TEMP/vps-ssh" "$RUNNER_TEMP/src.tgz" "$RUNNER_TEMP/src-manifest.json"

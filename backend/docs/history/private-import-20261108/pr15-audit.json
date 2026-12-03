@@ -1,0 +1,160 @@
+{
+  "repository": "mor765504-gif/Mimi-Superagent",
+  "pull_request": 15,
+  "url": "https://github.com/mor765504-gif/Mimi-Superagent/pull/15",
+  "observation_date": "2026-11-08",
+  "read_only": true,
+  "conclusion": "PASS for merging the currently tested head into the existing release/mimi-rc-20261105 candidate, with original feature branch and fixed source refs retained until verified assisthub back-migration. No deployment or main-release certification.",
+  "state": {
+    "state": "open",
+    "draft": true,
+    "merged": false,
+    "mergeable": true,
+    "base": "release/mimi-rc-20261105",
+    "base_sha": "a8c5bd8a860888e3fa082d3178f9c6f9c534716f",
+    "head": "feat/unified-execution-gateway-20261107",
+    "head_sha": "dcda9e111727855f9c5eefec82c3089a03d8217c",
+    "temporary_test_merge_sha": "94b26406104fe4f0ab811e096ee6551d2a96fb2f",
+    "commits": 9,
+    "changed_files": 22,
+    "additions": 1762,
+    "deletions": 17
+  },
+  "ci": [
+    {
+      "name": "Paired source checks",
+      "run_id": 42416426062,
+      "url": "https://github.com/mor765504-gif/Mimi-Superagent/actions/runs/42416426062",
+      "jobs": [
+        {
+          "id": 128536427230,
+          "name": "paired-source",
+          "conclusion": "success",
+          "checks": {
+            "provenance": "PASS",
+            "root_unittest": 82,
+            "node_tests": 12,
+            "python_tests": 10,
+            "finance_tests": 3,
+            "mcp": [
+              "node",
+              "projection",
+              "support",
+              "groups",
+              "authority",
+              "join",
+              "conversation",
+              "meetings",
+              "collect"
+            ],
+            "http_boundary": {
+              "status": "PASS",
+              "mode": "EXTERNAL_PROTOCOL_FIXTURES",
+              "features": 30,
+              "homepage": 200,
+              "health": 200,
+              "anonymous_preferences": 401,
+              "authenticated_preferences": 200,
+              "foreign_host": 403,
+              "foreign_origin": 403,
+              "production_verified": false
+            }
+          }
+        }
+      ],
+      "verified_checkout": "94b26406104fe4f0ab811e096ee6551d2a96fb2f",
+      "checkout_log": "HEAD is now at 94b26406 Merge dcda9e111727855f9c5eefec82c3089a03d8217c into a8c5bd8a860888e3fa082d3178f9c6f9c534716f",
+      "completed_evidence_utc": "2026-11-07T21:39:19Z"
+    },
+    {
+      "name": "Execution gateway",
+      "run_id": 42416426070,
+      "url": "https://github.com/mor765504-gif/Mimi-Superagent/actions/runs/42416426070",
+      "jobs": [
+        {
+          "id": 128535402360,
+          "name": "regression (ubuntu-latest, 3.11)",
+          "conclusion": "success",
+          "passed": 102,
+          "skipped": 5,
+          "subtests_passed": 4,
+          "seconds": 35.64
+        },
+        {
+          "id": 128535402010,
+          "name": "regression (ubuntu-latest, 3.13)",
+          "conclusion": "success",
+          "passed": 102,
+          "skipped": 5,
+          "subtests_passed": 4,
+          "seconds": 27.57
+        },
+        {
+          "id": 128535402270,
+          "name": "regression (macos-latest, 3.13)",
+          "conclusion": "success",
+          "python": "3.13.17",
+          "architecture": "arm64",
+          "passed": 102,
+          "skipped": 5,
+          "subtests_passed": 4,
+          "seconds": 65.76
+        }
+      ],
+      "verified_checkout": "94b26406104fe4f0ab811e096ee6551d2a96fb2f",
+      "checkout_log": "HEAD is now at 94b2640 Merge dcda9e111727855f9c5eefec82c3089a03d8217c into a8c5bd8a860888e3fa082d3178f9c6f9c534716f"
+    }
+  ],
+  "reviews": [],
+  "review_threads": [],
+  "discussion_comments": [],
+  "combined_statuses": [],
+  "diagnostic_delta": {
+    "base": "71411e03ba9e4b18139a669d116b6dd5e5249d0e",
+    "head": "dcda9e111727855f9c5eefec82c3089a03d8217c",
+    "ahead_by": 1,
+    "files": [
+      "tests/test_superagent.py",
+      "tools/check_mcp_lifecycle.py"
+    ],
+    "additions": 165,
+    "description": "Only allowlisted, bounded, redacted Python traceback diagnostics and five regressions were added. Mandatory stages, authorization checks, timeouts and exit codes are preserved.",
+    "limitation": "Current CI is green; this delta does not identify or claim to fix the original MCP join failure's root cause."
+  },
+  "product_read_review": {
+    "files": [
+      "execution_port.py",
+      "executor_router.py",
+      "process_bridge.py",
+      "inference_port.py",
+      "mimi_execution.py",
+      "mimi_orchestration/README.md"
+    ],
+    "conclusion": "No new blocking defect identified in focused lifecycle, identity, explicit profile, output bounding, cold UNKNOWN and private-config review.",
+    "remaining_scope": [
+      "Real installed Codex/Claude/Gemini/AGY account acceptance",
+      "OS sandbox",
+      "All terminal/MCP paths convergence",
+      "24-hour host acceptance"
+    ],
+    "provenance_note": "This was source review and reading existing CI logs, not a fresh test run."
+  },
+  "repository_rules": {
+    "current_main_agents_url": "https://github.com/mor765504-gif/Mimi-Superagent/blob/main/AGENTS.md",
+    "current_main_model_url": "https://github.com/mor765504-gif/Mimi-Superagent/blob/main/REPOSITORY-MODEL.md",
+    "clauses": [
+      "New Core/Hermes/Web/Mac features, architecture experiments and development fixes belong in assisthub. Here, review version-pinned release candidates, packaging and delivered documentation. Release fixes must be traced back to the experiment source rather than independently maintained in both repositories.",
+      "Migration is not complete: PR15 and its inherited product candidate remain here at their recorded refs until safely imported. Do not delete their branches or declare them released merely because the repository model changed.",
+      "旧功能分支及 PR 在确切成果迁移、归档验证和引用检查前保留。不因编号或名称判断已合并，不强制合并失败候选。",
+      "长期发布主线为 main；具名 release/* 仅用于候选。正式版本用 tag/Release，记录实验仓源 SHA、包校验、验证范围和公开批准。",
+      "The controller owns integration, necessary diff review and final push/PR merge.",
+      "No force push, reset of shared history, or silent deletion of unique branch assets.",
+      "GitHub publication does not authorize VPS restarts, service deployment, database cleanup, network changes, credential changes or real external sends."
+    ],
+    "interpretation": "The rules do not explicitly prohibit merging an already reviewed, passing candidate into its existing release branch while the exact original head, feature branch, full PR history and provenance are retained. Do not delete the source branch, rewrite original refs, declare main updated, or claim a formal/production release before the separate applicable steps. New implementation work belongs in assisthub.",
+    "note": "Current main rules supersede older root AGENTS text at the PR head. Source back-migration must include dcda9e111727855f9c5eefec82c3089a03d8217c, not only the older 71411e03 recorded in stale docs."
+  },
+  "stale_pr_description": true,
+  "recommended_description_update": "Update the existing PR description to current head, 22 changed files, the two successful runs, all nine MCP stages and completed HTTP boundary. Preserve previous failures as history; do not claim original join root cause repaired.",
+  "original_pr_body": "## 当前交付 / Current delivery\n\n已提交实际产品代码，不只是设计。基于整合候选 `a8c5bd8a860888e3fa082d3178f9c6f9c534716f`，目标分支 `release/mimi-rc-20261105`；当前 head **`71411e03ba9e4b18139a669d116b6dd5e5249d0e`**，相对基线 20 个文件变更。关联 #13。\n\n**统一执行网关的跨平台回归已通过，但仓库总检查仍在 MCP join 阶段失败，故保留 Draft，未合并、未部署。** 不能把本 PR 视为整个网关设计或所有 CLI 已完成生产验收。\n\n## 实际实现 / Implemented\n\n- 兼容原 NativeExecutor 的 `ExecutionPort` / `ExecutorRouter`，复用原 Runtime、SessionDB、attempt 与持久回执，不增加第二套队列或数据库。\n- 真实 POSIX 子进程执行：固定命令/环境/工作区、可执行文件校验、类型化 profile、幂等绑定、输出上限、超时、取消和持续授权检查。未知旧执行不盲目重跑，不按 PID 冒认进程，不静默切回 Hermes。\n- 区分 `agent_task` / `tool_exec`，增加受限 AGY `infer_once` 端口；提供结构化 CLI 结果解析与真实能力声明。\n- 接入 ProductRuntime、MimiKernel、已有 Core InvocationHost、安装包清单及现有进度读回。没有私有宿主配置时仍走原 Hermes 路径。\n- 修复已复现的旧 writer 接管 dispatch 竞态，保留原断言；修复 macOS 信号拒绝/退出竞态：无法确认停止时保留 UNKNOWN，不生成终止或 quiet 回执；真正回收后再对账。新增 **35 项测试**，含真实进程、Unix socket、权限、依赖、安装包导入和取消失败。\n\n## 最终版本验证 / Final evidence\n\n最后读取的 head 为 `71411e03...`，PR 临时合并测试对象为 `8653db430ac4c679684701bc9f45f381f35f472e`（合入原基线，仅用于测试，没有实际合并分支）。\n\n[Execution gateway / run 42298436972](https://github.com/mor765504-gif/Mimi-Superagent/actions/runs/42298436972)：\n\n| 环境 | 结果 |\n|---|---|\n| Ubuntu / Python 3.11 | success |\n| Ubuntu / Python 3.13 | success |\n| macOS ARM64 / Python 3.13.17 | success；实际日志 **102 passed, 5 skipped, 4 subtests passed in 66.21s** |\n\n5 项跳过来自缺少固定 Hermes 原生测试环境，不计为通过。测试使用真实 Core/SQLite/子进程，部分 profile/config 协作者受控；没有声称真实供应商模型或完整 Hermes 实机验收。\n\n[Paired source checks / run 42298436802](https://github.com/mor765504-gif/Mimi-Superagent/actions/runs/42298436802)：**failure**。\n\n- 来源核验、根目录 77 项测试、前端构建、12 项 Node + 10 项 Python 基础测试、3 项金融配套检查通过。\n- MCP node / projection / support / groups / authority / conversation / meetings / collect 通过。\n- **MCP join 退出 1**，发布日志只提供有界错误摘要，详细 traceback 留在 runner 私有 `join.log`，本次未取得具体根因；后续 HTTP boundary 因前置失败未执行。\n- 早期 `ab2b1261...` 的配套检查曾成功，但不替代这次失败；不能据此将失败归为无关或偶发问题。未跳过或降低任何总门禁。\n\n本地取消修复先红后绿：3 项新增测试先复现失败，修复后的定向回归 **71 passed, 1 skipped**。初始实现完整本地与远端均有 99 passed / 5 skipped 记录；最后一次额外本地完整复跑触及工具执行上限，未计为通过。最终通过依据以上 GitHub 三平台实际运行。\n\n远端读取校验确认最新两文件与本地测试内容一致：\n- process_bridge.py `78bd9b9c50f76d1d585cf3c23c5f3fa32eef2963`\n- test_execution_gateway_host.py `b49d769feb93e2308becda094eaa230ed4f21235`\n\n历史失败保留：临时 YAML、缺 pytest-asyncio、macOS 临时目录符号链接及信号权限异常都有具体修正，没有放宽产品路径校验或跳过失败测试。临时有写权限的提交工作流和压缩传输文件已从最终树删除；交付树保留只读 CI。\n\n## 启用方式与未完成范围\n\n宿主显式提供私有 `execution-gateway.json`，格式和约束见 `backend/deploy/hermes/plugins/mimi_orchestration/README.md`。不提交真实命令配置、账号或密钥，不自动开放整台机器的 CLI。\n\n已完成统一执行基础及宿主接线。供应商 Codex/Claude/Gemini/AGY 的实际安装版本与账号验收、OS 级沙箱、全部 terminal/MCP 路径收敛、新管理页面和 24 小时宿主运行仍未完成。进程组只负责生命周期，不等于安全沙箱；未支持的 live_input/resume 明确返回不可用。Persona/Memory/既有业务协议未重写。\n\n实施记录：`backend/docs/plans/2026-11-07-execution-gateway.md`。详细历史及实际失败以本 PR checks 和提交为准。保留 Draft，未生产部署、未外部收费模型调用、未自动合并。"
+}

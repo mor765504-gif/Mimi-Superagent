@@ -1,16 +1,12 @@
-"""Cross-boundary smoke through actual I0 App -> U20 route -> real backend.
-U17 is only a frozen call forwarding fixture; its producer is not yet available.
-"""
+"""Delivery route smoke through the integrated App and isolated delivery service."""
 import importlib.util
-import os
 from pathlib import Path
 import sys
 import unittest
 
 ROOT=Path(__file__).resolve().parents[3]
-I0=Path(os.environ.get('UI26_I0_ROOT',str(ROOT.parent/'I0')))
-sys.path.insert(0,str(I0))
-sys.path.insert(0,str(ROOT/'.local/backend'))
+BACKEND = ROOT.parent
+sys.path[:0] = [str(ROOT), str(BACKEND)]
 from server.app import App, Request
 from server.shared.transport import ApiError
 
@@ -20,7 +16,7 @@ def load(name,path):
     spec.loader.exec_module(module)
     return module
 
-backend_tests=load('u20_backend_fixture',ROOT/'.local/backend/tests/ui26/workshop_deliver/test_delivery.py')
+backend_tests=load('u20_backend_fixture',BACKEND/'tests/ui26/workshop_deliver/test_delivery.py')
 route=load('u20_route',ROOT/'server/features/workshop_deliver/feature.py')
 
 class AdapterTests(unittest.TestCase):

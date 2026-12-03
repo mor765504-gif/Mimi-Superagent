@@ -1,4 +1,5 @@
 import {translator} from '../../shared/i18n.js';
+import {renderRuntimeConsole} from '../../shared/workshop/monitor.js';
 export const copy = {
   "待办": [
     "待办",
@@ -233,7 +234,7 @@ export function subtitle(item) {
   if (item.domain === 'task') return [r.due_at || text("无截止日期"),r.snoozed_until && text("稍后至 ")+time(r.snoozed_until),text(r.status)].filter(Boolean).join(' · ');
   if (item.domain === 'waiting') return [r.counterparty || text("对方未记录"),r.channel || text("渠道未记录"),text(r.status),text(item.group),r.expect_by && text("期待 ")+time(r.expect_by)].filter(Boolean).join(' · ');
   if (item.domain === 'event') return `${time(r.starts_at)} · ${item.done ? text("追踪已处理") : text("待关注")} · ${text(r.status)}`;
-  return `${time(item.renewal_at) || text('续费日期未知')} · ${text('reminderLead',r.lead_days)} · ${text(r.status)} (${text('policyOnly')})`;
+  return [time(item.renewal_at) || text('续费日期未知'), r.lead_days != null ? text('reminderLead', r.lead_days) : null, `${text(r.status)} (${text('policyOnly')})`].filter(Boolean).join(' · ');
 }
 export function renderTracking(client, state) {
   const all = client.items, rows = state.expanded ? all : all.slice(0,3);
@@ -247,6 +248,14 @@ export function renderTracking(client, state) {
   h += `<button class="linkish" data-act="task-new">${text('新建待办')}</button>`;
   if (state.newTask) h += `<form data-tracking-form="record_task"><div class="field"><label>${text('任务名称')}<input name="title" value="${esc(state.taskDraft?.title || '')}" required></label></div><button class="primary" type="submit">${text('保存')}</button><button type="button" class="linkish" data-act="tracking-confirm-read" data-id="new-task">${text('核对最新状态并结束上次重试')}</button></form>`;
   if (state.newWaiting) h += `<form data-tracking-form="record_waiting"><div class="field"><label>${text("等待事项")}<input name="subject" value="${esc(state.waitingDraft?.subject || '')}" required></label></div><div class="field"><label>${text("对方")}<input name="counterparty" value="${esc(state.waitingDraft?.counterparty || '')}"></label></div><div class="field"><label>${text("渠道")}<input name="channel" value="${esc(state.waitingDraft?.channel || '')}"></label></div><div class="field"><label>${text("期待日期（日期或带时区的时间）")}<input name="expect_by" value="${esc(state.waitingDraft?.expect_by || '')}"></label></div><button class="primary" type="submit">${text("记录")}</button><button type="button" class="linkish" data-act="tracking-confirm-read" data-id="new-waiting">${text("核对最新状态并结束上次重试")}</button></form>`;
+  h += renderRuntimeConsole(state.consoleSnapshot ?? null, {
+    open: state.consoleOpen === true,
+    actionMode: 'console',
+    pending: state.consolePending ?? null,
+    events: state.consoleEvents ?? [],
+    unavailableReason: state.consoleReason ?? null,
+    error: state.consoleError ?? null,
+  });
   return h + '</div>';
 }
 function details(t,state) {

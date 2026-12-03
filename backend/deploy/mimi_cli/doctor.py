@@ -197,9 +197,46 @@ def observe(root):
     except (OSError, ValueError, AttributeError, TypeError):
         checks['native_profile'] = _check('invalid', 'native_config_missing_invalid_disabled_or_drifted')
     checks['payload'] = _check('healthy', 'installed_core_module_present') if safe_path(root/'app/core/assisthub_core/server.py').is_file() else _check('missing', 'installed_core_module_missing')
+    checks['cua_driver'] = _observe_cua_driver_check(root)
     checks['linux_service'] = _check('unsupported' if sys.platform != 'linux' else 'unverified',
                                     'isolated_linux_install_service_gate_pending')
     checks['reader_rollout'] = _check('unverified', 'reader_first_response_1_1_rollout_not_observed')
     # Never use installation receipts or stale cached health as current service evidence.
     state = 'healthy' if all(c['state'] in ('healthy', 'disabled') for c in checks.values()) else 'degraded'
     return dict(state=state, observed_at=now.isoformat(), checks=checks)
+
+
+def _observe_cua_driver_check(root):
+    """Read-only Cua Driver & macOS TCC check; degrades cleanly if module isn't packaged yet."""
+    try:
+        from .cua_driver_bundle import diagnose_cua_driver
+    except ModuleNotFoundError:
+        return _check('unverified', 'cua_driver_bundle_module_not_packaged')
+    try:
+        diag = diagnose_cua_driver(mimi_root=root, probe_mcp=False, run_driver_doctor=False)
+    except Exception as exc:
+        return _check('unavailable', 'cua_driver_probe_failed', error_type=type(exc).__name__)
+    perms = diag.get('permissions') if isinstance(diag.get('permissions'), dict) else {}
+    return _check(
+        diag.get('state', 'unknown'),
+        diag.get('reason', 'cua_driver_unknown'),
+        platform_key=diag.get('platform_key'),
+        support_tier=diag.get('support_tier'),
+        pinned_version=diag.get('pinned_version'),
+        installed_version=diag.get('installed_version'),
+        binary=(diag.get('resolution') or {}).get('binary'),
+        resolution_source=(diag.get('resolution') or {}).get('source'),
+        accessibility=perms.get('accessibility'),
+        screen_recording=perms.get('screen_recording'),
+        recovery=diag.get('recovery') or [],
+    )
+
+
+def observe_cua_driver(root, *, probe_mcp=True, run_driver_doctor=True):
+    """Detailed read-only Cua Driver + macOS TCC diagnosis with guided recovery."""
+    from .cua_driver_bundle import diagnose_cua_driver
+    return diagnose_cua_driver(
+        mimi_root=safe_path(root),
+        probe_mcp=probe_mcp,
+        run_driver_doctor=run_driver_doctor,
+    )

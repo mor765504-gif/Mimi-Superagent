@@ -5,12 +5,12 @@ import argparse
 
 EDITS = {
  'agent/turn_request_assembly.py': [(
-    '    # Build the request-local cache sections LAST, after every transcript mutation;',
-    '    # mimi-input-v1: retain pending requirements after context selection.\n'
+    '    _cross_protocol = agent.api_mode != "codex_responses"\n',
+    '    # mimi-input-v1: inject pending requirements BEFORE role-merge & surrogate sanitization.\n'
     '    _mimi_input = getattr(agent, "_mimi_input_bridge", None)\n'
     '    if _mimi_input is not None:\n'
     '        _mimi_input.prepare_request(agent, api_messages)\n\n'
-    '    # Build the request-local cache sections LAST, after every transcript mutation;')],
+    '    _cross_protocol = agent.api_mode != "codex_responses"\n')],
  'agent/turn_api_call.py': [(
     '    def _perform_api_call(next_api_kwargs):\n',
     '    # mimi-input-v1: observe only the payload actually passed through middleware.\n'

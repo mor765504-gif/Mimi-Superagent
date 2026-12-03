@@ -69,6 +69,20 @@ class CoreBlockRepository:
         self._closed = False
         self._authorities = {}
         self._scope_epochs = {}
+        self.commerce_verifier = None
+
+    def _commerce_render_args(self, identity):
+        if not callable(self.commerce_verifier):
+            return {}
+        extra = self.commerce_verifier(identity) or {}
+        out = {}
+        if isinstance(extra.get('secret_key'), str) and extra['secret_key']:
+            out['secret_key'] = extra['secret_key']
+        if isinstance(extra.get('host_orders'), dict):
+            out['host_orders'] = extra['host_orders']
+        if extra.get('trusted_handoff') is True:
+            out['trusted_handoff'] = True
+        return out
 
     def _verify(self, record, identity):
         if record.get('native_identity') != 'verified' or record.get('message_id') is None:
@@ -370,7 +384,8 @@ class CoreBlockRepository:
             seed = {**facts, 'blocks': record.get('blocks', []) if record and record.get('content') == facts['content'] else []}
             try:
                 rendered = self.renderer.call({'operation': 'event', 'record': seed,
-                    'event': {'name': 'projection.materialize', 'payload': {}}})
+                    'event': {'name': 'projection.materialize', 'payload': {}},
+                    **self._commerce_render_args(identity)})
                 if not isinstance(rendered, dict):
                     raise BlockError('INVALID_RENDERER_RESPONSE', 'Projection returned no record', 502)
                 projection['status'] = 'invalid' if any(not b.get('valid') for b in rendered['blocks']) else 'ready'
@@ -513,7 +528,8 @@ class CoreBlockRepository:
             raise BlockError('BLOCK_NOT_FOUND', 'UI block not found', 404)
         if type(payload.get('expected_version')) is not int or payload['expected_version'] != block['state_revision']:
             raise BlockError('VERSION_CONFLICT', 'UI state revision conflict', 409)
-        updated = self.renderer.call({'operation': 'control', 'record': record, 'control': payload})
+        updated = self.renderer.call({'operation': 'control', 'record': record, 'control': payload,
+                                        **self._commerce_render_args(identity)})
         self._verify(updated, identity)
         with self._lifecycle, self._hold_authority(fence, identity, payload['session_id']), self._transaction():
             self._check_lifecycle(scope, epoch)

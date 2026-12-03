@@ -131,6 +131,7 @@ test('W09 SEAM-04 Capability Center lifecycle: zero startup fetches, on-demand o
       httpCalls.push({ path, opts });
       if (path.startsWith('/api/features/capabilities/catalog')) {
         return {
+          disabled_provider_ids: [],
           entries: buildCapabilityCatalog(path.includes('preset=global') ? 'global' : 'cn', {
             runtimeVerifications: { wecom: true, tencent_docs: false },
             authStatuses: { wecom: { state: 'AUTHORIZED', receipt_ref: 'wecom-1' } },
@@ -143,6 +144,7 @@ test('W09 SEAM-04 Capability Center lifecycle: zero startup fetches, on-demand o
       if (path === '/api/features/capabilities/auth/revoke') {
         return { connection: { state: 'REVOKED', receipt_ref: 'wecom-1' } };
       }
+      if (path.endsWith('/toggle')) return opts.body;
       return {};
     },
   };
@@ -158,10 +160,13 @@ test('W09 SEAM-04 Capability Center lifecycle: zero startup fetches, on-demand o
     assert.equal(httpCalls.length, 0);
     assert.equal(center.snapshot().queue.some(q => q.id === 'tencent_docs'), true);
 
-    // Opening triggers catalog fetch and renders 5-col grid markup
+    // Opening triggers lazy on-demand catalog fetch (plus embedded plugins/ext-apps panel reads)
     center.open('cn');
     await new Promise(r => setImmediate(r));
-    assert.equal(httpCalls.length, 1);
+    const requests = httpCalls.map(call => call.path);
+    const catalogPath = '/api/features/capabilities/catalog?preset=cn&region=CN&q=&include_unavailable=0';
+    assert.deepEqual(requests.filter(path => path.startsWith('/api/features/capabilities/')), [catalogPath]);
+    assert.equal(requests.every(path => path === catalogPath || path.startsWith('/api/features/plugins/')), true);
     assert.equal(center.snapshot().entries.find(e => e.id === 'wecom').availability, 'READY');
     assert.equal(center.snapshot().entries.find(e => e.id === 'tencent_docs').availability, 'UNVERIFIED');
 
@@ -175,9 +180,240 @@ test('W09 SEAM-04 Capability Center lifecycle: zero startup fetches, on-demand o
     assert.equal(wecomAfterRevoke.availability, 'AUTH_REQUIRED');
     assert.equal(wecomAfterRevoke.connection.receipt_ref, 'wecom-1');
 
-    // Disable immediately marks provider DISABLED
+    // The acknowledged preference does not claim to disable runtime access.
     await center.toggleProviderEnabled('tencent_docs');
-    assert.equal(center.snapshot().entries.find(e => e.id === 'tencent_docs').availability, 'DISABLED');
+    assert.deepEqual(center.snapshot().disabled, ['tencent_docs']);
+    assert.equal(center.snapshot().entries.find(e => e.id === 'tencent_docs').availability, 'READY');
+  } finally {
+    center.dispose();
+  }
+});
+
+test('Capability Center searches one regional catalog and opens a write-only credential form', async () => {
+  const { root, doc, listeners } = createMinimalModalDom();
+  doc.documentElement.lang = 'en';
+  const requests = [];
+  const connected = {
+    id: 'example-keyed', name: 'Keyed service', auth_mode: 'api_key', state: 'WAIT_AUTH',
+    mcp: { connectable: true, bound: false, state: 'WAIT_AUTH' },
+  };
+  const center = mountCapabilityCenter({
+    root,
+    http: async path => {
+      if (!path.startsWith('/api/features/capabilities/catalog')) return { plugins: [] };
+      const params = new URL(path, 'http://localhost').searchParams;
+      requests.push(Object.fromEntries(params));
+      return {
+        region: params.get('region'), custom_mcp_available: true,
+        entries: [
+          connected,
+          ...(params.get('include_unavailable') === '1' ? [
+            { id: 'elsewhere', name: 'Elsewhere', region_available: false, state: 'UNAVAILABLE' },
+          ] : []),
+        ],
+      };
+    },
+  });
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  try {
+    center.open();
+    await tick();
+    const dialog = doc.body.children[0];
+    assert.match(dialog.innerHTML, /Show unavailable in my region/);
+    for (const region of ['CN', 'HK', 'US', 'KR', 'SG', 'GLOBAL']) {
+      assert.match(dialog.innerHTML, new RegExp(`value="${region}"`));
+    }
+    assert.doesNotMatch(dialog.innerHTML, /data-cap-preset/);
+    assert.deepEqual(center.snapshot().entries.map(entry => entry.id), ['example-keyed']);
+
+    listeners.get('change')({ target: {
+      value: 'HK', matches: selector => selector === '[data-capability-region]',
+    } });
+    await tick();
+    assert.equal(requests.at(-1).region, 'HK');
+    listeners.get('change')({ target: {
+      checked: true, matches: selector => selector === '[data-capability-show-unavailable]',
+    } });
+    await tick();
+    assert.equal(requests.at(-1).include_unavailable, '1');
+    assert.match(dialog.innerHTML, /Unavailable in this region/);
+
+    listeners.get('submit')({ preventDefault() {}, target: {
+      elements: { q: { value: 'Keyed service' } },
+      matches: selector => selector === '[data-cap-search-form]',
+    } });
+    await tick();
+    assert.equal(requests.at(-1).q, 'Keyed service');
+
+    listeners.get('click')({ target: {
+      closest: selector => selector === '[data-cap-mcp-open]' ? { dataset: { capMcpOpen: connected.id } } : null,
+    } });
+    assert.match(dialog.innerHTML, /name="api_key" type="password" autocomplete="off"/);
+    assert.doesNotMatch(dialog.innerHTML, /name="api_key"[^>]*value=/);
+    assert.match(dialog.innerHTML, /data-cap-mcp-oauth disabled hidden/);
+  } finally {
+    center.dispose();
+  }
+});
+
+test('Capability Center clears stale disabledIds when later catalog refresh fails and keeps Core disconnect honest as DISABLED', async () => {
+  const { root, doc } = createMinimalModalDom();
+  const toasts = [];
+  let catalogFails = false;
+  let revokeMode = 'core_endpoint';
+  const center = mountCapabilityCenter({
+    root,
+    ui: { toast: message => toasts.push(message) },
+    dispatch: async (_action, payload) => {
+      if (payload?.operation === 'disconnect') {
+        return {
+          status: 'PASS',
+          operation: 'disconnect',
+          third_party_authorization_revoked: false,
+          current: {
+            enabled: false,
+            configured: true,
+            authorized: true,
+            full_ready: false,
+            reason: 'binding_disabled',
+            binding_target: 'library:1',
+          },
+        };
+      }
+      return {};
+    },
+    http: async (path, opts) => {
+      if (path.startsWith('/api/features/capabilities/catalog')) {
+        if (catalogFails) {
+          const err = new Error('catalog unavailable');
+          err.status = 500;
+          throw err;
+        }
+        return {
+          disabled_provider_ids: ['wecom'],
+          entries: buildCapabilityCatalog(path.includes('preset=global') ? 'global' : 'cn', {
+            runtimeVerifications: { wecom: true, zotero: true },
+            authStatuses: {
+              wecom: { state: 'AUTHORIZED', receipt_ref: 'wecom-1' },
+              zotero: { state: 'AUTHORIZED', receipt_ref: 'library:1' },
+            },
+          }),
+        };
+      }
+      if (path === '/api/features/capabilities/auth/revoke') {
+        if (revokeMode === 'core_endpoint') {
+          return {
+            status: 'PASS',
+            operation: 'disconnect',
+            third_party_authorization_revoked: false,
+            connection: {
+              provider_id: opts.body.provider_id,
+              state: 'DISABLED',
+              receipt_ref: 'library:1',
+              reason: 'binding_disabled',
+            },
+          };
+        }
+        const err = new Error('not implemented');
+        err.status = 501;
+        throw err;
+      }
+      return {};
+    },
+  });
+  try {
+    center.open('cn');
+    await new Promise(r => setImmediate(r));
+    assert.deepEqual(center.snapshot().disabled, ['wecom']);
+
+    // Queue pause must not flip data-connection-state to DISABLED on auth queue rows.
+    center.enqueueAuthRequired({ provider_id: 'wecom', reason: 'AUTH_REQUIRED' });
+    const dialog = doc.body.children.find(n => n.id === 'mimi-capability-center');
+    assert.match(dialog.innerHTML, /data-cap-card="wecom"[^>]*data-connection-state="AUTH_REQUIRED"/);
+    assert.match(dialog.innerHTML, /data-cap-queue-row="wecom"[^>]*data-connection-state="AUTH_REQUIRED"[^>]*data-queue-paused="true"/);
+
+    // Core disconnect via auth/revoke endpoint projects DISABLED (never REVOKED) when third_party_authorization_revoked === false
+    center.selectProvider('zotero');
+    await center.revokeProvider('zotero');
+    assert.equal(center.snapshot().entries.find(e => e.id === 'zotero').connection.state, 'DISABLED');
+    assert.equal(toasts.some(t => /Authorization revoked|已标记撤权/.test(t)), false);
+    assert.equal(toasts.some(t => /Binding disabled|已停用此绑定/.test(t)), true);
+
+    // Core disconnect fallback (501 -> dispatch disconnect) also projects DISABLED (never REVOKED)
+    toasts.length = 0;
+    revokeMode = 'fallback_501';
+    center.setHostState({ statuses: { zotero: { state: 'AUTHORIZED', receipt_ref: 'library:1' } } });
+    await center.revokeProvider('zotero');
+    assert.equal(center.snapshot().entries.find(e => e.id === 'zotero').connection.state, 'DISABLED');
+    assert.equal(center.snapshot().entries.find(e => e.id === 'zotero').connection.receipt_ref, 'library:1');
+    assert.equal(toasts.some(t => /Authorization revoked|已标记撤权/.test(t)), false);
+    assert.equal(toasts.some(t => /Binding disabled|已停用此绑定/.test(t)), true);
+
+    // Failed later catalog refresh (!queuePrefsAvailable) clears stale disabledIds
+    catalogFails = true;
+    center.close();
+    center.open('global');
+    await new Promise(r => setImmediate(r));
+    assert.deepEqual(center.snapshot().disabled, []);
+  } finally {
+    center.dispose();
+  }
+});
+
+test('Capability Center only updates the setup-queue preference on committed host readback', async () => {
+  const { root, doc } = createMinimalModalDom();
+  const toasts = [];
+  let disabled = ['zotero'];
+  let save = 'malformed';
+  const center = mountCapabilityCenter({
+    root,
+    ui: { toast: message => toasts.push(message) },
+    http: async (path, opts) => {
+      if (path.includes('/catalog?')) return {
+        entries: buildCapabilityCatalog(path.includes('global') ? 'global' : 'cn'),
+        disabled_provider_ids: [...disabled],
+      };
+      if (path.endsWith('/toggle')) {
+        if (save === 'malformed') return { enabled: true };
+        if (save === 'denied') throw new Error('denied');
+        const { provider_id, enabled } = opts.body;
+        disabled = enabled ? [] : [provider_id];
+        return { provider_id, enabled };
+      }
+      return {};
+    },
+  });
+  try {
+    center.open('cn');
+    await new Promise(r => setImmediate(r));
+    assert.deepEqual(center.snapshot().disabled, ['zotero']);
+    assert.equal(center.snapshot().entries.find(x => x.id === 'zotero').availability, 'UNVERIFIED');
+    assert.equal(center.selectProvider('zotero'), false);
+    assert.match(doc.body.children.find(x => x.tagName === 'DIALOG').innerHTML, /不会撤销授权/);
+    await center.toggleProviderEnabled('zotero');
+    assert.deepEqual(center.snapshot().disabled, ['zotero']);
+    assert.ok(toasts.length > 0);
+    save = 'committed';
+    await center.toggleProviderEnabled('zotero');
+    assert.deepEqual(center.snapshot().disabled, []);
+    assert.equal(center.selectProvider('zotero'), true);
+    save = 'denied';
+    await center.toggleProviderEnabled('zotero');
+    assert.deepEqual(center.snapshot().disabled, []);
+    assert.equal(center.snapshot().selected.includes('zotero'), true);
+    disabled = ['zotero'];
+    center.close();
+    center.open('global');
+    await new Promise(r => setImmediate(r));
+    assert.deepEqual(center.snapshot().disabled, ['zotero']);
+    assert.equal(center.snapshot().selected.includes('zotero'), false);
+    // Another window restores the default; explicit host readback clears stale state.
+    disabled = [];
+    center.close();
+    center.open('cn');
+    await new Promise(r => setImmediate(r));
+    assert.deepEqual(center.snapshot().disabled, []);
+    assert.equal(center.selectProvider('zotero'), true);
   } finally {
     center.dispose();
   }
@@ -194,7 +430,7 @@ test('W09 SEAM-05 Browser Handoff UI: login/mfa/payment/captcha prompts, origin 
   // 2. Payload sanitizer strips all secret-bearing keys
   const cleaned = sanitizeHandoffPayload({
     handoff_id: 'ho-sec-1',
-    browser_app: 'ego_lite',
+    browser_app: 'mimi_browser',
     session_id: 's1',
     reason: 'payment',
     target_url_origin: 'https://pay.weixin.qq.com/checkout?card=4111',
@@ -215,7 +451,7 @@ test('W09 SEAM-05 Browser Handoff UI: login/mfa/payment/captcha prompts, origin 
   for (const reason of ['login', 'mfa', 'payment', 'captcha']) {
     const html = renderHandoffCardHTML({ ...cleaned, reason }, { lang: 'zh-CN' });
     assert.ok(html.includes(`data-handoff-reason="${reason}"`));
-    assert.ok(html.includes('EgoLite'));
+    assert.ok(html.includes('Mimi'));
     assert.equal(html.includes('<input'), false, 'Handoff card must never render credential input fields');
   }
 
@@ -264,20 +500,20 @@ test('W09 SEAM-05 Browser Handoff UI: login/mfa/payment/captcha prompts, origin 
   const controller = createBrowserHandoffController(ctx, { requestKey: () => `rk-${++keyCounter}` });
   controller.requestHandoff({
     handoff_id: 'ho-login-1',
-    browser_app: 'ego_lite',
+    browser_app: 'mimi_browser',
     session_id: 's1',
     reason: 'login',
     target_url_origin: 'https://passport.bilibili.com/login',
     status: 'waiting_user',
   });
 
-  assert.equal(controller.activateEgoLite('ho-login-1'), true);
-  assert.equal(activatedApp, 'ego_lite');
+  assert.equal(controller.activateBrowserApp('ho-login-1'), true);
+  assert.equal(activatedApp, 'mimi_browser');
 
-  // Clicking Resume before user finishes login in EgoLite stays in waiting_user
+  // Clicking Resume before user finishes login in Mimi Browser stays in waiting_user
   const stillWaiting = await controller.resumeAfterUserAuth('ho-login-1');
   assert.equal(stillWaiting.status, 'waiting_user');
-  assert.ok(stillWaiting.notice.includes('EgoLite'));
+  assert.ok(stillWaiting.notice.includes('Mimi'));
 
   // Clicking Resume after user finishes login transitions to resumed and triggers chat:refresh
   readyOnServer = true;
@@ -289,7 +525,7 @@ test('W09 SEAM-05 Browser Handoff UI: login/mfa/payment/captcha prompts, origin 
   // Cancel handoff transitions cleanly to cancelled without retrying/submitting
   controller.requestHandoff({
     handoff_id: 'ho-pay-2',
-    browser_app: 'ego_lite',
+    browser_app: 'mimi_browser',
     session_id: 's1',
     reason: 'payment',
     target_url_origin: 'https://checkout.stripe.com/pay/cs_test',

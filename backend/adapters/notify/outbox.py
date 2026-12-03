@@ -14,6 +14,18 @@ import hashlib
 DEFAULT_SPOOL = '/var/spool/assisthub/wecom-outbox'
 MEDIA_LIMITS = {'file': 20 * 1024 * 1024, 'image': 10 * 1024 * 1024}
 MAX_ENVELOPE_BYTES = 1024 * 1024
+DELIVERY_KINDS = frozenset({'final', 'ack', 'progress'})
+_ACK_ONLY_BODIES = frozenset({
+    '收到', '收到。', '收到!', '收到！', '已收到', '已收到。', '已收到！',
+    '好的，收到', '好的,收到', '好的收到', '收到，正在处理', '收到，处理中',
+    'ack', 'ack_only', 'received',
+})
+
+
+def is_ack_only_body(content: str) -> bool:
+    if not isinstance(content, str):
+        return False
+    return ' '.join(content.strip().split()).lower() in _ACK_ONLY_BODIES
 
 
 def envelope_digest(message):
@@ -106,12 +118,18 @@ def validate_message(message: dict) -> None:
         binding = ReleaseBinding(**message['release_binding'])
         if binding.operation != 'deliver' or binding.destination != target:
             raise ValueError('release_destination_mismatch')
+    if 'delivery_kind' in message and message['delivery_kind'] is not None:
+        if not isinstance(message['delivery_kind'], str) or message['delivery_kind'] not in DELIVERY_KINDS:
+            raise ValueError('delivery_kind must be one of final, ack, progress')
     kind, body = message.get('kind'), message.get('body')
     if not isinstance(body, dict):
         raise ValueError('body must be an object')
     if kind == 'markdown':
-        if not isinstance(body.get('content'), str) or len(body['content']) > 4000:
-            raise ValueError('markdown content must be a string of at most 4000 characters')
+        content = body.get('content')
+        if not isinstance(content, str) or not content.strip() or len(content) > 4000:
+            raise ValueError('markdown content must be a non-empty string of at most 4000 characters')
+        if message.get('delivery_kind') == 'final' and is_ack_only_body(content):
+            raise ValueError('final markdown delivery cannot be an ack-only message')
     elif kind == 'template_card':
         if not isinstance(body.get('template_card'), dict) or not body['template_card']:
             raise ValueError('template_card must be a non-empty object')
@@ -144,7 +162,7 @@ class WecomOutboxNotifier:
         return scoped
 
     def _enqueue(self, kind: str, body: dict, to: str, dedupe_key: str | None,
-                 after: str | None, sensitive: bool) -> str:
+                 after: str | None, sensitive: bool, delivery_kind: str | None = None) -> str:
         if not isinstance(sensitive, bool):
             raise ValueError('sensitive must be a boolean')
         message: dict[str, Any] = {
@@ -155,6 +173,8 @@ class WecomOutboxNotifier:
             message['after'] = after
         if sensitive:
             message['sensitive'] = True
+        if delivery_kind is not None:
+            message['delivery_kind'] = delivery_kind
         release = getattr(self, '_release', None)
         if release is not None:
             binding, journal = release
@@ -167,8 +187,8 @@ class WecomOutboxNotifier:
         atomic_json(self.spool_dir, self.spool_dir / 'new' / f"{message['id']}.json", message)
         return message['id']
 
-    def send_markdown(self, content, *, to='owner', dedupe_key=None, after=None, sensitive=False):
-        return self._enqueue('markdown', {'content':content}, to, dedupe_key, after, sensitive)
+    def send_markdown(self, content, *, to='owner', dedupe_key=None, after=None, sensitive=False, delivery_kind=None):
+        return self._enqueue('markdown', {'content':content}, to, dedupe_key, after, sensitive, delivery_kind=delivery_kind)
 
     def send_card(self, template_card, *, to='owner', dedupe_key=None, after=None, sensitive=False):
         return self._enqueue('template_card', {'template_card':template_card}, to, dedupe_key, after, sensitive)

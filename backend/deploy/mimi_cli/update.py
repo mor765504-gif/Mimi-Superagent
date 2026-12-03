@@ -521,3 +521,63 @@ def update(root, config_path, backup_dir, *, synthetic_core=False,
     except (OSError,ValueError,RuntimeError,sqlite3.Error,subprocess.SubprocessError) as exc:
         report.update(state='failed',reason=str(exc) if isinstance(exc,ValueError) and str(exc).replace('_','').isalnum() else type(exc).__name__)
         return report
+
+
+def update_cua_driver(root, *, archive_path=None, version=None, expected_sha256=None,
+                      download_url=None, allow_unsigned_test=False, allow_unverified_sha256=False):
+    """Upgrade Mimi's isolated Cua Driver under the install fence without touching user data."""
+    from .cua_driver_bundle import upgrade_bundle
+    root = _root(root)
+    with install_fence(root):
+        return upgrade_bundle(
+            root/'runtime',
+            archive_path=archive_path,
+            version=version,
+            expected_sha256=expected_sha256,
+            download_url=download_url,
+            allow_unsigned_test=allow_unsigned_test,
+            allow_unverified_sha256=allow_unverified_sha256,
+        )
+
+
+def rollback_cua_driver(root, *, target_version=None, allow_unsigned_test=False):
+    """Roll back Mimi's isolated Cua Driver to its preserved prior release under the install fence."""
+    from .cua_driver_bundle import rollback_bundle
+    root = _root(root)
+    with install_fence(root):
+        return rollback_bundle(
+            root/'runtime',
+            target_version=target_version,
+            allow_unsigned_test=allow_unsigned_test,
+        )
+
+
+def ota_apply_update(install_root, *, repo_urls, channel='alpha', platform=None,
+                     arch=None, instance_id=None, proxy_url=None, manual=False,
+                     now=None):
+    """Thin TUF-verified OTA update hook delegating to :mod:`deploy.mimi_cli.ota_client`."""
+    from .ota_client import OtaClient
+    client = OtaClient(
+        install_root=install_root,
+        repo_urls=repo_urls,
+        channel=channel,
+        platform=platform,
+        arch=arch,
+        instance_id=instance_id,
+        proxy_url=proxy_url,
+    )
+    return client.apply_update(manual=manual, now=now)
+
+
+def ota_recover_interrupted(install_root, *, repo_urls, channel='alpha',
+                          platform=None, arch=None):
+    """Thin crash-recovery hook delegating to :mod:`deploy.mimi_cli.ota_client`."""
+    from .ota_client import OtaClient
+    client = OtaClient(
+        install_root=install_root,
+        repo_urls=repo_urls,
+        channel=channel,
+        platform=platform,
+        arch=arch,
+    )
+    return client.recover_interrupted_update()

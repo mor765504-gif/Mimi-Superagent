@@ -3,6 +3,7 @@
 The HTTP host is responsible for authentication and same-origin checks before
 calling this module. The provider credential is never returned to that host.
 """
+from datetime import datetime, timezone
 import hashlib
 import fcntl
 import json
@@ -10,6 +11,7 @@ import os
 from pathlib import Path
 import secrets
 import stat
+import threading
 
 
 OFFICIAL_PROVIDER = 'deepseek'
@@ -449,3 +451,421 @@ class Onboarding:
             os.replace(tmp, path)
         finally:
             tmp.unlink(missing_ok=True)
+
+
+# --- BZ02: First-Run Service Mode, Environment Probe, Offline BYOK & Lossless Switching ---
+
+SERVICE_MODES = ('official_t0', 'byok', 'self_hosted')
+HOST_MODES = ('local', 'remote')
+
+SERVICE_MODE_CATALOG = (
+    {
+        'service_mode': 'official_t0',
+        'label': '使用秘秘官方服务',
+        'host_modes': ['local', 'remote'],
+        'requires_invite_code': False,
+        'requires_official_account': True,
+        'is_commercial': True,
+        'disclosure': '官方T0付费服务',
+    },
+    {
+        'service_mode': 'byok',
+        'label': '使用自己的模型',
+        'host_modes': ['local', 'remote'],
+        'requires_invite_code': False,
+        'requires_official_account': False,
+        'is_commercial': False,
+        'supports_offline_local': True,
+    },
+    {
+        'service_mode': 'self_hosted',
+        'label': '连接自部署秘秘',
+        'host_modes': ['remote'],
+        'requires_invite_code': False,
+        'requires_official_account': False,
+        'is_commercial': False,
+        'supports_offline_local': False,
+    },
+)
+
+
+def _utc_now_iso():
+    return datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
+
+
+class FirstRunFlow:
+    """BZ02 first-run service picker, environment/security probe, offline BYOK & lossless route switcher."""
+
+    SCHEMA = 'mimi-first-run-flow/1'
+
+    def __init__(self, state_root, *, official_services_store=None):
+        self.root = Path(state_root)
+        self.root.mkdir(parents=True, exist_ok=True)
+        st = self.root.lstat()
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+            raise ValueError('state_root_must_be_private_and_owned')
+        if st.st_mode & 0o077:
+            os.chmod(self.root, 0o700)
+        self.root = self.root.resolve(strict=True)
+        self.state_path = self.root / 'first_run_flow.json'
+        self._official_store = official_services_store
+        self._lock = threading.RLock()
+        self._state = self._default_state()
+        if self.state_path.exists():
+            self._load_locked()
+        else:
+            self._persist_locked()
+
+    @classmethod
+    def _default_state(cls):
+        return {
+            'schema': cls.SCHEMA,
+            'configured': False,
+            'active_route': None,
+            'skipped_optional_steps': {'imports': True, 'mcp': True, 'memory': True},
+            'requires_engineering_path': False,
+            'last_probe': None,
+            'task_ids': [],
+            'history_refs': [],
+            'local_entitlements': ['byok_local', 'self_hosted_remote'],
+            'auth_state': {
+                'official_logged_in': False,
+                'official_status': 'logged_out',
+                'has_balance_or_quota': False,
+                'local_device_paired': True,
+            },
+            'route_history': [],
+            'updated_at': _utc_now_iso(),
+        }
+
+    def _load_locked(self):
+        st = self.state_path.lstat()
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or (st.st_mode & 0o077):
+            raise ValueError('private_first_run_state_required')
+        loaded = json.loads(self.state_path.read_text(encoding='utf-8'))
+        if not isinstance(loaded, dict) or loaded.get('schema') != self.SCHEMA:
+            raise ValueError('unsupported_first_run_schema')
+        base = self._default_state()
+        base.update(loaded)
+        self._state = base
+
+    def _persist_locked(self):
+        self._state['updated_at'] = _utc_now_iso()
+        raw = (json.dumps(self._state, indent=2, sort_keys=True, ensure_ascii=False) + '\n').encode('utf-8')
+        Onboarding._atomic_private(self.state_path, raw)
+
+    def _read_official_presentation(self):
+        if self._official_store is not None:
+            return self._official_store.get_surface_presentation(
+                'first_run_service_picker',
+                existing_t0_user=(self._state.get('active_route') or {}).get('service_mode') == 'official_t0',
+            )
+        official_json = self.root / 'official_services.json'
+        if official_json.is_file():
+            try:
+                from .official_services import OfficialServicesConfigStore
+                store = OfficialServicesConfigStore(self.root)
+                return store.get_surface_presentation(
+                    'first_run_service_picker',
+                    existing_t0_user=(self._state.get('active_route') or {}).get('service_mode') == 'official_t0',
+                )
+            except Exception:
+                pass
+        return {
+            'surface': 'first_run_service_picker',
+            'allowed': True,
+            'show_official_t0_promo': True,
+            'pure_mode_enabled': False,
+        }
+
+    def get_options(self):
+        """Return first-run service choices, respecting OfficialServicesConfigStore / Pure mode."""
+        with self._lock:
+            pres = self._read_official_presentation()
+            show_promo = bool(pres.get('show_official_t0_promo', True))
+            options = []
+            for entry in SERVICE_MODE_CATALOG:
+                item = dict(entry)
+                if item['service_mode'] == 'official_t0':
+                    item['recommended'] = show_promo
+                    item['promo_visible'] = show_promo
+                else:
+                    item['recommended'] = True
+                    item['promo_visible'] = False
+                options.append(item)
+            return {
+                'options': options,
+                'requires_engineering_path': False,
+                'invite_code_required_for_byok': False,
+                'invite_code_required_for_self_hosted': False,
+                'pure_mode_enabled': bool(pres.get('pure_mode_enabled', False)),
+            }
+
+    def probe_environment(
+        self,
+        *,
+        central_network_reachable=True,
+        local_model_endpoint_reachable=True,
+        remote_host_reachable=False,
+        remote_security_verified=False,
+        probe_callback=None,
+    ):
+        """Automatically probe configuration, connectivity, and security boundaries."""
+        if probe_callback is not None:
+            custom = dict(probe_callback())
+            central_network_reachable = bool(custom.get('central_network_reachable', central_network_reachable))
+            local_model_endpoint_reachable = bool(
+                custom.get('local_model_endpoint_reachable', local_model_endpoint_reachable)
+            )
+            remote_host_reachable = bool(custom.get('remote_host_reachable', remote_host_reachable))
+            remote_security_verified = bool(custom.get('remote_security_verified', remote_security_verified))
+
+        st = self.root.lstat()
+        state_root_private = bool(stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and (st.st_mode & 0o077) == 0)
+        with self._lock:
+            active = self._state.get('active_route') or {}
+            has_local_byok = (
+                active.get('service_mode') == 'byok' and active.get('host_mode') == 'local'
+            ) or (self.root / 'config.json').is_file()
+            probe = {
+                'state_root_private': state_root_private,
+                'requires_engineering_path': False,
+                'central_network_reachable': bool(central_network_reachable),
+                'local_model_endpoint_reachable': bool(local_model_endpoint_reachable),
+                'remote_host_reachable': bool(remote_host_reachable),
+                'remote_security_verified': bool(remote_security_verified),
+                'offline_local_byok_allowed': bool(local_model_endpoint_reachable or has_local_byok),
+                'offline_official_t0_bypass_allowed': False,
+                'probed_at': _utc_now_iso(),
+            }
+            self._state['last_probe'] = probe
+            self._persist_locked()
+            return dict(probe)
+
+    def select_mode(
+        self,
+        service_mode,
+        host_mode=None,
+        *,
+        provider=None,
+        model=None,
+        workspace=None,
+        remote_endpoint=None,
+        has_official_account=False,
+        has_official_balance_or_quota=False,
+        skip_optional_imports=True,
+        skip_mcp=True,
+        skip_memory=True,
+        invite_code=None,
+    ):
+        """Select first-run service and host mode without requiring invite codes or engineering paths."""
+        if service_mode not in SERVICE_MODES:
+            raise ValueError(f'unsupported_service_mode:{service_mode}')
+        resolved_host = host_mode or ('remote' if service_mode == 'self_hosted' else 'local')
+        if resolved_host not in HOST_MODES:
+            raise ValueError(f'unsupported_host_mode:{resolved_host}')
+        if service_mode == 'self_hosted' and resolved_host != 'remote':
+            raise ValueError('self_hosted_requires_remote_host')
+        if service_mode == 'self_hosted' and (not isinstance(remote_endpoint, str) or not remote_endpoint.strip()):
+            raise ValueError('self_hosted_remote_endpoint_required')
+
+        if workspace is None:
+            ws_path = self.root / 'workspace'
+            ws_path.mkdir(mode=0o700, exist_ok=True)
+        else:
+            ws_path = Path(workspace).expanduser().resolve(strict=True)
+            if not ws_path.is_dir():
+                raise ValueError('workspace_must_be_directory')
+
+        if service_mode == 'official_t0':
+            eff_provider = OFFICIAL_PROVIDER
+            eff_model = OFFICIAL_MODEL
+            ready = bool(has_official_account and has_official_balance_or_quota)
+            status = 'ready' if ready else 'auth_or_quota_required'
+        elif service_mode == 'byok':
+            eff_provider = (provider or 'openai').strip()
+            eff_model = (model or 'gpt-4o-mini').strip()
+            ready = True
+            status = 'ready'
+        else:
+            eff_provider = (provider or 'self_hosted').strip()
+            eff_model = (model or 'custom').strip()
+            ready = True
+            status = 'ready'
+
+        route = {
+            'service_mode': service_mode,
+            'host_mode': resolved_host,
+            'provider': eff_provider,
+            'model': eff_model,
+            'workspace': str(ws_path),
+            'remote_endpoint': remote_endpoint.strip() if isinstance(remote_endpoint, str) and remote_endpoint.strip() else None,
+        }
+
+        with self._lock:
+            self._state['configured'] = ready
+            self._state['active_route'] = route
+            self._state['skipped_optional_steps'] = {
+                'imports': bool(skip_optional_imports),
+                'mcp': bool(skip_mcp),
+                'memory': bool(skip_memory),
+            }
+            self._state['auth_state']['official_logged_in'] = bool(has_official_account)
+            self._state['auth_state']['official_status'] = 'logged_in' if has_official_account else 'logged_out'
+            self._state['auth_state']['has_balance_or_quota'] = bool(has_official_balance_or_quota)
+            self._state['route_history'].append({**route, 'at': _utc_now_iso()})
+            self._persist_locked()
+
+        return {
+            'status': status,
+            'configured': ready,
+            'route': dict(route),
+            'invite_code_used': invite_code,
+            'invite_code_required': False,
+            'requires_engineering_path': False,
+            'skipped_optional_steps': dict(self._state['skipped_optional_steps']),
+        }
+
+    def can_run_offline(self):
+        """Determine whether the configured route can operate without central network."""
+        with self._lock:
+            route = self._state.get('active_route')
+            if not route:
+                return {'allowed': False, 'reason': 'not_configured', 'bypasses_commercial_quota': False}
+            if route['service_mode'] == 'official_t0':
+                return {
+                    'allowed': False,
+                    'reason': 'offline_cannot_bypass_official_t0_quota',
+                    'bypasses_commercial_quota': False,
+                }
+            if route['host_mode'] == 'remote':
+                return {
+                    'allowed': False,
+                    'reason': 'remote_host_requires_connectivity',
+                    'bypasses_commercial_quota': False,
+                }
+            return {
+                'allowed': True,
+                'service_mode': route['service_mode'],
+                'host_mode': route['host_mode'],
+                'bypasses_commercial_quota': False,
+            }
+
+    def record_task_and_history(self, *, task_id=None, history_ref=None, local_entitlement=None):
+        """Attach task IDs, history references, or local entitlements to verify lossless transitions."""
+        with self._lock:
+            if task_id and task_id not in self._state['task_ids']:
+                self._state['task_ids'].append(task_id)
+            if history_ref and history_ref not in self._state['history_refs']:
+                self._state['history_refs'].append(history_ref)
+            if local_entitlement and local_entitlement not in self._state['local_entitlements']:
+                self._state['local_entitlements'].append(local_entitlement)
+            self._persist_locked()
+            return self.get_state_snapshot()
+
+    def on_official_auth_event(self, event):
+        """Handle official account login/logout/failure/recovery without affecting local entitlements."""
+        if event not in ('login', 'logout', 'auth_failed', 'recovered'):
+            raise ValueError(f'unsupported_auth_event:{event}')
+        with self._lock:
+            auth = self._state['auth_state']
+            if event in ('login', 'recovered'):
+                auth['official_logged_in'] = True
+                auth['official_status'] = 'logged_in'
+            elif event == 'logout':
+                auth['official_logged_in'] = False
+                auth['official_status'] = 'logged_out'
+            elif event == 'auth_failed':
+                auth['official_logged_in'] = False
+                auth['official_status'] = 'auth_failed'
+            # Local entitlements, tasks, and history are NEVER cleared on official auth changes.
+            self._persist_locked()
+            return self.get_state_snapshot()
+
+    def switch_route(
+        self,
+        *,
+        service_mode=None,
+        host_mode=None,
+        provider=None,
+        model=None,
+        remote_endpoint=None,
+        explicit_user_confirmation=False,
+    ):
+        """Losslessly switch model or host mode; NEVER silently switches to paid Official T0."""
+        with self._lock:
+            current = self._state.get('active_route')
+            if not current:
+                raise ValueError('first_run_mode_not_selected')
+            target_service = service_mode or current['service_mode']
+            if target_service not in SERVICE_MODES:
+                raise ValueError(f'unsupported_service_mode:{target_service}')
+            target_host = host_mode or ('remote' if target_service == 'self_hosted' else current['host_mode'])
+            if target_host not in HOST_MODES:
+                raise ValueError(f'unsupported_host_mode:{target_host}')
+            if target_service == 'self_hosted' and target_host != 'remote':
+                raise ValueError('self_hosted_requires_remote_host')
+
+            target_provider = (provider or current['provider']).strip()
+            target_model = (model or current['model']).strip()
+            entering_official_t0 = (
+                (current['service_mode'] != 'official_t0' and target_service == 'official_t0')
+                or (
+                    current['service_mode'] != 'official_t0'
+                    and target_provider == OFFICIAL_PROVIDER
+                    and target_model == OFFICIAL_MODEL
+                )
+            )
+            if entering_official_t0 and not explicit_user_confirmation:
+                raise ValueError('explicit_user_confirmation_required_for_paid_official_t0')
+
+            if target_service == 'official_t0':
+                target_provider = OFFICIAL_PROVIDER
+                target_model = OFFICIAL_MODEL
+
+            updated = {
+                'service_mode': target_service,
+                'host_mode': target_host,
+                'provider': target_provider,
+                'model': target_model,
+                'workspace': current['workspace'],
+                'remote_endpoint': (
+                    remote_endpoint.strip()
+                    if isinstance(remote_endpoint, str) and remote_endpoint.strip()
+                    else current.get('remote_endpoint')
+                ),
+            }
+            self._state['active_route'] = updated
+            self._state['route_history'].append({**updated, 'at': _utc_now_iso()})
+            self._persist_locked()
+            return {
+                'route': dict(updated),
+                'task_ids_preserved': list(self._state['task_ids']),
+                'history_refs_preserved': list(self._state['history_refs']),
+                'local_entitlements_preserved': list(self._state['local_entitlements']),
+                'auth_state': dict(self._state['auth_state']),
+            }
+
+    def get_post_setup_migration_shortcut(self):
+        """Return first-run Import & Migration shortcut ONLY AFTER model & execution env config."""
+        with self._lock:
+            configured = bool(self._state.get('configured'))
+            route = self._state.get('active_route') or {}
+            has_model = bool(route.get('provider') and route.get('model'))
+            has_env = bool(route.get('host_mode') and route.get('workspace'))
+            available = configured and has_model and has_env
+            return {
+                'available': available,
+                'reason': None if available else 'model_and_environment_configuration_required',
+                'label': '导入与迁移',
+                'label_en': 'Import and Migration',
+                'subtitle': 'ChatGPT、Claude、Gemini 及其他智能体',
+                'subtitle_en': 'ChatGPT, Claude, Gemini and other agents',
+                'canonical_route': 'settings.personalization.import_and_migration',
+                'component': 'personal_migration',
+            }
+
+    def get_state_snapshot(self):
+        with self._lock:
+            return json.loads(json.dumps(self._state))
+

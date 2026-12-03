@@ -31,3 +31,139 @@ test('198 later mismatched frame removes old image and blocks clicks',async()=>{
 
 test('language switch preserves key draft, controls and pending lease without requests',async()=>{const f=fixture();const d=f.root.ownerDocument;f.root.children[7].value='draft';const before=f.calls.length,input=f.root.children[7];d.documentElement.lang='en';d.events['mimi:language']();assert.equal(f.root.children[7],input);assert.equal(input.value,'draft');assert.equal(f.calls.length,before);assert.equal(f.root.children[1].textContent,'Open preview');d.documentElement.lang='zh';d.events['mimi:language']();assert.equal(f.root.children[1].textContent,'打开预览');f.dispose();assert.equal(d.events['mimi:language'],undefined)});
 test('browser status failure is localized without changing backend diagnostic',async()=>{const f=fixture();f.root.children[1].click();await tick();f.port.status=async()=>{throw Error('synthetic backend detail')};f.root.children[6].click();await tick();const heading=f.root.children[0];assert.match(heading.textContent,/未确认/);assert.match(heading.textContent,/synthetic backend detail/);const before=f.calls.length;f.root.ownerDocument.documentElement.lang='en';f.root.ownerDocument.events['mimi:language']();assert.match(heading.textContent,/Unknown/);assert.match(heading.textContent,/Error detail \(original\): synthetic backend detail/);assert.equal(f.calls.length,before);f.dispose()});
+test('WP-1E preserves root.children[0..10], sets semantic classes, brwState/brwMore datasets, and openBrowserPreview',async()=>{
+ const {openBrowserPreview}=await import('../../../../web/shared/browser_runtime/preview.js');
+ const calls=[];
+ class RichEl{
+  constructor(tag,doc){this.tagName=tag.toUpperCase();this.ownerDocument=doc;this.children=[];this.listeners={};this.style={};this.disabled=false;this.value='';this.dataset={};this.attributes={};this._classes=new Set();this.classList={add:(...xs)=>xs.forEach(x=>this._classes.add(x)),contains:x=>this._classes.has(x)};}
+  set className(v){this._className=v;this._classes=new Set(String(v).split(/\s+/).filter(Boolean));}
+  get className(){return [...this._classes].join(' ');}
+  append(...x){this.children.push(...x)}
+  replaceChildren(...x){this.children=x}
+  setAttribute(k,v){this.attributes[k]=String(v)}
+  getAttribute(k){return this.attributes[k]??null}
+  removeAttribute(k){delete this[k];delete this.attributes[k]}
+  addEventListener(k,f){this.listeners[k]=f}
+  removeEventListener(k){delete this.listeners[k]}
+  getBoundingClientRect(){return {left:0,top:0,width:200,height:100}}
+  click(e={}){if(!this.disabled)this.listeners.click?.(e)}
+ }
+ const doc={documentElement:{lang:'zh'},events:{},addEventListener(k,f){this.events[k]=f},removeEventListener(k){delete this.events[k]}};
+ doc.createElement=tag=>new RichEl(tag,doc);
+ doc.createElementNS=(_ns,tag)=>new RichEl(tag,doc);
+ doc.defaultView={Blob,URL:{createObjectURL:()=>'blob:wp1e',revokeObjectURL(){}},setInterval:()=>1,clearInterval(){}};
+ const root=new RichEl('div',doc);
+ let cur=state(1,'agent');
+ const port={
+  open:async()=>{calls.push('open');return cur},
+  frame:async()=>({state:cur,bytes:new Uint8Array([1])}),
+  takeover:async()=>cur=state(2,'self'),
+  release:async()=>cur=state(3,'agent'),
+  status:async()=>cur,
+  renew:async()=>cur,
+  input:async()=>cur,
+  disconnect:async()=>({released:true}),
+ };
+ const dispose=mountBrowser(root,{port});
+ assert.equal(root.classList.contains('brw-preview-root'),true);
+ assert.deepEqual(root.children.slice(0,10).map(el=>el.className),[
+  'brw-heading','brw-btn-open','brw-btn-close','brw-btn-refresh','brw-btn-take',
+  'brw-btn-release','brw-btn-check','brw-key-input','brw-btn-key','brw-canvas'
+ ]);
+ assert.equal(root.children[10].tagName,'CANVAS');
+ const more=root.children[11];
+ assert.equal(more.className,'brw-btn-more');
+ assert.equal(more.type,'button');
+ assert.equal(more.textContent,'···');
+ assert.equal(more.getAttribute('aria-expanded'),'false');
+ assert.equal(more.getAttribute('aria-label'),'更多浏览器操作');
+ doc.documentElement.lang='en';doc.events['mimi:language']();
+ assert.equal(more.getAttribute('aria-label'),'More browser controls');
+ assert.equal(root.dataset.brwState,'closed');
+ assert.equal(root.dataset.brwMore,'false');
+ more.click();
+ assert.equal(root.dataset.brwMore,'true');
+ assert.equal(more.getAttribute('aria-expanded'),'true');
+ more.click();
+ assert.equal(root.dataset.brwMore,'false');
+ assert.equal(more.getAttribute('aria-expanded'),'false');
+ assert.equal(openBrowserPreview(root),true);
+ await tick();await tick();
+ assert.deepEqual(calls,['open']);
+ assert.equal(root.dataset.brwState,'agent');
+ root.children[4].click();await tick();
+ assert.equal(root.dataset.brwState,'self');
+ root.children[5].click();await tick();
+ assert.equal(root.dataset.brwState,'agent');
+ root.children[2].click();await tick();
+ assert.equal(root.dataset.brwState,'closed');
+ dispose();
+ assert.equal(root.__mimiBrowserOpen,undefined);
+});
+
+test('multi-char input sends type_text, named/chord keys send key, and bounded settle + autoRefreshMs polling work cleanly',async()=>{
+ const calls=[],timeouts=new Map();let nextTimeout=0;
+ class E{constructor(doc){this.ownerDocument=doc;this.children=[];this.listeners={};this.style={};this.disabled=false;this.value='';this.dataset={};this.attributes={};this._classes=new Set();this.classList={add:(...xs)=>xs.forEach(x=>this._classes.add(x)),contains:x=>this._classes.has(x)};}append(...x){this.children.push(...x)}replaceChildren(...x){this.children=x}setAttribute(k,v){this.attributes[k]=String(v)}removeAttribute(k){delete this[k];delete this.attributes[k]}addEventListener(k,f){this.listeners[k]=f}removeEventListener(k){delete this.listeners[k]}getBoundingClientRect(){return {left:0,top:0,width:200,height:100}}click(e={}){if(!this.disabled)this.listeners.click?.(e)}}
+ const d={documentElement:{lang:'zh'},events:{},addEventListener(k,f){this.events[k]=f},removeEventListener(k){delete this.events[k]}};
+ d.createElement=()=>new E(d);
+ d.defaultView={Blob,URL:{createObjectURL:()=>'blob:t',revokeObjectURL(){}},setInterval:()=>1,clearInterval(){},setTimeout:(fn,ms)=>{const id=++nextTimeout;timeouts.set(id,{fn,ms});return id},clearTimeout:id=>timeouts.delete(id)};
+ const root=new E(d);let current=state(1,'self');
+ const port={
+  open:async()=>{calls.push(['open']);return current},
+  frame:async(h,g)=>{calls.push(['frame',h,g]);return {state:current,bytes:new Uint8Array([1])}},
+  takeover:async()=>current,
+  release:async()=>current,
+  status:async()=>current,
+  renew:async()=>current,
+  input:async(h,g,e)=>{calls.push(['input',h,g,e]);return current},
+  disconnect:async()=>({released:true}),
+ };
+ const dispose=mountBrowser(root,{port});
+ const [,open,close,,,,,input,key,img]=root.children;
+ open.click();await tick();await tick();
+ assert.equal(calls.filter(c=>c[0]==='frame').length,1);
+ // Periodic repaint polling scheduled at default 2000ms
+ const periodic=[...timeouts.entries()].filter(([,v])=>v.ms===2000);
+ assert.equal(periodic.length,1);
+ const [periodicId,periodicEntry]=periodic[0];
+ timeouts.delete(periodicId);
+ await periodicEntry.fn();
+ assert.equal(calls.filter(c=>c[0]==='frame').length,2);
+ // Multi-char text uses type_text; chords/named keys use key
+ input.value='北京国贸';key.click();await tick();await tick();
+ assert.deepEqual(calls.find(c=>c[0]==='input'),['input','opaque',1,{kind:'type_text',text:'北京国贸'}]);
+ input.value='Control+A';key.click();await tick();await tick();
+ assert.deepEqual(calls.filter(c=>c[0]==='input')[1],['input','opaque',1,{kind:'key',key:'Control+A'}]);
+ input.value='1+2';key.click();await tick();await tick();
+ assert.deepEqual(calls.filter(c=>c[0]==='input')[2],['input','opaque',1,{kind:'type_text',text:'1+2'}]);
+ // Post-action settle pulls scheduled at +650ms and +1600ms
+ const settle650=[...timeouts.entries()].find(([,v])=>v.ms===650);
+ const settle1600=[...timeouts.entries()].find(([,v])=>v.ms===1600);
+ assert.ok(settle650);assert.ok(settle1600);
+ const beforeSettleFrames=calls.filter(c=>c[0]==='frame').length;
+ timeouts.delete(settle650[0]);await settle650[1].fn();
+ timeouts.delete(settle1600[0]);await settle1600[1].fn();
+ assert.equal(calls.filter(c=>c[0]==='frame').length,beforeSettleFrames+2);
+ // Click schedules settle pulls and stop() cancels pending timers
+ img.click({clientX:50,clientY:25});await tick();await tick();
+ assert.ok([...timeouts.values()].some(v=>v.ms===650));
+ close.click();await tick();
+ assert.equal(timeouts.size,0);
+ dispose();
+
+ // autoRefreshMs: 0 disables periodic polling even when setTimeout exists
+ const t2=new Map();let id2=0;
+ d.defaultView.setTimeout=(fn,ms)=>{const id=++id2;t2.set(id,{fn,ms});return id};
+ d.defaultView.clearTimeout=id=>t2.delete(id);
+ const root2=new E(d);
+ const dispose2=mountBrowser(root2,{port,pointerOptions:{autoRefreshMs:0}});
+ root2.children[1].click();await tick();await tick();
+ assert.equal([...t2.values()].filter(v=>v.ms===2000).length,0);
+ dispose2();
+
+ // port.navigate posts {session_id, url} to /api/features/browser_runtime/navigate
+ const navCalls=[];
+ const realPort=createBrowserPort(async(path,opts)=>{navCalls.push([path,opts.body]);return {ok:true};},'sess-nav');
+ await realPort.navigate('https://map.qq.com/?type=search');
+ assert.deepEqual(navCalls,[['/api/features/browser_runtime/navigate',{session_id:'sess-nav',url:'https://map.qq.com/?type=search'}]]);
+});

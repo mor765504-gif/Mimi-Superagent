@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>B站视频拆帧分析 · 秘秘 Mimi superagent</title>
+<style>
+  :root { --bg:#f7f8fa; --card:#fff; --ink:#1c1e21; --muted:#6b7280; --line:#e5e7eb; --blue:#4f6bff; --red:#ef4444; --green:#10b981; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif; }
+  .wrap { max-width:1120px; margin:0 auto; padding:40px 24px 80px; }
+  h1 { font-size:27px; margin:0 0 6px; }
+  h2 { font-size:20px; margin:38px 0 14px; padding-left:10px; border-left:4px solid var(--blue); }
+  p.sub { color:var(--muted); margin:0 0 24px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; margin:14px 0; }
+  table { width:100%; border-collapse:collapse; background:var(--card); border-radius:12px; overflow:hidden; }
+  th,td { border-bottom:1px solid var(--line); padding:11px 14px; text-align:left; vertical-align:top; }
+  th { background:#eef2f7; font-size:13px; color:#374151; }
+  td.time { white-space:nowrap; font-variant-numeric:tabular-nums; color:var(--muted); width:78px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(290px,1fr)); gap:16px; }
+  figure { margin:0; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; }
+  figure img { width:100%; border-radius:8px; display:block; background:#fff; }
+  figcaption { font-size:13px; color:var(--muted); margin-top:8px; }
+  ul { padding-left:22px; } li { margin:6px 0; }
+  .tag { display:inline-block; background:#eef2ff; color:#3b4dc4; border-radius:20px; padding:1px 10px; font-size:12px; margin-right:6px; }
+  .note { color:var(--muted); font-size:13px; }
+  .hl { color:var(--blue); font-weight:600; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>秘秘 Mimi superagent · 拆帧分析</h1>
+  <p class="sub">B站 BV1vix26sEzR｜UP 主：蓦然见地｜时长 4:48.55｜1280×720 / 30fps（720P 流）｜按 5s 与 2s 间隔拆帧，重点帧放大判读</p>
+
+  <h2>一句话概括</h2>
+  <div class="card">
+    这是一支<strong>产品概念先导片</strong>，用「一天里的决策疲劳」做钩子，演示一个名为 <strong>秘秘 Mimi</strong> 的个人 super agent：以聊天为主入口，替你整理消息、查证资料、跨设备延续记忆、在花钱/发送等动作前确认；中途大篇幅讲 <strong>数据主权与 TEE 机密计算</strong>（明文路径暴露问题 → 失败即停 → 机密环境内脱敏计算 → 个人专属服务器）；结尾接上和上一个抖音视频同款的 <strong>「工坊」多 agent 编排</strong>：一句话派活，总控拆包给不同模型，验收按证据纠正，最后落到「少做的决定都变成了结果」。
+  </div>
+
+  <h2>四段式结构</h2>
+  <div class="card">
+    <ul>
+      <li><span class="tag">0:00–0:22 钩子</span>连续抛出「今天第 3 个决定」「这条要不要回 / 老板这话啥意思」「现在你也有，它叫秘秘」「1/100 成本不到的 24 小时超级秘书」。</li>
+      <li><span class="tag">0:22–2:26 日常演示</span>晨间优先级 → 可勾选的行动界面 → 视频/字幕拉片报告 → 搜索溯源 → 上下文与记忆 → 花钱前确认 → 换设备 → 财务规则校验 → 组织图谱。</li>
+      <li><span class="tag">2:26–3:38 隐私论证</span>从「这些都发给 AI 真的安全吗？」到 TEE：明文路径、失败即停、机密环境脱敏、个人专属服务器。</li>
+      <li><span class="tag">3:38–4:44 编排与收尾</span>会员/模型调度 → 工坊多模型并行 → 验收纠偏 → 「你放心去做别的」→ 片尾产品卡。</li>
+    </ul>
+  </div>
+
+  <h2>完整时间线</h2>
+  <table>
+    <tr><th>时间</th><th>画面 / 标题卡</th><th>要点</th></tr>
+    <tr><td class="time">0:00</td><td>今天第 3 个决定</td><td>漂浮的决策卡片：「这条要不要回」「老板这话啥意思」，按钮为「先放着 / 定了」。快速切到几百个决定的视觉洪流。</td></tr>
+    <tr><td class="time">0:06</td><td>现在你也有 · 它叫秘秘</td><td>蓝底大字产品名卡；0:10 插入「不过这条，先看完」。</td></tr>
+    <tr><td class="time">0:16</td><td>还是 1/100 成本不到的 24 小时超级秘书？</td><td>用成本+全天在线作为价值主张（视频口径，未做独立验证）。</td></tr>
+    <tr><td class="time">0:22</td><td>一醒来就要看 · 先处理哪一件？</td><td>切进三栏聊天界面；左栏会话列表含「秘秘 / 工坊 / 秘秘小组」及「随聊、待办、学习、部门」分组。</td></tr>
+    <tr><td class="time">0:24–0:34</td><td>每日简报</td><td>消息被归类为银行、账号安全、房东、订阅推送等；字幕「不是一段长文，是能勾选、能点的界面」。</td></tr>
+    <tr><td class="time">0:30</td><td>今天该干嘛</td><td>「已逾期 2 项 / 报名截止还剩 3 天 / 云盘空间 95%」，进度 2/3，条目可勾选。</td></tr>
+    <tr><td class="time">0:35–0:50</td><td>视频太长没空看完怎么办？</td><td>拉片报告：结论、可信/可疑/需核实分级、带时间码的「八问」；字幕「一夜过完原片、字幕、弹幕、分镜，再逐条核数字」。</td></tr>
+    <tr><td class="time">1:00</td><td>AI 总有幻觉 搜不出真东西？</td><td>副标题「可能是搜索策略出了问题」；演示「Mimi 搜索 · 问事实，找到就停」，来源分网页/论文库/引用库/官方页面。</td></tr>
+    <tr><td class="time">1:04</td><td>摘要不算证据</td><td>「只有真的读过正文才算。查不到就写查不到，不编。」右侧展示来源证据条而非纯摘要。</td></tr>
+    <tr><td class="time">1:16</td><td>每次都要把要求重新交代一遍？</td><td>展示「这一轮发给模型的内容」：固定说明、它的说话方式、你的口味、现在的场景、这一轮的情况；进度条 78%。</td></tr>
+    <tr><td class="time">1:20</td><td>点外卖订单确认</td><td>「招牌肠粉·少辣 / 现磨豆浆·不加班 / 送到公司楼下 / 确认支付 ¥16」红色按钮；字幕「发出去、删东西、邀请别人、花钱：一定先问你」。</td></tr>
+    <tr><td class="time">1:34</td><td>换个模型 它还是那个它吗？</td><td>同一上下文切换模型，强调人格/记忆不重置。</td></tr>
+    <tr><td class="time">1:44</td><td>换台设备 它还认得你吗？</td><td>Mac 三栏 / iPad 横屏·详情滑出 / 手机·抽屉和全屏；平台列 iOS、Android、HarmonyOS、iPadOS、macOS、Windows、Linux。</td></tr>
+    <tr><td class="time">2:02</td><td>财务资料整理</td><td>四份文件（2025 收入明细.xlsx、银行流水.csv、供应商发票.pdf、成本汇总.xlsx）→ 结构化报表；字幕「账单只认规则，模型只说人话；单位对不上直接拦下」。</td></tr>
+    <tr><td class="time">2:16</td><td>组织图谱</td><td>「13 个岗位 · 123 个临时 agent 在跑」，图谱展示你→中间岗→下属岗位与部门；右侧统计调用次数、异常登记；字幕「从对话记录里，自动归类谁在替你做什么」。</td></tr>
+    <tr><td class="time">2:26</td><td>这些都发给 AI 真的安全吗？</td><td>进入隐私议题。举视频中引用的案例：工程师把芯片源码/会议录音贴进公共聊天机器人，AI 笔记助手被诉未经同意录音。</td></tr>
+    <tr><td class="time">2:42</td><td>你的隐私 也十分重要</td><td>白底过渡卡。</td></tr>
+    <tr><td class="time">2:58</td><td>算力厂商和代管服务商能看到你说的话吗？</td><td>提出「代管服务」的信任边界问题。</td></tr>
+    <tr><td class="time">3:00</td><td>你发的每句话，一路都是明文</td><td>路径图：你的设备 → 代管服务商 → 算力厂商 → 模型，中间两站有「眼睛」图标；「普通加密只保护路上」。</td></tr>
+    <tr><td class="time">3:20</td><td>只在机密环境里解开</td><td>「王经理说四十万预算今晚定」→ 机密环境内变成「[人名1] 说 [数额1]」，回答后再换回原话。</td></tr>
+    <tr><td class="time">3:24</td><td>对不上就停下，绝不偷偷走明文</td><td>证明过期/配置不符/断线重试时，路径在代管服务商处变红停止，「不走明文，已停下，等你决定」。</td></tr>
+    <tr><td class="time">3:34</td><td>服务器，也是你一个人的</td><td>六个数据块：聊天记录、记忆、人物卡、文件、钥匙、账单和额度；「云账号和最高权限都在你手上，数据不和别人混放。想搬走，整个带走。」</td></tr>
+    <tr><td class="time">3:38</td><td>只有你和秘秘的世界</td><td>过渡卡，收束隐私段。</td></tr>
+    <tr><td class="time">3:48</td><td>会员买了一堆 却调不动？</td><td>切到「主脑和手下」：总控（DeepSeek V4.1）拆包，自研调度「粗活给便宜的，难活给好的」。</td></tr>
+    <tr><td class="time">4:00</td><td>一句话派活，总控拆包，每根线都看得见</td><td>工坊派出 5 包：记账小程序·登录页（Codex）、每月收支图表（Claude Code）、拍小票自动记账（agy）、导出 Excel（DeepSeek）、全功能验收（Grok）。右侧细线状态：在跑/写完没人收/卡住/已验收。</td></tr>
+    <tr><td class="time">4:14</td><td>进度不靠汇报，跟着提交和测试走</td><td>验收 Claude Code：「不通过：金额四舍五入算错了，退回去重做。」督工 Grok：「有疑点：报告写全部通过，实际只跑了 12 条。」总控：「已带着证据换思路重派，这条不用你管。」</td></tr>
+    <tr><td class="time">4:12</td><td>你放心 去做别的</td><td>价值主张卡：把执行与监督交给 agent。</td></tr>
+    <tr><td class="time">4:22</td><td>少做的决定 都变成了结果</td><td>收束卡。</td></tr>
+    <tr><td class="time">4:44</td><td>片尾产品卡</td><td>「秘秘 Mimi / 你的 super agent」；账号：GitHub mor765504-gif、X 蓦然、抖音 蓦然见地、B站 蓦然见地；小字「具体技术实现细节即将开源公布。本片为概念先导。」</td></tr>
+  </table>
+
+  <h2>关键帧放大</h2>
+  <div class="grid">
+    <figure><img src="00_opening_decisions.jpg"><figcaption>0:00 · 决策疲劳开场</figcaption></figure>
+    <figure><img src="01_name_card.jpg"><figcaption>0:06 · 产品亮相</figcaption></figure>
+    <figure><img src="02_24h_secretary.jpg"><figcaption>0:16 · 价值主张</figcaption></figure>
+    <figure><img src="03_morning_priority.jpg"><figcaption>0:22 · 晨间优先级提问</figcaption></figure>
+    <figure><img src="04_actionable_ui.jpg"><figcaption>0:30 · 可勾选的行动界面</figcaption></figure>
+    <figure><img src="05_video_report.jpg"><figcaption>0:44 · 拉片报告与证据分级</figcaption></figure>
+    <figure><img src="06_search_evidence.jpg"><figcaption>1:04 · 摘要不算证据</figcaption></figure>
+    <figure><img src="07_confirm_payment.jpg"><figcaption>2:00 · 花钱前必须确认</figcaption></figure>
+    <figure><img src="08_model_switch.jpg"><figcaption>1:34 · 换模型不换上下文</figcaption></figure>
+    <figure><img src="09_cross_device.jpg"><figcaption>1:48 · 多端适配</figcaption></figure>
+    <figure><img src="10_finance_rules.jpg"><figcaption>2:06 · 规则计算与单位拦截</figcaption></figure>
+    <figure><img src="11_org_graph.jpg"><figcaption>2:18 · 组织/agent 图谱</figcaption></figure>
+    <figure><img src="12_privacy_context.jpg"><figcaption>2:30 · 视频引用的隐私事件</figcaption></figure>
+    <figure><img src="13_plaintext_path.jpg"><figcaption>3:00 · 明文路径暴露</figcaption></figure>
+    <figure><img src="14_tee_masking.jpg"><figcaption>3:20 · TEE 内脱敏</figcaption></figure>
+    <figure><img src="15_fail_closed.jpg"><figcaption>3:24 · 验证失败即停</figcaption></figure>
+    <figure><img src="16_personal_server.jpg"><figcaption>3:34 · 个人专属数据块</figcaption></figure>
+    <figure><img src="17_parallel_agents.jpg"><figcaption>4:00 · 工坊并行派活</figcaption></figure>
+    <figure><img src="18_verification.jpg"><figcaption>4:14 · 验收纠偏与重派</figcaption></figure>
+    <figure><img src="19_endcard.jpg"><figcaption>4:44 · 片尾</figcaption></figure>
+  </div>
+
+  <h2>5 秒间隔全景联系表</h2>
+  <div class="card">
+    <img src="sheet_00-01_35.png" style="width:100%;border-radius:8px">
+    <img src="sheet_01_40-03_15.png" style="width:100%;border-radius:8px;margin-top:12px">
+    <img src="sheet_03_20-04_45.png" style="width:100%;border-radius:8px;margin-top:12px">
+    <p class="note">每格 5 秒，左上角为时间戳。</p>
+  </div>
+
+  <h2>和上一个抖音视频的关系</h2>
+  <div class="card">
+    <ul>
+      <li>同一 UP 主「蓦然见地」，同一套 <strong>三栏 IM + 工坊</strong> 视觉语言：左侧会话列表、中间聊天、右侧详情/进度面板。</li>
+      <li>抖音那条聚焦一个功能点：<strong>细线视图</strong>把 agent 工作状态搬进真实聊窗；本条是更完整的<strong>产品先导</strong>，把日常助理、隐私架构、多 agent 编排串成一条叙事。</li>
+      <li>4:00–4:14 的工坊片段与抖音视频的语义一致：总控拆包 → 不同模型 worker 并行 → 细线颜色表示在跑/写完没人收/卡住/已验收 → 验收用测试证据打回 → 总控带证据重派。</li>
+    </ul>
+  </div>
+
+  <h2>值得注意的设计主张</h2>
+  <div class="card">
+    <ul>
+      <li><strong>聊天是入口，但不是最终产物</strong>：输出被做成可勾选、可跳转、可核原文的界面，而不是一大段文字。</li>
+      <li><strong>证据链优先于摘要</strong>：搜索强调「找到就停」「摘要不算证据」，财务强调只引用用户确认过的版本，单位不符直接拦下。</li>
+      <li><strong>高风险动作人工确认</strong>：发送、删除、邀请、花钱明确要求先问用户。</li>
+      <li><strong>隐私方案主张 fail-closed</strong>：证明过期/配置不符时停在本地，不退回明文；模型只看到脱敏占位符，答案回来后再还原。</li>
+      <li><strong>数据可整体迁移</strong>：聊天记录、记忆、人物卡、文件、钥匙、账单额度都归用户自己的服务器。</li>
+      <li><strong>多模型分工与监督分离</strong>：总控按任务难度调度不同模型，验收与督工独立于执行者，进度按提交与测试结果而非口头汇报更新。</li>
+    </ul>
+  </div>
+
+  <p class="note">说明：视频为概念先导，片尾明确「具体技术实现细节即将开源公布」；本分析只描述画面呈现与作者主张，未对成本、安全性、技术指标做独立验证。原片无字幕轨，中文文案按 2s 间隔拆帧后的放大画面判读，个别小字可能有细微偏差。</p>
+</div>
+</body>
+</html>

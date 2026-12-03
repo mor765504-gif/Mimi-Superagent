@@ -11,21 +11,26 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 import re
+import stat
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from .brainstorm_state import BrainstormWorkspace
 from .card import CharacterCard, parse_card
-from .compiler import (CompiledRequest, StateLine, TokenLimits, compile_request, estimate_tokens,
-                       natural_texts)
+from .compiler import (PERSONA_POLICY, CompiledRequest, StateLine, TokenLimits, build_mode_policy_candidates,
+                       compile_request, estimate_tokens, natural_texts)
 from .expression import (ExpressionLearner, ExpressionSelector, extract_context_tags,
                          format_expression_cues)
 from .interaction import (IncomingEvent, MessageBatch, MessageBatcher, ReplyDecision,
                           ReplyTimingPolicy)
 from .lorebook import Candidate, Selection, TurnFrame, select_entries
 from .memory_port import PersonaMemoryPort, adapt_memory_port
+from .mode_policy import (MODES, build_mode_guidance, extract_turn_mode, normalize_mode)
 from .planner import Planner, should_plan
 from .state import (SessionPersonaState, TurnObservation, load_state, reduce_completed_turn,
                     save_state, state_path)
@@ -49,7 +54,11 @@ def local_period(now: datetime) -> str:
 
 @dataclass
 class Bundle:
-    """What build.py installs per profile as ``persona/bundle.json``."""
+    """What build.py installs per profile as ``persona/bundle.json``.
+
+    The bundle's overlay selects a window's lore. Local private personalization
+    comes from the host profile and is never merged into this build artifact.
+    """
 
     card: CharacterCard
     overlay: Dict[str, Any]
@@ -84,6 +93,42 @@ class Bundle:
         bundle.source_sha256 = hashlib.sha256(source).hexdigest()
         bundle.source_kind = "bundle_file"
         return bundle
+
+
+@dataclass(frozen=True)
+class PrivateOverlay:
+    style_preferences: str = ""
+    personal_context: str = ""
+
+    @classmethod
+    def load(cls, home: Path, profile_id: str) -> "PrivateOverlay":
+        """Read a profile-local, owner-only file with a text-only schema."""
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        with os.fdopen(os.open(home / "persona.private.json", flags), "rb") as source:
+            info = os.fstat(source.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+                raise ValueError("private overlay must be an owner-only regular file")
+            raw = source.read(65537)
+        if len(raw) > 65536:
+            raise ValueError("private overlay exceeds 64 KiB")
+        obj = json.loads(raw.decode("utf-8"))
+        fields = {"style_preferences", "personal_context"}
+        if (not isinstance(obj, dict) or set(obj) - (fields | {"schema_version", "profile_id"})
+                or type(obj.get("schema_version")) is not int or obj["schema_version"] != 1
+                or obj.get("profile_id") != profile_id
+                or any(not isinstance(obj.get(field, ""), str) for field in fields)):
+            raise ValueError("invalid private overlay")
+        for field in fields:
+            obj.get(field, "").encode("utf-8")  # reject escaped lone surrogates at load time
+        return cls(obj.get("style_preferences", "").strip(), obj.get("personal_context", "").strip())
+
+    def prompt_text(self) -> str:
+        parts = []
+        if self.style_preferences:
+            parts.append(f"Local user style preferences: {self.style_preferences}")
+        if self.personal_context:
+            parts.append(f"Local user-provided context: {self.personal_context}")
+        return "\n".join(parts)
 
 
 # ---- tool evidence ----------------------------------------------------------------------
@@ -313,6 +358,10 @@ class _Workspace:
     planner_done: bool = False
     planner_patch: Dict[str, Any] = field(default_factory=dict)
     compile_calls: int = 0
+    response_mode: str = "normal"
+    stuck_count: int = 0
+    asked_question: Optional[str] = None
+    brainstorm_snapshot: Optional[Dict[str, Any]] = None
 
 
 def _render_compaction_anchors(anchors: Dict[str, Any], *, compacted: bool) -> List[Candidate]:
@@ -383,12 +432,17 @@ class PersonaSession:
                  expression_learner: Optional[ExpressionLearner] = None,
                  interaction_policy: Optional[ReplyTimingPolicy] = None,
                  batcher: Optional[MessageBatcher] = None,
+                 private_overlay: Optional[PrivateOverlay] = None,
+                 private_overlay_status: str = "disabled",
                  compacted: bool = False):
         self.bundle = bundle
         self.home = Path(hermes_home) if hermes_home else None
         self.session_id = session_id
         self.est = est
         self.log = log
+        self.private_overlay = private_overlay
+        self.private_overlay_status = "loaded" if private_overlay is not None else private_overlay_status
+        self.last_budget_failure: Optional[Dict[str, Any]] = None
         tz = bundle.runtime.get("timezone", "Asia/Shanghai")
         self._tz = ZoneInfo(tz) if ZoneInfo else None
         self.clock = clock or (lambda: datetime.now(self._tz))
@@ -414,7 +468,67 @@ class PersonaSession:
         self.interaction_policy = interaction_policy or ReplyTimingPolicy()
         self.batcher = batcher or MessageBatcher()
         self.compacted = compacted
+        self._brainstorm: Optional[BrainstormWorkspace] = (
+            BrainstormWorkspace.from_dict(self.state.brainstorm)
+            if isinstance(self.state.brainstorm, Mapping)
+            else None
+        )
         self.ws: Optional[_Workspace] = None
+
+    def set_response_mode(self, mode: str, *, strict: bool = False) -> str:
+        """Bind a user-tunable response tendency without resetting tasks or granting permissions."""
+        normalized = normalize_mode(mode, strict=strict)
+        self.state.response_mode = normalized
+        self.state.scene["response_mode"] = normalized
+        return normalized
+
+    def set_stuck_count(self, stuck_count: int) -> int:
+        self.state.stuck_count = max(0, int(stuck_count or 0))
+        return self.state.stuck_count
+
+    def record_clarifying_question(self, question: str) -> None:
+        cleaned = str(question or "").strip()
+        if not cleaned:
+            return
+        if self.ws is not None:
+            self.ws.asked_question = cleaned
+        prior = [q for q in self.state.recent_questions if q != cleaned]
+        prior.append(cleaned)
+        self.state.recent_questions = prior[-6:]
+
+    def brainstorm_workspace(self) -> BrainstormWorkspace:
+        """Return the session-local ephemeral brainstorm workspace (never auto-writes Core memory)."""
+        if self._brainstorm is None:
+            self._brainstorm = BrainstormWorkspace(self.session_id)
+        return self._brainstorm
+
+    def promote_brainstorm_branch(
+        self,
+        branch_id: Optional[str] = None,
+        *,
+        target_mode: str = "normal",
+        execution_goal: Optional[str] = None,
+        include_accepted_hypotheses: bool = True,
+        objects: Optional[Sequence[Mapping[str, Any]]] = None,
+        request_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Promote a brainstorm branch into an S3 ``v17m-turn-context/1`` execution handoff.
+
+        Never writes temporary brainstorm hypotheses into ``self.memory_port``.
+        """
+        ws = self.brainstorm_workspace()
+        handoff = ws.promote_branch(
+            branch_id,
+            target_mode=target_mode,
+            execution_goal=execution_goal,
+            include_accepted_hypotheses=include_accepted_hypotheses,
+            objects=objects,
+            request_key=request_key,
+            turn_number=self.state.completed_user_turns + 1,
+        )
+        self.set_response_mode(handoff["turn_context"]["mode"])
+        self.state.brainstorm = ws.to_dict()
+        return handoff
 
     def observe_expression(self, cue: Dict[str, Any], *,
                            source_meta: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -440,7 +554,11 @@ class PersonaSession:
             optional_lore_tokens=int(b.get("optional_lore_tokens", 480)))
 
     def select(self, request_messages: List[Dict[str, Any]], incoming_message: Any,
-               budget_tokens: int = 0) -> Optional[CompiledRequest]:
+               budget_tokens: int = 0, *,
+               turn_context: Optional[Mapping[str, Any]] = None,
+               response_mode: Optional[str] = None,
+               stuck_count: Optional[int] = None) -> Optional[CompiledRequest]:
+        self.last_budget_failure = None
         ws = self._workspace(incoming_message)
         ws.compile_calls += 1
         rt = self.bundle.runtime
@@ -450,6 +568,51 @@ class PersonaSession:
         evidence = tool_evidence(request_messages)
         facts = facts_from(evidence, period, rt.get("evidence_fields") or {})
         texts = natural_texts(request_messages)
+
+        # V17M-W10: deterministically bind turn response tendency (zero extra LLM calls,
+        # zero permission elevation, zero auto-writes to long-term Core memory).
+        effective_turn_context: Optional[Mapping[str, Any]] = turn_context
+        if effective_turn_context is None and isinstance(incoming_message, Mapping):
+            raw_tc = incoming_message.get("turn_context")
+            if isinstance(raw_tc, Mapping):
+                effective_turn_context = raw_tc
+        if response_mode is not None:
+            effective_mode = normalize_mode(response_mode)
+        else:
+            effective_mode = extract_turn_mode(
+                effective_turn_context,
+                incoming_message,
+                fallback=self.state.response_mode,
+            )
+        if stuck_count is not None:
+            effective_stuck = max(0, int(stuck_count))
+        else:
+            tc_stuck = None
+            if isinstance(effective_turn_context, Mapping):
+                cs = effective_turn_context.get("confirmed_state")
+                if isinstance(cs, Mapping) and isinstance(cs.get("stuck_count"), int):
+                    tc_stuck = cs.get("stuck_count")
+            if tc_stuck is None and isinstance(incoming_message, Mapping) and isinstance(incoming_message.get("stuck_count"), int):
+                tc_stuck = incoming_message.get("stuck_count")
+            effective_stuck = max(0, int(tc_stuck if tc_stuck is not None else self.state.stuck_count))
+
+        latest_user_text = ""
+        if isinstance(incoming_message, Mapping) and isinstance(incoming_message.get("content"), str):
+            latest_user_text = incoming_message["content"].strip()
+        if not latest_user_text and texts:
+            latest_user_text = texts[-1]
+
+        mode_guidance = build_mode_guidance(
+            effective_mode,
+            stuck_count=effective_stuck,
+            explicit_question=latest_user_text,
+            turn_context=effective_turn_context,
+            prior_questions=self.state.recent_questions,
+        )
+        ws.response_mode = mode_guidance["mode"]
+        ws.stuck_count = effective_stuck
+        facts["response_mode"] = mode_guidance["mode"]
+
         frame = TurnFrame(profile_id=self.bundle.profile_id, mode_id=self.bundle.mode_id,
                           turn_number=ws.turn_number, scan_texts=texts, facts=facts)
         sel: Selection = select_entries(
@@ -502,9 +665,25 @@ class PersonaSession:
         anchor_cands = _render_compaction_anchors(anchors, compacted=is_compacted)
         sel.candidates.extend(anchor_cands)
 
-        for k, v in sel.timing_updates.items():
-            ws.timing_updates.setdefault(k, v)  # first proposal in a turn wins; nothing re-advances
-        ws.selected = [c.id for c in sel.candidates]
+        # V17M-W10 response mode guidance & ephemeral brainstorm workspace projection.
+        brainstorm_text = ""
+        if self._brainstorm is not None and not self._brainstorm.is_empty:
+            brainstorm_text = self._brainstorm.render_prompt_context()
+            ws.brainstorm_snapshot = self._brainstorm.to_dict()
+        else:
+            ws.brainstorm_snapshot = None
+        policy_cands = build_mode_policy_candidates(mode_guidance, brainstorm_context=brainstorm_text)
+        sel.candidates.extend(policy_cands)
+
+        # Overlay content stays outside lore/scans, planner inputs, receipts and side state.
+        private_text = self.private_overlay.prompt_text() if self.private_overlay else ""
+        if private_text:
+            sel.candidates.append(Candidate(
+                id="private.overlay", kind="private_overlay", slot="scene_facet",
+                content=private_text, priority=40, insertion_order=250,
+                reason="local_profile", optional=True,
+            ))
+
         lines = [StateLine(f"现在是 {now.strftime('%Y-%m-%d %H:%M')}（{rt.get('timezone', 'Asia/Shanghai')}，"
                            f"{_PERIOD_ZH.get(period, period)}）。", required=True)]
         if evidence:
@@ -514,31 +693,70 @@ class PersonaSession:
             request_messages, sel.candidates, lines, self.limits(budget_tokens),
             core_anchor_depth=int(rt.get("core_anchor_depth", 3)), facet_depth=int(rt.get("facet_depth", 1)),
             examples_header=self.bundle.examples_header,
-            window_examples_header=self.bundle.overlay.get("examples_header", ""), est=self.est)
-        if compiled is not None:
-            compiled.report.update({"turn_number": ws.turn_number, "compile_calls": ws.compile_calls,
-                                    "skipped": sel.skipped, "facts": facts,
-                                    "tool_evidence": evidence,
-                                    "context_tags": context_tags,
-                                    "expression_cues": list(ws.expression_cue_ids),
-                                    "compaction_anchors_used": bool(anchor_cands),
-                                    "profile_id": self.bundle.profile_id, "session_id": self.session_id,
-                                    "persona_revision": self.bundle.revision,
-                                    "bundle_sha256": self.bundle.source_sha256,
-                                    "bundle_source": self.bundle.source_kind,
-                                    "state_revision": dict(self.state_revision),
-                                    # The host has not acknowledged inclusion or acceptance.
-                                    "evidence_stage": "compiled"})
+            window_examples_header=self.bundle.overlay.get("examples_header", ""), est=self.est,
+            system_guidance=PERSONA_POLICY, on_budget_exhausted=self._record_budget_failure)
+        ws.selected = []
+        if compiled is None:
+            ws.expression_cue_ids = []
+            return None
+        ws.selected = [entry_id for ids in compiled.report["slots"].values() for entry_id in ids]
+        for k, v in sel.timing_updates.items():
+            if k in ws.selected:
+                ws.timing_updates.setdefault(k, v)
+        if "expr.cues" not in ws.selected:
+            ws.expression_cue_ids = []
+        compiled.report.update({
+            "turn_number": ws.turn_number,
+            "compile_calls": ws.compile_calls,
+            "skipped": sel.skipped,
+            "facts": facts,
+            "tool_evidence": evidence,
+            "context_tags": context_tags,
+            "expression_cues": list(ws.expression_cue_ids),
+            "compaction_anchors_used": any(c.id in ws.selected for c in anchor_cands),
+            "response_mode": mode_guidance["mode"],
+            "mode_guidance": mode_guidance.to_dict(),
+            "brainstorm_active": bool(brainstorm_text),
+            "brainstorm_summary": self._brainstorm.summary_stats() if self._brainstorm else None,
+            "extra_llm_calls": int(ws.planner_done),
+            "long_term_memory_written": False,
+            "profile_id": self.bundle.profile_id,
+            "session_id": self.session_id,
+            "persona_revision": self.bundle.revision,
+            "bundle_sha256": self.bundle.source_sha256,
+            "bundle_source": self.bundle.source_kind,
+            "private_overlay_status": self.private_overlay_status,
+            "private_overlay_included": "private.overlay" in ws.selected,
+            "state_revision": dict(self.state_revision),
+            # The host has not acknowledged inclusion or acceptance.
+            "evidence_stage": "compiled",
+        })
         return compiled
 
+    def _record_budget_failure(self, report: Dict[str, Any]) -> None:
+        self.last_budget_failure = dict(
+            report, evidence_stage="not_compiled", persona_revision=self.bundle.revision,
+            private_overlay_status=self.private_overlay_status, private_overlay_included=False,
+        )
+        self.log(
+            "mimi_tavern: persona budget exhausted; request unchanged "
+            f"(estimated available={report['cap']}, "
+            f"required={report['minimum_dynamic_tokens']}, injected=0)"
+        )
+
     # -- lifecycle --
-    def complete(self, *, succeeded: bool, turn_id: Optional[str] = None) -> None:
+    def complete(self, *, succeeded: bool, turn_id: Optional[str] = None,
+                 asked_question: Optional[str] = None) -> None:
         ws, self.ws = self.ws, None
         if ws is None:
             return
         obs = TurnObservation(succeeded=succeeded, turn_id=turn_id, timing_updates=ws.timing_updates,
                               selected_ids=ws.selected, state_patch=ws.planner_patch.get("state_patch", {}),
-                              expression_cue_ids=ws.expression_cue_ids)
+                              expression_cue_ids=ws.expression_cue_ids,
+                              response_mode=ws.response_mode,
+                              stuck_count=ws.stuck_count,
+                              asked_question=asked_question or ws.asked_question,
+                              brainstorm_snapshot=ws.brainstorm_snapshot)
         new = reduce_completed_turn(self.state, obs)
         if new is not self.state:
             self.state = new
@@ -550,4 +768,10 @@ class PersonaSession:
 
     def reset(self) -> None:
         self.ws = None
+        self.last_budget_failure = None
         self.compacted = False
+        self._brainstorm = (
+            BrainstormWorkspace.from_dict(self.state.brainstorm)
+            if isinstance(self.state.brainstorm, Mapping)
+            else None
+        )

@@ -12,6 +12,110 @@ import threading
 import tempfile
 import time
 import uuid
+from urllib.parse import urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+
+class _NoMerchantRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class MerchantOrderReadbackVerifier:
+    """Read a structured order result from a host-configured merchant API.
+
+    payment_handoff_readback maps merchant origins to {endpoint, token_env}.
+    The HTTPS endpoint is queried with order_id and returns merchant_origin,
+    order_id, verified, merchant_status and (for payments) amount_minor/currency.
+    """
+
+    def __init__(self, merchants):
+        self._merchants = dict(merchants) if isinstance(merchants, dict) else {}
+
+    def __call__(self, session):
+        from deploy.mimi_cli.payment_handoff import MerchantReadbackError, normalize_origin
+
+        def unverified():
+            return MerchantReadbackError('Merchant order status could not be verified', code='UNVERIFIED')
+
+        try:
+            merchant = self._merchants[session.merchant_origin]
+            endpoint = merchant['endpoint']
+            parts = urlsplit(endpoint)
+            if (parts.scheme != 'https' or parts.username or parts.password or parts.query or parts.fragment
+                    or normalize_origin(endpoint, allow_loopback_http=False) != session.merchant_origin):
+                raise unverified()
+            headers = {'Accept': 'application/json'}
+            token_env = merchant.get('token_env')
+            if token_env is not None:
+                token = os.environ.get(token_env)
+                if not token:
+                    raise unverified()
+                headers['Authorization'] = f'Bearer {token}'
+            query = urlencode({'order_id': session.order_id})
+            request = Request(f'{endpoint}?{query}', headers=headers, method='GET')
+            with build_opener(_NoMerchantRedirect()).open(request, timeout=5) as response:
+                if response.status != 200 or response.headers.get_content_type() != 'application/json':
+                    raise unverified()
+                raw = response.read(32769)
+            if len(raw) > 32768:
+                raise unverified()
+            result = json.loads(raw)
+            if (not isinstance(result, dict) or result.get('verified') is not True
+                    or result.get('order_id') != session.order_id
+                    or result.get('merchant_origin') != session.merchant_origin):
+                raise unverified()
+            status = result.get('merchant_status')
+            if session.handoff_kind == 'payment':
+                if (status not in ('PAID', 'CONFIRMED', 'SUCCEEDED', 'FAILED', 'DECLINED', 'CANCELLED')
+                        or type(result.get('amount_minor')) is not int
+                        or result['amount_minor'] != session.amount_minor
+                        or result.get('currency') != session.currency):
+                    raise unverified()
+            elif session.handoff_kind != 'auth' or status not in ('AUTH_VERIFIED', 'AUTH_FAILED'):
+                raise unverified()
+        except MerchantReadbackError:
+            raise
+        except Exception:
+            # Downstream errors can contain a private endpoint, token or order ID.
+            raise unverified() from None
+        receipt = dict(verified=True, merchant_status=status, merchant_origin=session.merchant_origin,
+                       order_id=session.order_id)
+        if session.handoff_kind == 'payment':
+            receipt.update(amount_minor=session.amount_minor, currency=session.currency)
+        return receipt
+
+
+def _register_payment_handoff_cancel(app):
+    # The shared PAY03 feature on this branch has no cancellation HTTP route.
+    from server.features.payment_handoff.feature import (
+        _map_handoff_error, _require_json_object, _resolve_handoff_id, _sanitize_outgoing_payload,
+    )
+    from server.shared.transport import ApiError
+
+    def cancel(request):
+        auth = request.auth
+        principal = auth.get('principal') if isinstance(auth, dict) else None
+        if not isinstance(principal, str) or not principal.strip() or auth.get('authenticated') is not True:
+            raise ApiError(401, 'AUTH_REQUIRED', 'Trusted host identity is required')
+        body = _require_json_object(request, ApiError)
+        if set(body) - {'actor', 'handoff_id'} or body.get('actor', 'user') != 'user':
+            raise ApiError(403, 'MGRS_E3_G12_USER_TAKEOVER_REQUIRED', 'User takeover is required')
+        handoff_id = _resolve_handoff_id(request, body, ApiError)
+        service = app.services.get('payment_handoff')
+        if service is None:
+            raise ApiError(404, 'HANDOFF_NOT_FOUND', 'Handoff session not found')
+        try:
+            row = service.cancel_handoff(handoff_id, principal=principal.strip())
+            return _sanitize_outgoing_payload(row, ApiError)
+        except Exception as exc:
+            raise _map_handoff_error(exc, ApiError) from exc
+
+    for feature in ('payment_handoff', 'auth_handoff'):
+        for suffix in ('cancel', 'sessions/<handoff_id>/cancel'):
+            path = f'/api/features/{feature}/{suffix}'
+            if not any(method == 'POST' and route == path for method, route, _, _ in app.routes):
+                app.route('POST', path)(cancel)
 
 
 def genui_flags(config):
@@ -22,6 +126,62 @@ def genui_flags(config):
             ('incremental_rendering', 'local_streaming_interaction', 'motion')}
 
 
+def project_orchestration_config(projection, workspace, config=None):
+    """Project mimi_orchestration runtime defaults and api_server toolset idempotently."""
+    if not isinstance(projection, dict):
+        raise ValueError('native_config_object_required')
+    projection.setdefault('terminal', {})['cwd'] = str(workspace)
+    orchestration = projection.setdefault('mimi_orchestration', {})
+    if not isinstance(orchestration, dict):
+        raise ValueError('native_orchestration_object_required')
+    orchestration['enabled'] = True
+    orchestration.setdefault('environments', {}).setdefault('work', {})['cwd'] = str(workspace)
+    orchestration.setdefault('execution_profiles', {}).setdefault('inherit', {'source_profile': 'default'})
+    orchestration.setdefault('resource_capacities', {}).setdefault('cpu', 1)
+    if isinstance(config, dict) and 'quiet_hours' in config:
+        orchestration['quiet_hours'] = config['quiet_hours']
+    platform_toolsets = projection.get('platform_toolsets')
+    if platform_toolsets is None:
+        platform_toolsets = {}
+        projection['platform_toolsets'] = platform_toolsets
+    if not isinstance(platform_toolsets, dict):
+        raise ValueError('native_platform_toolsets_object_required')
+    api_server = platform_toolsets.get('api_server')
+    if api_server is None:
+        api_server = []
+        platform_toolsets['api_server'] = api_server
+    if not isinstance(api_server, list):
+        raise ValueError('native_api_server_toolsets_list_required')
+    if 'mimi_orchestration' not in api_server:
+        api_server.append('mimi_orchestration')
+    return projection
+
+
+def seed_codex_oauth_default_role(v18_state_root: Path, *, codex_auth_path: Path | None = None):
+    """Seed Codex OAuth (gpt-6.2-sol, reasoning_effort=high) onto coordinator when ready and unconfigured."""
+    from server.features.providers_env.catalog import CodexAuthInspector
+    from server.features.providers_env.providers_store import ProvidersStore
+
+    inspector = CodexAuthInspector(auth_path=codex_auth_path)
+    codex_state = inspector.inspect(probe_cli=False)
+    if not codex_state.get('ready'):
+        return None
+    store = ProvidersStore(Path(v18_state_root), codex_inspector=inspector)
+    try:
+        catalog = store.list_catalog_and_state(probe_codex_cli=False)
+        roles_state = store.get_model_roles()
+        coord = roles_state.get('roles', {}).get('coordinator', {})
+        if (
+            not catalog.get('connected_providers')
+            and roles_state.get('version', 0) == 0
+            and coord.get('provider_id') == 'openai-codex'
+        ):
+            return store.reuse_codex_auth(model_id='gpt-6.2-sol', reasoning_effort='high')
+        return None
+    finally:
+        store.close()
+
+
 class ProductRuntime:
     def __init__(self, state_root: Path, frontend_root: Path, config_path: Path):
         self.state = Path(state_root).expanduser().resolve()
@@ -29,15 +189,23 @@ class ProductRuntime:
         self.config_path = Path(config_path).expanduser().resolve()
         self.core = self.invocation = self.attached = self.kernel = self.enterprise = None
         self.skills = None
-        self.loop = self.thread = self.ui_cleanup = self.routines = self.meeting_cleanup = self.connection_cleanup = self.workshop_cleanup = self.native_browser_bridge = self.inbox_cleanup = self.asr_ordinary = self.asr_meeting = self.ingress_drain = self.link_mount = self.org_cleanup = None
+        self.loop = self.thread = self.ui_cleanup = self.routines = self.meeting_cleanup = self.connection_cleanup = self.workshop_cleanup = self.native_browser_bridge = self.native_gui_runtime = self.inbox_cleanup = self.asr_ordinary = self.asr_meeting = self.ingress_drain = self.link_mount = self.org_cleanup = None
         self.materials_mount = None
         self.monitor_cleanup = None
+        self.plugin_gateway = None
+        self.plugin_chat_tools = None
+        self.personal_migration = None
         self.routine_close_result = None
         self.genui_repository = None
+        self.privacy_hook = None
+        self.privacy_settings = None
+        self.privacy_controller = None
+        self.privacy_egress_uninstall = None
         self.alive = False
         self.mcp_started = False
         self.environment = {}
         self.path_before = None
+        self._browser_sources_lease = None
 
     def _private(self, path):
         st = path.stat()
@@ -65,6 +233,23 @@ class ProductRuntime:
         return asyncio.run_coroutine_threadsafe(coroutine, self.loop).result(timeout=90)
 
     def start(self):
+        if self.core is not None or self._browser_sources_lease is not None:
+            raise RuntimeError('product_already_started')
+        try:
+            return self._start_owned()
+        except BaseException:
+            # Early validation/projection failures have no running services to
+            # drain. Release only our lease; do not stop unrelated daemons.
+            if self.path_before is None:
+                if self._browser_sources_lease is not None:
+                    self._browser_sources_lease.__exit__(None, None, None)
+                    self._browser_sources_lease = None
+            else:
+                try: self.close()
+                except Exception: pass
+            raise
+
+    def _start_owned(self):
         if self.core is not None:
             raise RuntimeError('product_already_started')
         root = self.state
@@ -86,6 +271,12 @@ class ProductRuntime:
         kernel, tools = (root/'kernel').resolve(), (root/'native-tools').resolve()
         if not (kernel/'run_agent.py').is_file() or not (tools/'native-prepared.json').is_file():
             raise ValueError('prepared_kernel_required')
+        # Upgrade the setup-owned source copy before any native imports or
+        # operator configuration projection. Retain the read fence for lazy imports.
+        from .mimi_kernel import owned_web_turn_browser_sources
+        lease = owned_web_turn_browser_sources(root)
+        lease.__enter__()
+        self._browser_sources_lease = lease
         auth = root/'authority'
         bearer = self._private(auth/'native-bearer')
         self._private(auth/'issuer.key'); self._private(auth/'local-password')
@@ -102,19 +293,11 @@ class ProductRuntime:
         import yaml
         config_file = home/'config.yaml'
         projection = yaml.safe_load(config_file.read_text()) if config_file.exists() else {}
-        if not isinstance(projection, dict): raise ValueError('native_config_object_required')
-        projection.setdefault('terminal', {})['cwd'] = str(workspace)
-        orchestration = projection.setdefault('mimi_orchestration', {})
-        orchestration['enabled'] = True
-        orchestration.setdefault('environments', {}).setdefault('work', {})['cwd'] = str(workspace)
-        orchestration.setdefault('execution_profiles', {}).setdefault('inherit', {'source_profile':'default'})
-        orchestration.setdefault('resource_capacities', {}).setdefault('cpu', 1)
-        if 'quiet_hours' in config:
-            orchestration['quiet_hours'] = config['quiet_hours']
+        project_orchestration_config(projection, workspace, config)
         plugins = projection.setdefault('plugins', {})
         enabled = plugins.setdefault('enabled', [])
         if not isinstance(enabled, list): raise ValueError('native_plugins_enabled_list_required')
-        for plugin in ('mimi_search_strategy', 'mimi_orchestration'):
+        for plugin in ('mimi_search_strategy', 'mimi_media_evidence', 'mimi_orchestration', 'mimi_desktop_gui'):
             plugin_dir = home/'plugins'/plugin
             if not plugin_dir.exists():
                 plugin_dir.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -129,6 +312,11 @@ class ProductRuntime:
         self._setenv('PYTHONPATH', os.pathsep.join(paths + [str(backend), str(backend/'core'), os.environ.get('PYTHONPATH','')]))
         self._setenv('HERMES_HOME', home)
         self._setenv('TERMINAL_CWD', workspace)
+        from .cua_driver_bundle import CUA_DRIVER_CMD_ENV, CUA_TELEMETRY_ENV, resolve_cua_driver
+        cua_resolved = resolve_cua_driver(mimi_root=root.parent, include_system_fallbacks=False)
+        if cua_resolved.get('found') and cua_resolved.get('binary'):
+            self._setenv(CUA_DRIVER_CMD_ENV, cua_resolved['binary'])
+        self._setenv(CUA_TELEMETRY_ENV, '0')
         self._setenv(PROVIDER_KEYS[config['provider']], key)
         if config.get('provider_route', {}).get('kind') == 'official':
             from .mimi_onboarding import OFFICIAL_ENDPOINT
@@ -226,6 +414,27 @@ class ProductRuntime:
                 media = root/'materials'/hashlib.sha256(owner_ref.encode()).hexdigest()/'media'
                 if media.is_dir(): managed_mm = MMJobStore(media, control_root=root/'mm-asr-control')
                 else: managed_mm = False
+            if getattr(self.core, 'schedule_worker', None) is None and getattr(self.core, '_host_sock_server', None) is not None:
+                from adapters.notify.ui26_notifications import NotificationService, NotificationSources, ReservedOutbox, TrustedChannels
+                from .ui26_host import ScopedFeed
+                from deploy.mimi_cli.ui26_connections import compose as _compose_conns
+                _sched_identity = lambda selector: {'authenticated': True, 'principal': 'owner', 'profile': 'default'} if selector == 'live-owner' else None
+                _sched_conns = _compose_conns(self.core.store, sources={}, grants={})
+                _sched_notif = NotificationService(
+                    self.core.store,
+                    ReservedOutbox(root / 'outbox', source='ui26'),
+                    NotificationSources(lambda _path: {}, ScopedFeed(_sched_conns, {})),
+                    TrustedChannels(_sched_conns, {}),
+                )
+                self.core.configure_native_schedule_runtime(
+                    _sched_notif,
+                    identity_for=_sched_identity,
+                    notification_identity_for=lambda _b, _r: _sched_identity('live-owner'),
+                    can_read=lambda ident, _eid: bool(ident and ident.get('authenticated') is True and ident.get('principal') == 'owner'),
+                    channel_for=lambda _b, _p: None,
+                    quiet_for=lambda _sel: None,
+                )
+                self.core.enable_schedule_tick(float(config.get('schedule_tick_seconds', 1.0)))
             self.core.start()
             stage = root/'staging'; stage.mkdir(mode=0o700, exist_ok=True)
             self.core.services.material_staging_dir = str(stage)
@@ -263,6 +472,51 @@ class ProductRuntime:
             discovered = discover_mcp_tools(['assisthub-core'])
             if not any(name.endswith('get_tasks') for name in discovered):
                 raise RuntimeError('owned_core_mcp_discovery_failed')
+            from deploy.hermes.privacy_gateway.egress import (
+                ProductPrivacyController,
+                build_product_privacy_hook,
+                install_outbound_provider_privacy_guard,
+            )
+            from server.features.preferences.feature import PrivacyGatewaySettingsStore
+            pg_cfg = config.get('privacy_gateway') if isinstance(config.get('privacy_gateway'), dict) else {}
+            env_pg = str(os.environ.get('MIMI_PRIVACY_GATEWAY', '')).strip().lower()
+            privacy_required = bool(
+                pg_cfg.get('mode') == 'required'
+                or pg_cfg.get('required') is True
+                or env_pg in ('1', 'true', 'yes', 'required')
+            )
+            if privacy_required:
+                privacy_default_enabled = True
+            elif pg_cfg.get('enabled') is False or env_pg in ('0', 'false', 'no', 'off'):
+                privacy_default_enabled = False
+            else:
+                # Default-safe: actual product entry protects outbound T0/auxiliary requests unless explicitly opted out.
+                privacy_default_enabled = True
+            self.privacy_hook = build_product_privacy_hook(vault_dir=root / 'privacy-vault')
+            self.privacy_settings = PrivacyGatewaySettingsStore(
+                hook=self.privacy_hook,
+                default_enabled=privacy_default_enabled,
+                required=privacy_required,
+                state_path=root / 'privacy-settings.json',
+            )
+            def _default_privacy_scope():
+                st = self.privacy_settings.get('owner', 'default')
+                if not st.get('enabled'):
+                    return None
+                return {
+                    'principal': 'owner',
+                    'profile': 'default',
+                    'account': account,
+                    'lineage': 'product-runtime',
+                    'auth_generation': str(st.get('generation', 1)),
+                }
+            self.privacy_controller = ProductPrivacyController(
+                hook=self.privacy_hook,
+                settings_store=self.privacy_settings,
+                required=privacy_required,
+                default_scope_provider=_default_privacy_scope,
+            )
+            self.privacy_egress_uninstall = install_outbound_provider_privacy_guard(self.privacy_controller)
             self.loop = asyncio.new_event_loop()
             self.thread = threading.Thread(target=self.loop.run_forever, name='mimi-kernel', daemon=True)
             self.thread.start()
@@ -272,7 +526,8 @@ class ProductRuntime:
                 core_socket=root/'turn.sock', lineage_socket=root/'lineage.sock', socket_recovery=recovery,
                 execution_catalog=execution_catalog,
                 execution_authorize=authority_gate(self.core.tool_authority, self.invocation.reference),
-                restore_heartbeat=True)
+                restore_heartbeat=True,
+                privacy_controller=self.privacy_controller)
             self._async(self.kernel.start())
             from server.live_factory import build
             origin = 'http://127.0.0.1:'+str(port)
@@ -343,9 +598,111 @@ class ProductRuntime:
             if set(options['services']) & set(calendar_services):
                 raise ValueError('duplicate_calendar_service')
             options['services'].update(calendar_services)
+            from adapters.personal_migration import PersonalMigrationManager
+            from adapters.plugin_gateway.chat_tools import PluginChatToolBridge
+            from adapters.plugin_gateway.gateway import UnifiedPluginGateway
+            if 'plugin_gateway' in options['services']:
+                raise ValueError('duplicate_plugin_gateway_service')
+            if 'plugin_chat_tools' in options['services']:
+                raise ValueError('duplicate_plugin_chat_tools_service')
+            if 'personal_migration' in options['services']:
+                raise ValueError('duplicate_personal_migration_service')
+            self.plugin_gateway = UnifiedPluginGateway(
+                state_root=root,
+                core_authority=self.core.tool_authority,
+            )
+            self.plugin_chat_tools = PluginChatToolBridge(self.plugin_gateway)
+            self.personal_migration = PersonalMigrationManager(gateway=self.plugin_gateway)
+            if getattr(self.kernel, 'runner', None) is not None:
+                self.kernel.runner._mimi_plugin_chat_tool_bridge = self.plugin_chat_tools
+            v18_state_root = root / 'v18-state'
+            v18_state_root.mkdir(mode=0o700, exist_ok=True)
+            try:
+                os.chmod(v18_state_root, 0o700)
+            except OSError:
+                pass
+            def _workspace_root_for_session(auth_info, session_id):
+                if not isinstance(auth_info, dict) or auth_info.get('authenticated') is not True:
+                    return None
+                if (auth_info.get('principal'), auth_info.get('profile')) != scope:
+                    return None
+                allowed = auth_info.get('allowed_sessions') or []
+                if isinstance(allowed, list) and session_id not in allowed:
+                    return None
+                return workspace
+            from deploy.mimi_cli.maps_routing import MapsRoutingService
+            from deploy.mimi_cli.payment_sandbox import PaymentSandboxService
+            self.maps_router = MapsRoutingService(state_db_path=v18_state_root / 'maps_state.sqlite3')
+            self.payment_sandbox = PaymentSandboxService(
+                state_db_path=v18_state_root / 'payment_sandbox.sqlite3',
+                signing_key_path=v18_state_root / 'payment_sandbox_hmac.key',
+            )
+            if (self.frontend / 'server' / 'features' / 'providers_env').is_dir():
+                seed_codex_oauth_default_role(v18_state_root)
+            options['services']['v18_state_root'] = v18_state_root
+            options['services']['workspace_roots'] = _workspace_root_for_session
+            options['services']['plugin_gateway'] = self.plugin_gateway
+            options['services']['plugin_chat_tools'] = self.plugin_chat_tools
+            options['services']['personal_migration'] = self.personal_migration
+            options['services']['privacy_gateway'] = self.privacy_hook
+            options['services']['privacy_gateway_settings'] = self.privacy_settings
+            options['services']['privacy_controller'] = self.privacy_controller
+            options['services']['maps_router'] = self.maps_router
+            options['services']['payment_sandbox'] = self.payment_sandbox
+            options['services']['payment_handoff_readback_verifier'] = MerchantOrderReadbackVerifier(
+                config.get('payment_handoff_readback'))
             app, self.ui_cleanup = build(self.core.services, self.frontend, root, config=cfg,
                 application_options=options, application_options_factory=personal_options, current_identity=live_identity)
+            if getattr(self.kernel, 'runner', None) is not None:
+                def native_plugin_chat_identity(native_scope):
+                    # Signed native validation already proves the turn/session. Resolve
+                    # plugin subject from the same live host source as the browser routes.
+                    if not self.alive or native_scope != scope:
+                        return None
+                    resolver = app.services.get('ui26.identity_for')
+                    return resolver('live-owner') if callable(resolver) else None
+                self.kernel.runner._mimi_plugin_chat_identity_for = native_plugin_chat_identity
+            if self.ui_cleanup is not None:
+                _v18_prior_cleanup = self.ui_cleanup
+                def _cleanup_v18_stores():
+                    for _svc_name in (
+                        'providers_store', 'environments_store', 'account_auth', 'ota_client', 'maps_router',
+                        'payment_sandbox', 'mimi_life', 'payment_handoff', 'apple_services', 'affiliate', 'early_access',
+                    ):
+                        _svc_obj = app.services.get(_svc_name)
+                        _closer = getattr(_svc_obj, 'close', None)
+                        if callable(_closer):
+                            try:
+                                _closer()
+                            except Exception:
+                                pass
+                    _v18_prior_cleanup()
+                self.ui_cleanup = _cleanup_v18_stores
+            _register_payment_handoff_cancel(app)
+            if app.services.get('approval') is not None and getattr(self.plugin_gateway, 'revocation_fence', None) is not None:
+                app.services['approval'].revocation_fence = self.plugin_gateway.revocation_fence
             self.genui_repository = app.services['gu_renderer']
+            if self.genui_repository is not None and self.payment_sandbox is not None:
+                def _commerce_verifier(identity):
+                    auth_principal = str((identity or {}).get('principal') or '').strip()
+                    orders = {}
+                    if auth_principal:
+                        with self.payment_sandbox._lock:
+                            oids = [
+                                oid for oid, order in self.payment_sandbox._orders.items()
+                                if order.principal == auth_principal
+                            ]
+                        for oid in oids:
+                            try:
+                                orders[oid] = self.payment_sandbox.get_order_readback(oid, principal=auth_principal)
+                            except Exception:
+                                pass
+                    return {
+                        'secret_key': self.payment_sandbox.signing_key,
+                        'host_orders': orders,
+                        'trusted_handoff': True,
+                    }
+                self.genui_repository.commerce_verifier = _commerce_verifier
             if personal_cleanup is not None:
                 prior_cleanup = self.ui_cleanup
                 def cleanup_personal():
@@ -353,6 +710,13 @@ class ProductRuntime:
                     finally: prior_cleanup()
                 self.ui_cleanup = cleanup_personal
             app.services['target_role'].update(mount_native(app=app, kernel=self.kernel, scope=scope, selector='live-owner', model_config=config_file))
+            orchestration_gw = getattr(getattr(self.kernel, 'runner', None), '_mimi_orchestration', None)
+            if orchestration_gw is not None:
+                app.services['target_role']['orchestration_gateway'] = orchestration_gw
+                app.services['mimi_orchestration_gateway'] = orchestration_gw
+            target_role_adapter = app.services.get('target_role_adapter')
+            if target_role_adapter is not None and callable(getattr(self.kernel, 'set_collab_event_sink', None)):
+                self.kernel.set_collab_event_sink(target_role_adapter.publish_collab_event)
             self.enterprise.bind_application(app)
             asr_app['app'] = app
             if managed_mm is not None:
@@ -589,7 +953,7 @@ class ProductRuntime:
             enterprise_service.register_original = register_c1_original
             language = FinanceLanguage(store=self.core.store, session_context=self.enterprise.bindings.session_context,
                 finance_key=enterprise_service.finance_key, revision_authorized=enterprise_service._revision_authorized,
-                model=HermesSelectionModel())
+                model=HermesSelectionModel(privacy_controller=self.privacy_controller))
             coordinator = LanguageCoordinator(language)
             lexical_selector, lexical_answerer = enterprise_service.finance_selector, enterprise_service.finance_answerer
             def finance_selector(customer, principal, question, revision):
@@ -659,12 +1023,9 @@ class ProductRuntime:
                     return True
                 except Exception:
                     return False
-            from adapters.browser_runtime.engine import discover_executable
-            browser_executable = discover_executable()
-            if browser_executable is None:
-                chrome = Path('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
-                browser_executable = str(chrome) if chrome.is_file() else None
-            browser = OwnedBrowser(authorize_browser, executable=browser_executable)
+            browser = OwnedBrowser(authorize_browser,
+                instance_name=os.environ.get('MIMI_WPE_LIMA_INSTANCE', 'mimi-v18-guest'),
+                state_dir=root/'browser-runtime')
             app.services['browser_runtime'] = browser
             browser_prior_cleanup = self.ui_cleanup
             def cleanup_browser():
@@ -679,6 +1040,14 @@ class ProductRuntime:
                 browser_prior_cleanup()
             self.ui_cleanup = cleanup_browser
             from .native_browser_bridge import mount as mount_native_browser
+            receipt_log = []
+            app.services.setdefault('browser_action_receipts', receipt_log)
+            def _emit_browser_ui(event):
+                receipt_log.append(event)
+                if len(receipt_log) > 256:
+                    del receipt_log[:-256]
+            app.services.setdefault('mimi_ui.emit', _emit_browser_ui)
+            browser.service.payment_handoff_event_sink = app.services['mimi_ui.emit']
             native_browser = mount_native_browser(app, self.kernel, selector='live-owner')
             self.native_browser_bridge = native_browser
             browser_cleanup = self.ui_cleanup
@@ -692,6 +1061,44 @@ class ProductRuntime:
                     raise
                 browser_cleanup()
             self.ui_cleanup = cleanup_native_browser
+            from .native_gui_runtime import mount as mount_native_gui
+            native_gui = mount_native_gui(app, self.kernel, private_bin_dirs=(root/'bin',))
+            self.native_gui_runtime = native_gui
+            from server.features.desktop_target.feature import DesktopTargets, register as register_desktop_targets
+            from .desktop_window_grant import DesktopWindowGrant
+            window_grant = DesktopWindowGrant(config.get('desktop_window_grant_file'),
+                scope=scope, workspace=workspace, readiness=lambda env: native_gui.doctor(environment=env))
+            app.services['desktop_window_grant'] = window_grant
+            # Install the missing host resolver without replacing an existing authority.
+            app.services.setdefault('mimi_environment', window_grant)
+            # Host configuration grants desktop scope independently of remote login.
+            app.services.setdefault('desktop_target.policy', dict(config.get('desktop_target') or {}))
+            def current_desktop_policy(facts, sid):
+                if (facts.get('principal'), facts.get('profile')) != scope:
+                    return {}
+                policy = app.services.get('desktop_target.policy', {})
+                return policy(facts, sid) if callable(policy) else dict(policy)
+            desktop_targets = DesktopTargets(app, native_gui, selector='live-owner', policy=current_desktop_policy)
+            app.services['desktop_target'] = desktop_targets
+            register_desktop_targets(app)  # explicit product route registration, outside legacy feature index
+            self.kernel.runner._mimi_desktop_targets = desktop_targets
+            gui_cleanup = self.ui_cleanup
+            def cleanup_native_gui():
+                try:
+                    if getattr(self.kernel.runner, '_mimi_desktop_targets', None) is desktop_targets:
+                        del self.kernel.runner._mimi_desktop_targets
+                    app.services.pop('desktop_target', None)
+                    app.services.pop('desktop_window_grant', None)
+                    if app.services.get('mimi_environment') is window_grant:
+                        app.services.pop('mimi_environment', None)
+                    native_gui.close(); self.native_gui_runtime = None
+                except BaseException as gui_error:
+                    try: gui_cleanup()
+                    except BaseException as browser_error:
+                        raise BaseExceptionGroup('native gui runtime and browser cleanup failed', [gui_error, browser_error])
+                    raise
+                gui_cleanup()
+            self.ui_cleanup = cleanup_native_gui
             # Stop new API work and drain synchronous handlers before teardown.
             ingress = threading.Condition()
             ingress_state = {'closing':False, 'active':0}
@@ -769,6 +1176,13 @@ class ProductRuntime:
             self.workshop_cleanup(); self.workshop_cleanup = None
         if self.monitor_cleanup is not None:
             self.monitor_cleanup(); self.monitor_cleanup = None
+        if getattr(self.kernel, 'runner', None) is not None:
+            self.kernel.runner._mimi_plugin_chat_tool_bridge = None
+            self.kernel.runner._mimi_plugin_chat_identity_for = None
+        self.personal_migration = None
+        self.plugin_chat_tools = None
+        if self.plugin_gateway is not None:
+            self.plugin_gateway.shutdown(); self.plugin_gateway = None
         if self.meeting_cleanup is not None:
             self.meeting_cleanup(); self.meeting_cleanup = None
         # Do not close the Store if a bridge or native shutdown reports failure.
@@ -789,6 +1203,14 @@ class ProductRuntime:
             self.enterprise.close(); self.enterprise = None
         if self.kernel is not None:
             self._async(self.kernel.close()); self.kernel = None
+        if self.privacy_egress_uninstall is not None:
+            try:
+                self.privacy_egress_uninstall()
+            finally:
+                self.privacy_egress_uninstall = None
+        self.privacy_controller = None
+        self.privacy_settings = None
+        self.privacy_hook = None
         if self.skills is not None:
             self.skills.close(); self.skills = None
         if self.loop is not None:
@@ -805,9 +1227,18 @@ class ProductRuntime:
         self.alive = False
         if self.core is not None:
             self.core.stop(); self.core = None
+        if self.state is not None:
+            try:
+                from .cua_driver_bundle import stop_managed_daemons
+                stop_managed_daemons(self.state.parent/'runtime')
+            except Exception:
+                pass
         for name, old in self.environment.items():
             if old is None: os.environ.pop(name, None)
             else: os.environ[name] = old
         self.environment.clear()
         if self.path_before is not None:
             sys.path[:] = self.path_before; self.path_before = None
+        if self._browser_sources_lease is not None:
+            self._browser_sources_lease.__exit__(None, None, None)
+            self._browser_sources_lease = None
