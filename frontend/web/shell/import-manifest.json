@@ -486,7 +486,8 @@
       "../commercial/feature.js",
       "../ota/feature.js",
       "../personalization/index.js",
-      "../settings_center/index.js"
+      "../settings_center/index.js",
+      "../vault/feature.js"
     ],
     "web/features/routines_guard/feature.js": [
       "../../shared/i18n.js",
