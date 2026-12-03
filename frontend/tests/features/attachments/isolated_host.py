@@ -19,8 +19,9 @@ CANDIDATE=os.environ.get('UI26_U09_CANDIDATE_ROOT')
 BACKEND_SELECTION=os.environ.get('UI26_U09_BACKEND_ROOT')
 if bool(CANDIDATE) != bool(BACKEND_SELECTION):
     raise ValueError('Explicit candidate and backend roots must be selected together')
-I0=Path(CANDIDATE).resolve() if CANDIDATE else ROOT.parent/'I0'
-BACKEND=Path(BACKEND_SELECTION).resolve() if BACKEND_SELECTION else ROOT/'.local/backend'
+LEGACY_LAYOUT=(ROOT.parent/'I0'/'index.html').is_file() and (ROOT/'.local/backend/core').is_dir()
+I0=Path(CANDIDATE).resolve() if CANDIDATE else ROOT.parent/'I0' if LEGACY_LAYOUT else ROOT
+BACKEND=Path(BACKEND_SELECTION).resolve() if BACKEND_SELECTION else ROOT/'.local/backend' if LEGACY_LAYOUT else ROOT.parent
 sys.path[:0]=[str(I0 if CANDIDATE else ROOT),str(I0),str(BACKEND),str(BACKEND/'core')]
 from adapters.multimodal.ui26_materials import AttachmentMaterials
 from assisthub_core.store import Store, MIGRATIONS
@@ -64,8 +65,9 @@ class IsolatedHost:
             self.core=CoreServiceHost(self.store,scopes={})
         self.service=AttachmentMaterials(self.core,registry_root=self.root/'registry',
             allowed_mimes=['application/pdf','image/png','audio/wav','text/plain'])
-        static=I0 if CANDIDATE else self.root/'static'
-        if not CANDIDATE:
+        legacy_static=LEGACY_LAYOUT and not CANDIDATE
+        static=self.root/'static' if legacy_static else I0
+        if legacy_static:
             self._legacy_static(static)
         # Match I0 create_application's normal bootstrap for complete candidates.
         # Synthetic boundary services/auth remain explicitly labelled separately.
@@ -81,7 +83,9 @@ class IsolatedHost:
             source=I0/relative;target=static/relative;target.parent.mkdir(parents=True,exist_ok=True)
             if source.is_dir():shutil.copytree(source,target)
             else:shutil.copy2(source,target)
-        for relative in ['web/features/attachments','web/shared/materials']:
+        for relative in ['web/features/attachments','web/features/library','web/shared/materials']:
+            if not (ROOT/relative).exists():
+                continue
             target=static/relative;target.parent.mkdir(parents=True,exist_ok=True)
             shutil.copytree(ROOT/relative,target)
         (static/'web/shell/feature-registry.generated.js').write_text(

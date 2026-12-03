@@ -1,4 +1,5 @@
 import XCTest
+import Security
 @testable import Mimi
 
 final class MimiTests: XCTestCase {
@@ -164,6 +165,14 @@ final class MimiTests: XCTestCase {
     }
 }
 
+// This fixture is scoped to the unsigned simulator test process.
+private final class TestSessionCredentials: SessionCredentialStore {
+    private var values: [String: String] = [:]
+    func set(_ value: String, forKey account: String) { values[account] = value }
+    func get(forKey account: String) -> String? { values[account] }
+    func delete(forKey account: String) { values[account] = nil }
+}
+
 // Controlled responses exercise actual URLSession suspension and out-of-order completion.
 private final class SessionProtocolStub: URLProtocol {
     @MainActor static var receive: ((SessionProtocolStub) -> Void)?
@@ -193,7 +202,19 @@ private final class SessionFixture {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [SessionProtocolStub.self]
         transport = URLSession(configuration: configuration)
-        manager = SessionManager(keychain: KeychainStore(service: suite), defaults: defaults, urlSession: transport)
+        let keychain = KeychainStore(service: suite)
+        let credentials: any SessionCredentialStore
+        do {
+            try keychain.set("test", forKey: "availability")
+            keychain.delete(forKey: "availability")
+            credentials = keychain
+        } catch KeychainError.unexpectedStatus(errSecMissingEntitlement) {
+            credentials = TestSessionCredentials()
+        } catch {
+            XCTFail("Unexpected simulator Keychain failure: \(error)")
+            credentials = keychain
+        }
+        manager = SessionManager(keychain: credentials, defaults: defaults, urlSession: transport)
         SessionProtocolStub.receive = { [weak self] in self?.requests.append($0) }
     }
     func next() async throws -> SessionProtocolStub {

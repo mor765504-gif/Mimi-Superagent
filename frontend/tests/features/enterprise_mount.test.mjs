@@ -183,7 +183,9 @@ test('late cleanup failure rejects ready when no error reporter exists',async()=
  assert.equal(ctx.root.children.length,0);
 });
 
-test('producer cancels a late context response on disposal', async()=>{
+test('producer cancels a late context response on disposal', async t=>{
+ // The already-disposed producer can still schedule renewal after its pending request resolves.
+ t.mock.timers.enable({apis:['setTimeout']});
  const {startEnterpriseProducer}=await import('../../web/shell/enterprise.js');
  const ctx=setup(), listeners=new Set(), events=[]; let resolve;
  ctx.on=(name,fn)=>{listeners.add(fn);return ()=>listeners.delete(fn)};
@@ -192,6 +194,7 @@ test('producer cancels a late context response on disposal', async()=>{
  const stop=startEnterpriseProducer(ctx); stop();
  resolve({version:'enterprise-context/1',session_id:'s',customer_id:'c',principal_id:'p',capabilities:{finance:'available',meetings:'available',browser:'unconfigured'}});
  await new Promise(r=>setImmediate(r));
+ t.mock.timers.tick(240000);
  assert.deepEqual(events,[]); assert.equal(listeners.size,0); assert.equal(ctx.root.children.length,0);
 });
 

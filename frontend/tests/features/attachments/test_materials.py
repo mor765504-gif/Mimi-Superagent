@@ -3,16 +3,13 @@ import base64
 import hashlib
 import os
 from pathlib import Path
-import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT), str(ROOT / '.local/backend'), str(ROOT / '.local/backend/core')]
-from adapters.multimodal.ui26_materials import AttachmentMaterials
-from assisthub_core.store import Store
-from assisthub_core.service_host import CoreServiceHost
+from isolated_host import AttachmentMaterials, CoreServiceHost, Store, initialize_attachment_schema
+
+FIXTURES = Path(__file__).with_name('fixtures')
 
 PDF = b'%PDF-1.4\nprivate synthetic attachment\n%%EOF\n'
 AUTH = dict(authenticated=True, principal='owner-a', profile='test',
@@ -26,7 +23,7 @@ class MaterialsTests(unittest.TestCase):
         self.stage = self.root/'staging'; self.stage.mkdir(mode=0o700)
         self.store = Store(self.root/'core.db', self.root/'blobs')
         self.addCleanup(self.store.close)
-        self.store.conn.executescript((ROOT/'.local/backend/core/assisthub_core/ui26_schema_attachments.sql').read_text())
+        initialize_attachment_schema(self.store)
         with patch.dict(os.environ, {'ASSISTHUB_MATERIAL_STAGING_DIR':str(self.stage),
                                      'ASSISTHUB_MATERIAL_MAX_BYTES':'1024'}):
             self.host = CoreServiceHost(self.store, scopes={})
@@ -142,7 +139,7 @@ class MaterialBoundaries(MaterialsTests):
     def test_real_media_registry_image_and_u10_audio_readback(self):
         for name,mime,category in [('tiny.png','image/png','image'),('audio.wav','audio/wav','audio')]:
             with self.subTest(mime=mime):
-                raw=(ROOT/'tests/features/attachments/fixtures'/name).read_bytes()
+                raw=(FIXTURES/name).read_bytes()
                 receipt=self.upload(key='media-'+category,content=raw,mime=mime)
                 self.assertEqual(receipt['status'],'registered')
                 from adapters.capability_contracts import MaterialRef

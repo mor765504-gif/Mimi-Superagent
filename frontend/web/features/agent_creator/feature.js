@@ -188,15 +188,45 @@ export function saveCustomAgent(agent, { storage, win, emit } = {}) {
     targetStorage.setItem(STORAGE_KEY, JSON.stringify(nextList));
   }
 
-  const detail = { ...record };
-  const CustomEvt = targetWin?.CustomEvent || globalThis.CustomEvent;
-  if (targetWin && typeof targetWin.dispatchEvent === 'function' && typeof CustomEvt === 'function') {
-    targetWin.dispatchEvent(new CustomEvt('mimi:agent-created', { detail }));
-  }
-  if (typeof emit === 'function') {
-    emit('mimi:agent-created', detail);
-  }
+  emitCreated(record, targetWin, emit);
   return record;
+}
+
+function emitCreated(record, win, emit) {
+  const CustomEvt = win?.CustomEvent || globalThis.CustomEvent;
+  if (typeof CustomEvt === 'function') {
+    win?.dispatchEvent?.(new CustomEvt('mimi:agent-created', { detail: record }));
+  }
+  emit?.('mimi:agent-created', record);
+}
+
+const AGENTS_API = '/api/features/custom_agents';
+
+export function customAgentsAPI(http, storage) {
+  const path = (id) => `${AGENTS_API}/${encodeURIComponent(id)}`;
+  return {
+    async list() {
+      return (await http(AGENTS_API)).agents;
+    },
+    async save(body, id) {
+      return (await http(id ? path(id) : AGENTS_API, {
+        method: id ? 'PATCH' : 'POST',
+        body,
+      })).agent;
+    },
+    remove(id) {
+      return http(path(id), { method: 'DELETE' });
+    },
+    async importDrafts() {
+      const snapshot = storage?.getItem(STORAGE_KEY);
+      if (snapshot == null) return;
+      const agents = JSON.parse(snapshot);
+      if (!Array.isArray(agents)) throw new Error('旧版 Agent 草稿格式无效');
+      if (agents.length) await http(AGENTS_API + '/migrate', { method: 'POST', body: { agents } });
+      // Keep drafts added by another tab while the request was pending.
+      if (storage.getItem(STORAGE_KEY) === snapshot) storage.removeItem(STORAGE_KEY);
+    },
+  };
 }
 
 function buildStateChipsHTML(activeState) {
@@ -274,7 +304,7 @@ function buildPartSectionsHTML(spec) {
   }).join('');
 }
 
-function buildModalInnerHTML(spec, previewState) {
+function buildModalInnerHTML(spec, previewState, managed, hasDrafts) {
   const palette = PALETTE_BY_ID.get(spec.palette) || WANZI_PALETTES[0];
   const stateMeta = STATE_BY_ID.get(previewState) || PREVIEW_STATES[0];
   const activePresetId = findMatchingPresetId(spec);
@@ -283,7 +313,7 @@ function buildModalInnerHTML(spec, previewState) {
     `<section class="wanzi-creator-modal" role="dialog" aria-modal="true" aria-labelledby="wanzi-creator-title" data-agent-creator-modal="true">` +
     `  <header class="wanzi-creator-head">` +
     `    <div class="wanzi-creator-head-title">` +
-    `      <h2 id="wanzi-creator-title">创建丸子 Agent</h2>` +
+    `      <h2 id="wanzi-creator-title">${managed ? '自定义 Agent' : '创建丸子 Agent'}</h2>` +
     `      <span class="wanzi-creator-head-sub">自定义像素外观与多状态表情</span>` +
     `    </div>` +
     `    <button type="button" class="wanzi-creator-close" data-creator-act="close" aria-label="关闭">×</button>` +
@@ -302,6 +332,11 @@ function buildModalInnerHTML(spec, previewState) {
     `          ${buildStateChipsHTML(previewState)}` +
     `        </div>` +
     `      </div>` +
+    (managed ? (
+      `<section aria-label="已保存的 Agent"><div data-managed-agents role="group" aria-label="已保存的 Agent"></div>` +
+      (hasDrafts ? `<button type="button" data-creator-act="import">将此浏览器的旧版 Agent 草稿导入当前账号</button>` : '') +
+      `</section>`
+    ) : '') +
     `      <div class="wanzi-creator-fields">` +
     `        <div class="wanzi-creator-field">` +
     `          <label class="wanzi-creator-label" for="wanzi-agent-name">Agent 名称 <span class="wanzi-req" aria-hidden="true">*</span></label>` +
@@ -315,10 +350,18 @@ function buildModalInnerHTML(spec, previewState) {
     `          </div>` +
     `          <div class="wanzi-creator-field">` +
     `            <label class="wanzi-creator-label" for="wanzi-agent-model">偏好模型（可选）</label>` +
-    `            <input id="wanzi-agent-model" class="wanzi-creator-input" type="text" maxlength="60" placeholder="例如：gpt-6.1 / haiku" data-creator-field="model" autocomplete="off" />` +
+    `            <input id="wanzi-agent-model" class="wanzi-creator-input" type="text" maxlength="256" placeholder="留空使用全局模型" data-creator-field="model" autocomplete="off" />` +
     `          </div>` +
     `        </div>` +
     `      </div>` +
+    (managed ? (
+      `<div class="wanzi-creator-field">` +
+      `<label class="wanzi-creator-label" for="custom-agent-provider">供应商 ID（可选）</label>` +
+      `<input id="custom-agent-provider" class="wanzi-creator-input" maxlength="128" data-creator-field="provider" />` +
+      `<label class="wanzi-creator-label" for="custom-agent-instructions">系统指令（可选）</label>` +
+      `<textarea id="custom-agent-instructions" class="wanzi-creator-input" maxlength="16000" data-creator-field="instructions"></textarea>` +
+      `</div>`
+    ) : '') +
     `      <div class="wanzi-creator-section">` +
     `        <div class="wanzi-creator-sec-title">快捷表情预设</div>` +
     `        <div class="wanzi-creator-presets" role="group" aria-label="快捷表情预设" data-presets-group>` +
@@ -373,6 +416,12 @@ export function mountAgentCreator(ctx = {}) {
 
   const win = resolveDefaultWindow(ctx, doc);
   const storage = resolveDefaultStorage(ctx, doc, win);
+  const api = typeof ctx.http === 'function' ? customAgentsAPI(ctx.http, storage) : null;
+
+  const pendingSessionKeys = new Map();
+  let records = [];
+  let editing = null;
+  let pending = false;
 
   let disposed = false;
   let openState = false;
@@ -464,6 +513,42 @@ export function mountAgentCreator(ctx = {}) {
     nameInput?.focus?.();
   };
 
+  const renderRecords = (modal) => {
+    modal.querySelector('[data-managed-agents]').innerHTML = records.map((agent) => (
+      `<div><span>${esc(agent.name)}${agent.status === 'paused' ? ' · 已暂停' : ''}</span> ` +
+      `<button type="button" data-agent-action="edit" data-agent-id="${esc(agent.id)}">编辑</button> ` +
+      `<button type="button" data-agent-action="toggle" data-agent-id="${esc(agent.id)}">${agent.status === 'paused' ? '恢复' : '暂停'}</button> ` +
+      `<button type="button" data-agent-action="delete" data-agent-id="${esc(agent.id)}">删除</button> ` +
+      (agent.status === 'active' ? `<button type="button" data-agent-action="chat" data-agent-id="${esc(agent.id)}">开始对话</button>` : '') +
+      '</div>'
+    )).join('');
+  };
+
+  const refreshRecords = async (modal) => {
+    const current = await api.list();
+    if (modalEl !== modal) return;
+    records = current;
+    renderRecords(modal);
+  };
+
+  const runAction = async (operation) => {
+    if (pending || !modalEl) return;
+    const modal = modalEl;
+    const error = modal.querySelector('[data-creator-error]');
+    pending = true;
+    modal.setAttribute('aria-busy', 'true');
+    error.hidden = true;
+    try {
+      await operation(modal);
+    } catch (cause) {
+      error.textContent = cause?.message || '暂时无法保存或加载 Agent';
+      error.hidden = false;
+    } finally {
+      pending = false;
+      modal.removeAttribute('aria-busy');
+    }
+  };
+
   const close = () => {
     if (!openState) return;
     openState = false;
@@ -496,6 +581,20 @@ export function mountAgentCreator(ctx = {}) {
 
     const role = String(roleInput?.value || '').trim();
     const model = String(modelInput?.value || '').trim();
+    if (api) {
+      return runAction(async (modal) => {
+        const agent = await api.save({
+          name,
+          role,
+          model_id: model,
+          provider_id: modal.querySelector('[data-creator-field="provider"]').value.trim(),
+          system_instructions: modal.querySelector('[data-creator-field="instructions"]').value,
+          avatar: { ...draftSpec },
+        }, editing);
+        if (modalEl === modal) close();
+        emitCreated(agent, win, ctx.emit);
+      });
+    }
     const saved = saveCustomAgent(
       {
         name,
@@ -512,17 +611,75 @@ export function mountAgentCreator(ctx = {}) {
 
   const bindModalEvents = (backdrop, modal) => {
     backdrop.addEventListener('click', (event) => {
-      if (event.target === backdrop) {
+      if (event.target === backdrop && !pending) {
         close();
       }
     });
 
     modal.addEventListener('click', (event) => {
       const target = event.target;
+      const agentAction = target?.closest?.('[data-agent-action]');
+      if (api && agentAction) {
+        const agent = records.find((row) => row.id === agentAction.getAttribute('data-agent-id'));
+        if (!agent || pending) return;
+        const action = agentAction.getAttribute('data-agent-action');
+        if (action === 'edit') {
+          editing = agent.id;
+          for (const [field, value] of Object.entries({
+            name: agent.name, role: agent.role, model: agent.model_id,
+            provider: agent.provider_id, instructions: agent.system_instructions,
+          })) {
+            modal.querySelector(`[data-creator-field="${field}"]`).value = value;
+          }
+          draftSpec = normalizeWanziSpec(agent.avatar, agent.id);
+          previewState = 'idle';
+          updatePreview();
+          modal.querySelector('[data-creator-act="save"]').textContent = '保存修改';
+          modal.querySelector('[data-creator-field="name"]').focus();
+        } else {
+          void runAction(async () => {
+            if (action === 'toggle') {
+              await api.save({ status: agent.status === 'active' ? 'paused' : 'active' }, agent.id);
+            } else if (action === 'delete') {
+              if (!win?.confirm?.(`删除 Agent「${agent.name}」？`)) return;
+              await api.remove(agent.id);
+              if (editing === agent.id) {
+                close();
+                return;
+              }
+            } else if (action === 'chat') {
+              const key = pendingSessionKeys.get(agent.id) || globalThis.crypto.randomUUID();
+              pendingSessionKeys.set(agent.id, key);
+              const result = await ctx.http('/api/features/target_role/sessions', {
+                method: 'POST',
+                body: { title: agent.name, custom_agent_id: agent.id, request_key: key },
+              });
+              if (!result.session?.id) throw new Error('会话尚未就绪');
+              await ctx.dispatch('chat:open', { session_id: result.session.id, view: 'mimi' });
+              pendingSessionKeys.delete(agent.id);
+              close();
+              return;
+            }
+            await refreshRecords(modal);
+          });
+        }
+        return;
+      }
+
+      const importButton = target?.closest?.('[data-creator-act="import"]');
+      if (api && importButton) {
+        void runAction(async () => {
+          await api.importDrafts();
+          if (!storage?.getItem(STORAGE_KEY)) importButton.remove();
+          await refreshRecords(modal);
+        });
+        return;
+      }
+
       const closeBtn = target?.closest?.('[data-creator-act="close"], [data-creator-act="cancel"]');
       if (closeBtn) {
         event.preventDefault?.();
-        close();
+        if (!pending) close();
         return;
       }
 
@@ -608,6 +765,8 @@ export function mountAgentCreator(ctx = {}) {
       return modalEl;
     }
 
+    records = [];
+    editing = null;
     previousFocus = doc.activeElement || null;
     draftSpec = normalizeWanziSpec(initialSpec || WANZI_PRESETS[0]);
     previewState = 'idle';
@@ -615,7 +774,7 @@ export function mountAgentCreator(ctx = {}) {
     const backdrop = doc.createElement('div');
     backdrop.className = 'wanzi-creator-backdrop';
     backdrop.setAttribute('data-agent-creator-backdrop', 'true');
-    backdrop.innerHTML = buildModalInnerHTML(draftSpec, previewState);
+    backdrop.innerHTML = buildModalInnerHTML(draftSpec, previewState, Boolean(api), Boolean(api && storage?.getItem(STORAGE_KEY)));
 
     const host = getHostParent();
     host?.append?.(backdrop);
@@ -627,6 +786,7 @@ export function mountAgentCreator(ctx = {}) {
     if (modalEl) {
       bindModalEvents(backdrop, modalEl);
       updatePreview();
+      if (api) void runAction(refreshRecords);
       const nameInput = modalEl.querySelector('[data-creator-field="name"]');
       nameInput?.focus?.();
     }
@@ -649,7 +809,7 @@ export function mountAgentCreator(ctx = {}) {
   };
 
   const onDocKeydown = (event) => {
-    if (!disposed && openState && event.key === 'Escape') {
+    if (!disposed && openState && !pending && event.key === 'Escape') {
       event.preventDefault?.();
       close();
     }

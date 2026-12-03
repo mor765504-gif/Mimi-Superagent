@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import sqlite3
 import subprocess
+from threading import RLock
 import time
 from datetime import datetime, timedelta, timezone
 from contextlib import closing
@@ -73,6 +74,9 @@ class NativeWorkshop:
         else:
             self.unified_controller = None
             self.shared_store = None
+        self._t0_lock = RLock()
+        self._convergence_binding = None
+        self._convergence_cleanup = None
         self.journal_path = journal_path
         if journal_path.is_symlink():
             raise ValueError('journal_symlink_forbidden')
@@ -85,6 +89,56 @@ class NativeWorkshop:
             db.execute('CREATE TABLE IF NOT EXISTS controls (id TEXT PRIMARY KEY, request TEXT NOT NULL, plan TEXT NOT NULL)')
         from deploy.mimi_cli.mimi_collaboration_features import WorkshopCollaborationHub
         self.collaboration = WorkshopCollaborationHub(journal_path=journal_path, runtime=native, scope=self.scope)
+
+    def _call_t0(self, operation, payload):
+        continuous = operation.startswith('convergence.')
+        with self._t0_lock:
+            if self.unified_controller is None and self._convergence_binding is not None:
+                from deploy.mimi_cli.t0_unified_controller import bind_workshop_convergence
+                path = self._convergence_binding
+                try:
+                    controller, cleanup = bind_workshop_convergence(
+                        path, state_dir=path.parent, repo_id=self.repo_id, workspace=self.workspace,
+                    )
+                except (OSError, ValueError, SyntaxError, ImportError, AttributeError, KeyError, TypeError, RuntimeError) as error:
+                    raise WorkshopError(503, 'CONVERGENCE_UNAVAILABLE',
+                                        'Host convergence binding is unavailable') from error
+                self.unified_controller = controller
+                self.shared_store = controller.store
+                self._convergence_cleanup = cleanup
+            controller = self.unified_controller
+            driver = getattr(controller, 'convergence', None)
+            if continuous and driver is None:
+                raise WorkshopError(503, 'CONVERGENCE_UNAVAILABLE', 'Host convergence controller is not bound')
+            if controller is None:
+                raise WorkshopError(503, 'T0_UNIFIED_UNCONFIGURED', 'Unified T0 controller is not bound')
+            if self.shared_store is not None and controller.store is not self.shared_store:
+                raise WorkshopError(500, 'T0_STORE_MISMATCH', 'Unified T0 controller store mismatch')
+            bridge = _import_t0_bridge()(controller)
+            if operation == 'convergence.status':
+                return {**bridge.status(), 'convergence': driver.status()}
+            if operation == 'convergence.step':
+                return driver.step()
+            if operation == 't0_unified.status':
+                return bridge.status()
+            if operation == 't0_unified.list_tasks':
+                return bridge.list_tasks()
+            if operation == 't0_unified.recover':
+                return bridge.recover()
+            req_key = payload.get('request_key')
+            goal = payload.get('goal')
+            if not isinstance(req_key, str) or not req_key.strip() or not isinstance(goal, str) or not goal.strip():
+                raise WorkshopError(400, 'INVALID_REQUEST', 'request_key and goal are required')
+            return bridge.submit_goal(request_id=req_key, goal=goal)
+
+    def _close_convergence(self):
+        with self._t0_lock:
+            self._convergence_binding = None
+            if self._convergence_cleanup is not None:
+                self._convergence_cleanup()
+                self._convergence_cleanup = None
+                self.unified_controller = None
+                self.shared_store = None
 
     def _auth(self, identity):
         if self.profiles.scope(identity) != self.scope:
@@ -172,6 +226,9 @@ class NativeWorkshop:
                    't0_unified.list_tasks': {'repo_id'},
                    't0_unified.recover': {'repo_id'},
                    't0_unified.submit_goal': {'repo_id', 'request_key', 'goal'},
+                   'convergence.status': {'repo_id'},
+                   'convergence.step': {'repo_id'},
+                   'convergence.dispatch': {'repo_id', 'request_key', 'goal'},
                    'collab.snapshot': {'repo_id', 'window_id', 'session_id', 'group_id'},
                    'collab.events': {'repo_id', 'after_seq', 'limit', 'group_id', 'session_id', 'task_id'},
                    'collab.discuss': {'repo_id', 'group_id', 'window_id', 'session_id', 'text', 'sender_seat', 'mentions', 'reply_to', 'attachments', 'idempotency_key', 'kind', 'takeover_window_id', 'causality_chain', 'allow_everyone'},
@@ -191,23 +248,8 @@ class NativeWorkshop:
             raise WorkshopError(400, 'HOST_FIELDS_FORBIDDEN', 'Unexpected host or browser fields')
         if operation.startswith('collab.'):
             return self._collab_call(operation, payload, identity)
-        if operation.startswith('t0_unified.'):
-            if getattr(self, 'unified_controller', None) is None:
-                raise WorkshopError(503, 'T0_UNIFIED_UNCONFIGURED', 'Unified T0 controller is not bound')
-            if getattr(self, 'shared_store', None) is not None and self.unified_controller.store is not self.shared_store:
-                raise WorkshopError(500, 'T0_STORE_MISMATCH', 'Unified T0 controller store mismatch')
-            bridge = _import_t0_bridge()(self.unified_controller)
-            if operation == 't0_unified.status':
-                return bridge.status()
-            if operation == 't0_unified.list_tasks':
-                return bridge.list_tasks()
-            if operation == 't0_unified.recover':
-                return bridge.recover()
-            req_key = payload.get('request_key')
-            goal = payload.get('goal')
-            if not isinstance(req_key, str) or not req_key.strip() or not isinstance(goal, str) or not goal.strip():
-                raise WorkshopError(400, 'INVALID_REQUEST', 'request_key and goal are required')
-            return bridge.submit_goal(request_id=req_key, goal=goal)
+        if operation.startswith(('t0_unified.', 'convergence.')):
+            return self._call_t0(operation, payload)
         if operation.startswith('workshop_accept.'):
             if getattr(self, 'acceptance', None) is None:
                 raise WorkshopError(503, 'ACCEPTANCE_UNCONFIGURED', 'Trusted project checks are not configured')
@@ -774,6 +816,10 @@ def build(*, core_host, profile_host, native, scope, workspace, repo_id, state_d
     app.services and pass registry to the host's normal org_formal configuration.
     Optional `unified_controller` / `shared_store` / `t0_bridge` binds the single
     T0=C0=Mimi controller without creating a second parallel Store or owner.
+    With the default ProductRuntime arguments, a private workshop-convergence.py
+    next to workshop-config.json supplies bind(state_dir=..., repo_id=..., workspace=...).
+    It returns (ContinuousConvergenceController, release). Binding happens on the
+    first authorized Workshop request so a provisional build never opens a writer.
     """
     if not isinstance(execution_profiles, dict) or not execution_profiles:
         raise ValueError('configured_execution_profiles_required')
@@ -826,7 +872,10 @@ def build(*, core_host, profile_host, native, scope, workspace, repo_id, state_d
         from deploy.mimi_cli.mimi_workshop_acceptance import NativeAcceptance
         workshop.acceptance = NativeAcceptance(workshop, state_dir=root, **acceptance)
         services['workshop_accept_repo_id'] = repo_id
-    return {'registry':registry, 'services':services}, lambda: None
+    binding = root / 'workshop-convergence.py'
+    if workshop.unified_controller is None and os.path.lexists(binding):
+        workshop._convergence_binding = binding
+    return {'registry':registry, 'services':services}, workshop._close_convergence
 
 
 NativeWorkshop.build = staticmethod(build)

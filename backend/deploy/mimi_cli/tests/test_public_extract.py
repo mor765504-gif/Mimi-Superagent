@@ -268,15 +268,19 @@ print(json.dumps(origins, sort_keys=True))
             'adapters/android_phone_agent/policy.py',
             'deploy/mimi_cli/desktop_window_grant.py',
             'deploy/mimi_cli/maps_routing.py',
+            'deploy/mimi_cli/t0_unified_controller.py',
+            'engineering/parallel_control/convergence_loop.py',
+            'frontend/server/features/custom_agents/feature.py',
+            'frontend/server/features/workshop/feature.py',
             'frontend/web/assets/wanzi/manifest.json',
             'frontend/web/shared/avatar/wanzi.js',
             'frontend/web/shared/chat/multi-agent-card.js',
             'frontend/web/features/agent_creator/feature.js',
         ):
             self.assertIn(v18_mod, PATHS)
-        self.assertEqual(len(PATHS), 854)
+        self.assertEqual(len(PATHS), 860)
         self.assertEqual(len(set(PATHS)), len(PATHS))
-        self.assertEqual(len(compiled), 861)
+        self.assertEqual(len(compiled), 867)
         self.assertEqual(compiled, expected_compiled)
         for name in PLUGIN_FILES:
             self.assertEqual(compiled[self.base/'install/profiles/synthetic/plugins/mimi_memory'/name],

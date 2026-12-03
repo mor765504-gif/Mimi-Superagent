@@ -279,8 +279,15 @@ export function bindSettingsCenterActions(rootEl, ctx, state, rerender) {
       }
       if (act === 'set-active-env') {
         const eid = btn.dataset?.envId || btn.getAttribute?.('data-env-id');
-        await ctx.http('/api/features/environments/active', { method: 'POST', body: { env_id: eid } });
+        const res = await ctx.http('/api/features/environments/active', { method: 'POST', body: { env_id: eid } });
         await refreshSettingsCenterState(ctx, state, rerender);
+        const activeEnv = (state.environments?.environments || []).find(item => item.env_id === eid) || res?.environment || null;
+        ctx.emit?.('environments:selected', {
+          env_id: res?.active_environment_id || eid,
+          environment_id: res?.active_environment_id || eid,
+          label: activeEnv?.label || eid,
+          environment: activeEnv,
+        });
         return true;
       }
       if (act === 'probe-cloud' || act === 'install-cloud' || act === 'start-cloud' || act === 'stop-cloud' || act === 'pair-cloud') {
@@ -309,7 +316,13 @@ export function bindSettingsCenterActions(rootEl, ctx, state, rerender) {
         const request = ++viewportRequest;
         const desktop = await ctx.http(cloudPath(eid) + '/viewport');
         if (request !== viewportRequest) return true;
-        state.environments.activeDesktop = desktop;
+        const fullDesktopAvailable = Boolean(desktop?.full_desktop_available === true);
+        const viewportKind = desktop?.viewport_kind || (fullDesktopAvailable ? 'linux_desktop' : 'wpe_browser_viewport');
+        state.environments.activeDesktop = {
+          ...desktop,
+          viewport_kind: viewportKind,
+          full_desktop_available: fullDesktopAvailable,
+        };
         state.environments.runtimeMetrics ??= {};
         state.environments.runtimeMetrics[eid] = desktop.metrics;
         rerender?.();

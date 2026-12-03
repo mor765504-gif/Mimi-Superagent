@@ -117,8 +117,16 @@ class MacOSDesktopNativeTests(unittest.TestCase):
             "MimiOpeningSplashView",
             "MimiQuickLookHost",
             "buildUnifiedDesktopWindow",
+            "NSToolbarDelegate",
+            "buildNativeToolbar",
+            "NSGlassEffectView",
+            "NSVisualEffectView",
+            "if #available(macOS 26.0, *)",
+            "newChatToolbarAction",
+            "togglePreviewToolbarAction",
             "window.__mimiNativeDispatch",
             "unifiedShell: true",
+            "nativeToolbar: true",
             "openWorkshopWindow",
             "notifyWorkshopChanged",
             "setTheme",
@@ -320,6 +328,16 @@ class MacOSDesktopNativeTests(unittest.TestCase):
             self.assertTrue(r2_comp["native_asr_dispatch_blocked"])
             self.assertTrue(r2_comp["audio_file_import_preserved"])
             self.assertTrue(r2_comp["independent_collapse_ok"])
+
+            native_apis = telemetry.get("native_apis", {})
+            self.assertTrue(native_apis.get("NSToolbar"), native_apis)
+            self.assertGreaterEqual(native_apis.get("NSToolbarItemCount", 0), 4, native_apis)
+            self.assertTrue(
+                native_apis.get("NSGlassEffectView") or native_apis.get("NSVisualEffectView"),
+                native_apis,
+            )
+            self.assertTrue(native_apis.get("fullscreen_supported"), native_apis)
+            self.assertTrue(native_apis.get("resizable"), native_apis)
 
             self.assertGreater(telemetry["workshop_window_bounds"]["width"], 0.0)
 

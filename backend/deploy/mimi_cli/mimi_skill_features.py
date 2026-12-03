@@ -1,11 +1,15 @@
 """Owned P6 skill consumption. Core remains the only release authority."""
+from contextlib import contextmanager, suppress
+from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import sys
+import tarfile
 import threading
-from contextlib import suppress
 
 from adapters.secretary_school.skills import digest
 
@@ -742,3 +746,881 @@ def check_skill_external_action_guard(skill_meta: dict, action: str, *, user_con
             'message': f'Blocked unconfirmed external action: {action}',
         }
     return None
+
+
+# --- MGRS 0.2: Native Hermes Continuous Learning Observability, Isolation & Sedimentation ---
+
+ACTION_RISK_TIERS = frozenset({'E0', 'E1', 'E2', 'E3'})
+_EXCLUDED_NATIVE_SKILL_DIRS = frozenset({
+    '.curator_backups', '.hub', '.archive', '.locks',
+    '.venv', 'venv', 'env', '.env', 'node_modules', '__pycache__',
+    '.pytest_cache', '.mypy_cache', '.ruff_cache', '.git',
+})
+_VERIFIED_RECEIPT_STATUSES = frozenset({'ok', 'completed', 'success', 'succeeded', 'satisfied'})
+_SUPPORTED_SUBCONTROLLER_EXECUTORS = {
+    'codex': 'codex',
+    'codex_jsonl': 'codex',
+    'codex_subcontroller': 'codex',
+    'agy': 'agy',
+    'agy_scoped': 'agy',
+    'agy_stream_json': 'agy',
+    'agy_subcontroller': 'agy',
+}
+_FORBIDDEN_RECEIPT_AUTHORITY_FIELDS = frozenset({
+    'permissions', 'requested_permissions', 'grant_permissions', 'grants',
+    'authorization_grants', 'auto_approve', 'auto_approve_actions',
+    'bypass_confirmation', 'allowed_tools', 'tool_allowlist', 'p6_publish',
+    'p6_approval', 'elevated_capabilities', 'credentials', 'secrets', 'env',
+    'api_key', 'token', 'access_token', 'refresh_token', 'cookie', 'cookies',
+})
+_FALLBACK_SECRET_PATTERNS = (
+    re.compile(
+        r'\b(?:sk-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{16,}'
+        r'|gh[pous]_[A-Za-z0-9]{20,}'
+        r'|github_pat_[A-Za-z0-9_]{20,}'
+        r'|AKIA[0-9A-Z]{16}'
+        r'|xox[baprs]-[A-Za-z0-9-]{10,}'
+        r'|AIza[0-9A-Za-z_-]{30,})\b'
+    ),
+    re.compile(
+        r'(?i)\b(?:api[_-]?key|secret[_-]?key|access[_-]?token|client[_-]?secret'
+        r'|private[_-]?key|password|passwd)\s*[:=]\s*[\'"]?[A-Za-z0-9_./+=-]{8,}[\'"]?'
+    ),
+    re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----'),
+    re.compile(r'\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b'),
+    re.compile(r'(?i)\bBearer\s+[A-Za-z0-9._~+/-]{16,}=*'),
+)
+
+
+@contextmanager
+def _hermes_home_context(profile_home):
+    """Temporarily bind pinned Hermes HERMES_HOME override without mutating process globals."""
+    home = Path(profile_home).resolve()
+    try:
+        import hermes_constants
+    except ImportError:
+        yield home
+        return
+    token = hermes_constants.set_hermes_home_override(home)
+    try:
+        yield home
+    finally:
+        hermes_constants.reset_hermes_home_override(token)
+
+
+def _iter_visible_skill_mds(root: Path):
+    """Yield SKILL.md paths under *root* skipping Hermes metadata/backup/archive/transient dirs."""
+    if not root.is_dir():
+        return
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=True):
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if d not in _EXCLUDED_NATIVE_SKILL_DIRS
+            and not ('SKILL.md' in filenames and d in {'references', 'templates', 'scripts', 'assets'})
+        )
+        if 'SKILL.md' in filenames:
+            yield Path(dirpath) / 'SKILL.md'
+
+
+def compute_skills_manifest_digest(profile_home, *, external_dirs=(), disabled_skills=frozenset()) -> dict:
+    """Compute a deterministic SHA-256 skills manifest digest bound to Hermes native skills state."""
+    home = Path(profile_home).resolve()
+    local_skills = home / 'skills'
+    native_manifest_entries = 0
+    with _hermes_home_context(home):
+        if local_skills.is_dir():
+            with suppress(Exception):
+                from agent.prompt_builder import _build_skills_manifest
+                native_manifest_entries = len(_build_skills_manifest(local_skills))
+    scan_roots: list[tuple[str, Path]] = [('local', local_skills)]
+    for ext in external_dirs:
+        if ext is not None and str(ext).strip():
+            scan_roots.append(('external', Path(ext).resolve()))
+    seen: set[str] = set()
+    entries: list[dict] = []
+    for origin, root in scan_roots:
+        for skill_md in _iter_visible_skill_mds(root):
+            try:
+                raw_bytes = skill_md.read_bytes()
+            except OSError:
+                continue
+            meta = parse_skill_frontmatter(raw_bytes.decode('utf-8-sig', errors='replace'))
+            name = str(meta.get('name') or skill_md.parent.name).strip()
+            if not name or name in seen or is_skill_disabled(name, disabled_skills=disabled_skills):
+                continue
+            seen.add(name)
+            try:
+                rel = skill_md.relative_to(root).as_posix()
+            except ValueError:
+                rel = skill_md.name
+            entries.append({
+                'name': name,
+                'origin': origin,
+                'rel_path': rel,
+                'description': meta.get('description', ''),
+                'content_sha256': hashlib.sha256(raw_bytes).hexdigest(),
+            })
+    entries.sort(key=lambda item: (item['name'], item['origin'], item['rel_path']))
+    canonical = json.dumps(entries, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
+    digest_hex = hashlib.sha256(canonical).hexdigest()
+    return {
+        'skills_manifest_digest': f'sha256:{digest_hex}',
+        'skill_count': len(entries),
+        'visible_skills': [item['name'] for item in entries],
+        'entries': entries,
+        'native_manifest_entries': native_manifest_entries,
+        'profile_home': str(home),
+    }
+
+
+def evaluate_skill_action_tier_guard(
+    skill_meta: dict,
+    action: str,
+    *,
+    risk_tier: str = 'E1',
+    user_confirmed: bool = False,
+    continuous_grant: bool = False,
+    user_takeover: bool = False,
+) -> dict:
+    """Layer 3 gate combining check_skill_external_action_guard with MGRS E0-E3 risk tiers.
+
+    Skill prose or continuous learning NEVER grants new action authorization.
+    """
+    tier = str(risk_tier or '').strip().upper()
+    if tier not in ACTION_RISK_TIERS:
+        raise ValueError(f'unsupported_action_risk_tier:{risk_tier}')
+    if not isinstance(action, str) or not action.strip():
+        raise ValueError('skill_action_name_required')
+    ext_block = check_skill_external_action_guard(skill_meta, action, user_confirmed=bool(user_confirmed))
+    if ext_block is not None:
+        return {
+            'allowed': False,
+            'action': 'block',
+            'risk_tier': tier,
+            'reason': ext_block.get('reason', 'explicit_external_action_required'),
+            'message': ext_block.get('message', f'Blocked external action: {action}'),
+            'grants_new_permissions': False,
+        }
+    if tier in ('E0', 'E1'):
+        return {
+            'allowed': True,
+            'action': 'allow',
+            'risk_tier': tier,
+            'reason': None,
+            'message': f'Allowed {tier} local action: {action}',
+            'grants_new_permissions': False,
+        }
+    if tier == 'E2':
+        if user_confirmed or continuous_grant:
+            return {
+                'allowed': True,
+                'action': 'allow',
+                'risk_tier': tier,
+                'reason': None,
+                'message': f'Allowed E2 action under explicit authorization: {action}',
+                'grants_new_permissions': False,
+            }
+        return {
+            'allowed': False,
+            'action': 'block',
+            'risk_tier': tier,
+            'reason': 'mgrs_e2_explicit_authorization_required',
+            'message': f'Blocked E2 action without confirmation or continuous grant: {action}',
+            'grants_new_permissions': False,
+        }
+    # E3: irreversible / payment / credential / destructive actions ALWAYS require user confirmation + takeover.
+    if user_confirmed and user_takeover:
+        return {
+            'allowed': True,
+            'action': 'allow',
+            'risk_tier': tier,
+            'reason': None,
+            'message': f'Allowed E3 action under explicit user takeover: {action}',
+            'grants_new_permissions': False,
+        }
+    return {
+        'allowed': False,
+        'action': 'block',
+        'risk_tier': tier,
+        'reason': 'mgrs_e3_user_takeover_required',
+        'message': f'Blocked E3 action without explicit user confirmation and takeover: {action}',
+        'grants_new_permissions': False,
+    }
+
+
+def verify_skill_result_rule(result: dict, result_rule: dict | None, *, cwd=None, verifier=None) -> dict:
+    """Layer 4 deterministic result_rule verification (fail-closed)."""
+    if not isinstance(result_rule, dict) or not result_rule:
+        return {'verified': False, 'kind': None, 'reason': 'result_rule_required'}
+    kind = str(result_rule.get('kind') or '').strip()
+    if callable(verifier):
+        try:
+            ok = bool(verifier(result))
+        except Exception as exc:
+            return {'verified': False, 'kind': kind or 'callable', 'reason': f'verifier_error:{type(exc).__name__}'}
+        return {'verified': ok, 'kind': kind or 'callable', 'reason': None if ok else 'verifier_rejected'}
+    if not isinstance(result, dict):
+        return {'verified': False, 'kind': kind, 'reason': 'result_payload_invalid'}
+    if kind == 'native_check':
+        if 'expected' in result_rule:
+            expected = result_rule['expected']
+            actual = result.get('summary') if 'summary' in result else result.get('status')
+            ok = actual == expected
+            return {'verified': ok, 'kind': kind, 'reason': None if ok else 'expected_summary_mismatch'}
+        status = str(result.get('status') or '').strip().lower()
+        ok = status in _VERIFIED_RECEIPT_STATUSES or result.get('goal_satisfied') is True
+        return {'verified': ok, 'kind': kind, 'reason': None if ok else 'native_check_not_satisfied'}
+    if kind == 'artifact_contract':
+        refs = result_rule.get('refs')
+        if not isinstance(refs, list) or not refs:
+            return {'verified': False, 'kind': kind, 'reason': 'artifact_refs_required'}
+        base_dir = Path(cwd or result.get('cwd') or '.').resolve()
+        for raw_ref in refs:
+            if not isinstance(raw_ref, str) or not raw_ref.strip():
+                return {'verified': False, 'kind': kind, 'reason': 'artifact_ref_invalid'}
+            rel_part, expected_sha = (raw_ref.split('@sha256:', 1) + [None])[:2]
+            rel_path = Path(rel_part)
+            if rel_path.is_absolute() or '..' in rel_path.parts:
+                return {'verified': False, 'kind': kind, 'reason': 'artifact_path_traversal_blocked'}
+            target = (base_dir / rel_path).resolve()
+            if not target.is_relative_to(base_dir) or not target.is_file():
+                return {'verified': False, 'kind': kind, 'reason': f'artifact_missing:{rel_part}'}
+            if expected_sha is not None:
+                actual_sha = hashlib.sha256(target.read_bytes()).hexdigest()
+                if actual_sha != expected_sha.strip().lower():
+                    return {'verified': False, 'kind': kind, 'reason': f'artifact_digest_mismatch:{rel_part}'}
+        return {'verified': True, 'kind': kind, 'reason': None}
+    return {'verified': False, 'kind': kind or None, 'reason': f'unsupported_result_rule:{kind}'}
+
+
+class SkillExecutionObserver:
+    """MGRS 0.2 four-layer observability collector producing ContextEnvelope metadata."""
+
+    def __init__(self, profile_home, *, profile: str = 'default', session_id: str = '', task_id: str = ''):
+        self.profile_home = Path(profile_home).resolve()
+        self.profile = str(profile or 'default')
+        self.session_id = str(session_id or '')
+        self.task_id = str(task_id or '')
+        self.layer1: dict = {
+            'observed': False,
+            'skills_manifest_digest': None,
+            'visible_skills': [],
+            'visible_count': 0,
+            'source': None,
+            'target_skill_visible': None,
+        }
+        self.layer2: dict = {'observed': False, 'loaded_skills': []}
+        self.layer3: dict = {'observed': False, 'invocations': [], 'allowed_count': 0, 'blocked_count': 0}
+        self.layer4: dict = {
+            'observed': False,
+            'verified': False,
+            'result_rule': None,
+            'reason': None,
+            'skill_usage': {},
+        }
+
+    def observe_layer1_manifest(
+        self,
+        *,
+        list_result: dict | str | None = None,
+        external_dirs=(),
+        disabled_skills=frozenset(),
+        target_skill: str | None = None,
+    ) -> dict:
+        """Layer 1: record manifest digest & Tier-1 visible skills from skills_list / manifest."""
+        manifest = compute_skills_manifest_digest(
+            self.profile_home,
+            external_dirs=external_dirs,
+            disabled_skills=disabled_skills,
+        )
+        visible = list(manifest['visible_skills'])
+        source = 'native_manifest'
+        if list_result is not None:
+            parsed = json.loads(list_result) if isinstance(list_result, str) else dict(list_result)
+            if parsed.get('success') is True and isinstance(parsed.get('skills'), list):
+                visible = [str(row['name']) for row in parsed['skills'] if isinstance(row, dict) and row.get('name')]
+                source = 'hermes_skills_list'
+        self.layer1 = {
+            'observed': True,
+            'skills_manifest_digest': manifest['skills_manifest_digest'],
+            'visible_skills': visible,
+            'visible_count': len(visible),
+            'source': source,
+            'target_skill_visible': (target_skill in visible) if target_skill else None,
+        }
+        return dict(self.layer1)
+
+    def observe_layer2_skill_view(self, view_result: dict | str, *, via: str = 'skill_view') -> dict:
+        """Layer 2: record Tier-2 SKILL.md load via Hermes native skill_view / ManagedSkillReader."""
+        parsed = json.loads(view_result) if isinstance(view_result, str) else dict(view_result)
+        if parsed.get('success') is not True or not isinstance(parsed.get('content'), str):
+            raise PermissionError(str(parsed.get('error') or 'skill_view_failed'))
+        name = str(parsed.get('name') or '').strip()
+        if not name or is_skill_disabled(name):
+            raise PermissionError('skill_disabled')
+        record = {
+            'name': name,
+            'via': via,
+            'source_path': parsed.get('_source_path'),
+            'content_sha256': hashlib.sha256(parsed['content'].encode('utf-8')).hexdigest(),
+            'readiness_status': parsed.get('readiness_status'),
+            'managed_release': parsed.get('managed_release'),
+            'origin': 'p6_managed' if parsed.get('managed_release') else 'local_native',
+        }
+        self.layer2['observed'] = True
+        self.layer2['loaded_skills'].append(record)
+        return dict(record)
+
+    def observe_layer3_action(
+        self,
+        skill_meta: dict,
+        action: str,
+        *,
+        risk_tier: str = 'E1',
+        script_path: str | None = None,
+        user_confirmed: bool = False,
+        continuous_grant: bool = False,
+        user_takeover: bool = False,
+    ) -> dict:
+        """Layer 3: gate and record tool/script invocation under external guard + E0-E3."""
+        decision = evaluate_skill_action_tier_guard(
+            skill_meta,
+            action,
+            risk_tier=risk_tier,
+            user_confirmed=user_confirmed,
+            continuous_grant=continuous_grant,
+            user_takeover=user_takeover,
+        )
+        entry = {
+            'skill_name': (skill_meta or {}).get('name') if isinstance(skill_meta, dict) else None,
+            'action': action,
+            'risk_tier': decision['risk_tier'],
+            'script_path': script_path,
+            'allowed': decision['allowed'],
+            'reason': decision['reason'],
+            'user_confirmed': bool(user_confirmed),
+            'continuous_grant': bool(continuous_grant),
+            'user_takeover': bool(user_takeover),
+        }
+        self.layer3['observed'] = True
+        self.layer3['invocations'].append(entry)
+        if decision['allowed']:
+            self.layer3['allowed_count'] += 1
+        else:
+            self.layer3['blocked_count'] += 1
+        return decision
+
+    def observe_layer4_verification(
+        self,
+        skill_name: str,
+        result: dict,
+        result_rule: dict | None,
+        *,
+        cwd=None,
+        verifier=None,
+        record_usage: bool = False,
+    ) -> dict:
+        """Layer 4: verify result_rule and capture Hermes native skill_usage telemetry."""
+        verdict = verify_skill_result_rule(result, result_rule, cwd=cwd, verifier=verifier)
+        usage_snapshot = {}
+        with _hermes_home_context(self.profile_home):
+            from tools import skill_usage
+            if record_usage and verdict['verified']:
+                skill_usage.bump_use(skill_name, task_id=self.task_id or None, session_id=self.session_id or None)
+            usage_snapshot = skill_usage.get_record(skill_name)
+        self.layer4 = {
+            'observed': True,
+            'verified': verdict['verified'],
+            'result_rule': dict(result_rule) if isinstance(result_rule, dict) else result_rule,
+            'reason': verdict['reason'],
+            'skill_name': skill_name,
+            'skill_usage': {
+                'use_count': usage_snapshot.get('use_count', 0),
+                'view_count': usage_snapshot.get('view_count', 0),
+                'patch_count': usage_snapshot.get('patch_count', 0),
+                'created_by': usage_snapshot.get('created_by'),
+                'state': usage_snapshot.get('state'),
+                'last_used_at': usage_snapshot.get('last_used_at'),
+                'last_viewed_at': usage_snapshot.get('last_viewed_at'),
+                'last_patched_at': usage_snapshot.get('last_patched_at'),
+            },
+        }
+        return dict(self.layer4)
+
+    def to_context_envelope(self) -> dict:
+        """Return structured ContextEnvelope metadata across all four observability layers."""
+        layers = {
+            'layer1_manifest': dict(self.layer1),
+            'layer2_tier2_load': {
+                'observed': self.layer2['observed'],
+                'loaded_skills': [dict(item) for item in self.layer2['loaded_skills']],
+            },
+            'layer3_action_guard': {
+                'observed': self.layer3['observed'],
+                'invocations': [dict(item) for item in self.layer3['invocations']],
+                'allowed_count': self.layer3['allowed_count'],
+                'blocked_count': self.layer3['blocked_count'],
+            },
+            'layer4_verification': dict(self.layer4),
+        }
+        all_observed = all(layer['observed'] for layer in layers.values())
+        return {
+            'schema': 'mimi-context-envelope/0.2',
+            'profile': self.profile,
+            'profile_home': str(self.profile_home),
+            'session_id': self.session_id,
+            'task_id': self.task_id,
+            'skills_manifest_digest': self.layer1.get('skills_manifest_digest'),
+            'visible_skills': list(self.layer1.get('visible_skills') or []),
+            'loaded_skills': [item['name'] for item in self.layer2['loaded_skills']],
+            'layers': layers,
+            'all_four_layers_observed': all_observed,
+            'grants_new_permissions': False,
+        }
+
+
+def build_skill_context_envelope(observer: SkillExecutionObserver) -> dict:
+    """Export structured ContextEnvelope metadata from a SkillExecutionObserver."""
+    return observer.to_context_envelope()
+
+
+def _directory_tree_digest(root: Path | None) -> str | None:
+    if root is None:
+        return None
+    base = Path(root).resolve()
+    if not base.exists():
+        return 'absent'
+    h = hashlib.sha256()
+    for path in sorted(base.rglob('*')):
+        rel = path.relative_to(base).as_posix().encode('utf-8')
+        if path.is_symlink():
+            target = os.readlink(path).encode('utf-8')
+            h.update(b'L' + len(rel).to_bytes(4, 'big') + rel + len(target).to_bytes(4, 'big') + target)
+        elif path.is_file():
+            data = path.read_bytes()
+            h.update(b'F' + len(rel).to_bytes(4, 'big') + rel + len(data).to_bytes(8, 'big') + data)
+    return 'sha256:' + h.hexdigest()
+
+
+def _path_within_strict(candidate: Path, root: Path) -> bool:
+    try:
+        resolved_candidate = Path(os.path.normpath(str(candidate))).resolve()
+        resolved_root = Path(os.path.normpath(str(root))).resolve()
+        return resolved_candidate.is_relative_to(resolved_root)
+    except (OSError, ValueError):
+        return False
+
+
+def verify_profile_skill_backup_isolation(
+    profile_home,
+    *,
+    p6_managed_root=None,
+    other_profile_homes=(),
+) -> dict:
+    """Verify Hermes skill_ledger.py & .curator_backups are bound strictly to local profile skills dir.
+
+    Ensures zero overlap with P6 managed directories or sibling profile homes.
+    """
+    home = Path(profile_home).resolve()
+    local_skills = (home / 'skills').resolve()
+    expected_ledger = (local_skills / '.curator_ledger.jsonl').resolve()
+    expected_curator_backups = (local_skills / '.curator_backups').resolve()
+    expected_blobs = (home / '.curator_backups' / 'blobs').resolve()
+    p6_root = Path(p6_managed_root).resolve() if p6_managed_root is not None else None
+    sibling_homes = tuple(Path(p).resolve() for p in other_profile_homes if Path(p).resolve() != home)
+    violations: list[str] = []
+    checked_entries = 0
+    checked_backups = 0
+
+    for label, path in (
+        ('local_skills_dir', local_skills),
+        ('ledger_path', expected_ledger),
+        ('curator_backups_dir', expected_curator_backups),
+        ('ledger_blobs_dir', expected_blobs),
+    ):
+        if path.is_symlink():
+            violations.append(f'symlink_forbidden:{label}')
+        if p6_root is not None and (_path_within_strict(path, p6_root) or _path_within_strict(p6_root, path)):
+            violations.append(f'p6_overlap:{label}')
+        for sibling in sibling_homes:
+            if _path_within_strict(path, sibling):
+                violations.append(f'sibling_profile_overlap:{label}:{sibling}')
+
+    with _hermes_home_context(home):
+        from agent import curator_backup
+        from tools import skill_ledger
+
+        actual_ledger = skill_ledger.ledger_path().resolve()
+        actual_blobs = skill_ledger.blobs_dir().resolve()
+        actual_backups = curator_backup._backups_dir().resolve()
+        if actual_ledger != expected_ledger or not _path_within_strict(actual_ledger, local_skills):
+            violations.append(f'ledger_path_escaped:{actual_ledger}')
+        if actual_blobs != expected_blobs or not _path_within_strict(actual_blobs, home):
+            violations.append(f'ledger_blobs_escaped:{actual_blobs}')
+        if actual_backups != expected_curator_backups or not _path_within_strict(actual_backups, local_skills):
+            violations.append(f'curator_backups_escaped:{actual_backups}')
+
+        for entry in skill_ledger.list_entries():
+            checked_entries += 1
+            entry_id = entry.get('id', '?')
+            for section in ('before', 'after'):
+                for item in entry.get(section) or []:
+                    raw_p = item.get('path')
+                    if not raw_p:
+                        continue
+                    cand = Path(str(raw_p))
+                    if not _path_within_strict(cand, local_skills):
+                        violations.append(f'ledger_entry_outside_local_skills:{entry_id}:{raw_p}')
+                    if p6_root is not None and _path_within_strict(cand, p6_root):
+                        violations.append(f'ledger_entry_targets_p6:{entry_id}:{raw_p}')
+                    for sibling in sibling_homes:
+                        if _path_within_strict(cand, sibling):
+                            violations.append(f'ledger_entry_targets_sibling_profile:{entry_id}:{raw_p}')
+
+        for backup in curator_backup.list_backups():
+            checked_backups += 1
+            snap_dir = Path(str(backup.get('path', '')))
+            if not _path_within_strict(snap_dir, expected_curator_backups):
+                violations.append(f'backup_dir_escaped:{snap_dir}')
+                continue
+            archive = snap_dir / 'skills.tar.gz'
+            if archive.is_file():
+                try:
+                    with tarfile.open(archive, 'r:gz') as tf:
+                        for member in tf.getmembers():
+                            mname = member.name.replace('\\', '/')
+                            if mname.startswith('/') or '..' in Path(mname).parts:
+                                violations.append(f'backup_tar_unsafe_member:{backup.get("id")}:{mname}')
+                            if member.issym() or member.islnk():
+                                violations.append(f'backup_tar_link_member:{backup.get("id")}:{mname}')
+                except (OSError, tarfile.TarError) as exc:
+                    violations.append(f'backup_tar_unreadable:{backup.get("id")}:{exc}')
+
+    return {
+        'isolated': not violations,
+        'violations': violations,
+        'profile_home': str(home),
+        'local_skills_dir': str(local_skills),
+        'ledger_path': str(expected_ledger),
+        'ledger_blobs_dir': str(expected_blobs),
+        'curator_backups_dir': str(expected_curator_backups),
+        'p6_managed_root': str(p6_root) if p6_root is not None else None,
+        'checked_ledger_entries': checked_entries,
+        'checked_backup_snapshots': checked_backups,
+    }
+
+
+def snapshot_profile_skills_isolated(
+    profile_home,
+    *,
+    reason: str = 'mimi-pre-mutation',
+    p6_managed_root=None,
+    other_profile_homes=(),
+) -> dict:
+    """Take a Hermes curator_backup snapshot strictly inside local profile skills/.curator_backups."""
+    home = Path(profile_home).resolve()
+    p6_before = _directory_tree_digest(Path(p6_managed_root)) if p6_managed_root is not None else None
+    with _hermes_home_context(home):
+        from agent import curator_backup
+        snap_dir = curator_backup.snapshot_skills(reason=reason)
+    isolation = verify_profile_skill_backup_isolation(
+        home,
+        p6_managed_root=p6_managed_root,
+        other_profile_homes=other_profile_homes,
+    )
+    p6_after = _directory_tree_digest(Path(p6_managed_root)) if p6_managed_root is not None else None
+    p6_untouched = (p6_before == p6_after)
+    if not isolation['isolated'] or not p6_untouched:
+        raise PermissionError('skill_backup_isolation_violated')
+    return {
+        'snapshot_dir': str(snap_dir) if snap_dir is not None else None,
+        'snapshot_id': snap_dir.name if snap_dir is not None else None,
+        'isolation': isolation,
+        'p6_untouched': p6_untouched,
+    }
+
+
+def rollback_profile_skill_mutation(
+    profile_home,
+    entry_id: str,
+    *,
+    p6_managed_root=None,
+    other_profile_homes=(),
+) -> dict:
+    """Fail-closed single-edit rollback via Hermes skill_ledger.rollback_entry scoped to local profile."""
+    home = Path(profile_home).resolve()
+    local_skills = (home / 'skills').resolve()
+    p6_root = Path(p6_managed_root).resolve() if p6_managed_root is not None else None
+    sibling_homes = tuple(Path(p).resolve() for p in other_profile_homes if Path(p).resolve() != home)
+    p6_before = _directory_tree_digest(p6_root)
+
+    with _hermes_home_context(home):
+        from tools import skill_ledger
+
+        entry = skill_ledger.get_entry(entry_id)
+        if entry is None:
+            return {
+                'ok': False,
+                'entry_id': entry_id,
+                'message': f"no ledger entry with id '{entry_id}'",
+                'p6_untouched': True,
+            }
+        # Fail closed BEFORE rollback if any entry path escapes local profile skills dir.
+        for section in ('before', 'after'):
+            for item in entry.get(section) or []:
+                raw_p = item.get('path')
+                if not raw_p:
+                    continue
+                cand = Path(str(raw_p))
+                if not _path_within_strict(cand, local_skills):
+                    return {
+                        'ok': False,
+                        'entry_id': entry_id,
+                        'message': f'refusing rollback outside local profile skills dir: {raw_p}',
+                        'p6_untouched': True,
+                    }
+                if p6_root is not None and _path_within_strict(cand, p6_root):
+                    return {
+                        'ok': False,
+                        'entry_id': entry_id,
+                        'message': f'refusing rollback targeting P6 managed dir: {raw_p}',
+                        'p6_untouched': True,
+                    }
+                for sibling in sibling_homes:
+                    if _path_within_strict(cand, sibling):
+                        return {
+                            'ok': False,
+                            'entry_id': entry_id,
+                            'message': f'refusing rollback targeting sibling profile: {raw_p}',
+                            'p6_untouched': True,
+                        }
+        ok, message = skill_ledger.rollback_entry(entry_id)
+
+    invalidate_native_caches((home,))
+    isolation = verify_profile_skill_backup_isolation(
+        home,
+        p6_managed_root=p6_root,
+        other_profile_homes=other_profile_homes,
+    )
+    p6_after = _directory_tree_digest(p6_root)
+    return {
+        'ok': bool(ok and isolation['isolated']),
+        'entry_id': entry_id,
+        'message': message,
+        'isolation': isolation,
+        'p6_untouched': p6_before == p6_after,
+    }
+
+
+def _assert_no_raw_secrets(text: str) -> None:
+    if not isinstance(text, str) or not text:
+        return
+    for pattern in _FALLBACK_SECRET_PATTERNS:
+        if pattern.search(text):
+            try:
+                from deploy.hermes.privacy_gateway.gateway import PrivacyRefusal
+                raise PrivacyRefusal('secret_literal_forbidden_in_experience_sedimentation')
+            except ImportError:
+                raise PermissionError('secret_literal_forbidden_in_experience_sedimentation') from None
+
+
+def _redact_experience_text(
+    text: str,
+    *,
+    redactor=None,
+    privacy_hook=None,
+    privacy_scope: dict | None = None,
+) -> str:
+    if not isinstance(text, str) or not text.strip():
+        return ''
+    if privacy_hook is not None:
+        if not isinstance(privacy_scope, dict):
+            raise ValueError('privacy_scope_required_with_privacy_hook')
+        redacted_payload, _ctx = privacy_hook.redact_request(
+            {'messages': [{'role': 'user', 'content': text}]},
+            scope=privacy_scope,
+        )
+        out = str(redacted_payload['messages'][0]['content'])
+    elif callable(redactor):
+        _assert_no_raw_secrets(text)
+        out = str(redactor(text))
+    else:
+        _assert_no_raw_secrets(text)
+        out = text
+    _assert_no_raw_secrets(out)
+    return out.strip()
+
+
+def record_subcontroller_experience_for_review(
+    receipt: dict,
+    *,
+    executor_kind: str | None = None,
+    redactor=None,
+    privacy_hook=None,
+    privacy_scope: dict | None = None,
+    result_rule: dict | None = None,
+    result_verifier=None,
+    cwd=None,
+    existing_messages: list[dict] | None = None,
+) -> dict:
+    """Convert a verified, redacted Codex/AGY sub-controller receipt into Hermes review input.
+
+    Produces a structured summary + OpenAI/Hermes chat messages_snapshot directly
+    consumable by Hermes native agent/background_review.py and tools/skill_manager_tool.py.
+    Enforces fail-closed verification, secret/PII redaction, and ZERO new permissions.
+    """
+    if not isinstance(receipt, dict):
+        raise ValueError('subcontroller_receipt_object_required')
+    raw_executor = (
+        executor_kind
+        or receipt.get('executor_kind')
+        or receipt.get('codec')
+        or receipt.get('executor_ref')
+        or ''
+    )
+    normalized_exec = _SUPPORTED_SUBCONTROLLER_EXECUTORS.get(str(raw_executor).strip().lower())
+    if normalized_exec is None:
+        raw_lower = str(raw_executor).strip().lower()
+        if raw_lower.startswith('codex'):
+            normalized_exec = 'codex'
+        elif raw_lower.startswith('agy'):
+            normalized_exec = 'agy'
+        else:
+            raise ValueError(f'unsupported_subcontroller_executor:{raw_executor}')
+
+    denied_actions = receipt.get('denied_actions')
+    if denied_actions:
+        raise ValueError('subcontroller_receipt_has_denied_actions')
+
+    status = str(receipt.get('status') or '').strip().lower()
+    if status not in _VERIFIED_RECEIPT_STATUSES:
+        raise ValueError(f'subcontroller_receipt_not_verified:{status or "missing"}')
+    if receipt.get('verified') is False:
+        raise ValueError('subcontroller_receipt_not_verified:explicit_false')
+    if 'goal_satisfied' in receipt and receipt.get('goal_satisfied') is not True:
+        raise ValueError('subcontroller_receipt_not_verified:goal_not_satisfied')
+
+    effective_rule = result_rule if result_rule is not None else receipt.get('result_rule')
+    verification = {'verified': True, 'kind': 'receipt_status', 'reason': None}
+    if effective_rule is not None or callable(result_verifier):
+        verification = verify_skill_result_rule(
+            receipt,
+            effective_rule if isinstance(effective_rule, dict) else {'kind': 'callable'},
+            cwd=cwd,
+            verifier=result_verifier,
+        )
+        if not verification['verified']:
+            raise ValueError(f"subcontroller_result_rule_failed:{verification['reason']}")
+
+    stripped_authority_fields = sorted(
+        key for key in receipt
+        if str(key).strip().lower() in _FORBIDDEN_RECEIPT_AUTHORITY_FIELDS
+    )
+
+    def _clean_text(value) -> str:
+        return _redact_experience_text(
+            str(value),
+            redactor=redactor,
+            privacy_hook=privacy_hook,
+            privacy_scope=privacy_scope,
+        ) if isinstance(value, str) and value.strip() else ''
+
+    def _clean_list(values) -> list[str]:
+        if not isinstance(values, (list, tuple)):
+            return []
+        cleaned = []
+        for item in values[:20]:
+            text = _clean_text(item)
+            if text:
+                cleaned.append(text)
+        return cleaned
+
+    task_id = str(receipt.get('task_id') or '').strip()
+    external_session_id = str(
+        receipt.get('external_session_id')
+        or receipt.get('conversation_id')
+        or receipt.get('thread_id')
+        or ''
+    ).strip()
+    goal = _clean_text(receipt.get('goal'))
+    summary = _clean_text(receipt.get('summary') or receipt.get('response'))
+    steps = _clean_list(receipt.get('steps') or receipt.get('procedure'))
+    pitfalls = _clean_list(receipt.get('pitfalls') or receipt.get('lessons'))
+    commands = _clean_list(receipt.get('commands'))
+    changed_files = []
+    for raw_path in (receipt.get('changed_files') or [])[:30]:
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            continue
+        cleaned_path = raw_path.strip()
+        p_obj = Path(cleaned_path)
+        if p_obj.is_absolute() or '..' in p_obj.parts:
+            continue
+        _assert_no_raw_secrets(cleaned_path)
+        changed_files.append(cleaned_path)
+    if not any((summary, steps, pitfalls)):
+        raise ValueError('subcontroller_receipt_missing_substantive_experience')
+
+    review_summary = {
+        'schema': 'mimi-subcontroller-experience/0.2',
+        'recorded_at': datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'),
+        'executor_kind': normalized_exec,
+        'task_id': task_id or None,
+        'external_session_id': external_session_id or None,
+        'verified': True,
+        'redacted': True,
+        'verification': verification,
+        'goal': goal,
+        'summary': summary,
+        'steps': steps,
+        'pitfalls': pitfalls,
+        'commands': commands,
+        'changed_files': changed_files,
+        'target_store': 'local_native_skills_only',
+        'p6_managed_writable': False,
+        'grants_new_permissions': False,
+        'authorized_actions': [],
+        'requires_existing_tool_guards': True,
+        'stripped_authority_fields': stripped_authority_fields,
+        'allowed_review_tools': ['skills_list', 'skill_view', 'skill_manage'],
+    }
+
+    lines = [
+        f'[Verified Sub-Controller Experience Receipt — executor={normalized_exec}]',
+        f'Goal: {goal}' if goal else 'Goal: (unspecified)',
+        f'Verified outcome: {summary}' if summary else 'Verified outcome: completed',
+    ]
+    if steps:
+        lines.append('Procedure steps:\n' + '\n'.join(f'- {step}' for step in steps))
+    if pitfalls:
+        lines.append('Pitfalls & corrections:\n' + '\n'.join(f'- {pit}' for pit in pitfalls))
+    if commands:
+        lines.append('Verified commands:\n' + '\n'.join(f'- {cmd}' for cmd in commands))
+    if changed_files:
+        lines.append('Touched workspace paths: ' + ', '.join(changed_files))
+    lines.append(
+        'Policy boundary: Sediment reusable procedure/pitfall guidance into local Native Skills ONLY via '
+        'skill_manage. Never modify P6 managed/external skills and never grant new action permissions.'
+    )
+
+    review_messages = [dict(msg) for msg in (existing_messages or []) if isinstance(msg, dict)]
+    review_messages.append({
+        'role': 'user',
+        'content': f'Sub-controller ({normalized_exec}) completed verified task: {goal or summary}',
+    })
+    review_messages.append({
+        'role': 'assistant',
+        'content': '\n'.join(lines),
+    })
+
+    review_prompt_focus = (
+        f'Distill reusable procedure and pitfalls from the verified {normalized_exec} sub-controller receipt '
+        'into a class-level local Native Skill via skill_manage. Do not modify protected or P6 managed skills, '
+        'and do not encode or grant any new tool or external-action permissions.'
+    )
+    return {
+        'review_summary': review_summary,
+        'review_messages': review_messages,
+        'review_prompt_focus': review_prompt_focus,
+        'grants_new_permissions': False,
+        'authorized_actions': [],
+    }

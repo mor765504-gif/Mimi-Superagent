@@ -405,9 +405,14 @@ test('mountBrowser integrates V4.5 Canvas pointer polling & takeover clearing cl
   let current = { version: 'browser-ui/1', handle: 'h-live', generation: 1, control: 'agent', status: 'confirmed', viewport: { width: 1280, height: 800 } };
   let ptrState = makePointerPayload({ handle: 'h-live', generation: 1, event_seq: 1, x: 500, y: 300, state: 'move' });
 
+  const frameGenerations = [];
   const port = {
     open: async () => current,
-    frame: async () => ({ state: current, bytes: new Uint8Array([1]) }),
+    frame: async (handle, generation) => {
+      assert.equal(handle, current.handle);
+      frameGenerations.push(generation);
+      return { state: current, bytes: new Uint8Array([1]) };
+    },
     takeover: async () => {
       current = { ...current, generation: 2, control: 'self' };
       ptrState = makePointerPayload({ handle: 'h-live', generation: 2, event_seq: 2, owner: 'human', state: 'paused' });
@@ -459,11 +464,12 @@ test('mountBrowser integrates V4.5 Canvas pointer polling & takeover clearing cl
   assert.equal(f.root.__mimiPointerOverlay.getDiagnostics().generation, 3);
   assert.equal(img.style.cursor, 'none');
 
+  assert.deepEqual(frameGenerations, [1, 2, 3], 'take and release must confirm the new generation with a frame');
   dispose();
   assert.equal(f.root.children.length, 0);
 });
 
-test('startBrowserProducer forwards guarded.pointer through mountBrowser to the V4.5 Canvas pointer overlay', async t => {
+test('startBrowserProducer forwards SSE and pointer/events fallback through mountBrowser to the V4.5 overlay', async t => {
   const f = makeOverlayFixture();
   const statusEl = { setAttribute() {}, remove() {}, textContent: '' };
   const enterpriseSlot = { append() {} };
@@ -472,7 +478,21 @@ test('startBrowserProducer forwards guarded.pointer through mountBrowser to the 
   let pointerCalls = 0;
   const rawPng = btoa(String.fromCharCode(137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 5, 0, 0, 0, 3, 32));
   const current = { version: 'browser-ui/1', handle: 'h-prod-1', generation: 1, control: 'agent', status: 'confirmed', viewport: { width: 1280, height: 800 } };
-  let ptrPayload = makePointerPayload({ handle: 'h-prod-1', generation: 1, event_seq: 1, x: 320, y: 200, state: 'move' });
+  const batch = (event_seq, x, y) => {
+    const pointer = makePointerPayload({ handle: current.handle, generation: 1, event_seq, x, y, state: 'move' });
+    return { ...pointer, version: 'browser-pointer-batch/1', monotonic_ms: event_seq, dropped_move_count: 0,
+      events: [{ ...pointer.pointer, seq: event_seq, monotonic_ms: event_seq, timestamp_ms: pointer.timestamp_ms,
+        scene_generation: pointer.scene_generation, window_generation: pointer.window_generation, source_kind: 'observed_execution' }] };
+  };
+  let streamSignal;
+  let pollSignal;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, '/api/features/browser_runtime/pointer/stream?handle=h-prod-1&generation=1&since_seq=0');
+    assert.equal(options.headers.Accept, 'text/event-stream');
+    streamSignal = options.signal;
+    return new Response('event: pointer\ndata: ' + JSON.stringify(batch(1, 160, 100)) + '\n\n',
+      { headers: { 'content-type': 'text/event-stream' } });
+  });
 
   const prodCtx = {
     root: {
@@ -490,11 +510,17 @@ test('startBrowserProducer forwards guarded.pointer through mountBrowser to the 
     on(k, fn) { const set = events.get(k) || new Set(); set.add(fn); events.set(k, set); return () => set.delete(fn); },
     emit(k, v) { if (k === 'enterprise:configure') configured = v.config; for (const fn of events.get(k) || []) fn(v); },
     dispatch: async () => ({ session_id: 'sess-1' }),
-    http: async (urlPath) => {
+    http: async (urlPath, opts) => {
       if (urlPath.endsWith('/context')) return { version: 'browser-ui/1', session_id: 'sess-1', availability: 'available' };
       if (urlPath.endsWith('/open')) return current;
       if (urlPath.endsWith('/frame')) return { state: current, frame: { mime: 'image/png', data_base64: rawPng, width: 1280, height: 800 } };
-      if (urlPath.endsWith('/pointer')) { pointerCalls += 1; return ptrPayload; }
+      if (urlPath === '/api/features/browser_runtime/pointer/events') {
+        pointerCalls += 1;
+        assert.equal(opts.method, 'POST');
+        assert.deepEqual(opts.body, { handle: current.handle, generation: 1, since_seq: 1 });
+        pollSignal = opts.signal;
+        return batch(2, 320, 200);
+      }
       if (urlPath.endsWith('/disconnect')) return { released: true };
       throw new Error(`unexpected ${urlPath}`);
     },
@@ -505,10 +531,12 @@ test('startBrowserProducer forwards guarded.pointer through mountBrowser to the 
   t.after(() => {
     dispose?.();
     stopProducer();
+    assert.equal(streamSignal?.aborted, true);
+    assert.equal(pollSignal?.aborted, true);
     f.assertQuiescent();
   });
   for (let i = 0; i < 10 && !configured?.browser; i++) await tick();
-  assert.equal(typeof configured?.browser?.pointer, 'function');
+  assert.equal(typeof configured?.browser?.subscribePointer, 'function');
 
   // Restore f.doc.createElement for mountBrowser DOM elements
   prodCtx.root.ownerDocument.createElement = tag => f.doc.createElement(tag);
@@ -519,7 +547,7 @@ test('startBrowserProducer forwards guarded.pointer through mountBrowser to the 
   await tick();
   await tick();
 
-  assert.equal(pointerCalls >= 1, true);
+  assert.equal(pointerCalls, 1);
   const diag = f.root.__mimiPointerOverlay.getDiagnostics();
   assert.equal(diag.visible, true);
   assert.equal(diag.opticalModel, 'v4.5-continuous-sweep-05');
@@ -545,7 +573,7 @@ test('agent click fetches one new preview frame without polling screenshots or c
     pointer: async () => pointer,
     frame: async () => {
       const result = { state, bytes: new Uint8Array([++frames]) };
-      if (holdFrame) await new Promise(resolve => { completeFrame = resolve; });
+      if (holdFrame && state.control === 'agent') await new Promise(resolve => { completeFrame = resolve; });
       return result;
     },
     takeover: async () => (state = { ...state, generation: 2, control: 'self' }),
@@ -568,11 +596,14 @@ test('agent click fetches one new preview frame without polling screenshots or c
     pointer = makePointerPayload({ handle: state.handle, generation: 1, event_seq: 4, state: 'click', action_id: 'b', confirmed: true, x: 100, y: 100 });
     await poll();
     assert.equal(frames, 3);
+    const stalePoll = [...f.timers.values()].at(-1);
     f.root.children[4].click(); await tick();
+    assert.equal(f.root.children[9].src, 'blob:frame-3', 'takeover presents its own confirmed frame');
     completeFrame(); await tick(); await tick();
-    assert.equal(captures, 2, 'late agent frame must not be shown after human takeover');
-    await poll();
-    assert.equal(frames, 3, 'no agent captures during human takeover');
+    assert.equal(captures, 3, 'late agent frame must not be shown after human takeover');
+    assert.equal(f.root.children[9].src, 'blob:frame-3');
+    await stalePoll();
+    assert.equal(frames, 4, 'no agent captures during human takeover');
   } finally {
     dispose();
     f.assertQuiescent();
@@ -671,11 +702,14 @@ test('scene_generation advance triggers single frame refresh for navigate/key wh
     assert.equal(frames, 3);
     assert.equal(f.root.children[9].src, 'blob:scene-frame-3');
 
-    // Human takeover suppresses all subsequent pointer-driven frame refreshes.
+    // Human takeover presents one confirming frame and suppresses the retired feed.
+    const stalePoll = [...f.timers.values()].at(-1);
     f.root.children[4].click(); await tick(); await tick();
+    assert.equal(frames, 4);
+    assert.equal(f.root.children[9].src, 'blob:scene-frame-4');
     pointer = makePointerPayload({ handle: state.handle, generation: 2, scene_generation: 8, event_seq: 12, owner: 'human', state: 'paused', confirmed: false, x: 300, y: 220 });
-    await poll();
-    assert.equal(frames, 3, 'human takeover must suppress scene-driven agent frame refresh');
+    await stalePoll();
+    assert.equal(frames, 4, 'human takeover must suppress scene-driven agent frame refresh');
   } finally {
     dispose();
     f.assertQuiescent();

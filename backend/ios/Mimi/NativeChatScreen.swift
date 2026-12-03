@@ -2,6 +2,8 @@ import SwiftUI
 #if canImport(UIKit)
 import UIKit
 import SFSafeSymbols
+import PhotosUI
+import UniformTypeIdentifiers
 #elseif canImport(AppKit)
 import AppKit
 #endif
@@ -36,18 +38,27 @@ struct NativeChatScreen: View {
     @NativeChatViewState private var moreVisible = false
     @NativeChatViewState private var settingsAction: SettingsAction?
     @NativeChatViewState private var addVisible = false
-    @NativeChatViewState private var addAction: SettingsAction?
+    @NativeChatViewState private var addAction: AddAction?
     @NativeChatViewState private var sidebarOpen = false
     @NativeChatViewState private var searchVisible = false
     @NativeChatViewState private var query = ""
     @NativeChatViewState private var pendingSessionChange = false
     @NativeChatViewState private var followingTail = true
     @NativeChatViewState private var presentedImage: NativeChatPresentedImage?
+    @NativeChatViewState private var genUIDetail: NativeGenUIDetail?
+    #if os(iOS)
+    @NativeChatViewState private var filesVisible = false
+    @NativeChatViewState private var photosVisible = false
+    @NativeChatViewState private var pickedPhoto: PhotosPickerItem?
+    @NativeChatViewState private var pickerScope: UUID?
+    @NativeChatViewState private var attachmentPreview: QuickLookPreviewItem?
+    #endif
     @ScaledMetric(relativeTo: .body) private var iconSize = 22
 
     private enum FocusTarget: Hashable { case menu, sidebar, composer }
     private enum ScrollTarget: Hashable { case bottom }
     private enum SettingsAction { case connection, workspace, device }
+    private enum AddAction { case workspace, device, files, photos }
 
     private var preferredScheme: ColorScheme? {
         switch displayMode {
@@ -107,7 +118,7 @@ struct NativeChatScreen: View {
 
     private var motion: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.24) }
     private var canSend: Bool {
-        store.isConnected && !pendingSessionChange && !store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        store.canSubmit && !pendingSessionChange
     }
     private var filteredSessions: [MimiChatSession] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -171,11 +182,22 @@ struct NativeChatScreen: View {
             .sheet(isPresented: $moreVisible, onDismiss: finishSettings) { settingsSheet }
             .sheet(isPresented: $addVisible, onDismiss: finishAddMenu) { addMenuSheet }
             .animation(motion, value: sidebarOpen)
-            .onChange(of: store.isConnected) { connected in
-                if !connected { presentedImage = nil }
+            .onChange(of: store.isConnected) { _, connected in
+                if !connected { presentedImage = nil; genUIDetail = nil }
             }
-            .onChange(of: store.selectedID) { _ in presentedImage = nil }
+            .sheet(item: $genUIDetail) { detail in genUIDetailSheet(detail) }
+            .onChange(of: store.selectedID) {
+                presentedImage = nil
+                genUIDetail = nil
+                #if os(iOS)
+                attachmentPreview = nil
+                #endif
+            }
             #if os(iOS)
+            .sheet(isPresented: $filesVisible) { filePicker }
+            .photosPicker(isPresented: $photosVisible, selection: $pickedPhoto, matching: .images)
+            .onChange(of: pickedPhoto) { _, selection in loadPhoto(selection) }
+            .sheet(item: $attachmentPreview) { item in QuickLookPreviewController(url: item.url) }
             .fullScreenCover(item: $presentedImage) { image in
                 NativeChatImageViewer(data: image.data)
             }
@@ -432,13 +454,15 @@ struct NativeChatScreen: View {
                     .padding(.horizontal, 4)
 
                 VStack(spacing: 0) {
-                    addMenuRow(assetName: "file", title: "上传文件", detail: "PDF · 文档 · 资料库") {
-                        leaveAddMenu(for: .workspace)
+                    addMenuRow(assetName: "file", title: "上传文件", detail: "PDF · 文档 · 音频") {
+                        leaveAddMenu(for: .files)
                     }
+                    .disabled(!store.isConnected)
                     Divider().overlay(hairline).padding(.leading, 48)
-                    addMenuRow(assetName: "image", title: "照片与图片", detail: "原图识别与分析") {
-                        leaveAddMenu(for: .workspace)
+                    addMenuRow(assetName: "image", title: "照片与图片", detail: "照片图库") {
+                        leaveAddMenu(for: .photos)
                     }
+                    .disabled(!store.isConnected)
                 }
                 .background(cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(
@@ -512,7 +536,7 @@ struct NativeChatScreen: View {
         .buttonStyle(.plain)
     }
 
-    private func leaveAddMenu(for action: SettingsAction) {
+    private func leaveAddMenu(for action: AddAction) {
         addAction = action
         addVisible = false
     }
@@ -522,11 +546,46 @@ struct NativeChatScreen: View {
         addAction = nil
         guard let action else { return }
         switch action {
-        case .connection: onConnect()
         case .workspace: onWorkspace()
         case .device: onDevice()
+        case .files, .photos:
+            #if os(iOS)
+            pickerScope = store.attachmentScope
+            if action == .files { filesVisible = true }
+            else { photosVisible = true }
+            #else
+            onWorkspace()
+            #endif
         }
     }
+
+    #if os(iOS)
+    private var filePicker: some View {
+        DocumentPickerView(allowedContentTypes: [.item]) { urls in
+            filesVisible = false
+            guard let url = urls.first, let scope = pickerScope else { return }
+            Task { await store.addAttachment(url: url, scope: scope) }
+        }
+    }
+
+    private func loadPhoto(_ item: PhotosPickerItem?) {
+        guard let item, let scope = pickerScope else { return }
+        pickedPhoto = nil
+        Task {
+            do {
+                guard let data = try await item.loadTransferable(type: Data.self),
+                      let image = UIImage(data: data), let png = image.pngData() else {
+                    store.attachmentImportFailed(scope: scope)
+                    return
+                }
+                await store.addAttachment(data: png, name: "照片-\(UUID().uuidString.prefix(8)).png",
+                                          mime: "image/png", scope: scope)
+            } catch {
+                store.attachmentImportFailed(scope: scope)
+            }
+        }
+    }
+    #endif
 
     private func openSettings() {
         composerFocused = false
@@ -801,7 +860,7 @@ struct NativeChatScreen: View {
     }
 
     private var visibleMessages: [MimiChatMessage] {
-        store.messages.filter { $0.imageData != nil || (!$0.text.isEmpty && $0.role != "tool") }
+        store.messages.filter { $0.imageData != nil || ($0.role != "tool" && (!$0.text.isEmpty || !$0.blocks.isEmpty)) }
     }
 
     private func inlineActivityCards(
@@ -824,29 +883,114 @@ struct NativeChatScreen: View {
 
     private func messageView(_ message: MimiChatMessage) -> some View {
         let isUser = message.role == "user"
+        let presentation = message.presentation
         return HStack(alignment: .top, spacing: 0) {
             if isUser { Spacer(minLength: 32) }
-            VStack(alignment: .leading, spacing: 10) {
-                if let data = message.imageData {
-                    messageImage(data)
+            VStack(alignment: isUser ? .trailing : .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let data = message.imageData { messageImage(data) }
+                    if !presentation.text.isEmpty {
+                        renderedMessageText(presentation.text, isUser: isUser)
+                            .font(.body)
+                            .foregroundStyle(ink)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: isUser ? nil : .infinity, alignment: .leading)
+                    }
+                    ForEach(Array(presentation.blocks.enumerated()), id: \.offset) { _, block in
+                        NativeGenUIBlockView(block: block, references: message.genUIReferences, surface: cardSurface, accent: accent, showDetail: { genUIDetail = $0 },
+                                             showImage: { presentedImage = NativeChatPresentedImage(data: $0) })
+                    }
                 }
-                if !message.text.isEmpty {
-                    renderedMessageText(message.text, isUser: isUser)
-                        .font(.body)
-                        .foregroundStyle(ink)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: isUser ? nil : .infinity, alignment: .leading)
+                .padding(isUser ? EdgeInsets(top: 12, leading: 15, bottom: 12, trailing: 15) : EdgeInsets())
+                .background {
+                    if isUser { RoundedRectangle(cornerRadius: 22, style: .continuous).fill(bubble) }
                 }
-            }
-            .padding(isUser ? EdgeInsets(top: 12, leading: 15, bottom: 12, trailing: 15) : EdgeInsets())
-            .background {
-                if isUser { RoundedRectangle(cornerRadius: 22, style: .continuous).fill(bubble) }
+                .contextMenu { messageActions(message, compact: false) }
+
+                if isUser || message.role == "assistant" {
+                    HStack(spacing: 1) { messageActions(message, compact: true) }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(muted)
+                        .task(id: message.isPersisted) { await store.loadRating(message) }
+                }
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(isUser ? "你" : "秘秘")
         }
         .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
+    }
+
+    @ViewBuilder
+    private func messageActions(_ message: MimiChatMessage, compact: Bool) -> some View {
+        if !message.actionText.isEmpty {
+            messageAction("复制", icon: "doc.on.doc", compact: compact) { copy(message.actionText) }
+            messageAction("引用", icon: "quote.opening", compact: compact) {
+                store.quoteMessage(message)
+                composerFocused = true
+            }
+        }
+        if message.role == "user" {
+            messageAction("编辑", icon: "pencil", compact: compact) {
+                store.editMessage(message)
+                composerFocused = true
+            }
+        }
+        if message.role == "assistant", message.isPersisted {
+            let rating = store.ratingValue(message)
+            messageAction("有用", icon: rating == "up" ? "hand.thumbsup.fill" : "hand.thumbsup", compact: compact) {
+                Task { await store.rateMessage(message, value: "up") }
+            }
+            messageAction("没用", icon: rating == "down" ? "hand.thumbsdown.fill" : "hand.thumbsdown", compact: compact) {
+                Task { await store.rateMessage(message, value: "down") }
+            }
+            if store.regenerationSource(message) != nil {
+                messageAction("重新生成", icon: "arrow.clockwise", compact: compact) {
+                    Task { await store.regenerateMessage(message) }
+                }
+                .disabled(store.isStreaming || store.composerBusy || !store.isConnected)
+            }
+        }
+    }
+
+    private func messageAction(_ title: String, icon: String, compact: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            if compact {
+                Image(systemName: icon).font(.footnote).frame(width: 44, height: 44).contentShape(Rectangle())
+            } else {
+                Label(title, systemImage: icon)
+            }
+        }
+        .accessibilityLabel(title)
+    }
+
+    private func copy(_ text: String) {
+        #if canImport(UIKit)
+        UIPasteboard.general.string = text
+        #elseif canImport(AppKit)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #endif
+    }
+
+    private func genUIDetailSheet(_ detail: NativeGenUIDetail) -> some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if !detail.text.isEmpty { Text(detail.text).textSelection(.enabled) }
+                    if let url = detail.imageURL { NativeGenUIImagePreview(url: url) }
+                    if let url = detail.url { Link("打开链接", destination: url) }
+                    if let text = detail.copyText { Button("复制") { copy(text) } }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
+            }
+            .navigationTitle(detail.title)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("完成") { genUIDetail = nil } }
+            }
+        }
+        .tint(accent)
     }
 
     private func renderedMessageText(_ raw: String, isUser: Bool) -> Text {
@@ -907,6 +1051,26 @@ struct NativeChatScreen: View {
                     .background(cardSurface, in: RoundedRectangle(cornerRadius: 12))
             }
 
+            composerChips
+            if store.isStreaming, !store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                HStack(spacing: 12) {
+                    Button("引导 (Steer)") { Task { await store.steerActiveRun() } }
+                        .disabled(!store.canSteer)
+                    Button("排入下一条 (Queue)") { Task { await store.enqueueMessage() } }
+                        .disabled(!canSend)
+                }
+                .font(.footnote.weight(.medium))
+                .buttonStyle(.bordered)
+                .tint(accent)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            } else if store.isStreaming, !store.pendingAttachments.isEmpty {
+                Button("排入下一条 (Queue)") { Task { await store.enqueueMessage() } }
+                    .font(.footnote.weight(.medium))
+                    .buttonStyle(.bordered)
+                    .disabled(!canSend)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+
             HStack(alignment: .bottom, spacing: 4) {
                 Button {
                     composerFocused = false
@@ -926,7 +1090,7 @@ struct NativeChatScreen: View {
                     .accessibilityFocused($accessibilityFocus, equals: .composer)
                     .padding(.vertical, 10)
 
-                Button(action: sendOrStop) {
+                Button(action: composerPrimaryAction) {
                     ZStack {
                         if store.isStreaming {
                             Circle().fill(accentSolid).frame(width: 34, height: 34)
@@ -941,10 +1105,10 @@ struct NativeChatScreen: View {
                     .frame(width: 42, height: 44)
                     .contentShape(Rectangle())
                 }
-                .disabled(!store.isStreaming && !canSend)
-                .opacity(store.isStreaming || canSend ? 1 : 0.45)
+                .disabled(store.isStreaming ? !store.canStop : !canSend)
+                .opacity((store.isStreaming ? store.canStop : canSend) ? 1 : 0.45)
                 .accessibilityLabel(store.isStreaming ? "停止回复" : "发送消息")
-                .keyboardShortcut(.return, modifiers: .command)
+                .keyboardShortcut(store.isStreaming ? nil : KeyboardShortcut(.return, modifiers: .command))
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 4)
@@ -959,6 +1123,83 @@ struct NativeChatScreen: View {
         .padding(.top, 6)
         .padding(.bottom, 12)
         .background(boardSurface)
+    }
+
+    @ViewBuilder
+    private var composerChips: some View {
+        if let quote = store.quote {
+            HStack {
+                Image(systemName: "quote.opening")
+                Text(quote).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                chipButton("移除引用", icon: "xmark") { store.clearQuote() }
+            }
+            .font(.footnote)
+            .padding(.leading, 10)
+            .background(cardSurface, in: RoundedRectangle(cornerRadius: 10))
+        }
+        if !store.queuedMessages.isEmpty || !store.pendingAttachments.isEmpty {
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(store.queuedMessages) { item in
+                        HStack(spacing: 6) {
+                            Image(systemName: "text.append")
+                            Text(item.text.isEmpty ? "附件" : item.text).lineLimit(1).frame(maxWidth: 150)
+                            chipButton("移除排队消息", icon: "xmark") {
+                                Task { await store.deleteQueuedMessage(item.id) }
+                            }
+                        }
+                        .padding(.leading, 10)
+                        .background(cardSurface, in: Capsule())
+                    }
+                    ForEach(store.pendingAttachments) { attachment in attachmentChip(attachment) }
+                }
+                .font(.footnote)
+            }
+            .scrollIndicators(.hidden)
+        }
+    }
+
+    private func attachmentChip(_ attachment: NativePendingAttachment) -> some View {
+        HStack(spacing: 3) {
+            #if os(iOS)
+            Button {
+                attachmentPreview = QuickLookPreviewItem(url: attachment.url)
+            } label: {
+                Label(attachment.name, systemImage: "paperclip").lineLimit(1).frame(maxWidth: 145)
+                    .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("预览附件")
+            #else
+            Text(attachment.name).lineLimit(1)
+            #endif
+            switch attachment.phase {
+            case .uploading:
+                ProgressView().controlSize(.small).accessibilityLabel("正在上传")
+                chipButton("取消上传", icon: "xmark") { Task { await store.deleteAttachment(attachment.id) } }
+            case .deleting:
+                ProgressView().controlSize(.small).accessibilityLabel("正在移除").padding(.trailing, 8)
+            case .ready:
+                chipButton("移除附件", icon: "xmark") { Task { await store.deleteAttachment(attachment.id) } }
+            case .failed(let reason):
+                Text(reason).foregroundStyle(muted).lineLimit(1)
+                chipButton("重试上传", icon: "arrow.clockwise") { Task { await store.retryAttachment(attachment.id) } }
+                chipButton("移除附件", icon: "xmark") { Task { await store.deleteAttachment(attachment.id) } }
+            case .deleteFailed:
+                Text("移除失败").foregroundStyle(muted)
+                chipButton("重试移除", icon: "arrow.clockwise") { Task { await store.deleteAttachment(attachment.id) } }
+            }
+        }
+        .padding(.leading, 10)
+        .background(cardSurface, in: Capsule())
+    }
+
+    private func chipButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel(title)
+        .buttonStyle(.plain)
     }
 
     // MARK: - Desktop-R2 Sidebar Drawer (对话/工坊/更多 stacked left-aligned, 最近对话 below, bottom 新建/搜索/设置 in original positions)
@@ -1345,7 +1586,7 @@ struct NativeChatScreen: View {
         }
     }
 
-    private func sendOrStop() {
+    private func composerPrimaryAction() {
         if store.isStreaming {
             Task { await store.stop() }
         } else if canSend {
@@ -1461,5 +1702,309 @@ private struct NativeChatImageViewer: View {
         let x = size.width * (zoom - 1) / 2
         let y = size.height * (zoom - 1) / 2
         return CGSize(width: min(x, max(-x, value.width)), height: min(y, max(-y, value.height)))
+    }
+}
+
+private struct NativeGenUIImagePreview: View {
+    let url: URL
+    @NativeChatViewState private var requested = false
+
+    var body: some View {
+        if requested {
+            AsyncImage(url: url) { phase in
+                switch phase {
+                case .empty: ProgressView().accessibilityLabel("正在加载图片")
+                case .success(let image): image.resizable().scaledToFit().frame(maxHeight: 360)
+                case .failure: Text("图片加载失败")
+                @unknown default: EmptyView()
+                }
+            }
+        } else {
+            Button("加载图片") { requested = true }.buttonStyle(.bordered)
+        }
+    }
+}
+
+private struct NativeGenUIDetail: Identifiable {
+    let id = UUID()
+    let title: String
+    let text: String
+    var url: URL?
+    var copyText: String?
+    var imageURL: URL?
+}
+
+private struct NativeGenUIBlockView: View {
+    let block: NativeGenUIBlock
+    let references: [String: NativeGenUIReference]
+    let surface: Color
+    let accent: Color
+    let showDetail: (NativeGenUIDetail) -> Void
+    let showImage: (Data) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if block.nodes.isEmpty {
+                Text(block.summary).textSelection(.enabled)
+            }
+            ForEach(Array(block.nodes.enumerated()), id: \.offset) { _, node in
+                NativeGenUINodeView(node: node, references: references, accent: accent, showDetail: showDetail, showImage: showImage)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .tint(accent)
+    }
+}
+
+private struct NativeGenUINodeView: View {
+    let node: NativeGenUINode
+    let references: [String: NativeGenUIReference]
+    let accent: Color
+    let showDetail: (NativeGenUIDetail) -> Void
+    let showImage: (Data) -> Void
+    @NativeChatViewState private var input = ""
+    @NativeChatViewState private var position = 0.0
+    @NativeChatViewState private var checked = false
+
+    private var reference: NativeGenUIReference? { node.first("ref").flatMap { references[$0] } }
+    private var title: String {
+        if node.label == node.first("ref"), let title = reference?.title, !title.isEmpty { return title }
+        return node.label.isEmpty ? node.content : node.label
+    }
+    private var fieldLabel: String { title.isEmpty ? "输入" : title }
+
+    var body: some View {
+        content
+            .onAppear {
+                input = node.kind == .tabs
+                    ? (node.first("active", "value", "default") ?? selectableTabs.first?.key ?? "")
+                    : (node.first("value", "default") ?? options.first ?? "")
+                checked = ["true", "1"].contains(node.first("done") ?? "")
+                position = min(sliderMaximum, max(sliderMinimum, number(node.first("value")) ?? sliderMinimum))
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch node.kind {
+        case .card, .form, .mediaList, .keyValues, .grid, .sources, .tab, .checklist:
+            VStack(alignment: .leading, spacing: 8) {
+                heading
+                if !node.content.isEmpty { Text(node.content) }
+                children(node.children + dataItems)
+                if node.kind == .sources {
+                    let ids = (node.first("refs") ?? "").split(whereSeparator: { $0 == "|" || $0 == "," || $0.isWhitespace })
+                    children(ids.prefix(100).map { NativeGenUINode(tag: "Cite", attributes: ["ref": String($0)]) })
+                }
+            }
+        case .row, .actions:
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 8) { children(node.children) }
+                VStack(alignment: .leading, spacing: 8) { children(node.children) }
+            }
+        case .metric, .status, .keyValue:
+            VStack(alignment: .leading, spacing: 3) {
+                if !node.label.isEmpty { Text(node.label).font(.caption).foregroundStyle(.secondary) }
+                Text(node.value.isEmpty ? node.subtitle : node.value)
+                    .font(node.kind == .metric ? .title3.weight(.semibold) : .body)
+                if !node.value.isEmpty, !node.subtitle.isEmpty { Text(node.subtitle).font(.footnote).foregroundStyle(.secondary) }
+            }
+            .accessibilityElement(children: .combine)
+        case .text, .tableRow:
+            Text(node.content.isEmpty ? node.value : node.content)
+                .foregroundStyle(node.first("muted") == "true" ? .secondary : .primary)
+                .textSelection(.enabled)
+        case .table:
+            table
+        case .tabs:
+            tabs
+        case .chart:
+            VStack(alignment: .leading, spacing: 8) {
+                heading
+                children(node.children)
+                if node.children.isEmpty { children(dataItems) }
+            }
+        case .point:
+            VStack(alignment: .leading, spacing: 3) {
+                Text(node.label).font(.caption)
+                Text(node.first("value", "y") ?? node.content).font(.body.monospacedDigit())
+            }
+        case .slider:
+            Slider(value: $position, in: sliderMinimum...sliderMaximum, step: sliderStep) {
+                Text(fieldLabel)
+            }
+            Text("\(fieldLabel) · \(position.formatted())\(node.first("unit") ?? "")").font(.caption)
+        case .choice:
+            if options.isEmpty {
+                Text(node.summary)
+            } else {
+                Picker(fieldLabel, selection: $input) {
+                    ForEach(options, id: \.self) { Text($0).tag($0) }
+                }
+                .pickerStyle(.menu)
+            }
+        case .item:
+            Toggle(title, isOn: $checked)
+        case .textInput, .numberInput:
+            VStack(alignment: .leading, spacing: 4) {
+                Text(fieldLabel).font(.caption)
+                TextField(node.first("placeholder") ?? fieldLabel, text: $input)
+                    .textFieldStyle(.roundedBorder)
+                    #if os(iOS)
+                    .keyboardType(node.kind == .numberInput ? .numbersAndPunctuation : .default)
+                    #endif
+            }
+        case .fold:
+            DisclosureGroup(title.isEmpty ? "详情" : title) {
+                children(node.children)
+            }
+        case .conditional:
+            if node.first("test") == "true" { children(node.children) }
+        case .button:
+            detailButton(title.isEmpty ? "查看操作" : title, icon: "arrow.up.right")
+        case .media:
+            if let bytes = NativeChatAPI.inlineImage(node.first("src", "thumb", "ref", "url")),
+               let image = thumbnail(bytes) {
+                Button { showImage(bytes) } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        image.resizable().scaledToFit().frame(maxHeight: 220)
+                        if !title.isEmpty { Text(title).font(.caption) }
+                    }
+                }
+                .buttonStyle(.plain)
+            } else {
+                detailButton(title.isEmpty ? "查看媒体" : title, icon: "photo.on.rectangle")
+            }
+        case .artifact, .citation, .app, .tool, .detail:
+            detailButton(title.isEmpty ? node.tag : title, icon: "doc.text")
+            children(node.children)
+        }
+    }
+
+    @ViewBuilder
+    private var heading: some View {
+        if !node.label.isEmpty { Text(node.label).font(.subheadline.weight(.semibold)) }
+        if !node.subtitle.isEmpty { Text(node.subtitle).font(.footnote).foregroundStyle(.secondary) }
+    }
+
+    private var dataItems: [NativeGenUINode] {
+        guard let raw = node.first("items", "data", "points"),
+              let json = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) else { return [] }
+        let rows: [[String: Any]]
+        if let list = json as? [[String: Any]] { rows = list }
+        else if let map = json as? [String: Any] {
+            rows = map.keys.sorted().map { ["label": $0, "value": map[$0] ?? ""] }
+        } else { return [] }
+        return rows.prefix(100).compactMap { row in
+            var item = row
+            item["type"] = node.kind == .chart ? "Point" : "DataItem"
+            return NativeGenUINode(record: item)
+        }
+    }
+
+    private var options: [String] {
+        let raw = node.first("options") ?? ""
+        let parsed = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String]
+        var seen = Set<String>()
+        let choices = parsed ?? raw.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+        return choices.filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    private func number(_ value: String?) -> Double? {
+        guard let value, let parsed = Double(value), parsed.isFinite, abs(parsed) <= 1e12 else { return nil }
+        return parsed
+    }
+
+    private var sliderMinimum: Double { number(node.first("min")) ?? 0 }
+    private var sliderMaximum: Double { max(sliderMinimum + 0.001, number(node.first("max")) ?? 10) }
+    private var sliderStep: Double { max(0.001, number(node.first("step")) ?? 1) }
+
+    private var selectableTabs: [(key: String, title: String, panel: NativeGenUINode)] {
+        let panels = node.children.filter { $0.tag.lowercased() == "tabpanel" }
+        let tabs = node.children.filter { $0.tag.lowercased() == "tab" }
+        return (tabs.isEmpty ? panels : tabs).enumerated().map { index, tab in
+            let key = tab.first("id", "value", "name") ?? String(index)
+            let panel = panels.first { $0.first("id", "value", "name") == key } ?? tab
+            return (key, tab.label.isEmpty ? String(index + 1) : tab.label, panel)
+        }
+    }
+
+    private var tabs: some View {
+        let tabs = selectableTabs
+        return VStack(alignment: .leading, spacing: 8) {
+            heading
+            if !tabs.isEmpty {
+                Picker(fieldLabel, selection: $input) {
+                    ForEach(tabs.indices, id: \.self) { index in
+                        Text(tabs[index].title).tag(tabs[index].key)
+                    }
+                }
+                .pickerStyle(.menu)
+                if let selected = tabs.first(where: { $0.key == input }) ?? tabs.first {
+                    children(selected.panel.children)
+                    if !selected.panel.content.isEmpty { Text(selected.panel.content) }
+                }
+            }
+        }
+    }
+
+    private var table: some View {
+        let headings = cells(node.first("cols") ?? "")
+        return VStack(alignment: .leading, spacing: 6) {
+            heading
+            ScrollView(.horizontal) {
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
+                    if !headings.isEmpty {
+                        GridRow { tableCells(headings).font(.caption.weight(.semibold)) }
+                        Divider()
+                    }
+                    ForEach(Array(node.children.enumerated()), id: \.offset) { _, row in
+                        GridRow { tableCells(cells(row.content)).font(.footnote) }
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+    }
+
+    private func cells(_ text: String) -> [String] {
+        text.isEmpty ? [] : text.split(separator: "|", omittingEmptySubsequences: false)
+            .prefix(24).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
+
+    private func tableCells(_ cells: [String]) -> some View {
+        ForEach(Array(cells.enumerated()), id: \.offset) { _, value in
+            Text(value).frame(minWidth: 56, maxWidth: 230, alignment: .leading)
+        }
+    }
+
+    private func children(_ children: [NativeGenUINode]) -> some View {
+        ForEach(Array(children.enumerated()), id: \.offset) { _, child in
+            NativeGenUINodeView(node: child, references: references, accent: accent, showDetail: showDetail, showImage: showImage)
+        }
+    }
+
+    private func detailButton(_ label: String, icon: String) -> some View {
+        Button {
+            let link = reference?.source ?? NativeGenUIReference.httpsURL(node.first("url", "source_url", "src", "ref", "preview_url"))
+            let isImage = ["image", "image_url", "mediaitem"].contains(node.tag.lowercased())
+            let image = reference?.image ?? (isImage ? NativeGenUIReference.httpsURL(node.first("thumb", "src", "url")) : nil)
+            let command = node.first("copy", "turn")
+            let text = ([node.summary, reference?.caption ?? "", command ?? ""].filter { !$0.isEmpty }).joined(separator: "\n")
+            showDetail(.init(title: label, text: text, url: link, copyText: command, imageURL: image))
+        } label: {
+            Label(label, systemImage: icon).multilineTextAlignment(.leading)
+        }
+        .buttonStyle(.bordered)
+    }
+
+    private func thumbnail(_ data: Data) -> Image? {
+        #if canImport(UIKit)
+        return UIImage(data: data).map(Image.init(uiImage:))
+        #elseif canImport(AppKit)
+        return NSImage(data: data).map(Image.init(nsImage:))
+        #endif
     }
 }

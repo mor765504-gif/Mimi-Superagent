@@ -21,6 +21,7 @@ import re
 import stat
 import struct
 import tarfile
+from threading import Lock
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
@@ -36,6 +37,9 @@ MAX_ARCHIVE_ENTRIES = 4096
 MAX_ARCHIVE_EXPANDED_BYTES = 32 * 1024 * 1024
 MAX_ARCHIVE_MEMBER_BYTES = 8 * 1024 * 1024
 MAX_ARCHIVE_XML_BYTES = 2 * 1024 * 1024
+MAX_PDF_TEXT_PAGES = 100
+MAX_PDF_PAGE_CHARS = 20_000
+_PDFIUM_LOCK = Lock()
 _PATH_CONTROL = re.compile(r'[\x00-\x1f\x7f]')
 _WINDOWS_DRIVE = re.compile(r'^[A-Za-z]:')
 _ARCHIVE_MIMES = {
@@ -412,7 +416,66 @@ def handle_workspace_meta(app, request) -> dict:
         'mime': mime,
     }
 
+    if mime == 'application/pdf':
+        return {**meta, **_inspect_pdf(data)}
     return {**meta, **inspect_preview_archive(data, name, mime, metadata=True)}
+
+
+def _pdf_text_metadata(page_count, page_text):
+    pages = []
+    truncated = page_count > MAX_PDF_TEXT_PAGES
+    for index in range(min(page_count, MAX_PDF_TEXT_PAGES)):
+        text = page_text(index) or ''
+        truncated |= len(text) > MAX_PDF_PAGE_CHARS
+        pages.append(text[:MAX_PDF_PAGE_CHARS])
+    return {'encrypted': False, 'pageCount': page_count, 'pages': pages, 'textTruncated': truncated}
+
+
+def _inspect_pdf(data: bytes) -> dict:
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        PdfReader = None
+
+    if PdfReader is not None:
+        try:
+            reader = PdfReader(io.BytesIO(data))
+            if reader.is_encrypted:
+                return {'encrypted': True, 'pageCount': None, 'pages': []}
+            return _pdf_text_metadata(len(reader.pages), lambda index: reader.pages[index].extract_text())
+        except Exception:
+            # Malformed document errors must not leak parser diagnostics to the client.
+            pass
+
+    try:
+        import pypdfium2 as pdfium
+        import pypdfium2.raw as pdfium_raw
+    except ImportError:
+        # The client can use its limited literal-stream scanner when neither reader is installed.
+        return {'pdfError': 'parse_failed', 'pages': []} if PdfReader else {'pdfParser': 'unavailable'}
+
+    try:
+        # PDFium calls, including handle destruction, are serialized across HTTP threads.
+        with _PDFIUM_LOCK, pdfium.PdfDocument(data) as document:
+            if pdfium_raw.FPDF_GetSecurityHandlerRevision(document) >= 0:
+                return {'encrypted': True, 'pageCount': None, 'pages': []}
+
+            def page_text(index):
+                page = document[index]
+                try:
+                    textpage = page.get_textpage()
+                    try:
+                        return textpage.get_text_bounded()
+                    finally:
+                        textpage.close()
+                finally:
+                    page.close()
+
+            return _pdf_text_metadata(len(document), page_text)
+    except pdfium.PdfiumError as exc:
+        if exc.err_code == pdfium_raw.FPDF_ERR_PASSWORD:
+            return {'encrypted': True, 'pageCount': None, 'pages': []}
+        return {'pdfError': 'parse_failed', 'pages': []}
 
 
 def _archive_kind(name: str, mime: str) -> str | None:

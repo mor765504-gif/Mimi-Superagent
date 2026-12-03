@@ -22,6 +22,95 @@ PROVIDER_KEYS = {'openrouter': 'OPENROUTER_API_KEY', 'openai': 'OPENAI_API_KEY',
                  'google': 'GEMINI_API_KEY'}
 OAUTH_PROVIDERS = frozenset({'openai-codex'})
 SUPPORTED_PROVIDERS = frozenset(PROVIDER_KEYS) | OAUTH_PROVIDERS
+LOCAL_CONTINUOUS_LEARNING_DEFER_MODES = frozenset({'auto', 'never'})
+DEFAULT_SKILL_CREATION_NUDGE_INTERVAL = 10
+
+
+def normalize_local_continuous_learning_config(raw=None):
+    """Normalize and validate explicit MGRS 0.2 local continuous learning grant/config.
+
+    Disabled by default (explicit opt-in grant). Learning NEVER grants new action
+    permissions and targets local profile Native Skills only (P6 managed skills
+    remain strictly immutable).
+    """
+    if raw is None:
+        return {
+            'enabled': False,
+            'defer': 'auto',
+            'curator_enabled': False,
+            'creation_nudge_interval': 0,
+            'grant_scope': 'local_native_skills_only',
+            'grants_new_permissions': False,
+            'granted_by': None,
+            'granted_at': None,
+        }
+    if isinstance(raw, bool):
+        enabled = raw
+        return {
+            'enabled': enabled,
+            'defer': 'auto',
+            'curator_enabled': enabled,
+            'creation_nudge_interval': DEFAULT_SKILL_CREATION_NUDGE_INTERVAL if enabled else 0,
+            'grant_scope': 'local_native_skills_only',
+            'grants_new_permissions': False,
+            'granted_by': 'owner' if enabled else None,
+            'granted_at': None,
+        }
+    if not isinstance(raw, dict):
+        raise ValueError('local_continuous_learning_config_invalid')
+    allowed_keys = {
+        'enabled',
+        'defer',
+        'background_review_defer',
+        'curator_enabled',
+        'creation_nudge_interval',
+        'grant_scope',
+        'grants_new_permissions',
+        'granted_by',
+        'granted_at',
+    }
+    if set(raw) - allowed_keys:
+        raise ValueError('local_continuous_learning_unknown_fields')
+    if raw.get('grants_new_permissions') is True:
+        raise ValueError('continuous_learning_cannot_grant_permissions')
+    grant_scope = raw.get('grant_scope', 'local_native_skills_only')
+    if grant_scope != 'local_native_skills_only':
+        raise ValueError('local_continuous_learning_invalid_scope')
+    enabled_raw = raw.get('enabled', False)
+    if not isinstance(enabled_raw, bool):
+        raise ValueError('local_continuous_learning_enabled_bool_required')
+    enabled = enabled_raw
+    defer_raw = raw.get('defer', raw.get('background_review_defer', 'auto'))
+    if not isinstance(defer_raw, str) or defer_raw.strip().lower() not in LOCAL_CONTINUOUS_LEARNING_DEFER_MODES:
+        raise ValueError('local_continuous_learning_invalid_defer')
+    defer = defer_raw.strip().lower()
+    curator_raw = raw.get('curator_enabled', enabled)
+    if not isinstance(curator_raw, bool):
+        raise ValueError('local_continuous_learning_curator_bool_required')
+    curator_enabled = bool(enabled and curator_raw)
+    if 'creation_nudge_interval' in raw and raw['creation_nudge_interval'] is not None:
+        nudge_raw = raw['creation_nudge_interval']
+        if isinstance(nudge_raw, bool) or not isinstance(nudge_raw, int) or nudge_raw < 0:
+            raise ValueError('local_continuous_learning_invalid_nudge_interval')
+        nudge_interval = nudge_raw if enabled else 0
+    else:
+        nudge_interval = DEFAULT_SKILL_CREATION_NUDGE_INTERVAL if enabled else 0
+    granted_by = raw.get('granted_by')
+    if granted_by is not None and (not isinstance(granted_by, str) or not granted_by.strip()):
+        raise ValueError('local_continuous_learning_invalid_granted_by')
+    granted_at = raw.get('granted_at')
+    if granted_at is not None and not isinstance(granted_at, str):
+        raise ValueError('local_continuous_learning_invalid_granted_at')
+    return {
+        'enabled': enabled,
+        'defer': defer,
+        'curator_enabled': curator_enabled,
+        'creation_nudge_interval': nudge_interval,
+        'grant_scope': 'local_native_skills_only',
+        'grants_new_permissions': False,
+        'granted_by': granted_by.strip() if isinstance(granted_by, str) else ('owner' if enabled else None),
+        'granted_at': granted_at,
+    }
 
 
 def route_policy(provider, model):
@@ -204,6 +293,46 @@ class Onboarding:
         finally:
             os.close(fd)
         return {'configured': True, 'restart_required': True}
+
+    def get_local_continuous_learning(self):
+        """Return normalized MGRS 0.2 local continuous learning policy from config.json."""
+        data = self._read()
+        return normalize_local_continuous_learning_config(data.get('local_continuous_learning'))
+
+    def set_local_continuous_learning(
+        self,
+        *,
+        enabled,
+        defer='auto',
+        curator_enabled=None,
+        creation_nudge_interval=None,
+        granted_by='owner',
+    ):
+        """Explicitly enable/disable MGRS 0.2 local continuous learning in config.json."""
+        if not isinstance(enabled, bool):
+            raise ValueError('local_continuous_learning_enabled_bool_required')
+        policy = normalize_local_continuous_learning_config({
+            'enabled': enabled,
+            'defer': defer,
+            'curator_enabled': enabled if curator_enabled is None else curator_enabled,
+            'creation_nudge_interval': creation_nudge_interval,
+            'granted_by': granted_by if enabled else None,
+            'granted_at': _utc_now_iso() if enabled else None,
+        })
+        lock_path = self.root / '.onboarding.lock'
+        fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            data = self._read()
+            if self.path.exists():
+                backup = self.path.with_name(self.path.name + '.recovery-' + secrets.token_hex(12))
+                os.link(self.path, backup, follow_symlinks=False)
+            data['local_continuous_learning'] = dict(policy)
+            raw = (json.dumps(data, indent=2) + '\n').encode('utf-8')
+            self._atomic_private(self.path, raw)
+        finally:
+            os.close(fd)
+        return dict(policy)
 
 
     def migrate_official(self, credential_file, expected_provider, expected_model, profiles):
@@ -539,6 +668,7 @@ class FirstRunFlow:
             'task_ids': [],
             'history_refs': [],
             'local_entitlements': ['byok_local', 'self_hosted_remote'],
+            'local_continuous_learning': normalize_local_continuous_learning_config(None),
             'auth_state': {
                 'official_logged_in': False,
                 'official_status': 'logged_out',
@@ -875,6 +1005,35 @@ class FirstRunFlow:
                 'canonical_route': 'settings.personalization.import_and_migration',
                 'component': 'personal_migration',
             }
+
+    def get_local_continuous_learning(self):
+        with self._lock:
+            return normalize_local_continuous_learning_config(self._state.get('local_continuous_learning'))
+
+    def set_local_continuous_learning(
+        self,
+        *,
+        enabled,
+        defer='auto',
+        curator_enabled=None,
+        creation_nudge_interval=None,
+        granted_by='owner',
+    ):
+        """Explicit opt-in/opt-out grant toggle for MGRS 0.2 local continuous learning."""
+        if not isinstance(enabled, bool):
+            raise ValueError('local_continuous_learning_enabled_bool_required')
+        policy = normalize_local_continuous_learning_config({
+            'enabled': enabled,
+            'defer': defer,
+            'curator_enabled': enabled if curator_enabled is None else curator_enabled,
+            'creation_nudge_interval': creation_nudge_interval,
+            'granted_by': granted_by if enabled else None,
+            'granted_at': _utc_now_iso() if enabled else None,
+        })
+        with self._lock:
+            self._state['local_continuous_learning'] = dict(policy)
+            self._persist_locked()
+            return dict(policy)
 
     def get_state_snapshot(self):
         with self._lock:

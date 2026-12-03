@@ -11,9 +11,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FRONTEND_DIR = path.resolve(__dirname, '../../..');
 const REPO_ROOT = path.resolve(FRONTEND_DIR, '..');
 const CHROME_BIN = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const PYTHON_BIN = fs.existsSync('/Users/jeonchoi/Dev/vnext18-runtime/venv/bin/python')
-  ? '/Users/jeonchoi/Dev/vnext18-runtime/venv/bin/python'
-  : 'python3';
+const PYTHON_BIN = process.env.MIMI_TEST_PYTHON || 'python3';
 
 function crc32(buf) {
   let c = 0xffffffff;
@@ -77,7 +75,7 @@ async function waitFor(fn, label, timeoutMs = 20000) {
   throw new Error(`Timeout waiting for ${label}`);
 }
 
-const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mimi-dsh-e2e-'));
+const tmpDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mimi-dsh-e2e-')));
 const wsDir = path.join(tmpDir, 'ws-e2e');
 const outsideDir = path.join(tmpDir, 'outside');
 const chromeProfileDir = path.join(tmpDir, 'chrome-profile');
@@ -92,7 +90,6 @@ fs.writeFileSync(
 fs.writeFileSync(path.join(wsDir, 'report.csv'), 'metric,value\nlatency_ms,0042\n');
 fs.writeFileSync(path.join(wsDir, 'notes.md'), '---\ntitle: Field Notes\n---\n# Section One\n\nVerified **Doxa** summary.\n');
 fs.writeFileSync(path.join(wsDir, 'chart.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><circle cx="40" cy="40" r="30"/></svg>');
-fs.writeFileSync(path.join(wsDir, 'sample.pdf'), '%PDF-1.4\n1 0 obj << /Type /Page >> (Mimi PDF E2E Text) Tj\n%%EOF\n');
 fs.writeFileSync(path.join(wsDir, 'bundle.zip'), buildZip({ 'hello.txt': 'zip-entry-ok', 'sub/data.json': '{"ok":true}' }));
 fs.writeFileSync(
   path.join(wsDir, 'sheet.xlsx'),
@@ -108,10 +105,32 @@ fs.symlinkSync(path.join(outsideDir, 'secret.txt'), path.join(wsDir, 'escape.txt
 // Spawn real frontend/server/app.py HTTP server with attachments + workspace_roots
 const pyScript = `
 import json, sys
+from datetime import datetime, timezone
 from pathlib import Path
 sys.path[:0] = [${JSON.stringify(FRONTEND_DIR)}, ${JSON.stringify(REPO_ROOT)}, ${JSON.stringify(path.join(REPO_ROOT, 'core'))}]
 from server.app import App, create_server
-from server.features.attachments.feature import register as register_attachments
+from server.features.mimi_memory.feature import MemoryBackend
+from assisthub_core.memory_service import MemoryService, bind_host_memory
+from assisthub_core.store import Store
+from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+writer = PdfWriter()
+page = writer.add_blank_page(width=595, height=842)
+page[NameObject('/Resources')] = DictionaryObject({
+    NameObject('/Font'): DictionaryObject({
+        NameObject('/F1'): DictionaryObject({
+            NameObject('/Type'): NameObject('/Font'),
+            NameObject('/Subtype'): NameObject('/Type1'),
+            NameObject('/BaseFont'): NameObject('/Helvetica'),
+        }),
+    }),
+})
+content = DecodedStreamObject()
+content.set_data(b'BT /F1 18 Tf 40 740 Td (Mimi PDF E2E Text) Tj ET')
+page[NameObject('/Contents')] = writer._add_object(content.flate_encode())
+with (Path(${JSON.stringify(wsDir)}) / 'sample.pdf').open('wb') as pdf:
+    writer.write(pdf)
 
 app = App(root=Path(${JSON.stringify(FRONTEND_DIR)}), fixture=True)
 app.auth_provider = lambda req: {
@@ -122,6 +141,23 @@ app.auth_provider = lambda req: {
     'allowed_seats': [],
 }
 app.services['workspace_roots'] = {('e2e-owner', 'default', 'sess-e2e'): Path(${JSON.stringify(wsDir)})}
+state_root = Path(${JSON.stringify(tmpDir)})
+store = Store(state_root / 'memory.db', state_root / 'memory-blobs')
+grant = dict(principal='e2e-owner', profile='default', owner_ref='test-owner',
+             scope='shared:preferences', selector='test-memory', read=True, write=True)
+memory = MemoryService(store, {'test-memory': {k: grant[k] for k in ('owner_ref', 'scope', 'read', 'write')}},
+                       lambda: datetime.now(timezone.utc), recovery_guard=bind_host_memory(store, provision=True))
+
+class MemoryClient:
+    def memory(self, operation, args, *, selector):
+        return memory.call(operation, args, selector)
+
+backend = MemoryBackend(MemoryClient(), [grant])
+seed = backend.mutate(dict(authenticated=True, principal='e2e-owner', profile='default'), 'remember',
+                      dict(scope=grant['scope'], subject_key='doxa-closure', summary='Real Core memory fact',
+                           request_key='e2e:seed', expected_version=0, expected_scope_revision='0'))
+assert seed['receipt']['applied'] is True, seed
+app.services['mimi_memory'] = backend
 app.register_features()
 server = create_server(app, port=0)
 print(json.dumps({'port': server.server_port}), flush=True)
@@ -137,6 +173,11 @@ try {
   const serverInfo = await new Promise((resolve, reject) => {
     let buf = '';
     const timer = setTimeout(() => reject(new Error('Server boot timeout')), 10000);
+    serverProc.once('error', (error) => { clearTimeout(timer); reject(error); });
+    serverProc.once('exit', (code, signal) => {
+      clearTimeout(timer);
+      reject(new Error(`DSH test server exited during startup (${code ?? signal})`));
+    });
     serverProc.stdout.on('data', (chunk) => {
       buf += chunk.toString();
       const line = buf.split('\n')[0].trim();
@@ -265,7 +306,12 @@ try {
 
   // 1. Click mimi-resource:// link -> opens code preview with line 4 marked, preserves scroll & draft
   await evalJs('document.querySelector("#e2e-link-py").click()');
-  await waitFor(() => evalJs('document.querySelector("[data-textpreview-line=\\"4\\"]") !== null'), 'app.py preview');
+  try {
+    await waitFor(() => evalJs('document.querySelector("[data-textpreview-line=\\"4\\"]") !== null'), 'app.py preview');
+  } catch (error) {
+    const panel = await evalJs('document.querySelector("#p-body")?.textContent?.slice(0, 400)');
+    throw new Error(`${error.message}; panel=${panel}; console=${JSON.stringify(consoleMsgs)}; exceptions=${JSON.stringify(exceptions)}`);
+  }
   const pyCheck = await evalJs(`({
     text: document.querySelector('#p-body')?.textContent || '',
     markedLine: document.querySelector('[data-textpreview-line="4"]')?.classList.contains('is-line-marked'),
@@ -297,6 +343,16 @@ try {
   await evalJs('window.__dshCtrl.openResource("mimi-resource://file/session/sess-e2e/sample.pdf")');
   await waitFor(() => evalJs('document.querySelector("[data-dsh-pdf-text]") !== null'), 'pdf shell');
   assert.match(await evalJs('document.querySelector("[data-dsh-pdf-text]").textContent'), /Mimi PDF E2E Text/);
+  const pdf = await evalJs(`(() => {
+    const frame = document.querySelector('.dsh-pdf-frame');
+    const body = document.querySelector('[data-dsh-doc-body]');
+    return { hash: new URL(frame.src).hash, frame: frame.getBoundingClientRect().width, body: body.clientWidth };
+  })()`);
+  assert.equal(pdf.hash, '#page=1&view=FitH&zoom=page-width');
+  assert.ok(pdf.frame > 0 && pdf.frame <= pdf.body && pdf.body < 400, JSON.stringify(pdf));
+  await evalJs(`document.querySelector('[data-dsh-act="pdf-actual-size"]').click()`);
+  await waitFor(() => evalJs('document.querySelector(".dsh-pdf-frame").src.endsWith("#page=1&zoom=100")'), 'PDF 100%');
+
 
   await evalJs('window.__dshCtrl.openResource("mimi-resource://file/session/sess-e2e/bundle.zip")');
   await waitFor(() => evalJs('document.querySelector(".dsh-archive-toc") !== null'), 'zip toc');
@@ -304,6 +360,8 @@ try {
 
   await evalJs('window.__dshCtrl.openResource("mimi-resource://concept/doxa-closure?title=Doxa&summary=Verified")');
   await waitFor(() => evalJs('document.querySelector("[data-dsh-entity=\\"concept\\"]") !== null'), 'concept entity');
+
+  assert.match(await evalJs('document.querySelector("[data-dsh-entity=concept]").textContent'), /Real Core memory fact/);
 
   // 4. Verify cross-session and symlink escape fail closed
   const crossDenied = await evalJs(`window.__dshCtrl.openResource("mimi-resource://file/session/sess-other/secret.txt").then(() => "ALLOWED", err => err.code)`);

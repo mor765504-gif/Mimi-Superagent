@@ -6,9 +6,15 @@ import json
 import os
 from pathlib import Path
 import random
+import sys
 import tempfile
 import threading
 import unittest
+
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+for _p in (str(_REPO_ROOT), str(_REPO_ROOT / "core")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 from assisthub_core.preferences import PreferencesService
 from assisthub_core.store import Store

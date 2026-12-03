@@ -2150,6 +2150,7 @@ function openMenu(a,html){
  menu.classList.add('open'); owner=a;
  const isAdd=a?.dataset?.act==='mention-menu'||a?.classList?.contains?.('add');
  if(menu.dataset) menu.dataset.menuKind=isAdd?'composer-add':'context';
+ if(isAdd&&normalized.includes('data-act="desktop-env-picker"')) void hydrateActiveRuntimeEnv();
  const offset=(a?.closest?.('#comp')||isAdd||!isSmall())?10:8;
  const r=a.getBoundingClientRect(), mw=menu.offsetWidth, mh=menu.offsetHeight;
  let y=r.top-mh-offset; if(y<10) y=r.bottom+offset;
@@ -2242,7 +2243,7 @@ function scrollViewToTop(){
  scrollByView.set(view,0);
  return scrolled;
 }
-const DESKTOP_SHELL_ACTIONS=new Set(['desktop-more','mobile-more','mobile-panel','brand-more','brand-more-item','worker-open','desktop-helper-mode','desktop-model-picker','desktop-env-picker','desktop-tracking','open-independent-workshop','open-import-migration','genui-expand','genui-collapse','task-detail-close','task-detail-copy','backstage-notif-read','backstage-notif-read-all']);
+const DESKTOP_SHELL_ACTIONS=new Set(['desktop-more','mobile-more','mobile-panel','brand-more','brand-more-item','worker-open','desktop-helper-mode','desktop-model-picker','desktop-env-picker','browser-viewport-toggle','desktop-tracking','open-independent-workshop','open-import-migration','genui-expand','genui-collapse','task-detail-close','task-detail-copy','backstage-notif-read','backstage-notif-read-all']);
 function openBrandMoreMenu(b){
  if(owner===b&&menu.classList.contains('open')){ closeMenu(); return; }
  const enLang=document.documentElement.lang.toLowerCase().startsWith('en');
@@ -2273,7 +2274,72 @@ function openMobileMoreMenu(b){
  b.setAttribute('aria-expanded','true');
 }
 let selectedRuntimeModelLabelCache='';
+let selectedRuntimeEnvIdCache='';
 let selectedRuntimeEnvLabelCache='';
+let envPickerReqSeq=0;
+try{
+ const storage=document.defaultView?.localStorage||globalThis.localStorage;
+ selectedRuntimeEnvIdCache=storage?.getItem?.('mimi.activeEnvironmentId')||'';
+ selectedRuntimeEnvLabelCache=storage?.getItem?.('mimi.activeEnvironmentLabel')||'';
+}catch{}
+function persistRuntimeEnvCache(envId,label){
+ if(envId) selectedRuntimeEnvIdCache=String(envId);
+ if(label) selectedRuntimeEnvLabelCache=String(label);
+ try{
+  const storage=document.defaultView?.localStorage||globalThis.localStorage;
+  if(storage){
+   if(selectedRuntimeEnvIdCache) storage.setItem('mimi.activeEnvironmentId',selectedRuntimeEnvIdCache);
+   if(selectedRuntimeEnvLabelCache) storage.setItem('mimi.activeEnvironmentLabel',selectedRuntimeEnvLabelCache);
+  }
+ }catch{}
+ const pickerSmall=menu.querySelector?.('[data-act="desktop-env-picker"] small');
+ if(pickerSmall) pickerSmall.textContent=selectedRuntimeEnvLabel();
+}
+function normalizeEnvironmentItems(envData,enLang){
+ const merged=[];
+ const seen=new Set();
+ const add=item=>{
+  if(!item||typeof item!=='object') return;
+  const eid=String(item.env_id||item.id||'').trim();
+  if(!eid||seen.has(eid)) return;
+  seen.add(eid);
+  merged.push({...item,env_id:eid,kind:item.kind||(eid==='local'?'local':'cloud_pc')});
+ };
+ if(envData?.local_environment) add(envData.local_environment);
+ if(Array.isArray(envData?.environments)) for(const ev of envData.environments) add(ev);
+ if(Array.isArray(envData?.cloud_environments)) for(const ev of envData.cloud_environments) add(ev);
+ if(!merged.length){
+  add({env_id:'local',label:enLang?'This Mac':'本机 Mac',kind:'local',status:'ready'});
+ }
+ merged.sort((a,b)=>{
+  if(a.env_id==='local'||a.kind==='local') return -1;
+  if(b.env_id==='local'||b.kind==='local') return 1;
+  return 0;
+ });
+ return merged;
+}
+async function hydrateActiveRuntimeEnv(){
+ if(typeof ctx.http!=='function') return null;
+ try{
+  const enLang=document.documentElement.lang.toLowerCase().startsWith('en');
+  const envData=await ctx.http('/api/features/environments');
+  if(!envData||typeof envData!=='object') return null;
+  const envs=normalizeEnvironmentItems(envData,enLang);
+  const activeId=String(envData.active_environment_id||selectedRuntimeEnvIdCache||'local');
+  const activeObj=envs.find(ev=>ev.env_id===activeId)||envs[0];
+  if(activeObj) persistRuntimeEnvCache(activeObj.env_id,activeObj.label||activeObj.name||activeObj.env_id);
+  return {envData,envs,activeId};
+ }catch{
+  return null;
+ }
+}
+const offEnvSelected=ctx.on?.('environments:selected',detail=>{
+ if(!detail||typeof detail!=='object') return;
+ const eid=String(detail.env_id||detail.environment_id||'').trim();
+ const label=String(detail.label||detail.environment?.label||eid||'').trim();
+ if(eid||label) persistRuntimeEnvCache(eid,label);
+});
+if(!ctx.fixture&&typeof ctx.http==='function') void hydrateActiveRuntimeEnv();
 function selectedRuntimeModelLabel(){
  const en=document.documentElement.lang.toLowerCase().startsWith('en');
  return selectedRuntimeModelLabelCache||(en?'Default':'默认');
@@ -2295,7 +2361,7 @@ async function handleAction(e){
   const model=pickModelBtn.dataset.composerModelPick||'';
   if(provider&&model){
    selectedRuntimeModelLabelCache=model;
-   void ctx.http('/api/features/model_roles',{method:'PATCH',body:{roles:{coordinator:{provider_id:provider,model_id:model}}}}).catch(()=>{});
+   if(typeof ctx.http==='function') void ctx.http('/api/features/model_roles',{method:'PATCH',body:{roles:{coordinator:{provider_id:provider,model_id:model}}}}).catch(()=>{});
    ctx.emit?.('model_roles:changed',{role:'coordinator',provider_id:provider,model,model_id:model});
   }
   closeMenu(); return;
@@ -2303,11 +2369,28 @@ async function handleAction(e){
  const pickEnvBtn=e.target.closest?.('[data-composer-env-pick]');
  if(pickEnvBtn){
   e.preventDefault();
-  const envId=pickEnvBtn.dataset.composerEnvPick||'';
+  const enLang=document.documentElement.lang.toLowerCase().startsWith('en');
+  const envId=String(pickEnvBtn.dataset.composerEnvPick||'').trim();
+  const fallbackLabel=pickEnvBtn.dataset.envLabel||envId;
   if(envId){
-   selectedRuntimeEnvLabelCache=pickEnvBtn.dataset.envLabel||envId;
-   void ctx.http('/api/features/environments/active',{method:'POST',body:{env_id:envId}}).catch(()=>{});
-   ctx.emit?.('environments:selected',{environment_id:envId,env_id:envId});
+   try{
+    let persistedId=envId;
+    let persistedLabel=fallbackLabel;
+    let envObj=null;
+    if(typeof ctx.http==='function'){
+     const res=await ctx.http('/api/features/environments/active',{method:'POST',body:{env_id:envId}});
+     if(res&&typeof res==='object'){
+      persistedId=String(res.active_environment_id||res.environment?.env_id||envId);
+      envObj=res.environment||null;
+      persistedLabel=String(envObj?.label||fallbackLabel||persistedId);
+     }
+    }
+    persistRuntimeEnvCache(persistedId,persistedLabel);
+    ctx.emit?.('environments:selected',{environment_id:persistedId,env_id:persistedId,label:persistedLabel,environment:envObj});
+    toast(enLang?`Environment switched: ${persistedLabel}`:`已切换执行环境：${persistedLabel}`);
+   }catch{
+    toast(enLang?'Failed to switch execution environment':'切换执行环境失败，请重试');
+   }
   }
   closeMenu(); return;
  }
@@ -2317,6 +2400,7 @@ async function handleAction(e){
  if(a==='panel'&&isSmall()&&b?.id==='pbtn'&&!menu.contains(b)){ openMobileMoreMenu(b); return; }
  if(!DESKTOP_SHELL_ACTIONS.has(a) && await ctx.route(a,{id,value:b.dataset.v,element:b,event:e,dataset:{...b.dataset}})) return;
  switch(a){
+  case 'browser-viewport-toggle': break;
   case 'desktop-more': {
    if(owner===b){ closeMenu(); break }
    const enLang=document.documentElement.lang.toLowerCase().startsWith('en');
@@ -2373,23 +2457,43 @@ async function handleAction(e){
   case 'desktop-env-picker': {
    const anchor=menu.contains(b)?(owner||$('.comp .add')||b):b;
    const enLang=document.documentElement.lang.toLowerCase().startsWith('en');
+   const reqSeq=++envPickerReqSeq;
    openMenu(anchor,`<h6>${enLang?'Execution environment':'选择执行环境'}</h6><p class="ro">${enLang?'Loading environments...':'正在加载执行环境…'}</p>`);
    try{
-    const envData=await ctx.http('/api/features/environments').catch(()=>null);
-    const envs=envData?.environments||[{env_id:'local',label:enLang?'This Mac':'本机 Mac',kind:'local'}];
-    const activeId=envData?.active_environment_id||'local';
-    const body=envs.map(ev=>{
-     const eid=ev.env_id||ev.id||'local';
+    const envData=typeof ctx.http==='function'?await ctx.http('/api/features/environments'):null;
+    if(reqSeq!==envPickerReqSeq||!menu.classList.contains('open')) break;
+    const envs=normalizeEnvironmentItems(envData,enLang);
+    const activeId=String(envData?.active_environment_id||selectedRuntimeEnvIdCache||'local');
+    const activeObj=envs.find(ev=>ev.env_id===activeId)||envs[0];
+    if(activeObj) persistRuntimeEnvCache(activeObj.env_id,activeObj.label||activeObj.name||activeObj.env_id);
+    const renderEnvBtn=ev=>{
+     const eid=ev.env_id;
      const label=ev.label||ev.name||eid;
+     const isLocal=ev.kind==='local'||eid==='local';
+     const isActive=eid===activeId;
      const tierObj=ev.security_tier;
      const tierText=tierObj&&typeof tierObj==='object'
-      ?(enLang?(tierObj.en_label||tierObj.tier_id||ev.kind||'local'):(tierObj.zh_label||tierObj.tier_id||ev.kind||'local'))
-      :(tierObj||ev.kind||'local');
-     return `<button role="menuitem" data-composer-env-pick="${esc(eid)}" data-env-label="${esc(label)}" aria-pressed="${String(eid===activeId)}">${esc(label)}<small>${esc(tierText)}</small></button>`;
-    }).join('');
-    openMenu(anchor,`<h6>${enLang?'Execution environment':'选择执行环境'}</h6>${body}<div class="menu-sep"></div><button role="menuitem" data-act="settings">${ic('gear')}${enLang?'Manage environments':'管理执行环境'}</button>`);
+      ?(enLang?(tierObj.en_label||tierObj.tier_id||''):(tierObj.zh_label||tierObj.tier_id||''))
+      :(typeof tierObj==='string'?tierObj:'');
+     const kindTag=isLocal?(enLang?'Local':'本机'):(enLang?'Cloud PC':'云电脑');
+     const hostInfo=!isLocal&&ev.host?String(ev.host):'';
+     const statusInfo=ev.status?String(ev.status):'';
+     const meta=[kindTag,hostInfo,statusInfo,tierText].filter(Boolean).join(' · ');
+     return `<button role="menuitemradio" data-composer-env-pick="${esc(eid)}" data-env-label="${esc(label)}" data-env-kind="${esc(ev.kind||'local')}" aria-pressed="${String(isActive)}" aria-checked="${String(isActive)}">${isActive?'✓ ':''}${esc(label)}<small>${esc(meta)}</small></button>`;
+    };
+    const localEnvs=envs.filter(ev=>ev.kind==='local'||ev.env_id==='local');
+    const remoteEnvs=envs.filter(ev=>ev.kind!=='local'&&ev.env_id!=='local');
+    let sections=`<h6>${enLang?'Local environment':'本机执行环境'}</h6>${localEnvs.map(renderEnvBtn).join('')}`;
+    if(remoteEnvs.length){
+     sections+=`<div class="menu-sep"></div><h6>${enLang?'Imported servers & Cloud PCs':'已导入服务器 / 云电脑'}</h6>${remoteEnvs.map(renderEnvBtn).join('')}`;
+    }else{
+     sections+=`<div class="menu-sep"></div><p class="ro">${enLang?'No cloud servers imported yet':'尚未导入云电脑或远端服务器'}</p>`;
+    }
+    openMenu(anchor,`${sections}<div class="menu-sep"></div><button role="menuitem" data-act="settings" data-settings-section="environments">${ic('gear')}${enLang?'Manage environments':'管理执行环境'}</button>`);
    }catch{
-    openMenu(anchor,`<h6>${enLang?'Execution environment':'选择执行环境'}</h6><button role="menuitem" data-act="settings">${ic('gear')}${enLang?'Open Settings':'打开设置'}</button>`);
+    if(reqSeq!==envPickerReqSeq||!menu.classList.contains('open')) break;
+    const localFallback=`<button role="menuitemradio" data-composer-env-pick="local" data-env-label="${enLang?'This Mac':'本机 Mac'}" data-env-kind="local" aria-pressed="true" aria-checked="true">✓ ${enLang?'This Mac':'本机 Mac'}<small>${enLang?'Local':'本机'}</small></button>`;
+    openMenu(anchor,`<h6>${enLang?'Execution environment':'选择执行环境'}</h6><p class="ro">${enLang?'Could not load remote environments':'加载远端执行环境失败'}</p>${localFallback}<div class="menu-sep"></div><button role="menuitem" data-act="settings">${ic('gear')}${enLang?'Open Settings':'打开设置'}</button>`);
    }
    break;
   }
@@ -3168,6 +3272,12 @@ function nativeDispatch(action,payload={}){
    handleAction({target:Object.assign(document.createElement('button'),{dataset:{act:'panel'}})});
    return true;
   }
+  case 'toggle_preview':
+  case 'toggle_browser':
+  case 'toggle_browser_viewport': {
+   ctx.emit?.('browser:toggle', payload && typeof payload === 'object' ? payload : {});
+   return true;
+  }
   case 'workshop_refresh': {
    ctx.emit?.('workshop:changed', payload && typeof payload === 'object' ? payload : {});
    return true;
@@ -3558,6 +3668,6 @@ mid:v=>mid=v,
 getBlockState:v=>getBlockState=v,
 flushPendingControlState:v=>flushPendingControlState=v,
 helperMode:v=>setHelperMode(v,{dispatch:false})};
-return Object.freeze({dispose(){threadScroll.dispose();localeObserver.disconnect();brandHeaderRO?.disconnect?.();stopFlowMotion();stopLoopMotion();stopMascotMotion();offHelperModeChanged?.();offHelperSession?.();offHelperProjection?.();offAgentCreated?.();window?.removeEventListener?.('mimi:agent-created',onAgentCreated);helperModeBar?.remove?.();document.removeEventListener('mimi:language',languageChanged);document.removeEventListener('input',onGuSliderInput);document.removeEventListener('click',handleAction);document.removeEventListener('keydown',onDocKeydown);removeEventListener('resize',applyCalm);clearTimeout(syncShellTimer);cancelAnimationFrame(bottomRaf);cancelAnimationFrame(flowRAF);collapseExpandedGenui();closeTaskDetailModal();document.getElementById('desktop-genui-modal')?.remove?.();document.getElementById('desktop-task-detail-modal')?.remove?.();document.querySelector('.backstage-float-toasts')?.remove?.();if(globalThis.__mimiNativeDispatch===nativeDispatch){if(prevNativeDispatch===undefined)delete globalThis.__mimiNativeDispatch;else globalThis.__mimiNativeDispatch=prevNativeDispatch;}if(document.defaultView&&document.defaultView.__mimiNativeDispatch===nativeDispatch){delete document.defaultView.__mimiNativeDispatch;}},action(name,payload={}){const element=payload.element||document.createElement('button'); if(!payload.element){Object.assign(element.dataset,payload.dataset||{}, {act:name}); if(payload.id!=null)element.dataset.id=payload.id;if(payload.value!=null)element.dataset.v=payload.value}return handleAction(payload.event||{target:element})},get(name){if(name.startsWith("original:")){const fn=originalRenderers[name.slice(9)];if(!fn) throw new Error("Unknown original renderer: "+name);return fn} if(!getters[name]) throw new Error("Unknown prototype port: "+name); return getters[name]()},set(name,value){const old=this.get(name); if(setters[name]) return setters[name](value); if(Array.isArray(old)&&Array.isArray(value)){old.splice(0,old.length,...value);if(name==='TASKS'){observeTaskTransitions(TASKS);applyCalm();scheduleSyncShellState();}return old} if(old&&typeof old==="object"&&value&&typeof value==="object"){Object.keys(old).forEach(k=>delete old[k]);Object.assign(old,value);return old} throw new Error("Read-only prototype port: "+name)},call(name,...args){const fn=this.get(name); if(typeof fn!=="function") throw new Error("Not callable: "+name); return fn(...args)}});
+return Object.freeze({dispose(){threadScroll.dispose();localeObserver.disconnect();brandHeaderRO?.disconnect?.();stopFlowMotion();stopLoopMotion();stopMascotMotion();offHelperModeChanged?.();offHelperSession?.();offHelperProjection?.();offAgentCreated?.();offEnvSelected?.();window?.removeEventListener?.('mimi:agent-created',onAgentCreated);helperModeBar?.remove?.();document.removeEventListener('mimi:language',languageChanged);document.removeEventListener('input',onGuSliderInput);document.removeEventListener('click',handleAction);document.removeEventListener('keydown',onDocKeydown);removeEventListener('resize',applyCalm);clearTimeout(syncShellTimer);cancelAnimationFrame(bottomRaf);cancelAnimationFrame(flowRAF);collapseExpandedGenui();closeTaskDetailModal();document.getElementById('desktop-genui-modal')?.remove?.();document.getElementById('desktop-task-detail-modal')?.remove?.();document.querySelector('.backstage-float-toasts')?.remove?.();if(globalThis.__mimiNativeDispatch===nativeDispatch){if(prevNativeDispatch===undefined)delete globalThis.__mimiNativeDispatch;else globalThis.__mimiNativeDispatch=prevNativeDispatch;}if(document.defaultView&&document.defaultView.__mimiNativeDispatch===nativeDispatch){delete document.defaultView.__mimiNativeDispatch;}},action(name,payload={}){const element=payload.element||document.createElement('button'); if(!payload.element){Object.assign(element.dataset,payload.dataset||{}, {act:name}); if(payload.id!=null)element.dataset.id=payload.id;if(payload.value!=null)element.dataset.v=payload.value}return handleAction(payload.event||{target:element})},get(name){if(name.startsWith("original:")){const fn=originalRenderers[name.slice(9)];if(!fn) throw new Error("Unknown original renderer: "+name);return fn} if(!getters[name]) throw new Error("Unknown prototype port: "+name); return getters[name]()},set(name,value){const old=this.get(name); if(setters[name]) return setters[name](value); if(Array.isArray(old)&&Array.isArray(value)){old.splice(0,old.length,...value);if(name==='TASKS'){observeTaskTransitions(TASKS);applyCalm();scheduleSyncShellState();}return old} if(old&&typeof old==="object"&&value&&typeof value==="object"){Object.keys(old).forEach(k=>delete old[k]);Object.assign(old,value);return old} throw new Error("Read-only prototype port: "+name)},call(name,...args){const fn=this.get(name); if(typeof fn!=="function") throw new Error("Not callable: "+name); return fn(...args)}});
 
 }

@@ -608,7 +608,8 @@ export async function renderDocumentPreview(input = {}) {
   const bytes = input.bytes instanceof Uint8Array ? input.bytes : null;
   const text = typeof input.text === 'string' ? input.text : (bytes && !binaryHint(compoundExt, mime) ? decodeTextBytes(bytes) : null);
   const viewMode = input.viewMode || null;
-  const zoom = Number.isFinite(Number(input.zoom)) ? Math.max(50, Math.min(300, Number(input.zoom))) : 100;
+  const zoom = Number.isFinite(input.zoom) || (typeof input.zoom === 'string' && Number.isFinite(Number(input.zoom)))
+    ? Math.max(50, Math.min(300, Number(input.zoom))) : 100;
   const page = Number.isInteger(input.page) && input.page >= 1 ? input.page : 1;
   const wrap = input.wrap !== false;
   const targetLine = Number.isInteger(input.line) && input.line >= 1 ? input.line : null;
@@ -776,6 +777,13 @@ export async function renderDocumentPreview(input = {}) {
     const curPage = Math.min(totalPages, page);
     const pageText = textPages[curPage - 1] || '';
     const mode = viewMode || (pdfUrl ? 'hybrid' : 'text');
+    const fitWidth = input.zoom == null;
+    const fitScale = Number.isFinite(input.fitScale) ? Math.max(25, Math.min(300, input.fitScale)) : 100;
+    const hasFrame = Boolean(pdfUrl && mode !== 'text');
+    const fitLabel = tr(doc, '适合宽度', 'Fit width');
+    const zoomLabel = fitWidth && hasFrame
+      ? (fitScale === 100 ? fitLabel : `${fitLabel} · ${fitScale}%`)
+      : `${zoom}%`;
 
     const toolbar =
       `<div class="dsh-pdf-toolbar" data-dsh-pdf-toolbar>` +
@@ -786,13 +794,17 @@ export async function renderDocumentPreview(input = {}) {
       `</div>` +
       `<div class="dsh-pdf-zoom">` +
       `<button type="button" class="dsh-btn-sm" data-dsh-zoom-delta="-25">−</button>` +
-      `<span data-dsh-zoom-label>${zoom}%</span>` +
+      `<span data-dsh-zoom-label>${e(zoomLabel)}</span>` +
       `<button type="button" class="dsh-btn-sm" data-dsh-zoom-delta="25">+</button>` +
+      (hasFrame ? `<button type="button" class="dsh-btn-sm" data-dsh-act="pdf-fit-width" aria-pressed="${fitWidth && fitScale === 100}">${e(fitLabel)}</button>` : '') +
+      `<button type="button" class="dsh-btn-sm" data-dsh-act="pdf-actual-size" aria-pressed="${!fitWidth && zoom === 100}">100%</button>` +
       `</div>` +
       `</div>`;
 
-    const frameHtml = pdfUrl && mode !== 'text'
-      ? `<div class="dsh-pdf-frame-wrap" style="--dsh-zoom:${(zoom / 100).toFixed(2)}"><iframe class="dsh-pdf-frame" src="${e(pdfUrl)}#page=${curPage}&zoom=${zoom}" title="${e(name)}" referrerpolicy="no-referrer"></iframe></div>`
+    // Chromium reads FitH, while the PDF.js viewer reads page-width.
+    const fragment = `page=${curPage}&${fitWidth ? 'view=FitH&zoom=page-width' : `zoom=${zoom}`}`;
+    const frameHtml = hasFrame
+      ? `<div class="dsh-pdf-frame-wrap" data-dsh-pdf-frame-wrap style="--dsh-pdf-width:${fitWidth ? fitScale : 100}%"><iframe class="dsh-pdf-frame" src="${e(`${pdfUrl.split('#', 1)[0]}#${fragment}`)}" title="${e(name)}" referrerpolicy="no-referrer"></iframe></div>`
       : '';
     const textHtml =
       `<div class="dsh-pdf-text-shell" data-dsh-pdf-text style="font-size:${Math.round(13 * (zoom / 100))}px">` +

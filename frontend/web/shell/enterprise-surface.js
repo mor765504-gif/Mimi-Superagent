@@ -3,21 +3,79 @@ export function createEnterpriseSurface(ctx,{open=()=>{},close=()=>{}}={}) {
  const body=ctx.slots['p-body'],panel=ctx.slots.panel,doc=ctx.root.ownerDocument,header=panel.querySelector('.t-head');
  const button=doc.createElement('button');button.type='button';button.className='ghost enterprise-nav';button.textContent='企业';button.setAttribute('aria-pressed','false');
  const browserButton=doc.createElement('button');browserButton.type='button';browserButton.className='ghost browser-nav';browserButton.textContent='浏览器';browserButton.setAttribute('aria-pressed','false');
+ const topTools=ctx.root?.querySelector?.('.head .tools')||null;
+ let topBrowserButton=null;
+ if(topTools){
+  topBrowserButton=doc.createElement('button');
+  topBrowserButton.type='button';
+  topBrowserButton.className='ghost browser-nav top-browser-nav';
+  topBrowserButton.textContent='浏览器';
+  topBrowserButton.setAttribute('aria-pressed','false');
+  topBrowserButton.setAttribute('data-act','browser-viewport-toggle');
+  const pbtn=topTools.querySelector?.('#pbtn')||null;
+  if(pbtn&&typeof topTools.insertBefore==='function')topTools.insertBefore(topBrowserButton,pbtn);
+  else topTools.append(topBrowserButton);
+ }
  const surface=doc.createElement('div');surface.className='enterprise-surface';surface.hidden=true;surface.setAttribute('aria-label','企业服务');
- const nav=doc.createElement('nav');nav.setAttribute('aria-label','企业领域');nav.hidden=true;let current='enterprise_finance',shown=false,disposed=false;
+ const nav=doc.createElement('nav');nav.setAttribute('aria-label','企业领域');nav.hidden=true;let current='enterprise_finance',shown=false,directBrowserMode=false,disposed=false;
  const labels={enterprise_finance:'企业财务',enterprise_meetings:'企业会议',browser_runtime:'浏览器运行'};
  const buttons=new Map();
+ const isEn=()=>{try{return doc.documentElement?.lang ? doc.documentElement.lang.toLowerCase().startsWith('en') : doc.defaultView?.localStorage?.getItem?.('mimi.language')==='en';}catch{return false;}};
+ const getPreviewRoot=()=>surface.querySelector?.('.brw-preview-root')||null;
+ const hasLiveBrowserStream=()=>{
+  const diag=getPreviewRoot()?.__mimiSelkiesDiagnostics?.();
+  return Boolean(diag&&diag.status!=='closed'&&(diag.transport==='selkies-webrtc'||diag.transport==='connecting'||diag.peerId));
+ };
+ const isPanelVisuallyCollapsed=()=>{
+  const app=ctx.root?.querySelector?.('#app')||doc.getElementById?.('app');
+  if(!app?.classList)return false;
+  const wide=typeof ctx.prototype?.get==='function'
+   ? (()=>{try{const fn=ctx.prototype.get('isWide');return typeof fn==='function'?Boolean(fn()):true;}catch{return true;}})()
+   : true;
+  if(wide)return app.classList.contains('no-panel')||app.classList.contains('calm');
+  return !app.classList.contains('today-open');
+ };
+ const syncLiveBrowserView=()=>{
+  const brw=getPreviewRoot();
+  if(!brw)return;
+  brw.__mimiPointerOverlay?.syncBounds?.();
+  const vid=brw.querySelector?.('.brw-video');
+  if(vid&&!vid.hidden&&vid.srcObject)void vid.play?.().catch?.(()=>{});
+ };
+ function syncSurfaceLabels(){
+  const en=isEn();
+  const isBrowser=current==='browser_runtime';
+  surface.setAttribute('aria-label',isBrowser?(en?'Browser Viewport':'浏览器视口'):(en?'Enterprise services':'企业服务'));
+  if(surface.dataset)surface.dataset.surfaceScope=isBrowser?'general_browser':'enterprise';
+ }
  function syncTabs(){
+  const browserActive=shown&&current==='browser_runtime'&&!isPanelVisuallyCollapsed();
   browserButton.setAttribute('aria-pressed',shown&&current==='browser_runtime'?'true':'false');
+  topBrowserButton?.setAttribute('aria-pressed',browserActive?'true':'false');
   for(const [id,el] of buttons){
    const active=id===current;
    el.setAttribute('aria-pressed',active?'true':'false');
    el.classList?.toggle?.('active',active);
   }
+  syncSurfaceLabels();
  }
- for(const [id,label] of Object.entries(labels)){const el=doc.createElement('button');el.type='button';el.textContent=label;el.addEventListener('click',()=>{if(current===id)return;close(current);current=id;syncTabs();open(current);});nav.append(el);buttons.set(id,el);}
+ for(const [id,label] of Object.entries(labels)){const el=doc.createElement('button');el.type='button';el.textContent=label;el.addEventListener('click',()=>{if(current===id)return;close(current);current=id;directBrowserMode=false;syncTabs();open(current);});nav.append(el);buttons.set(id,el);}
  syncTabs();
- function language(){let en=false;try{en=doc.documentElement.lang ? doc.documentElement.lang.toLowerCase().startsWith('en') : doc.defaultView.localStorage.getItem('mimi.language')==='en';}catch{}button.textContent=en?'Enterprise':'企业';browserButton.textContent=en?'Browser':'浏览器';surface.setAttribute('aria-label',en?'Enterprise services':'企业服务');nav.setAttribute('aria-label',en?'Enterprise domains':'企业领域');for(const [id,el] of buttons)el.textContent=en?({enterprise_finance:'Finance',enterprise_meetings:'Meetings',browser_runtime:'Browser'})[id]:labels[id];}
+ function language(){
+  const en=isEn();
+  button.textContent=en?'Enterprise':'企业';
+  browserButton.textContent=en?'Browser':'浏览器';
+  browserButton.setAttribute('aria-label',en?'Browser Viewport':'浏览器视口');
+  browserButton.setAttribute('title',en?'Browser Viewport':'浏览器视口');
+  if(topBrowserButton){
+   topBrowserButton.textContent=en?'Browser':'浏览器';
+   topBrowserButton.setAttribute('aria-label',en?'Browser Viewport':'浏览器视口');
+   topBrowserButton.setAttribute('title',en?'Browser Viewport':'浏览器视口');
+  }
+  nav.setAttribute('aria-label',en?'Enterprise domains':'企业领域');
+  for(const [id,el] of buttons)el.textContent=en?({enterprise_finance:'Finance',enterprise_meetings:'Meetings',browser_runtime:'Browser'})[id]:labels[id];
+  syncSurfaceLabels();
+ }
  language();doc.addEventListener?.('mimi:language',language);
  const content=surface;header.append(button,browserButton);body.parentElement.append(nav,surface);ctx.slots.enterprise=content;
  function openPanel(){
@@ -29,28 +87,141 @@ export function createEnterpriseSurface(ctx,{open=()=>{},close=()=>{}}={}) {
   }
   ctx.prototype.call('openPanel');
  }
- function hide(){if(!shown)return;shown=false;surface.hidden=true;nav.hidden=true;body.hidden=false;button.setAttribute('aria-pressed','false');browserButton.setAttribute('aria-pressed','false');close(current);}
- function toggle(){if(disposed)return;if(shown){hide();return;}shown=true;surface.hidden=false;nav.hidden=false;body.hidden=true;button.setAttribute('aria-pressed','true');syncTabs();ctx.prototype?.call('openPanel');open(current);}
- function toggleBrowser(){if(disposed)return;if(shown&&current==='browser_runtime'){hide();return;}activate('browser_runtime');}
- function activate(name=current){
+ function collapsePanelKeepalive(){
+  if(surface.dataset)surface.dataset.panelKeepalive='true';
+  if(ctx.prototype?.action){
+   void ctx.prototype.action('panel-close',{});
+  }else{
+   ctx.prototype?.call?.('closePanel');
+  }
+  syncTabs();
+ }
+ function hide(){
+  if(!shown)return;
+  shown=false;directBrowserMode=false;surface.hidden=true;nav.hidden=true;body.hidden=false;
+  if(surface.dataset)delete surface.dataset.panelKeepalive;
+  button.setAttribute('aria-pressed','false');
+  browserButton.setAttribute('aria-pressed','false');
+  topBrowserButton?.setAttribute('aria-pressed','false');
+  close(current);
+ }
+ function toggle(){
+  if(disposed)return;
+  if(shown&&!directBrowserMode){hide();return;}
+  if(shown&&directBrowserMode){
+   directBrowserMode=false;
+   nav.hidden=false;
+   button.setAttribute('aria-pressed','true');
+   openPanel();
+   syncTabs();
+   return;
+  }
+  directBrowserMode=false;
+  shown=true;surface.hidden=false;nav.hidden=false;body.hidden=true;
+  button.setAttribute('aria-pressed','true');
+  syncTabs();ctx.prototype?.call('openPanel');open(current);
+ }
+ function toggleBrowser(){
+  if(disposed)return;
+  if(shown&&current==='browser_runtime'){
+   if(isPanelVisuallyCollapsed()){
+    if(surface.dataset)delete surface.dataset.panelKeepalive;
+    openPanel();
+    syncTabs();
+    queueMicrotask(syncLiveBrowserView);
+    return;
+   }
+   if(hasLiveBrowserStream()){
+    collapsePanelKeepalive();
+    return;
+   }
+   hide();
+   return;
+  }
+  activate('browser_runtime',{direct:true});
+ }
+ function activate(name=current,{direct=false}={}){
   if(disposed)return false;
   const next=(typeof name==='string'&&Object.prototype.hasOwnProperty.call(labels,name))?name:current;
   const wasShown=shown,prev=current;
   if(wasShown&&prev!==next)close(prev);
-  current=next;shown=true;surface.hidden=false;nav.hidden=false;body.hidden=true;button.setAttribute('aria-pressed','true');syncTabs();openPanel();
+  current=next;shown=true;
+  directBrowserMode=Boolean(direct&&next==='browser_runtime');
+  surface.hidden=false;
+  nav.hidden=directBrowserMode;
+  body.hidden=true;
+  if(surface.dataset)delete surface.dataset.panelKeepalive;
+  button.setAttribute('aria-pressed',directBrowserMode?'false':'true');
+  syncTabs();openPanel();
   if(!wasShown||prev!==next)open(current);
+  else if(current==='browser_runtime')queueMicrotask(syncLiveBrowserView);
   return true;
  }
  button.addEventListener('click',toggle);
  browserButton.addEventListener('click',toggleBrowser);
+ topBrowserButton?.addEventListener('click',toggleBrowser);
  const offView=ctx.on?.('shell:view',hide) || (()=>{});
  const offResource=ctx.on?.('mimi:resource-opened',hide) || (()=>{});
- const offActivate=ctx.on?.('enterprise:activate',({feature}={})=>activate(feature||'browser_runtime')) || (()=>{});
- // Closing the original panel also releases its enterprise view, including narrow layouts.
- const onClick=e=>{const action=e.target.closest('[data-act]')?.dataset.act;if(['panel-close','scrim','panel','settings','memory','feed','goal','new-goal','workers','view','nav-today'].includes(action))hide();};doc.addEventListener?.('click',onClick);
- const onKey=e=>{if(e.key==='Escape')hide();};doc.addEventListener?.('keydown',onKey);
- const offClose=ctx.prototype?.wrap?.('closePanel',next=>(...args)=>{hide();return next(...args);});
- const stop=()=>{if(disposed)return;disposed=true;hide();offView();offResource();offActivate();offClose?.();doc.removeEventListener?.('mimi:language',language);doc.removeEventListener?.('keydown',onKey);doc.removeEventListener?.('click',onClick);button.removeEventListener('click',toggle);browserButton.removeEventListener('click',toggleBrowser);delete ctx.slots.enterprise;surface.remove();nav.remove();button.remove();browserButton.remove();};
+ const offActivate=ctx.on?.('enterprise:activate',({feature,direct}={})=>activate(feature||'browser_runtime',{direct:Boolean(direct)})) || (()=>{});
+ const offBrowserToggle=ctx.on?.('browser:toggle',()=>toggleBrowser()) || (()=>{});
+ const offBrowserOpen=ctx.on?.('browser:open',()=>activate('browser_runtime',{direct:true})) || (()=>{});
+ // Closing the panel keeps live browser_runtime WebRTC peers alive (AUD295-017) while releasing enterprise views.
+ const onClick=e=>{
+  const action=e.target.closest?.('[data-act]')?.dataset?.act;
+  if(!action)return;
+  if(['settings','memory','feed','goal','new-goal','workers','view','nav-today'].includes(action)){hide();return;}
+  if(['panel-close','scrim','panel'].includes(action)){
+   if(shown&&current==='browser_runtime'){
+    queueMicrotask(()=>{
+     if(disposed||!shown||current!=='browser_runtime')return;
+     const collapsed=isPanelVisuallyCollapsed();
+     if(surface.dataset){
+      if(collapsed)surface.dataset.panelKeepalive='true';
+      else delete surface.dataset.panelKeepalive;
+     }
+     syncTabs();
+     if(!collapsed)syncLiveBrowserView();
+    });
+    return;
+   }
+   hide();
+  }
+ };
+ doc.addEventListener?.('click',onClick);
+ const onKey=e=>{
+  if(e.key!=='Escape')return;
+  if(shown&&current==='browser_runtime'){
+   const mode=getPreviewRoot()?.dataset?.brwExpandMode;
+   if(mode&&mode!=='inline')return;
+   if(hasLiveBrowserStream())return;
+  }
+  hide();
+ };
+ doc.addEventListener?.('keydown',onKey);
+ const offClose=ctx.prototype?.wrap?.('closePanel',next=>(...args)=>{
+  if(shown&&current==='browser_runtime'){
+   if(surface.dataset)surface.dataset.panelKeepalive='true';
+   const res=next(...args);
+   syncTabs();
+   return res;
+  }
+  hide();
+  return next(...args);
+ });
+ const stop=()=>{
+  if(disposed)return;
+  disposed=true;hide();
+  offView();offResource();offActivate();offBrowserToggle();offBrowserOpen();offClose?.();
+  doc.removeEventListener?.('mimi:language',language);
+  doc.removeEventListener?.('keydown',onKey);
+  doc.removeEventListener?.('click',onClick);
+  button.removeEventListener('click',toggle);
+  browserButton.removeEventListener('click',toggleBrowser);
+  topBrowserButton?.removeEventListener('click',toggleBrowser);
+  delete ctx.slots.enterprise;
+  surface.remove();nav.remove();button.remove();browserButton.remove();topBrowserButton?.remove();
+ };
  stop.activate=activate;
+ stop.toggleBrowser=toggleBrowser;
  return stop;
 }

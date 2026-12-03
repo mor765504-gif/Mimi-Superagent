@@ -90,7 +90,7 @@ final class SessionManager: ObservableObject {
     @Published var errorMessage: String?
 
     let channel: String
-    private let keychain: KeychainStore
+    private let keychain: any SessionCredentialStore
     private let defaults: UserDefaults
     private let urlSession: URLSession
     private let credentialRequestDelegate = SessionCredentialRequestDelegate()
@@ -115,7 +115,7 @@ final class SessionManager: ObservableObject {
     }
 
     init(
-        keychain: KeychainStore = KeychainStore(),
+        keychain: any SessionCredentialStore = KeychainStore(),
         defaults: UserDefaults = .standard,
         channel: String = "appstore",
         urlSession: URLSession? = nil

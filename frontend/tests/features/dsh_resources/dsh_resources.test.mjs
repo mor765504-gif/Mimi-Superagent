@@ -204,13 +204,14 @@ test('DocumentPreview renders all DSH + Mimi file types with explicit Office/Exc
   const mdSource = await renderDocumentPreview({ name: 'readme.md', text: md, viewMode: 'source' });
   assert.match(mdSource.html, /data-textpreview-line="1"/);
 
-  // 4. HTML (sandboxed static CSP vs isolated interactive vs source)
+  // 4. HTML (static sandbox, including requests for the retired interactive mode)
   const htmlSrc = '<h1>Hi</h1><script>window.__ran=1</script>';
   const htmlStatic = await renderDocumentPreview({ name: 'page.html', text: htmlSrc, viewMode: 'static' });
   assert.match(htmlStatic.html, /sandbox=""/);
   assert.doesNotMatch(htmlStatic.html, /__ran/);
   const htmlInteractive = await renderDocumentPreview({ name: 'page.html', text: htmlSrc, viewMode: 'interactive' });
-  assert.match(htmlInteractive.html, /sandbox="allow-scripts"/);
+  assert.match(htmlInteractive.html, /sandbox=""/);
+  assert.doesNotMatch(htmlInteractive.html, /__ran/);
   const htmlRaw = await renderDocumentPreview({ name: 'page.html', text: htmlSrc, viewMode: 'source' });
   assert.match(htmlRaw.html, /data-textpreview-line="1"/);
 
@@ -315,7 +316,15 @@ test('mimi-resource:// router, line/anchor navigation, version subscription, iso
     },
   };
 
+  const entityLists = {
+    '/api/features/mimi_memory/scopes': { scopes: [{ scope: 'notes', read: true }] },
+    '/api/features/mimi_memory/snapshot?scope=notes': { facts: [{ context_id: 'doxa', subject_key: 'Doxa', summary: 'Field concept' }] },
+    '/api/features/environments': { environments: [{ env_id: 'mac-1', label: 'Mac Studio', status: 'ready' }] },
+    '/api/features/connections/sources': { sources: [{ source: 'zotero', full_ready: true }] },
+    '/api/features/workshop_redo/tasks': { tasks: [{ task_id: 'R6', state: 'RUNNING', spec: { goal: 'Review' } }] },
+  };
   const fakeHttp = async (url) => {
+    if (entityLists[url]) return entityLists[url];
     const parsed = new URL(url, 'http://127.0.0.1');
     const sid = parsed.searchParams.get('session_id');
     const filePath = parsed.searchParams.get('path') || '';
@@ -344,7 +353,7 @@ test('mimi-resource:// router, line/anchor navigation, version subscription, iso
     ui: { toast() {} },
   };
 
-  const ctrl = mountMimiResourceHost(ctx, { sessionId: 'sess-a' });
+  const ctrl = mountMimiResourceHost(ctx, { sessionId: 'sess-a', pollIntervalMs: 0 });
 
   // 1. All 7 mimi-resource:// kinds parse cleanly; unsafe host paths/traversals reject
   assert.equal(parseMimiResourceUri('mimi-resource://file/session/sess-a/src/app.py#L3').line, 3);
@@ -547,4 +556,204 @@ test('Boot regression: mountMimiResourceHost works before runtime.attachPrototyp
   assert.ok(ctrl);
   ctrl.dispose();
   runtime.dispose();
+});
+
+const flushResourceRender = () => new Promise(setImmediate);
+
+function clickResourceControl(app, selector) {
+  const target = app.querySelector(selector);
+  assert.ok(target, `Missing control ${selector}`);
+  for (const fn of app.listeners.get('click') || []) fn({ target, preventDefault() {} });
+}
+
+test('PDF opens fitted to the panel and supports zoom, actual size, and expansion', async (t) => {
+  const { document, app } = createHostShellDom();
+  const ctrl = mountMimiResourceHost({
+    root: app, doc: document, auth: { authenticated: true, allowed_sessions: ['s1'] },
+  }, { pollIntervalMs: 0, sessionId: 's1' });
+  t.after(() => ctrl.dispose());
+  const uri = ctrl.registerArtifact({
+    id: 'pdf', name: 'wide.pdf', mime: 'application/pdf',
+    url: '/api/raw/wide.pdf', bytesData: new TextEncoder().encode('%PDF-1.4\n1 0 obj << /Type /Page >> (Selectable body) Tj'),
+  });
+  await ctrl.openResource(uri);
+  await flushResourceRender();
+  const panel = app.querySelector('#p-body');
+  assert.match(panel.querySelector('.dsh-pdf-frame').getAttribute('src'), /#page=1&view=FitH&zoom=page-width$/);
+  assert.match(panel.textContent, /Fit width/);
+  assert.match(panel.textContent, /Selectable body/);
+  clickResourceControl(app, '[data-dsh-zoom-delta="-25"]');
+  await flushResourceRender();
+  assert.match(panel.querySelector('.dsh-pdf-frame-wrap').getAttribute('style'), /75%/);
+  clickResourceControl(app, '[data-dsh-zoom-delta="25"]');
+  await flushResourceRender();
+  assert.match(panel.querySelector('.dsh-pdf-frame-wrap').getAttribute('style'), /100%/);
+  clickResourceControl(app, '[data-dsh-act="pdf-actual-size"]');
+  await flushResourceRender();
+  assert.match(panel.querySelector('.dsh-pdf-frame').getAttribute('src'), /#page=1&zoom=100$/);
+  clickResourceControl(app, '[data-dsh-zoom-delta="25"]');
+  await flushResourceRender();
+  assert.match(panel.querySelector('.dsh-pdf-frame').getAttribute('src'), /#page=1&zoom=125$/);
+  clickResourceControl(app, '[data-dsh-act="pdf-fit-width"]');
+  await flushResourceRender();
+  clickResourceControl(app, '[data-dsh-act="fullscreen"]');
+  await flushResourceRender();
+  assert.equal(app.dataset.dshResourceFullscreen, 'true');
+  assert.match(panel.querySelector('.dsh-pdf-frame').getAttribute('src'), /view=FitH/);
+});
+
+test('browser mounts poll the open file and tree, pause while hidden, and stop on close or dispose', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { document, app } = createHostShellDom();
+  const files = new Map([['first.txt', 'original text']]);
+  const requests = [];
+  const stat = (name, text) => ({ name, type: 'file', size: text.length, version: text, mime: 'text/plain' });
+  const http = async (url, { signal }) => {
+    const req = new URL(url, 'http://localhost');
+    const op = req.pathname.split('/').pop();
+    const name = req.searchParams.get('path');
+    requests.push({ op, signal });
+    if (op === 'list') return { entries: [...files].map(([key, value]) => stat(key, value)) };
+    if (!files.has(name)) throw Object.assign(new Error('Missing file'), { code: 'workspace-file/not-found', status: 404 });
+    const text = files.get(name);
+    return op === 'read' ? { text } : stat(name, text);
+  };
+  const ctx = { root: app, doc: document, auth: { authenticated: true, allowed_sessions: ['s1'] }, http };
+  const ctrl = mountMimiResourceHost(ctx, { sessionId: 's1' });
+  t.after(() => ctrl.dispose());
+  const uri = 'mimi-resource://file/session/s1/first.txt';
+  await ctrl.openResource(uri);
+  await flushResourceRender();
+  clickResourceControl(app, '[data-dsh-act="toggle-nav"]');
+  await flushResourceRender();
+  assert.ok(app.querySelector('[data-dsh-tree-path="first.txt"]'));
+
+  app.querySelector('#scroll').scrollTop = 480;
+  files.set('second.txt', 'new file');
+  files.set('first.txt', 'edited text');
+  t.mock.timers.tick(2500);
+  await flushResourceRender();
+  assert.match(app.querySelector('[data-dsh-doc-body]').textContent, /edited text/);
+  assert.equal(app.querySelector('#scroll').scrollTop, 480);
+  assert.ok(app.querySelector('[data-dsh-tree-path="second.txt"]'));
+
+  document.hidden = true;
+  document.dispatchEvent({ type: 'visibilitychange' });
+  const hiddenCount = requests.length;
+  files.delete('first.txt');
+  t.mock.timers.tick(10000);
+  await flushResourceRender();
+  assert.equal(requests.length, hiddenCount);
+
+  document.hidden = false;
+  document.dispatchEvent({ type: 'visibilitychange' });
+  t.mock.timers.tick(2500);
+  await flushResourceRender();
+  assert.match(app.querySelector('[data-dsh-doc-body]').textContent, /File was removed/);
+  assert.equal(app.querySelector('[data-dsh-tree-path="first.txt"]'), null);
+
+  files.set('first.txt', 'recreated file');
+  t.mock.timers.tick(2500);
+  await flushResourceRender();
+  assert.match(app.querySelector('[data-dsh-doc-body]').textContent, /recreated file/);
+  assert.ok(app.querySelector('[data-dsh-tree-path="first.txt"]'));
+
+  await ctrl.closeAll();
+  const closedCount = requests.length;
+  t.mock.timers.tick(10000);
+  await flushResourceRender();
+  assert.equal(requests.length, closedCount);
+
+  await ctrl.openResource(uri);
+  await flushResourceRender();
+  ctrl.dispose();
+  const disposedCount = requests.length;
+  document.dispatchEvent({ type: 'visibilitychange' });
+  t.mock.timers.tick(10000);
+  await flushResourceRender();
+  assert.equal(requests.length, disposedCount);
+  assert.equal(document.listeners.get('visibilitychange')?.size ?? 0, 0);
+
+  const disabled = mountMimiResourceHost(ctx, { sessionId: 's1', pollIntervalMs: 0 });
+  t.after(() => disabled.dispose());
+  await disabled.openResource(uri);
+  await flushResourceRender();
+  const disabledCount = requests.length;
+  t.mock.timers.tick(10000);
+  await flushResourceRender();
+  assert.equal(requests.length, disabledCount);
+});
+
+test('entity previews read live memory, Workshop, environments, and connector records', async (t) => {
+  const { document, app } = createHostShellDom();
+  const calls = [];
+  const routes = new Map([
+    ['/api/features/mimi_memory/scopes', { scopes: [{ scope: 'private notes', read: true }] }],
+    ['/api/features/mimi_memory/snapshot?scope=private+notes', { facts: [
+      { context_id: 'c-1', subject_key: 'Doxa', summary: '<script>Concept body</script>', version: 3, lifecycle: 'active', scope: 'private notes' },
+    ] }],
+    ['/api/features/workshop_redo/tasks', {
+      tasks: [{ task_id: 'R6', spec: { task_id: 'R6', goal: 'Repair preview', dependencies: ['R5'] },
+        state: 'RUNNING', stage: 'Routed', current_attempt_id: 'a-1', session_id: 's1',
+        result_links: [{ ref: 'mimi-resource://artifact/report' }] }],
+      attempts: [{ attempt_id: 'a-1', runner_ref: 'mac-worker' }],
+    }],
+    ['/api/features/environments', {
+      environments: [{ env_id: 'local', label: 'Local Mac', status: 'ready', os_name: 'macOS', arch: 'arm64' }],
+      paired_devices: [{ device_id: 'mac-1', label: 'Paired Mac', revoked: true, last_verified_at: '2026-12-04' }],
+      active_environment_id: 'local',
+    }],
+    ['/api/features/connections/sources', { sources: [{ source: 'zotero', configured: true, authorized: true, full_ready: true, last_verified: '2026-12-04' }] }],
+    ['/api/features/plugins/status', { plugins: [{ plugin_id: 'example.plugin', name: 'Example plugin', runtime_state: 'ready', installed: true, version: '2.1', active_grant: true, grants: [{ scopes: ['read:library'], revoked: false }] }] }],
+  ]);
+  const ctrl = mountMimiResourceHost({
+    root: app, doc: document, auth: { authenticated: true, allowed_sessions: ['s1'] },
+    http: async (url, { signal } = {}) => {
+      calls.push(url);
+      assert.ok(signal);
+      assert.ok(routes.has(url), `Unexpected route ${url}`);
+      const payload = routes.get(url);
+      if (payload instanceof Error) throw payload;
+      return payload;
+    },
+  }, { sessionId: 's1', pollIntervalMs: 0 });
+  t.after(() => ctrl.dispose());
+  const panel = app.querySelector('#p-body');
+  for (const [uri, texts, route] of [
+    ['concept/c-1?title=Fake', ['Doxa', 'Concept body', 'private notes', '3'], '/api/features/mimi_memory/snapshot?scope=private+notes'],
+    ['task/R6', ['Repair preview', 'RUNNING', 'Routed', 'mac-worker'], '/api/features/workshop_redo/tasks'],
+    ['device/mac-1?status=online', ['Paired Mac', 'Revoked', '2026-12-04'], '/api/features/environments'],
+    ['device/local', ['Local Mac', 'macOS', 'arm64'], '/api/features/environments'],
+    ['connector/zotero', ['Authorized', '2026-12-04'], '/api/features/connections/sources'],
+    ['connector/example.plugin', ['Example plugin', 'ready', '2.1', 'read:library'], '/api/features/plugins/status'],
+  ]) {
+    const prior = calls.length;
+    await ctrl.openResource(`mimi-resource://${uri}`);
+    await flushResourceRender();
+    const card = panel.querySelector('[data-dsh-entity]');
+    assert.ok(card, panel.textContent);
+    for (const value of texts) assert.ok(card.textContent.includes(value), `Missing ${value} in ${uri}`);
+    assert.ok(calls.slice(prior).includes(route), uri);
+    assert.equal(card.querySelector('script'), null);
+    if (uri === 'task/R6') {
+      assert.ok(card.querySelector('[data-mimi-resource="mimi-resource://task/R5"]'));
+      assert.ok(card.querySelector('[data-mimi-resource="mimi-resource://artifact/report"]'));
+    }
+  }
+
+  for (const kind of ['concept', 'task', 'device', 'connector']) {
+    await ctrl.openResource(`mimi-resource://${kind}/missing?title=Fake&status=ready`);
+    await flushResourceRender();
+    assert.match(panel.querySelector('[role="alert"]').textContent, /RESOURCE_NOT_FOUND/);
+    assert.equal(panel.querySelector('[data-dsh-entity]'), null);
+  }
+  routes.set('/api/features/workshop_redo/tasks', Object.assign(new Error('Workshop unavailable'), { code: 'WORKSHOP_UNAVAILABLE', status: 503 }));
+  await ctrl.openResource('mimi-resource://task/unavailable');
+  await flushResourceRender();
+  assert.match(panel.querySelector('[role="alert"]').textContent, /WORKSHOP_UNAVAILABLE/);
+  assert.equal(panel.querySelector('[data-dsh-entity]'), null);
+  routes.set('/api/features/workshop_redo/tasks', {});
+  await ctrl.openResource('mimi-resource://task/bad-response');
+  await flushResourceRender();
+  assert.match(panel.querySelector('[role="alert"]').textContent, /RESOURCE_RESPONSE_INVALID/);
 });

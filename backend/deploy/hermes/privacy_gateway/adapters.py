@@ -258,8 +258,8 @@ def _build_offline_recognizers(*, strict_cn_id_checksum: bool = False, include_c
 
     class EnContextPersonRecognizer(EntityRecognizer):
         _EN_NAME_RE = re.compile(
-            r"(?i)(?:name|contact|recipient|patient|student|mr\.?|ms\.?|mrs\.?|dr\.?)\s*[: ]\s*"
-            r"([A-Z][a-z]{1,20}(?:\s+[A-Z][a-z]{1,20}){1,2})\b"
+            r"(?i:name|contact|recipient|patient|student|mr\.?|ms\.?|mrs\.?|dr\.?)[ \t]*[: ][ \t]*"
+            r"([A-Z][a-z]{1,20}(?:[ \t]+[A-Z][a-z]{1,20}){1,2})\b"
         )
 
         def __init__(self, *, supported_language: str = "en"):
@@ -279,6 +279,83 @@ def _build_offline_recognizers(*, strict_cn_id_checksum: bool = False, include_c
                 RecognizerResult("PERSON", m.start(1), m.end(1), 0.80)
                 for m in self._EN_NAME_RE.finditer(text)
             ]
+
+    class EnAddressRecognizer(EntityRecognizer):
+        """Case-sensitive English street address recognizer (avoids code/ID false positives like ST-C1)."""
+
+        _TITLE_SUFFIX = (
+            r"(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln"
+            r"|Way|Court|Ct|Place|Pl|Terrace|Ter|Parkway|Pkwy|Highway|Hwy|Circle|Cir)"
+        )
+        _UPPER_SUFFIX = (
+            r"(?:STREET|ST|AVENUE|AVE|ROAD|RD|BOULEVARD|BLVD|DRIVE|DR|LANE|LN"
+            r"|WAY|COURT|CT|PLACE|PL|TERRACE|TER|PARKWAY|PKWY|HIGHWAY|HWY|CIRCLE|CIR)"
+        )
+        _HYPHEN_DIR = (
+            r"(?:North|South|East|West|Northeast|Northwest|Southeast|Southwest"
+            r"|NORTH|SOUTH|EAST|WEST|NORTHEAST|NORTHWEST|SOUTHEAST|SOUTHWEST"
+            r"|NE|NW|SE|SW)"
+        )
+        _SPACE_DIR = (
+            r"(?:North|South|East|West|Northeast|Northwest|Southeast|Southwest"
+            r"|NORTH|SOUTH|EAST|WEST|NORTHEAST|NORTHWEST|SOUTHEAST|SOUTHWEST"
+            r"|NE|NW|SE|SW|N\.?|S\.?|E\.?|W\.?)"
+        )
+        _WORD = r"(?:[A-Z][A-Za-z']*(?:-[A-Za-z][A-Za-z']*)*\.?|\d{1,3}(?:st|nd|rd|th|ST|ND|RD|TH))"
+        _CONN = r"(?:of|the|de|la|du|des|and|&)"
+        _UNIT = (
+            r"(?:[ \t]*,?[ \t]*(?:(?:Apt\.?|APT\.?|Suite|SUITE|Ste\.?|STE\.?|Unit|UNIT)[ \t]*#?[ \t]*[A-Za-z0-9-]+"
+            r"|#[ \t]*[A-Za-z0-9-]+))"
+        )
+        _ADDR_RE = re.compile(
+            r"(?<![A-Za-z0-9._/-])"
+            r"(?P<num>\d{1,5})"
+            r"[ \t]+"
+            rf"(?P<street>{_WORD}(?:[ \t]+(?:{_WORD}|{_CONN})){{0,4}})"
+            r"[ \t]+"
+            rf"(?P<suffix>{_TITLE_SUFFIX}|{_UPPER_SUFFIX})"
+            r"(?P<dot>\.(?![A-Za-z0-9]))?"
+            rf"(?P<dir>(?:-{_HYPHEN_DIR}|[ \t]+{_SPACE_DIR})(?![A-Za-z0-9/_-]|\.[A-Za-z0-9]))?"
+            rf"(?P<unit>{_UNIT})?"
+            r"(?![A-Za-z0-9/_-]|\.[A-Za-z0-9])"
+        )
+
+        def __init__(self, *, supported_language: str = "en"):
+            super().__init__(
+                supported_entities=["ADDRESS"],
+                supported_language=supported_language,
+                name="MimiEnAddressRecognizer",
+            )
+
+        def load(self) -> None:
+            return None
+
+        def analyze(self, text: str, entities: list[str], nlp_artifacts=None):
+            if "ADDRESS" not in entities:
+                return []
+            results = []
+            for m in self._ADDR_RE.finditer(text):
+                street = m.group("street")
+                if len(street) > 64:
+                    continue
+                suffix = m.group("suffix")
+                direction = m.group("dir") or ""
+                if suffix.isupper():
+                    # ALL-CAPS suffixes (e.g. ST, RD, AVE) require an ALL-CAPS street name
+                    # so technical identifiers like "3 Objects ST-C1" or "3 items ST" never match.
+                    letters = [ch for ch in street if ch.isalpha()]
+                    if not letters or not all(ch.isupper() for ch in letters):
+                        continue
+                    if direction:
+                        dir_letters = [ch for ch in direction if ch.isalpha()]
+                        if dir_letters and not all(ch.isupper() for ch in dir_letters):
+                            continue
+                elif direction.startswith("-"):
+                    dir_core = direction[1:]
+                    if dir_core.isupper() and dir_core not in {"NE", "NW", "SE", "SW"}:
+                        continue
+                results.append(RecognizerResult("ADDRESS", m.start(), m.end(), 0.82))
+            return results
 
     recognizers = [
         PatternRecognizer(
@@ -306,17 +383,7 @@ def _build_offline_recognizers(*, strict_cn_id_checksum: bool = False, include_c
             supported_language="en",
             patterns=[Pattern("bearer_token", DEFAULT_REGEX_PATTERNS["BEARER_TOKEN"], 0.92)],
         ),
-        PatternRecognizer(
-            supported_entity="ADDRESS",
-            supported_language="en",
-            patterns=[
-                Pattern(
-                    "en_street_address",
-                    r"\b\d{1,5}\s+[A-Z][A-Za-z0-9.\- ]{1,30}\s+(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Way|Court|Ct|Place|Pl)\b\.?(?:\s*,?\s*(?:Apt|Suite|Ste|Unit|#)\s*[A-Za-z0-9-]+)?",
-                    0.82,
-                )
-            ],
-        ),
+        EnAddressRecognizer(supported_language="en"),
         EnContextPersonRecognizer(supported_language="en"),
         BankCardRecognizer(supported_language="en"),
         CnIdRecognizer(require_checksum=strict_cn_id_checksum, supported_language="en"),
@@ -384,7 +451,7 @@ def build_presidio_analyzer(
                 )
             elif hasattr(rec, "require_checksum"):
                 registry.add_recognizer(type(rec)(require_checksum=rec.require_checksum, supported_language=language))
-            elif rec_lang in {"BankCardRecognizer", "CnNameRecognizer", "CnAddressRecognizer", "EnContextPersonRecognizer"}:
+            elif rec_lang in {"BankCardRecognizer", "CnNameRecognizer", "CnAddressRecognizer", "EnContextPersonRecognizer", "EnAddressRecognizer"}:
                 registry.add_recognizer(type(rec)(supported_language=language))
     for recognizer in extra_recognizers:
         registry.add_recognizer(recognizer)

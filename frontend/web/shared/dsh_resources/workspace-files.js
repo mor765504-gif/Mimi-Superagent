@@ -156,56 +156,93 @@ export class WorkspaceFilesClient {
   }
 }
 
-export function createWorkspaceChangeFeed(client, { pollIntervalMs = 2500 } = {}) {
+export function createWorkspaceChangeFeed(client, { pollIntervalMs = 2500, doc } = {}) {
   const watchers = new Map();
+  let disposed = false;
 
-  function watch(sessionId, path, listener) {
-    const key = JSON.stringify([sessionId, path]);
+  function schedule(entry) {
+    if (entry.timer !== null || entry.controller || !entry.listeners.size || doc?.hidden) return;
+    entry.timer = setTimeout(() => {
+      entry.timer = null;
+      void poll(entry);
+    }, pollIntervalMs);
+  }
+
+  async function poll(entry) {
+    if (doc?.hidden || !entry.listeners.size) return;
+    const { sessionId, path, directory, listeners } = entry;
+    const controller = new AbortController();
+    entry.controller = controller;
+    try {
+      const operation = directory ? client.list : client.stat;
+      const stat = await operation.call(client, sessionId, path, { signal: controller.signal });
+      if (controller.signal.aborted || doc?.hidden) return;
+      const version = entry.versionOf(stat);
+      if (version != null && version !== entry.version) {
+        const kind = entry.version == null ? 'created' : 'changed';
+        entry.version = version;
+        for (const fn of [...listeners]) {
+          try { fn({ kind, stat }); } catch {}
+        }
+      }
+    } catch (err) {
+      if (controller.signal.aborted || doc?.hidden) return;
+      if ((err?.code === 'workspace-file/not-found' || err?.status === 404) && entry.version != null) {
+        entry.version = null;
+        for (const fn of [...listeners]) {
+          try { fn({ kind: 'deleted', error: err }); } catch {}
+        }
+      }
+    } finally {
+      entry.controller = null;
+      schedule(entry);
+    }
+  }
+
+  function watch(sessionId, path, listener, { initial, directory = false } = {}) {
+    if (disposed || !(pollIntervalMs > 0) || !Number.isFinite(pollIntervalMs)) return () => {};
+    const key = JSON.stringify([sessionId, path, directory]);
     let entry = watchers.get(key);
     if (!entry) {
-      entry = { sessionId, path, listeners: new Set(), lastVersion: null, timer: null, stopped: false };
+      const versionOf = directory
+        ? (listing) => Array.isArray(listing?.entries) ? JSON.stringify([listing.entries, listing.truncated]) : null
+        : (stat) => stat?.version ?? null;
+      entry = { sessionId, path, directory, versionOf, version: versionOf(initial),
+        listeners: new Set(), timer: null, controller: null };
       watchers.set(key, entry);
-      const poll = async () => {
-        if (entry.stopped || entry.listeners.size === 0) return;
-        try {
-          const info = await client.stat(sessionId, path);
-          if (entry.stopped) return;
-          if (entry.lastVersion !== null && info?.version && info.version !== entry.lastVersion) {
-            for (const fn of [...entry.listeners]) {
-              try { fn({ kind: 'changed', sessionId, path, version: info.version, stat: info }); } catch {}
-            }
-          }
-          if (info?.version) entry.lastVersion = info.version;
-        } catch (err) {
-          if (err?.code === 'workspace-file/not-found' && entry.lastVersion !== null) {
-            entry.lastVersion = null;
-            for (const fn of [...entry.listeners]) {
-              try { fn({ kind: 'deleted', sessionId, path }); } catch {}
-            }
-          }
-        }
-        if (!entry.stopped && entry.listeners.size > 0 && pollIntervalMs > 0) {
-          entry.timer = setTimeout(poll, pollIntervalMs);
-        }
-      };
-      void poll();
     }
     entry.listeners.add(listener);
+    schedule(entry);
     return () => {
-      entry.listeners.delete(listener);
-      if (entry.listeners.size === 0) {
-        entry.stopped = true;
-        clearTimeout(entry.timer);
+      if (!entry.listeners.delete(listener)) return;
+      if (!entry.listeners.size) {
+        stop(entry);
         watchers.delete(key);
       }
     };
   }
 
-  function dispose() {
+  function stop(entry) {
+    clearTimeout(entry.timer);
+    entry.timer = null;
+    entry.controller?.abort();
+  }
+
+  function onVisibility() {
     for (const entry of watchers.values()) {
-      entry.stopped = true;
-      clearTimeout(entry.timer);
+      if (doc.hidden) stop(entry);
+      else schedule(entry);
+    }
+  }
+
+  if (pollIntervalMs > 0) doc?.addEventListener?.('visibilitychange', onVisibility);
+
+  function dispose() {
+    disposed = true;
+    doc?.removeEventListener?.('visibilitychange', onVisibility);
+    for (const entry of watchers.values()) {
       entry.listeners.clear();
+      stop(entry);
     }
     watchers.clear();
   }

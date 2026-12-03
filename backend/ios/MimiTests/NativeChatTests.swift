@@ -6,6 +6,11 @@ import XCTest
 private final class ChatTransportStub: NativeChatTransport {
     var requests: [([String], [String: Any]?)] = []
     var handle: (([String], [String: Any]?) async throws -> [String: Any])?
+    var handleRequest: (([String], String, [URLQueryItem], [String: Any]?) async throws -> [String: Any])?
+    func requestJSON(_ path: [String], method: String, query: [URLQueryItem], body: [String: Any]?) async throws -> [String: Any] {
+        if let handleRequest { return try await handleRequest(path, method, query, body) }
+        return try await json(path, body: body)
+    }
     var frames: [NativeChatEvent] = []
     var streaming: ((@escaping @MainActor (NativeChatEvent) async throws -> Void) async throws -> Void)?
     func json(_ path: [String], body: [String: Any]?) async throws -> [String: Any] {
@@ -409,7 +414,8 @@ final class NativeChatTests: XCTestCase {
         stub.handle = { path, _ in
             if path == ["mimi_profiles", "mimi", "sessions"] { return ["route": ["state": "active", "native_sid": "new"]] }
             if path.last == "sessions" { return ["data": [["id": "new"]]] }
-            return try await withCheckedThrowingContinuation { waiting = $0 }
+            if path.last == "messages" { return try await withCheckedThrowingContinuation { waiting = $0 } }
+            return [:]
         }
         let pending = Task { await store.sendFromComposer() }
         while waiting == nil { await Task.yield() }
@@ -634,4 +640,300 @@ final class NativeChatTests: XCTestCase {
         XCTAssertEqual(store.turnActivities["r-stop"]?.tasks.first?.status, .cancelled)
     }
 
+}
+
+extension NativeChatTests {
+    @MainActor
+    func testNativeGenUIProjectsHistoryFencesAndStructuredBlocks() throws {
+        let markup = """
+        <Card title="Summary & status">
+          <Table cols="Name|Count"><Tr hl>In flight|4</Tr></Table>
+          <DataList layout="kv"><DataItem label="Owner" value="Mimi"/></DataList>
+          <Form><TextInput name="notes"/><NumberInput name="count" value={4}/></Form>
+          <Stat label="Jobs" value="4"/><Status status="ready"/>
+          <Actions><Button turn="Show jobs" primary>Details</Button></Actions>
+          <MediaList><Image ref="asset:jobs" alt="Jobs chart"/></MediaList>
+        </Card>
+        """
+        let fenced = "Summary text\n```mimi-ui\n" + markup + "\n```\nEnd"
+        let message = try NativeChatAPI.message([
+            "id": 10, "role": "assistant", "content": fenced, "session_id": "a",
+            "display_metadata": ["mimi_media_evidence_v1": [
+                "schema": "mimi_media_evidence_v1", "bindings": [
+                    "asset:jobs": ["ref": "asset:jobs", "kind": "image", "verified": true, "status": "active",
+                                   "scope": ["session_id": "a"], "image_url": "https://example.com/jobs.png"],
+                    "asset:other": ["ref": "asset:other", "kind": "image", "verified": true, "status": "active",
+                                    "scope": ["session_id": "b"], "image_url": "https://example.com/private.png"]
+                ]
+            ]],
+            "ui": ["record": ["blocks": [
+                ["block_id": "ui_0", "raw_markup": markup],
+                ["type": "table", "columns": ["A", "B"], "rows": [[1, "two"]]],
+                ["type": "collab_card", "run_id": "r"]
+            ]]]
+        ])
+        XCTAssertEqual(message.presentation.text, "Summary text\n\nEnd")
+        XCTAssertEqual(message.presentation.blocks.count, 2)
+        let card = try XCTUnwrap(message.presentation.blocks.first?.nodes.first)
+        XCTAssertEqual(card.label, "Summary & status")
+        XCTAssertEqual(card.children.map(\.kind), [.table, .keyValues, .form, .metric, .status, .actions, .mediaList])
+        XCTAssertEqual(card.children[0].children.first?.content, "In flight|4")
+        XCTAssertEqual(card.children[2].children.map(\.kind), [.textInput, .numberInput])
+        XCTAssertEqual(card.children[5].children.first?.first("turn"), "Show jobs")
+        XCTAssertEqual(card.children[6].children.first?.first("ref"), "asset:jobs")
+        XCTAssertTrue(message.actionText.contains("Owner"))
+        XCTAssertEqual(message.genUIReferences["asset:jobs"]?.image?.absoluteString, "https://example.com/jobs.png")
+        XCTAssertNil(message.genUIReferences["asset:other"])
+        XCTAssertEqual(message.presentation.blocks[1].nodes[0].children[0].content, "1|two")
+        XCTAssertTrue(NativeGenUIBlock.extract(from: "````text\n\(fenced)\n````").blocks.isEmpty)
+        XCTAssertTrue(NativeGenUIBlock.extract(from: "```mimi-ui\n<Card/>").blocks.isEmpty)
+    }
+
+    @MainActor
+    func testGenUIEventsReachAssistantMessageDuringStreaming() async throws {
+        let stub = ChatTransportStub()
+        let store = await connected(stub)
+        store.draft = "show stats"
+        stub.streaming = { emit in
+            try await emit(.init(name: "run.started", payload: ["run_id": "r"]))
+            try await emit(.init(name: "genui.block", payload: [
+                "contract": "mimi-ui/1", "type": "genui.block", "run_id": "r", "message_id": "wire",
+                "payload": ["markup": "<Stat label='Count' value='42'/>"]
+            ]))
+            let card = try XCTUnwrap(store.messages.last?.presentation.blocks.first?.nodes.first)
+            XCTAssertEqual(card.kind, .metric)
+            XCTAssertEqual(card.value, "42")
+            try await emit(.init(name: "run.completed", payload: ["run_id": "r"]))
+        }
+        await store.send()
+    }
+
+    @MainActor
+    func testQueueAndSteerTransportUsesExactHTTPRoutes() async throws {
+        let api = try transportAPI()
+        defer { ChatURLProtocol.respond = nil }
+        ChatURLProtocol.respond = { request in
+            let path = request.url!.path
+            let target = "/api/features/target_role/sessions/a"
+            let response: [String: Any]
+            switch (request.httpMethod, path) {
+            case ("GET", target + "/queue"):
+                response = ["session_id": "a", "items": [], "active_status": "running", "active_run_id": "r"]
+            case ("POST", target + "/queue"):
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+                response = ["session_id": "a", "item": ["queue_id": "q", "status": "queued", "request_key": "key"]]
+            case ("DELETE", target + "/queue/q"):
+                XCTAssertNil(request.value(forHTTPHeaderField: "Content-Type"))
+                response = ["session_id": "a", "cancelled": true, "item": ["queue_id": "q", "status": "cancelled"]]
+            case ("DELETE", target + "/queue"):
+                XCTAssertEqual(request.url?.query, "all=true")
+                response = ["session_id": "a", "cancelled_count": 0]
+            case ("POST", target + "/runs/r/steer"):
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+                response = ["run_id": "r", "accepted": true, "confirmed": true, "consumed": true]
+            default:
+                XCTFail("Unexpected request \(request.httpMethod ?? "") \(path)")
+                throw NativeChatError.invalidResponse
+            }
+            return (200, "application/json", [try JSONSerialization.data(withJSONObject: response)])
+        }
+        let snapshot = try await api.queue("a")
+        XCTAssertEqual(snapshot.activeRunID, "r")
+        let item = try await api.enqueue("a", body: ["message": "next"], key: "key")
+        XCTAssertEqual(item.id, "q")
+        try await api.deleteQueue("a", item: item.id)
+        try await api.deleteQueue("a")
+        try await api.steer("a", run: "r", text: "adjust", key: "steer-key")
+    }
+
+    @MainActor
+    func testTypingDuringRunQueuesAndSteersWithoutImplicitStopAndRetainsRejectedDraft() async throws {
+        let stub = ChatTransportStub()
+        let store = await connected(stub)
+        var queue: [[String: Any]] = []
+        var attempts: [String] = []
+        var active = true
+        stub.handle = { path, body in
+            switch path.last {
+            case "queue":
+                if let body {
+                    let key = try XCTUnwrap(body["request_key"] as? String)
+                    XCTAssertEqual(body["message"] as? String, "next")
+                    XCTAssertEqual(body["mode"] as? String, "queue")
+                    let item = ["queue_id": "q", "status": "queued", "text": body["message"] as? String ?? "", "request_key": key]
+                    queue = [item]
+                    return ["session_id": "a", "item": item]
+                }
+                var snapshot: [String: Any] = ["session_id": "a", "active_status": active ? "running" : "idle", "items": queue]
+                if active { snapshot["active_run_id"] = "r" }
+                return snapshot
+            case "steer":
+                attempts.append(try XCTUnwrap(body?["request_key"] as? String))
+                XCTAssertEqual(body?["text"] as? String, "adjust")
+                return ["run_id": "r", "accepted": true, "confirmed": true, "consumed": attempts.count > 1]
+            case "messages": return ["data": []]
+            default: throw NativeChatError.invalidResponse
+            }
+        }
+        stub.handleRequest = { path, method, _, _ in
+            XCTAssertEqual(path, ["target_role", "sessions", "a", "queue", "q"])
+            XCTAssertEqual(method, "DELETE")
+            queue = []
+            return ["session_id": "a", "cancelled": true, "item": ["queue_id": "q", "status": "cancelled"]]
+        }
+        store.draft = "first"
+        stub.streaming = { emit in
+            try await emit(.init(name: "run.started", payload: ["run_id": "r"]))
+            XCTAssertTrue(store.isStreaming)
+            XCTAssertEqual(store.activeRunId, "r")
+            store.draft = "adjust"
+            await store.steerActiveRun()
+            XCTAssertEqual(store.draft, "adjust")
+            await store.steerActiveRun()
+            XCTAssertEqual(store.draft, "")
+            XCTAssertEqual(attempts.first, attempts.last)
+            store.draft = "next"
+            await store.enqueueMessage()
+            XCTAssertEqual(store.queuedMessages.map(\.text), ["next"])
+            XCTAssertEqual(store.draft, "")
+            XCTAssertTrue(store.isStreaming)
+            await store.deleteQueuedMessage("q")
+            XCTAssertTrue(store.queuedMessages.isEmpty)
+            active = false
+            try await emit(.init(name: "run.completed", payload: ["run_id": "r"]))
+        }
+        await store.send()
+        XCTAssertFalse(store.isStreaming)
+        XCTAssertNil(store.activeRunId)
+        XCTAssertFalse(stub.requests.contains { $0.0.last == "stop" })
+    }
+
+    @MainActor
+    func testAttachmentUploadRetryDeleteAndBindToCanonicalUserMessage() async throws {
+        let stub = ChatTransportStub()
+        let store = await connected(stub)
+        var uploads: [String] = []
+        var history: [[String: Any]] = []
+        let refFor: (String) -> [String: Any] = { key in
+            ["sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+             "source_ref": ["session_id": "a", "request_key": key], "mime": "text/plain"]
+        }
+        stub.handleRequest = { path, method, query, _ in
+            XCTAssertEqual(path, ["attachments", "policy"])
+            XCTAssertEqual(method, "GET")
+            XCTAssertEqual(query, [.init(name: "session_id", value: "a")])
+            return ["allowed_mimes": ["text/plain"], "max_bytes": 1024]
+        }
+        stub.handle = { path, body in
+            switch path.last {
+            case "upload":
+                let key = try XCTUnwrap(body?["request_key"] as? String)
+                uploads.append(key)
+                XCTAssertEqual(body?["original_name"] as? String, "draft.txt")
+                XCTAssertEqual(body?["declared_mime"] as? String, "text/plain")
+                XCTAssertEqual(body?["content_base64"] as? String, "aGVsbG8=")
+                if uploads.count == 1 {
+                    XCTAssertEqual(store.pendingAttachments.first?.phase, .uploading)
+                    throw NativeChatError.http(400)
+                }
+                return ["session_id": "a", "request_key": key, "status": "registered", "material_ref": refFor(key)]
+            case "cancel":
+                return ["session_id": "a", "request_key": try XCTUnwrap(body?["request_key"]), "status": "cancelled"]
+            case "messages": return ["data": history]
+            case "bind":
+                let key = try XCTUnwrap(uploads.last)
+                XCTAssertEqual(body?["request_keys"] as? [String], [key])
+                XCTAssertEqual(body?["message_id"] as? String, "91")
+                return ["session_id": "a", "message_id": "91", "attachments": [["request_key": key, "status": "bound"]]]
+            default: return [:]
+            }
+        }
+        let bytes = Data("hello".utf8)
+        await store.addAttachment(data: bytes, name: "draft.txt", mime: "text/plain", scope: store.attachmentScope)
+        let file = try XCTUnwrap(store.pendingAttachments.first)
+        guard case .failed = file.phase else { return XCTFail("Expected failure") }
+        XCTAssertFalse(store.canSubmit)
+        await store.retryAttachment(file.id)
+        XCTAssertEqual(uploads, [file.id, file.id])
+        XCTAssertEqual(store.pendingAttachments.first?.phase, .ready)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.url.path))
+        await store.deleteAttachment(file.id)
+        XCTAssertTrue(store.pendingAttachments.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.url.path))
+
+        await store.addAttachment(data: bytes, name: "draft.txt", mime: "text/plain", scope: store.attachmentScope)
+        let next = try XCTUnwrap(store.pendingAttachments.first)
+        let encoded = try JSONSerialization.data(withJSONObject: [refFor(next.id)])
+        history = [["id": 91, "role": "user", "content": "please read\n\n```mimi-materials\n" +
+                    String(decoding: encoded, as: UTF8.self) + "\n```"]]
+        stub.frames = [.init(name: "run.started", payload: ["run_id": "r"]),
+                       .init(name: "run.completed", payload: ["run_id": "r"])]
+        store.draft = "please read"
+        await store.send()
+        let posted = try XCTUnwrap(stub.requests.last(where: { $0.0.last == "stream" })?.1)
+        let attachments = try XCTUnwrap(posted["attachments"] as? [[String: Any]])
+        XCTAssertEqual(attachments.first?["request_key"] as? String, next.id)
+        XCTAssertEqual((attachments.first?["material_ref"] as? [String: Any])?["mime"] as? String, "text/plain")
+        XCTAssertTrue(store.pendingAttachments.isEmpty)
+        XCTAssertEqual(stub.requests.filter { $0.0.last == "bind" }.count, 1)
+        XCTAssertEqual(store.messages.first?.text, "please read")
+    }
+
+    @MainActor
+    func testQuoteEditRegenerateAndVersionedRatingsUseCanonicalMessages() async throws {
+        let stub = ChatTransportStub()
+        let store = await connected(stub)
+        let history = try [
+            NativeChatAPI.message(["id": 40, "role": "user", "content": "Original prompt", "run_id": "r"]),
+            NativeChatAPI.message(["id": 41, "role": "user", "content": "Another prompt", "run_id": "other"]),
+            NativeChatAPI.message(["id": 42, "role": "assistant", "content": "First\nSecond", "run_id": "r", "session_id": "effective"])
+        ]
+        store.messages = history
+        let reply = history[2]
+        var version = 2
+        var rating: Any = "down"
+        stub.handleRequest = { path, method, query, _ in
+            XCTAssertEqual(path, ["chat_feedback", "ratings"])
+            XCTAssertEqual(method, "GET")
+            XCTAssertEqual(query, [.init(name: "session_id", value: "effective"), .init(name: "message_id", value: "42")])
+            return ["feedback": [["session_id": "effective", "message_id": "42", "version": version, "rating": rating]]]
+        }
+        stub.handle = { path, body in
+            if path.last == "rating" {
+                XCTAssertEqual(body?["session_id"] as? String, "effective")
+                XCTAssertEqual(body?["message_id"] as? String, "42")
+                XCTAssertEqual(body?["expected_version"] as? Int, version)
+                rating = try XCTUnwrap(body?["rating"])
+                version += 1
+                return ["request_key": try XCTUnwrap(body?["request_key"]), "applied": true,
+                        "feedback": ["session_id": "effective", "message_id": "42", "version": version, "rating": rating]]
+            }
+            return path.last == "messages" ? ["data": []] : [:]
+        }
+        await store.rateMessage(reply, value: "up")
+        XCTAssertEqual(store.ratingValue(reply), "up")
+        await store.rateMessage(reply, value: "up")
+        XCTAssertNil(store.ratingValue(reply))
+        XCTAssertTrue(rating is NSNull)
+
+        store.quoteMessage(reply)
+        XCTAssertEqual(store.quote, "> First\n> Second")
+        store.editMessage(history[0])
+        XCTAssertEqual(store.draft, "Original prompt")
+        store.draft = "Edited"
+        stub.frames = [.init(name: "run.started", payload: ["run_id": "next"]),
+                       .init(name: "run.completed", payload: ["run_id": "next"])]
+        await store.send()
+        let edit = try XCTUnwrap(stub.requests.last(where: { $0.0.last == "stream" })?.1)
+        XCTAssertEqual(edit["message"] as? String, "Edited")
+        XCTAssertEqual(edit["quote"] as? String, "> First\n> Second")
+        XCTAssertNil(store.quote)
+
+        store.messages = history
+        store.draft = "Unrelated draft"
+        await store.regenerateMessage(reply)
+        let regenerate = try XCTUnwrap(stub.requests.last(where: { $0.0.last == "stream" })?.1)
+        XCTAssertEqual(regenerate["message"] as? String, "Original prompt")
+        XCTAssertEqual(store.draft, "Unrelated draft")
+    }
 }

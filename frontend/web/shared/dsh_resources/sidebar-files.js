@@ -87,7 +87,7 @@ export function workspaceDirectoryStates(tree, showHidden = false, lang = 'zh') 
 const escapeHTML = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-export function createWorkspaceNavigator({ filesClient, onOpenResource, doc = globalThis.document }) {
+export function createWorkspaceNavigator({ filesClient, changeFeed, onChange, onOpenResource, doc = globalThis.document }) {
   let state = {
     sessionId: null,
     root: '',
@@ -98,30 +98,104 @@ export function createWorkspaceNavigator({ filesClient, onOpenResource, doc = gl
     selectedPath: null,
   };
 
-  async function loadDir(dirPath = '') {
+  let visible = false;
+  const watches = new Map();
+  const loads = new Map();
+
+  function visibleDirs() {
+    const dirs = new Set();
+    function visit(dir) {
+      if (!state.expandedDirs.has(dir)) return;
+      dirs.add(dir);
+      for (const entry of state.levels[dir]?.level?.entries || []) {
+        if (entry.type === 'directory' && (state.showHidden || !isHiddenEntry(entry))) visit(childPath(dir, entry.name));
+      }
+    }
+    visit('');
+    return dirs;
+  }
+
+  function applyListing(dir, listing) {
+    state.root = listing.root || state.root;
+    state.levels[dir] = { kind: 'ready', level: listing };
+    if (listing.truncated) return;
+    const children = new Set(listing.entries.map(({ name }) => childPath(dir, name)));
+    const prefix = dir ? `${dir}/` : '';
+    for (const path of Object.keys(state.levels)) {
+      if (!path || path === dir || !path.startsWith(prefix)) continue;
+      const branch = prefix + path.slice(prefix.length).split('/')[0];
+      if (!children.has(branch)) {
+        delete state.levels[path];
+        state.expandedDirs.delete(path);
+        loads.get(path)?.abort();
+      }
+    }
+  }
+
+  function syncWatches() {
+    const dirs = visible && state.sessionId ? visibleDirs() : new Set();
+    for (const [dir, stop] of watches) {
+      if (!dirs.has(dir) || loads.has(dir)) {
+        stop();
+        watches.delete(dir);
+      }
+    }
+    for (const dir of dirs) {
+      if (!changeFeed || loads.has(dir) || watches.has(dir)) continue;
+      const stop = changeFeed.watch(state.sessionId, dir, (event) => {
+        if (event.stat) applyListing(dir, event.stat);
+        else state.levels[dir] = { kind: 'error', failure: event.error };
+        syncWatches();
+        onChange?.();
+      }, { directory: true, initial: state.levels[dir]?.level });
+      watches.set(dir, stop);
+    }
+  }
+
+  function setVisible(next) {
+    if (visible === next) return;
+    visible = next;
+    if (!visible) {
+      for (const controller of loads.values()) controller.abort();
+      loads.clear();
+    }
+    syncWatches();
+  }
+
+  async function loadDir(dir = '') {
     if (!state.sessionId || !filesClient) return;
-    state.levels[dirPath] = { kind: 'loading' };
+    loads.get(dir)?.abort();
+    const controller = new AbortController();
+    loads.set(dir, controller);
+    state.levels[dir] = { kind: 'loading' };
+    syncWatches();
     try {
-      const res = await filesClient.list(state.sessionId, dirPath);
-      state.root = res.root || state.root || '';
-      state.levels[dirPath] = { kind: 'ready', level: { entries: res.entries || [], truncated: Boolean(res.truncated) } };
-    } catch (err) {
-      state.levels[dirPath] = { kind: 'error', failure: err };
+      const listing = await filesClient.list(state.sessionId, dir, { signal: controller.signal });
+      if (!controller.signal.aborted) applyListing(dir, listing);
+    } catch (failure) {
+      if (!controller.signal.aborted) state.levels[dir] = { kind: 'error', failure };
+    } finally {
+      if (loads.get(dir) === controller) loads.delete(dir);
+      if (!controller.signal.aborted) {
+        syncWatches();
+        onChange?.();
+      }
     }
   }
 
   function filteredEntries() {
-    const entries = workspaceEntries(state.levels, state.showHidden);
+    const levels = Object.fromEntries([...visibleDirs()].map((dir) => [dir, state.levels[dir]]));
+    const entries = workspaceEntries(levels, state.showHidden);
     const q = state.query.trim().toLowerCase();
     if (!q) return entries;
     return entries.filter((entry) => entry.name.toLowerCase().includes(q) || entry.path.toLowerCase().includes(q));
   }
 
-  function renderHTML() {
+  function renderListHTML() {
     const en = (doc?.documentElement?.lang || '').startsWith('en');
     const entries = filteredEntries();
     const rootState = workspaceDirectoryStates(state, state.showHidden, en ? 'en' : 'zh')[''];
-    const listHtml = rootState?.error
+    return rootState?.error
       ? `<p class="dsh-nav-error" role="status">${escapeHTML(rootState.error)}</p>`
       : entries.length === 0
         ? `<p class="dsh-nav-empty">${escapeHTML(rootState?.loading ? (en ? 'Loading workspace…' : '加载工作区中…') : (en ? 'No matching files.' : '暂无匹配文件。'))}</p>`
@@ -142,20 +216,27 @@ export function createWorkspaceNavigator({ filesClient, onOpenResource, doc = gl
               );
             })
             .join('')}</ul>`;
+  }
 
+  function renderHTML() {
+    const en = (doc?.documentElement?.lang || '').startsWith('en');
     return (
       `<div class="dsh-navigator" data-dsh-navigator>` +
       `<div class="dsh-nav-controls">` +
       `<input type="search" class="dsh-nav-search" data-dsh-nav-search value="${escapeHTML(state.query)}" placeholder="${escapeHTML(en ? 'Filter files…' : '筛选文件…')}">` +
       `<button type="button" class="dsh-btn-sm" data-dsh-nav-hidden aria-pressed="${state.showHidden ? 'true' : 'false'}">${escapeHTML(en ? 'Hidden' : '隐藏项')}</button>` +
       `</div>` +
-      `<div class="dsh-nav-list">${listHtml}</div>` +
+      `<div class="dsh-nav-list">${renderListHTML()}</div>` +
       `</div>`
     );
   }
 
   async function openSession(sessionId) {
     if (state.sessionId !== sessionId) {
+      for (const stop of watches.values()) stop();
+      watches.clear();
+      for (const controller of loads.values()) controller.abort();
+      loads.clear();
       state = {
         sessionId,
         root: '',
@@ -172,10 +253,11 @@ export function createWorkspaceNavigator({ filesClient, onOpenResource, doc = gl
   async function toggleDir(dirPath) {
     if (state.expandedDirs.has(dirPath)) {
       state.expandedDirs.delete(dirPath);
+      syncWatches();
       return;
     }
     state.expandedDirs.add(dirPath);
-    if (!state.levels[dirPath]) await loadDir(dirPath);
+    await loadDir(dirPath);
   }
 
   async function handleAction(targetPath, kind) {
@@ -198,9 +280,11 @@ export function createWorkspaceNavigator({ filesClient, onOpenResource, doc = gl
     loadDir,
     toggleDir,
     setQuery(q) { state.query = String(q || ''); },
-    toggleHidden() { state.showHidden = !state.showHidden; },
+    toggleHidden() { state.showHidden = !state.showHidden; syncWatches(); },
     setSelectedPath(p) { state.selectedPath = p; },
     handleAction,
+    setVisible,
+    renderListHTML,
     renderHTML,
   };
 }

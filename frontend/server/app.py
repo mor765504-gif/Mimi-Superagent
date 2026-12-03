@@ -391,6 +391,8 @@ class App:
         index = json.loads((self.root / 'docs/worklines/index.json').read_text())
         for line in index['lines']:
             register_file(line['feature_id'])
+        register_file('custom_agents')
+        register_file('workshop')
         if 'local_vault' not in self.services and 'v18_state_root' in self.services:
             pg = self.services.get('plugin_gateway')
             pg_vault = getattr(pg, 'vault', None) if pg is not None else None

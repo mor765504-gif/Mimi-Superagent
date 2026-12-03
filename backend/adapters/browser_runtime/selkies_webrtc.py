@@ -54,6 +54,10 @@ except Exception:  # pragma: no cover - optional runtime dependency fallback
 
 WEBRTC_PROTOCOL_VERSION = 'selkies-webrtc/1'
 DATACHANNEL_LABEL = 'selkies-control'
+PIPELINE_KIND = 'wpe_capture_aiortc_webrtc'
+IS_NATIVE_GSTREAMER_SELKIES = False
+NORMAL_CAPTURE_INTERVAL_MS = 180
+PERFORMANCE_CAPTURE_INTERVAL_MS = 55
 VIDEO_CLOCK_RATE = 90000
 VIDEO_TIME_BASE = fractions.Fraction(1, VIDEO_CLOCK_RATE)
 _MAX_PEERS_PER_HANDLE = 4
@@ -66,6 +70,16 @@ _CODEC_RE = re.compile(r'a=rtpmap:\d+\s+(VP8|VP9|H264|AV1)/90000', re.IGNORECASE
 def webrtc_available() -> bool:
     """Return True iff real WebRTC (aiortc + PyAV + Pillow + NumPy) is importable."""
     return bool(_WEBRTC_IMPORT_OK)
+
+
+def _capture_interval_ms_for_mode(mode: str | None) -> int:
+    return PERFORMANCE_CAPTURE_INTERVAL_MS if mode == 'performance' else NORMAL_CAPTURE_INTERVAL_MS
+
+
+def _fast_rgb_digest(rgb) -> str:
+    """Compute a fast 128-bit BLAKE2b visual digest over an RGB uint8 ndarray."""
+    arr = np.ascontiguousarray(rgb)
+    return hashlib.blake2b(memoryview(arr), digest_size=16).hexdigest()
 
 
 def _even_size(width: int, height: int) -> tuple[int, int]:
@@ -139,10 +153,14 @@ class _SessionCapturePump:
         self.width, self.height = _even_size(vp['width'], vp['height'])
         self._rgb = _make_slate_rgb(self.width, self.height, (24, 26, 34))
         self._privacy_slate = _make_slate_rgb(self.width, self.height, (16, 16, 20))
+        self.privacy_slate_digest: str = _fast_rgb_digest(self._privacy_slate)
         self.privacy_redacted = False
         self.capture_seq = 0
         self.last_frame_sha256: str | None = None
         self.last_capture_monotonic = 0.0
+        self._dc_pending_input_ts: float | None = None
+        self.pending_input_dispatch_ts: float | None = None
+        self.pending_input_dispatch_seq: int = 0
         self.dirty_event = asyncio.Event()
         self.dirty_event.set()
         self._refs = 0
@@ -171,15 +189,53 @@ class _SessionCapturePump:
         if not self._closed:
             self.dirty_event.set()
 
-    def current_rgb(self):
-        if self.privacy_redacted:
-            return self._privacy_slate
-        return self._rgb
+    def begin_dc_input(self, dispatched_at: float) -> None:
+        self._dc_pending_input_ts = float(dispatched_at)
 
-    def _capture_interval_s(self) -> float:
+    def cancel_dc_input(self, dispatched_at: float) -> None:
+        if self._dc_pending_input_ts == dispatched_at:
+            self._dc_pending_input_ts = None
+
+    def record_input_dispatch(self, dispatched_at: float | None = None) -> None:
+        if dispatched_at is not None:
+            effective_ts = float(dispatched_at)
+        elif self._dc_pending_input_ts is not None:
+            effective_ts = self._dc_pending_input_ts
+        else:
+            effective_ts = time.monotonic()
+        self._dc_pending_input_ts = None
+        self.pending_input_dispatch_ts = effective_ts
+        self.pending_input_dispatch_seq += 1
+        self.mark_dirty()
+
+    def is_privacy_blocked(self) -> bool:
+        return bool(
+            self._service._closed
+            or self._binding.get('closing')
+            or self._service._unknown(self._binding)
+            or self._service.handoffs.is_screenshot_blocked(self._sid)
+        )
+
+    def current_frame(self):
+        """Return `(rgb_ndarray, is_privacy_slate, is_real_capture)` enforcing synchronous privacy gating."""
+        if self.is_privacy_blocked():
+            self.privacy_redacted = True
+            return self._privacy_slate, True, False
+        if self.privacy_redacted:
+            return self._privacy_slate, True, False
+        return self._rgb, False, self.capture_seq > 0
+
+    def current_rgb(self):
+        rgb, _, _ = self.current_frame()
+        return rgb
+
+    def _capture_interval_ms(self) -> int:
         stream = self._service.streams.get_stream(self._sid)
         mode = stream.get('mode') if isinstance(stream, dict) else 'normal'
-        return 0.055 if mode == 'performance' else 0.18
+        return _capture_interval_ms_for_mode(mode)
+
+    def _capture_interval_s(self) -> float:
+        return self._capture_interval_ms() / 1000.0
 
     async def _run(self) -> None:
         try:
@@ -224,22 +280,30 @@ class _SessionCapturePump:
 
                 if png_bytes is not None:
                     sha = hashlib.sha256(png_bytes).hexdigest()
-                    self.privacy_redacted = False
                     if sha != self.last_frame_sha256 or self.capture_seq == 0:
                         try:
                             rgb = await asyncio.to_thread(
                                 _decode_png_to_rgb, png_bytes, self.width, self.height
                             )
+                            if self.is_privacy_blocked():
+                                self.privacy_redacted = True
+                                continue
                             self._rgb = rgb
                             self.last_frame_sha256 = sha
                             self.capture_seq += 1
                             self.last_capture_monotonic = time.monotonic()
+                            self.privacy_redacted = False
                         except asyncio.CancelledError:
                             raise
                         except Exception:
                             pass
+                    else:
+                        if self.is_privacy_blocked():
+                            self.privacy_redacted = True
+                            continue
+                        self.privacy_redacted = False
                     try:
-                        if self._service.streams.get_stream(self._sid) is not None:
+                        if not self.is_privacy_blocked() and self._service.streams.get_stream(self._sid) is not None:
                             self._service.streams.record_frame(self._sid, png_bytes)
                     except Exception:
                         pass
@@ -259,14 +323,53 @@ class SelkiesWPEVideoTrack(VideoStreamTrack):  # type: ignore[misc]
 
     kind = 'video'
 
-    def __init__(self, pump: _SessionCapturePump, mode_getter) -> None:
+    def __init__(self, pump: _SessionCapturePump, mode_getter, on_telemetry_trigger=None) -> None:
         super().__init__()
         self._pump = pump
         self._mode_getter = mode_getter
+        self._on_telemetry_trigger = on_telemetry_trigger
         self._start: float | None = None
+        self._first_emit_monotonic: float | None = None
         self._pts: int = 0
-        self.frames_emitted: int = 0
+        self.total_frames_emitted: int = 0
+        self.unique_visual_frames: int = 0
+        self.duplicate_frames: int = 0
+        self.privacy_slate_frames: int = 0
+        self.privacy_frame_leak_count: int = 0
+        self.last_input_to_visual_change_ms: float | None = None
+        self._last_rgb_ref: Any = None
+        self._last_rgb_digest: str | None = None
+        self._last_emitted_digest: str | None = None
+        self._last_real_visual_digest: str | None = None
+        self._last_privacy_state: bool = False
+        self._observed_input_seq: int = 0
+        self._last_telemetry_push_monotonic: float = 0.0
         self._stopped = False
+
+    @property
+    def frames_emitted(self) -> int:
+        return self.total_frames_emitted
+
+    @property
+    def duplicate_frame_ratio(self) -> float:
+        if self.total_frames_emitted <= 0:
+            return 0.0
+        return round(self.duplicate_frames / float(self.total_frames_emitted), 4)
+
+    @property
+    def effective_visual_update_fps(self) -> float:
+        if self.total_frames_emitted <= 0 or self._first_emit_monotonic is None:
+            return 0.0
+        elapsed = max(time.monotonic() - self._first_emit_monotonic, 1.0 / float(max(1, self._paced_fps())))
+        return round(self.unique_visual_frames / elapsed, 3)
+
+    def _frame_digest(self, rgb) -> str:
+        if rgb is self._last_rgb_ref and self._last_rgb_digest is not None:
+            return self._last_rgb_digest
+        digest = _fast_rgb_digest(rgb)
+        self._last_rgb_ref = rgb
+        self._last_rgb_digest = digest
+        return digest
 
     def _paced_fps(self) -> int:
         return 30 if self._mode_getter() == 'performance' else 15
@@ -290,11 +393,57 @@ class SelkiesWPEVideoTrack(VideoStreamTrack):  # type: ignore[misc]
             delay = target_time - time.monotonic()
             if delay > 0:
                 await asyncio.sleep(delay)
-        rgb = self._pump.current_rgb()
+
+        now = time.monotonic()
+        if self._first_emit_monotonic is None:
+            self._first_emit_monotonic = now
+
+        blocked_now = self._pump.is_privacy_blocked()
+        rgb, is_privacy_slate, is_real_capture = self._pump.current_frame()
+        digest = self._frame_digest(rgb)
+        visual_changed = False
+        privacy_active = bool(blocked_now or is_privacy_slate)
+        privacy_changed = privacy_active != self._last_privacy_state
+        self._last_privacy_state = privacy_active
+
+        if privacy_active:
+            self.privacy_slate_frames += 1
+            if blocked_now and digest != self._pump.privacy_slate_digest:
+                self.privacy_frame_leak_count += 1
+            if self._last_emitted_digest == digest:
+                self.duplicate_frames += 1
+        elif is_real_capture:
+            if digest != self._last_real_visual_digest:
+                self.unique_visual_frames += 1
+                self._last_real_visual_digest = digest
+                visual_changed = True
+                in_seq = self._pump.pending_input_dispatch_seq
+                in_ts = self._pump.pending_input_dispatch_ts
+                if in_seq > self._observed_input_seq and in_ts is not None and self._pump.last_capture_monotonic >= in_ts:
+                    self.last_input_to_visual_change_ms = round(max(0.0, (now - in_ts) * 1000.0), 2)
+                    self._observed_input_seq = in_seq
+            else:
+                self.duplicate_frames += 1
+        else:
+            if self._last_emitted_digest == digest:
+                self.duplicate_frames += 1
+
+        self._last_emitted_digest = digest
         frame = av.VideoFrame.from_ndarray(rgb, format='rgb24')
         frame.pts = self._pts
         frame.time_base = VIDEO_TIME_BASE
-        self.frames_emitted += 1
+        self.total_frames_emitted += 1
+
+        if self._on_telemetry_trigger is not None and (
+            visual_changed
+            or privacy_changed
+            or (now - self._last_telemetry_push_monotonic) >= 0.4
+        ):
+            self._last_telemetry_push_monotonic = now
+            try:
+                self._on_telemetry_trigger()
+            except Exception:
+                pass
         return frame
 
 
@@ -349,12 +498,37 @@ class SelkiesWebRTCBroker:
                 self._service.streams.switch_mode(sid, mode)
         return self._service.streams.get_stream(sid) or {}
 
+    def _track_metrics_dict(self, track: SelkiesWPEVideoTrack | None) -> dict[str, Any]:
+        if track is None:
+            return {
+                'total_frames_emitted': 0,
+                'unique_visual_frames': 0,
+                'duplicate_frames': 0,
+                'duplicate_frame_ratio': 0.0,
+                'effective_visual_update_fps': 0.0,
+                'privacy_slate_frames': 0,
+                'privacy_frame_leak_count': 0,
+                'last_input_to_visual_change_ms': None,
+            }
+        return {
+            'total_frames_emitted': track.total_frames_emitted,
+            'unique_visual_frames': track.unique_visual_frames,
+            'duplicate_frames': track.duplicate_frames,
+            'duplicate_frame_ratio': track.duplicate_frame_ratio,
+            'effective_visual_update_fps': track.effective_visual_update_fps,
+            'privacy_slate_frames': track.privacy_slate_frames,
+            'privacy_frame_leak_count': track.privacy_frame_leak_count,
+            'last_input_to_visual_change_ms': track.last_input_to_visual_change_ms,
+        }
+
     def _telemetry_payload(self, peer: dict[str, Any]) -> dict[str, Any]:
         binding = peer['binding']
         sid = binding['scope'][2]
         stream = self._service.streams.get_stream(sid) or {}
+        mode = stream.get('mode', 'normal')
         track = peer['track']
         pump = peer['pump']
+        metrics = self._track_metrics_dict(track)
         return {
             'type': 'telemetry',
             'version': WEBRTC_PROTOCOL_VERSION,
@@ -362,7 +536,7 @@ class SelkiesWebRTCBroker:
             'stream_id': stream.get('stream_id'),
             'handle': peer['handle'],
             'generation': peer['generation'],
-            'mode': stream.get('mode', 'normal'),
+            'mode': mode,
             'codec': peer['codec'],
             'target_fps': stream.get('target_fps', 15),
             'input_owner': stream.get('input_owner', binding.get('pointer_owner', 'agent')),
@@ -370,13 +544,18 @@ class SelkiesWebRTCBroker:
             'window_generation': stream.get('window_generation', peer['generation']),
             'keyframe_seq': stream.get('keyframe_seq', 1),
             'frame_seq': stream.get('frame_seq', 0),
-            'encoded_frames': track.frames_emitted,
+            'encoded_frames': track.total_frames_emitted,
             'capture_seq': pump.capture_seq,
-            'privacy_redacted': pump.privacy_redacted,
+            'privacy_redacted': pump.privacy_redacted or pump.is_privacy_blocked(),
             'gpu_accel': False,
             'software_fallback': True,
             'transport': 'selkies-webrtc',
+            'pipeline_kind': PIPELINE_KIND,
+            'is_native_gstreamer_selkies': IS_NATIVE_GSTREAMER_SELKIES,
+            'capture_interval_ms': _capture_interval_ms_for_mode(mode),
             'viewport_kind': 'wpe_browser_viewport',
+            'full_desktop_available': False,
+            **metrics,
         }
 
     def _send_dc_json(self, peer: dict[str, Any], payload: dict[str, Any]) -> None:
@@ -387,22 +566,31 @@ class SelkiesWebRTCBroker:
             except Exception:
                 pass
 
-    def notify_scene_dirty(self, binding: dict[str, Any]) -> None:
+    def notify_scene_dirty(
+        self,
+        binding: dict[str, Any],
+        *,
+        record_input: bool = True,
+        input_dispatched_at: float | None = None,
+    ) -> None:
         pump = self._pumps.get(binding['scope'])
         if pump is not None:
-            pump.mark_dirty()
+            if record_input:
+                pump.record_input_dispatch(input_dispatched_at)
+            else:
+                pump.mark_dirty()
 
     def notify_control_changed(self, binding: dict[str, Any], ref: dict[str, Any]) -> None:
         """Keep all live WebRTC peers streaming across takeover/release generation bumps."""
         gen = int(ref['generation'])
-        self.notify_scene_dirty(binding)
+        self.notify_scene_dirty(binding, record_input=False)
         for peer in list(self._peers.values()):
             if peer['binding'] is binding:
                 peer['generation'] = gen
                 self._send_dc_json(peer, self._telemetry_payload(peer))
 
     def notify_mode_changed(self, binding: dict[str, Any]) -> None:
-        self.notify_scene_dirty(binding)
+        self.notify_scene_dirty(binding, record_input=False)
         for peer in list(self._peers.values()):
             if peer['binding'] is binding:
                 self._send_dc_json(peer, self._telemetry_payload(peer))
@@ -418,17 +606,22 @@ class SelkiesWebRTCBroker:
         stream = self._ensure_stream_session(binding, current)
         peer = self.active_peer_for_handle(row['handle'])
         available = webrtc_available()
+        mode = stream.get('mode', 'normal')
+        metrics = self._track_metrics_dict(peer['track'] if peer else None)
         return {
             'protocol': stream.get('protocol', 'selkies/1'),
             'version': WEBRTC_PROTOCOL_VERSION,
             'transport': 'selkies-webrtc' if available else 'png-polling',
+            'pipeline_kind': PIPELINE_KIND,
+            'is_native_gstreamer_selkies': IS_NATIVE_GSTREAMER_SELKIES,
+            'capture_interval_ms': _capture_interval_ms_for_mode(mode),
             'webrtc_available': available,
             'peer_connected': bool(peer and peer['pc'].iceConnectionState in ('connected', 'completed')),
             'peer_id': peer['peer_id'] if peer else None,
             'stream_id': stream.get('stream_id'),
             'handle': row['handle'],
             'generation': current['session']['generation'],
-            'mode': stream.get('mode', 'normal'),
+            'mode': mode,
             'codec': peer['codec'] if peer else ('VP8' if available else stream.get('codec', 'png-delta')),
             'target_fps': stream.get('target_fps', 15),
             'input_owner': stream.get('input_owner', 'agent'),
@@ -441,6 +634,7 @@ class SelkiesWebRTCBroker:
             'viewport': dict(binding['viewport']),
             'viewport_kind': 'wpe_browser_viewport',
             'full_desktop_available': False,
+            **metrics,
         }
 
     async def create_answer(
@@ -482,7 +676,13 @@ class SelkiesWebRTCBroker:
             st = self._service.streams.get_stream(sid)
             return st.get('mode', 'normal') if isinstance(st, dict) else 'normal'
 
-        track = SelkiesWPEVideoTrack(pump, get_mode)
+        peer_ref: dict[str, Any] = {}
+
+        def _push_live_telemetry() -> None:
+            if peer_ref and not peer_ref.get('closed'):
+                self._send_dc_json(peer_ref, self._telemetry_payload(peer_ref))
+
+        track = SelkiesWPEVideoTrack(pump, get_mode, on_telemetry_trigger=_push_live_telemetry)
         pc = RTCPeerConnection(configuration=RTCConfiguration(iceServers=[]))
         peer_id = 'peer_' + secrets.token_hex(8)
         peer: dict[str, Any] = {
@@ -498,6 +698,7 @@ class SelkiesWebRTCBroker:
             'codec': 'VP8',
             'closed': False,
         }
+        peer_ref = peer
         self._peers[peer_id] = peer
 
         @pc.on('connectionstatechange')
@@ -549,6 +750,7 @@ class SelkiesWebRTCBroker:
             local_sdp = pc.localDescription.sdp if pc.localDescription else answer.sdp
             peer['codec'] = _extract_negotiated_codec(local_sdp)
             pump.mark_dirty()
+            active_mode = stream.get('mode', 'normal')
             return {
                 'version': WEBRTC_PROTOCOL_VERSION,
                 'peer_id': peer_id,
@@ -558,8 +760,11 @@ class SelkiesWebRTCBroker:
                 'type': 'answer',
                 'sdp': local_sdp,
                 'transport': 'selkies-webrtc',
+                'pipeline_kind': PIPELINE_KIND,
+                'is_native_gstreamer_selkies': IS_NATIVE_GSTREAMER_SELKIES,
+                'capture_interval_ms': _capture_interval_ms_for_mode(active_mode),
                 'codec': peer['codec'],
-                'mode': stream.get('mode', 'normal'),
+                'mode': active_mode,
                 'target_fps': int(stream.get('target_fps', 15)),
                 'gpu_accel': False,
                 'webcodecs_available': False,
@@ -616,10 +821,15 @@ class SelkiesWebRTCBroker:
                 payload['text'] = msg.get('text')
 
             ticket = {'timed_out': threading.Event(), 'binding': None}
+            dispatched_at = time.monotonic()
+            peer['pump'].begin_dc_input(dispatched_at)
             try:
                 state = await self._service._call('input', payload, deepcopy(identity), ticket)
                 peer['generation'] = int(state['generation'])
-                self.notify_scene_dirty(peer['binding'])
+                if peer['pump']._dc_pending_input_ts == dispatched_at:
+                    self.notify_scene_dirty(peer['binding'], record_input=True, input_dispatched_at=dispatched_at)
+                else:
+                    self.notify_scene_dirty(peer['binding'], record_input=False)
                 self._send_dc_json(peer, {
                     'type': 'input_ack',
                     'seq': seq,
@@ -628,6 +838,7 @@ class SelkiesWebRTCBroker:
                     'control': state['control'],
                 })
             except Exception as exc:
+                peer['pump'].cancel_dc_input(dispatched_at)
                 self._send_dc_json(peer, {
                     'type': 'input_ack',
                     'seq': seq,
@@ -645,7 +856,7 @@ class SelkiesWebRTCBroker:
                 except Exception:
                     pass
         elif mtype == 'keyframe':
-            self.notify_scene_dirty(peer['binding'])
+            self.notify_scene_dirty(peer['binding'], record_input=False)
             self._send_dc_json(peer, self._telemetry_payload(peer))
 
     async def add_ice_candidate(self, handle: str, peer_id: str, candidate_payload: dict[str, Any] | None) -> dict[str, Any]:

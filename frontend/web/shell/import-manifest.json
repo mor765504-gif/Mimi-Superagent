@@ -294,7 +294,8 @@
       "../../shared/dsh_resources/mimi-router.js",
       "../../shared/i18n.js",
       "../../shared/materials/client.js",
-      "../../shared/materials/links.js"
+      "../../shared/materials/links.js",
+      "../library/workspace-library.js"
     ],
     "web/features/browser_runtime/feature.js": [
       "../../shared/browser_runtime/handoff.js",
@@ -363,6 +364,11 @@
       "../../shared/genui/templates/apple-maps-client.js",
       "../../shared/genui/templates/life-apple-cloud.js",
       "../../shared/i18n.js"
+    ],
+    "web/features/library/workspace-library.js": [
+      "../../shared/dsh_resources/document-preview.js",
+      "../../shared/dsh_resources/workspace-path.js",
+      "../../shared/icons/filetype.js"
     ],
     "web/features/mimi_feed_source/feature.js": [
       "../../shared/feed/content.js",

@@ -666,6 +666,8 @@ final class MimiWorkshopWindowController: NSWindowController {
         win.titlebarAppearsTransparent = true
         win.isMovableByWindowBackground = true
         win.isReleasedWhenClosed = false
+        win.minSize = NSSize(width: 680, height: 520)
+        win.collectionBehavior.insert(.fullScreenPrimary)
         win.contentView = webView
         super.init(window: win)
     }
@@ -1179,7 +1181,13 @@ enum MimiNativeAppleMapsEngine {
 
 // MARK: - Unified macOS Desktop Window & Application Delegate
 
-final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, URLSessionTaskDelegate {
+final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, URLSessionTaskDelegate {
+    private static let mainToolbarIdentifier = NSToolbar.Identifier("com.mimi.macos.unified.toolbar")
+    private static let toolbarToggleSidebarID = NSToolbarItem.Identifier("mimi.toolbar.toggleSidebar")
+    private static let toolbarNewChatID = NSToolbarItem.Identifier("mimi.toolbar.newChat")
+    private static let toolbarTogglePreviewID = NSToolbarItem.Identifier("mimi.toolbar.togglePreview")
+    private static let toolbarTogglePanelID = NSToolbarItem.Identifier("mimi.toolbar.togglePanel")
+
     var window: NSWindow!
     var web: WKWebView!
     var host: Process?
@@ -1193,6 +1201,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     private var onAcceptancePageLoaded: (() -> Void)? = nil
 
     private var rootViewController: NSViewController!
+    private var nativeChromeBackdropView: NSView?
+    private var mainToolbar: NSToolbar?
     private var workshopWindowController: MimiWorkshopWindowController?
 
     private var themeState = MimiThemeState()
@@ -1338,6 +1348,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             platform: 'macos-wkwebview',
             contract: 'mimi-ui/1',
             unifiedShell: true,
+            nativeToolbar: true,
             voiceAsrDeferred: true,
             appleMapsAvailable: true,
             firstReleaseComposerButtons: Object.freeze(['add', 'send_or_stop']),
@@ -1438,6 +1449,113 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         """
     }
 
+    private func makeNativeChromeBackdropView() -> NSView {
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView(frame: .zero)
+            glass.translatesAutoresizingMaskIntoConstraints = false
+            glass.style = .regular
+            glass.cornerRadius = 0
+            glass.tintColor = themeState.frostedTintColor
+            glass.isHidden = effectiveReduceTransparency
+            return glass
+        } else {
+            let vfx = NSVisualEffectView(frame: .zero)
+            vfx.translatesAutoresizingMaskIntoConstraints = false
+            vfx.material = themeState.isDark ? .underWindowBackground : .sidebar
+            vfx.blendingMode = .behindWindow
+            vfx.state = .followsWindowActiveState
+            vfx.isHidden = effectiveReduceTransparency
+            return vfx
+        }
+    }
+
+    private func updateNativeChromeBackdropAppearance() {
+        guard let chrome = nativeChromeBackdropView else { return }
+        if #available(macOS 26.0, *), let glass = chrome as? NSGlassEffectView {
+            glass.tintColor = themeState.frostedTintColor
+            glass.isHidden = effectiveReduceTransparency
+        } else if let vfx = chrome as? NSVisualEffectView {
+            vfx.material = themeState.isDark ? .underWindowBackground : .sidebar
+            vfx.isHidden = effectiveReduceTransparency
+        }
+    }
+
+    private func buildNativeToolbar() -> NSToolbar {
+        let toolbar = NSToolbar(identifier: Self.mainToolbarIdentifier)
+        toolbar.delegate = self
+        toolbar.displayMode = .iconOnly
+        toolbar.allowsUserCustomization = false
+        toolbar.autosavesConfiguration = false
+        toolbar.showsBaselineSeparator = false
+        return toolbar
+    }
+
+    // MARK: - NSToolbarDelegate
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [
+            Self.toolbarToggleSidebarID,
+            Self.toolbarNewChatID,
+            .flexibleSpace,
+            Self.toolbarTogglePreviewID,
+            Self.toolbarTogglePanelID
+        ]
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [
+            Self.toolbarToggleSidebarID,
+            Self.toolbarNewChatID,
+            Self.toolbarTogglePreviewID,
+            Self.toolbarTogglePanelID,
+            .flexibleSpace,
+            .space
+        ]
+    }
+
+    func toolbar(
+        _ toolbar: NSToolbar,
+        itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
+        willBeInsertedIntoToolbar flag: Bool
+    ) -> NSToolbarItem? {
+        let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+        item.isBordered = true
+        item.target = self
+        switch itemIdentifier {
+        case Self.toolbarToggleSidebarID:
+            item.label = "Sidebar"
+            item.paletteLabel = "Toggle Sidebar"
+            item.toolTip = "Toggle Sidebar / 切换侧栏 (⌘\\)"
+            item.isNavigational = true
+            item.image = NSImage(systemSymbolName: "sidebar.leading", accessibilityDescription: "Toggle Sidebar")
+            item.action = #selector(toggleSidebarAction)
+            return item
+        case Self.toolbarNewChatID:
+            item.label = "New Chat"
+            item.paletteLabel = "New Chat"
+            item.toolTip = "New Chat / 新建对话 (⌘N)"
+            item.image = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: "New Chat")
+            item.action = #selector(newChatToolbarAction)
+            return item
+        case Self.toolbarTogglePreviewID:
+            item.label = "Browser"
+            item.paletteLabel = "Browser Viewport"
+            item.toolTip = "Browser Viewport / 浏览器视口 (⌘⇧B)"
+            item.image = NSImage(systemSymbolName: "globe", accessibilityDescription: "Browser Viewport")
+            item.action = #selector(togglePreviewToolbarAction)
+            return item
+        case Self.toolbarTogglePanelID:
+            item.label = "Panel"
+            item.paletteLabel = "Toggle Right Panel"
+            item.toolTip = "Toggle Right Panel / 切换右侧详情 (⌘⌥B)"
+            item.image = NSImage(systemSymbolName: "sidebar.trailing", accessibilityDescription: "Toggle Right Panel")
+            item.action = #selector(toggleBackstageMenuAction)
+            return item
+        default:
+            return nil
+        }
+    }
+
     private func buildUnifiedDesktopWindow() {
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900),
@@ -1450,17 +1568,31 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true
         window.minSize = NSSize(width: 680, height: 520)
+        window.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.delegate = self
+
+        let toolbar = buildNativeToolbar()
+        self.mainToolbar = toolbar
+        window.toolbar = toolbar
+        window.toolbarStyle = .unifiedCompact
 
         applyNativeAppIcon()
 
         rootViewController = NSViewController()
         let rootView = NSView(frame: NSRect(x: 0, y: 0, width: 1440, height: 900))
         rootViewController.view = rootView
+
+        let chromeBackdrop = makeNativeChromeBackdropView()
+        self.nativeChromeBackdropView = chromeBackdrop
+        rootView.addSubview(chromeBackdrop)
         rootView.addSubview(web)
 
         NSLayoutConstraint.activate([
+            chromeBackdrop.topAnchor.constraint(equalTo: rootView.topAnchor),
+            chromeBackdrop.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
+            chromeBackdrop.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
+            chromeBackdrop.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
             web.topAnchor.constraint(equalTo: rootView.topAnchor),
             web.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
             web.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
@@ -1507,6 +1639,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
 
         let viewItem = NSMenuItem(); menu.addItem(viewItem)
         let viewMenu = NSMenu(title: "View"); viewItem.submenu = viewMenu
+        let newChat = NSMenuItem(title: "New Chat / 新建对话", action: #selector(newChatToolbarAction), keyEquivalent: "n")
+        newChat.keyEquivalentModifierMask = [.command]
+        newChat.target = self; viewMenu.addItem(newChat)
         let reload = NSMenuItem(title: "Reconnect / Reload", action: #selector(reconnect), keyEquivalent: "r")
         reload.target = self; viewMenu.addItem(reload)
         let capabilities = NSMenuItem(title: "Capability Center / 能力中心", action: #selector(openCapabilityCenterMenu), keyEquivalent: "k")
@@ -1515,12 +1650,18 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         let toggleSidebar = NSMenuItem(title: "Toggle Sidebar / 切换侧栏", action: #selector(toggleSidebarAction), keyEquivalent: "\\")
         toggleSidebar.keyEquivalentModifierMask = [.command]
         toggleSidebar.target = self; viewMenu.addItem(toggleSidebar)
+        let togglePreview = NSMenuItem(title: "Browser Viewport / 浏览器视口", action: #selector(togglePreviewToolbarAction), keyEquivalent: "b")
+        togglePreview.keyEquivalentModifierMask = [.command, .shift]
+        togglePreview.target = self; viewMenu.addItem(togglePreview)
         let toggleBackstage = NSMenuItem(title: "Toggle Backstage / 切换后台", action: #selector(toggleBackstageMenuAction), keyEquivalent: "b")
         toggleBackstage.keyEquivalentModifierMask = [.command, .option]
         toggleBackstage.target = self; viewMenu.addItem(toggleBackstage)
         let workshop = NSMenuItem(title: "Independent Workshop / 独立工坊", action: #selector(openWorkshopWindow), keyEquivalent: "w")
         workshop.keyEquivalentModifierMask = [.command, .shift]
         workshop.target = self; viewMenu.addItem(workshop)
+        let fullScreen = NSMenuItem(title: "Enter Full Screen / 全屏显示", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+        fullScreen.keyEquivalentModifierMask = [.control, .command]
+        viewMenu.addItem(fullScreen)
 
         viewMenu.addItem(NSMenuItem.separator())
         let themeItem = NSMenuItem(title: "Appearance / 外观主题", action: nil, keyEquivalent: "")
@@ -1554,8 +1695,24 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         dispatchToWeb(action: "toggle_sidebar", payload: [:])
     }
 
+    @objc func newChatToolbarAction() {
+        dispatchToWeb(action: "new_chat", payload: [:])
+    }
+
+    @objc func togglePreviewToolbarAction() {
+        dispatchToWeb(action: "toggle_preview", payload: [:])
+    }
+
     @objc func toggleBackstageMenuAction() {
         dispatchToWeb(action: "toggle_backstage", payload: [:])
+    }
+
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        dispatchToWeb(action: "window_fullscreen", payload: ["fullscreen": true])
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        dispatchToWeb(action: "window_fullscreen", payload: ["fullscreen": false])
     }
 
     @objc func openWorkshopWindow() {
@@ -1609,6 +1766,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     private func applyTheme(brand: MimiBrand, mode: MimiAppearanceMode, dispatchToJS: Bool) {
         themeState = MimiThemeState(brand: brand, mode: mode)
         window?.appearance = NSAppearance(named: themeState.isDark ? .darkAqua : .aqua)
+        updateNativeChromeBackdropAppearance()
         applyNativeAppIcon()
         if let wsWin = workshopWindowController?.window {
             wsWin.appearance = themeState.isDark ? NSAppearance(named: .darkAqua) : NSAppearance(named: .aqua)
@@ -3303,10 +3461,22 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                                 "independent_collapse_ok": (collapseAudit["ok"] as? Bool) ?? false,
                                 "top_flow_ok": true
                             ]
+                            let glassChromeActive: Bool
+                            if #available(macOS 26.0, *) {
+                                glassChromeActive = self.nativeChromeBackdropView is NSGlassEffectView
+                            } else {
+                                glassChromeActive = false
+                            }
                             telemetry["native_apis"] = [
                                 "NSWindow": true,
                                 "WKWebView": true,
-                                "NSMenu": true
+                                "NSMenu": true,
+                                "NSToolbar": self.window?.toolbar != nil,
+                                "NSToolbarItemCount": self.window?.toolbar?.items.count ?? 0,
+                                "NSGlassEffectView": glassChromeActive,
+                                "NSVisualEffectView": self.nativeChromeBackdropView is NSVisualEffectView,
+                                "fullscreen_supported": self.window?.collectionBehavior.contains(.fullScreenPrimary) ?? false,
+                                "resizable": self.window?.styleMask.contains(.resizable) ?? false
                             ]
                             telemetry["captures"] = captures
                             telemetry["screenshots"] = captures.map { c in

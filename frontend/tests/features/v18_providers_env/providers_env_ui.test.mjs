@@ -246,7 +246,7 @@ function createDomEnv({ lang = 'zh-CN', themeMode = 'system', colorTheme = 'mist
   return { document, body: document.body, head: document.head };
 }
 
-test('Spec 01-08: 8-section Settings IA, 3-identity decoupling, Hermes 4 groups, Codex reuse, Model Roles, Cloud PC, Remote Desktop, Continuity & Confirm Dialogs', async () => {
+test('Spec 01-08: 8-section Settings IA, 3-identity decoupling, Hermes 4 groups, Codex reuse, Model Roles, Cloud PC, WPE Viewport & Confirm Dialogs', async t => {
   assert.equal(SETTINGS_SECTIONS.length, 8);
   assert.deepEqual(PROVIDER_GROUPS.map(g => g.id), ['connected', 'subscriptions', 'api_providers', 'custom_local']);
 
@@ -300,6 +300,12 @@ test('Spec 01-08: 8-section Settings IA, 3-identity decoupling, Hermes 4 groups,
     sync: syncState,
   });
 
+  const cloud = '/api/features/desktop_target/cloud/cloud-1';
+  const viewport = { width: 1280, height: 800 };
+  let desktopState = { version: 'browser-ui/1', handle: 'wpe-1', generation: 1, control: 'agent', status: 'confirmed', viewport };
+  const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 5, 0, 0, 0, 3, 32]).toString('base64');
+  Object.assign(container.ownerDocument.defaultView, { Blob, URL, setInterval, clearInterval });
+
   const ctx = {
     root: container,
     ui: { toast() {} },
@@ -314,9 +320,6 @@ test('Spec 01-08: 8-section Settings IA, 3-identity decoupling, Hermes 4 groups,
       if (url === '/api/features/providers/connect') {
         connected = [...connected, { provider_id: opts.body.provider_id, brand_icon: opts.body.provider_id, zh_name: opts.body.provider_id, protocol: opts.body.protocol, default_model: opts.body.model_id, connected: true, ready: true, credential_hint: 'sk-••••1234' }];
         return { ok: true, catalog: buildSnapshot().providers };
-      }
-      if (url.includes('/runs/') && url.endsWith('/disconnect')) {
-        return { run_id: 'run-1', env_id: 'local', status: 'running', seq: 2, client_connected: false, total_events: 2 };
       }
       if (url.endsWith('/disconnect')) {
         connected = connected.filter(c => !url.includes(c.provider_id));
@@ -333,21 +336,36 @@ test('Spec 01-08: 8-section Settings IA, 3-identity decoupling, Hermes 4 groups,
         envs = [...envs, { env_id: 'cloud-1', kind: 'cloud_pc', label: 'ubuntu@cloud.test', status: 'imported', os_name: 'linux', arch: 'x86_64', security_tier: { tier_id: 'standard_vps', zh_label: '标准云主机 (VPS)' }, capabilities: { shell: true, files: true, browser: false, gui: true } }];
         return { ok: true };
       }
-      if (url === '/api/features/environments/cloud/cloud-1/install') {
+      if (url === cloud + '/install' && opts.method === 'POST') {
         envs[1] = { ...envs[1], status: 'ready', install_job_id: 'inst-1' };
         return { ok: true };
       }
-      if (url === '/api/features/environments/cloud-1/desktop') {
-        return { env_id: 'cloud-1', supported: true, transport: 'framebuffer_http', viewport: { width: 1280, height: 800 }, frame: { frame_seq: 1, content_sha256: 'abc123def456' }, last_input_receipt: null };
+      if (url === cloud + '/viewport' && !opts.method) {
+        return { env_id: 'cloud-1', session_id: 'sess-wpe', lease_id: 'lease-wpe', supported: true,
+          transport: 'wpe-viewport', stream_protocol: 'selkies/1', viewport_kind: 'wpe_browser_viewport',
+          full_desktop_available: false, metrics: { display_present: true } };
       }
-      if (url === '/api/features/environments/cloud-1/desktop/input') {
-        return { ok: true, desktop: { env_id: 'cloud-1', supported: true, transport: 'framebuffer_http', viewport: { width: 1280, height: 800 }, frame: { frame_seq: 1, content_sha256: 'abc123def456' }, last_input_receipt: { input_seq: 1, acked: true, echo: { type: 'click', x: opts.body.x, y: opts.body.y } } } };
-      }
-      if (url.endsWith('/runs') && opts.method === 'POST') {
-        return { run_id: 'run-1', env_id: 'local', status: 'running', seq: 1, client_connected: true, total_events: 1 };
-      }
-      if (url.endsWith('/reconnect')) {
-        return { run_id: 'run-1', env_id: 'local', status: 'running', seq: 3, client_connected: true, total_events: 3 };
+      if (url.startsWith(cloud + '/browser/')) {
+        const { body, session_id, lease_id } = opts.body;
+        assert.equal(opts.method, 'POST');
+        assert.equal(session_id, 'sess-wpe');
+        assert.equal(lease_id, 'lease-wpe');
+        const operation = url.slice((cloud + '/browser/').length);
+        if (operation === 'open') {
+          assert.deepEqual(body, { session_id });
+          return desktopState;
+        }
+        assert.equal(body.handle, desktopState.handle);
+        assert.equal(body.generation, desktopState.generation);
+        if (operation === 'pointer-events') {
+          // Leave the subscription pending until takeover cancels it.
+          return new Promise(resolve => opts.signal.addEventListener('abort', resolve, { once: true }));
+        }
+        if (operation === 'frame') return { state: desktopState, frame: { mime: 'image/png', data_base64: png, ...viewport } };
+        if (operation === 'takeover') return (desktopState = { ...desktopState, control: 'self', generation: 2 });
+        if (operation === 'input') return desktopState;
+        if (operation === 'disconnect') return { released: true };
+        assert.fail(`unexpected viewport operation ${operation}`);
       }
       if (url === '/api/features/settings_ia/sync' && opts.method === 'POST') {
         syncState = { ...syncState, version: syncState.version + 1 };
@@ -362,6 +380,7 @@ test('Spec 01-08: 8-section Settings IA, 3-identity decoupling, Hermes 4 groups,
     container.innerHTML = renderSettingsCenterHTML(state, { en: false, colorTheme: 'quiet-violet', themeMode: 'dark' });
   };
   const binding = bindSettingsCenterActions(container, ctx, state, render);
+  t.after(() => binding.dispose());
   await refreshSettingsCenterState(ctx, state, render);
 
   // Verify [data-settings-variant="A"], 8 sections, 3-identity bar, Personalization slot
@@ -410,19 +429,39 @@ test('Spec 01-08: 8-section Settings IA, 3-identity decoupling, Hermes 4 groups,
 
   await binding.handleClick({ target: container.querySelector('[data-sc-act="install-cloud"][data-env-id="cloud-1"]') });
   await binding.handleClick({ target: container.querySelector('[data-sc-act="open-desktop"][data-env-id="cloud-1"]') });
-  assert.ok(container.querySelector('[data-sc-remote-desktop="cloud-1"]'));
-  const desktopForm = container.querySelector('[data-sc-form="desktop-input"]');
-  desktopForm.querySelector('input[name="x"]').value = '250';
-  desktopForm.querySelector('input[name="y"]').value = '140';
-  await binding.handleSubmit({ target: desktopForm });
-  assert.match(container.querySelector('[data-sc-desktop-receipt]').textContent, /ack=true/);
+  const remote = container.querySelector('[data-sc-remote-desktop="cloud-1"]');
+  assert.equal(remote?.getAttribute('data-sc-viewport-kind'), 'wpe_browser_viewport');
+  const preview = remote.querySelector('[data-sc-wpe-viewport]');
+  assert.ok(preview);
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  await flush();
+  const image = preview.querySelector('.brw-canvas');
+  assert.equal(preview.dataset.brwState, 'agent');
+  assert.match(image.src, /^blob:/);
 
-  // Continuity: start -> disconnect -> reconnect
-  await binding.handleClick({ target: container.querySelector('[data-sc-act="start-run"]') });
-  await binding.handleClick({ target: container.querySelector('[data-sc-act="disconnect-run"]') });
-  assert.equal(state.environments.activeRun.client_connected, false);
-  await binding.handleClick({ target: container.querySelector('[data-sc-act="reconnect-run"]') });
-  assert.equal(state.environments.activeRun.client_connected, true);
+  preview.querySelector('.brw-btn-take').dispatchEvent(new Event('click'));
+  await flush();
+  assert.equal(preview.dataset.brwState, 'self');
+  const takeoverFrame = image.src;
+  assert.match(takeoverFrame, /^blob:/);
+  image.getBoundingClientRect = () => ({ left: 0, top: 0, ...viewport });
+  image.dispatchEvent(Object.assign(new Event('click'), { clientX: 250, clientY: 140 }));
+  await flush();
+  assert.deepEqual(calls.filter(call => call.url === cloud + '/browser/input'), [{
+    url: cloud + '/browser/input', method: 'POST',
+    body: { session_id: 'sess-wpe', lease_id: 'lease-wpe', body: { handle: 'wpe-1', generation: 2, kind: 'click', x: 250, y: 140 } },
+  }]);
+  assert.deepEqual(calls.filter(call => call.url === cloud + '/browser/frame').at(-1)?.body.body,
+    { handle: 'wpe-1', generation: 2 }, 'input must receive a confirmed frame for the active lease');
+  assert.match(image.src, /^blob:/);
+  assert.notEqual(image.src, takeoverFrame);
+  await binding.handleClick({ target: remote.querySelector('[data-sc-act="close-desktop"]') });
+  assert.equal(container.querySelector('[data-sc-wpe-viewport]'), null);
+  assert.equal(state.environments.activeDesktop, null);
+  assert.deepEqual(calls.filter(call => call.url === cloud + '/browser/disconnect'), [{
+    url: cloud + '/browser/disconnect', method: 'POST',
+    body: { session_id: 'sess-wpe', lease_id: 'lease-wpe', body: { handle: 'wpe-1', generation: 2 } },
+  }]);
 
   // Cross-client sync
   await binding.handleClick({ target: container.querySelector('[data-sc-act="sync-config"]') });
@@ -435,7 +474,6 @@ test('Spec 01-08: 8-section Settings IA, 3-identity decoupling, Hermes 4 groups,
   assert.equal(getCommercialSettingsSnapshot({ loaded: true }).loaded, true);
   assert.equal(typeof fetchProfileModelRouting, 'function');
 
-  binding.dispose();
 });
 
 test('Personalization mount slot hook + zero eager fetch on preferences mount', async () => {

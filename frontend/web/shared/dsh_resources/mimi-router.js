@@ -9,11 +9,10 @@ import {
   sessionFileAddress,
 } from './workspace-path.js';
 import {
-  WorkspaceFileError,
   WorkspaceFilesClient,
   createWorkspaceChangeFeed,
 } from './workspace-files.js';
-import { ResourceRegistry, protocolOf } from './resources.js';
+import { ResourceRegistry } from './resources.js';
 import {
   SidebarRightController,
   SidebarRightTabRegistry,
@@ -210,28 +209,36 @@ export function mountMimiResourceHost(ctx, options = {}) {
   const tabRegistry = new SidebarRightTabRegistry();
   const previewRegistry = createBuiltinDocumentPreviewRegistry();
   const filesClient = options.filesClient || new WorkspaceFilesClient(ctx?.http, { fetchFn: options.fetchFn || globalThis.fetch });
-  const changeFeed = createWorkspaceChangeFeed(filesClient, { pollIntervalMs: options.pollIntervalMs ?? 0 });
+  const pollIntervalMs = options.pollIntervalMs ?? (doc?.defaultView && !ctx?.fixture ? 2500 : 0);
+  const changeFeed = createWorkspaceChangeFeed(filesClient, { doc, pollIntervalMs });
 
   const artifactRegistry = new Map();
   const kindResolvers = new Map(Object.entries(options.resolvers || {}));
   const safeProtoView = () => {
     try { return ctx?.prototype?.get?.('view') || null; } catch { return null; }
   };
-  let activeSessionId = options.sessionId || safeProtoView() || ctx?.auth?.allowed_sessions?.[0] || null;
-  let hostSnapshotBeforeOpen = null;
+  const initialView = safeProtoView();
+  const allowedSessions = ctx?.auth?.allowed_sessions;
+  let activeSessionId = options.sessionId
+    || (Array.isArray(allowedSessions) && !allowedSessions.includes(initialView) ? allowedSessions[0] : initialView)
+    || null;
   let panelPrevSnapshot = null;
   let navigatorOpen = false;
   let currentPreviewCleanup = null;
   let currentTabUnsub = null;
   let renderSeq = 0;
-  let currentPreviewState = {
+  let currentTabAddress = null;
+  let previewAddress = null;
+  const initialPreviewState = {
     viewMode: null,
     page: 1,
-    zoom: 100,
+    zoom: null,
+    fitScale: 100,
     wrap: true,
     sheetIndex: 0,
     fullscreen: false,
   };
+  let currentPreviewState = { ...initialPreviewState };
   let disposed = false;
 
   // Register unified resource tab types on SidebarRightTabRegistry
@@ -297,46 +304,49 @@ export function mountMimiResourceHost(ctx, options = {}) {
         return;
       }
       const sid = authorizeSession(ctx, parsed.sessionId, activeSessionId);
-      const stat = await filesClient.stat(sid, parsed.path, { signal });
+      let stat;
+      let initialFrame;
+      try {
+        stat = await filesClient.stat(sid, parsed.path, { signal });
+        if (signal.aborted) return;
+        const payload = await loadFilePreviewPayload(sid, parsed.path, stat, { signal });
+        initialFrame = { ok: true, value: payload };
+      } catch (error) {
+        if (error?.code !== 'workspace-file/not-found' && error?.status !== 404) throw error;
+        initialFrame = { ok: false, error };
+      }
       if (signal.aborted) return;
-      const payload = await loadFilePreviewPayload(sid, parsed.path, stat, { signal });
-      if (signal.aborted) return;
-      yield { ok: true, value: payload };
+      if (!(pollIntervalMs > 0)) {
+        yield initialFrame;
+        return;
+      }
 
-      // Subscribe to live version changes while resource is held open
-      let pendingResolve = null;
-      const queue = [];
-      const stopWatch = changeFeed.watch(sid, parsed.path, (ev) => {
-        queue.push(ev);
-        if (pendingResolve) {
-          const res = pendingResolve;
-          pendingResolve = null;
-          res();
-        }
-      });
-      const onAbort = () => {
-        stopWatch();
-        if (pendingResolve) {
-          const res = pendingResolve;
-          pendingResolve = null;
-          res();
-        }
-      };
+      // Seed with the open's stat so a change before the first tick is observable.
+      let wake;
+      let pending;
+      const stopWatch = changeFeed.watch(sid, parsed.path, (event) => {
+        pending = event;
+        wake?.();
+      }, { initial: stat });
+      const onAbort = () => { stopWatch(); wake?.(); };
       signal.addEventListener('abort', onAbort, { once: true });
       try {
+        yield initialFrame;
         while (!signal.aborted) {
-          if (!queue.length) {
-            await new Promise((r) => { pendingResolve = r; });
-          }
+          if (!pending) await new Promise((resolve) => { wake = resolve; });
+          wake = null;
           if (signal.aborted) break;
-          const ev = queue.shift();
-          if (ev?.kind === 'deleted') {
+          const event = pending;
+          pending = null;
+          if (event.kind === 'deleted') {
             yield { ok: false, error: { code: 'workspace-file/not-found', message: 'File was removed' } };
-            break;
+            continue;
           }
-          if (ev?.kind === 'changed') {
-            const nextPayload = await loadFilePreviewPayload(sid, parsed.path, ev.stat, { signal });
-            if (!signal.aborted) yield { ok: true, value: nextPayload };
+          try {
+            const value = await loadFilePreviewPayload(sid, parsed.path, event.stat, { signal });
+            if (!signal.aborted) yield { ok: true, value };
+          } catch (error) {
+            if (!signal.aborted) yield { ok: false, error };
           }
         }
       } finally {
@@ -350,10 +360,10 @@ export function mountMimiResourceHost(ctx, options = {}) {
   for (const kind of ['concept', 'paper', 'task', 'device', 'connector', 'artifact', 'web']) {
     resources.register({
       protocol: kind,
-      async *open(address) {
+      async *open(address, { signal }) {
         const parsed = parseMimiResourceUri(address);
         try {
-          const data = await resolveNonFileResource(parsed);
+          const data = await resolveNonFileResource(parsed, signal);
           yield { ok: true, value: { kind, parsed, ...data } };
         } catch (err) {
           yield { ok: false, error: { code: err?.code || 'RESOURCE_UNAVAILABLE', message: err?.message || 'Unavailable' } };
@@ -407,10 +417,167 @@ export function mountMimiResourceHost(ctx, options = {}) {
     };
   }
 
-  async function resolveNonFileResource(parsed) {
+  const label = (zh, en) => tr(doc, zh, en);
+  const linkedResource = (kind, id) => ({ uri: `mimi-resource://${kind}/${encodeURIComponent(id)}`, label: id });
+
+  async function readEntityList(path, key, signal) {
+    if (typeof ctx?.http !== 'function') {
+      throw new ResourceRoutingError('RESOURCE_UNAVAILABLE', label('资源服务不可用', 'Resource service unavailable'), 503);
+    }
+    const response = await ctx.http(path, { method: 'GET', signal });
+    if (!Array.isArray(response?.[key])) {
+      throw new ResourceRoutingError('RESOURCE_RESPONSE_INVALID', label('资源服务返回了无效响应', 'Invalid response from the resource service'), 502);
+    }
+    return response;
+  }
+
+  function notFound(id) {
+    throw new ResourceRoutingError('RESOURCE_NOT_FOUND', label(`找不到资源 ${id}`, `Resource ${id} was not found`), 404);
+  }
+
+  async function resolveConcept({ id, query }, signal) {
+    const base = '/api/features/mimi_memory';
+    const scopes = query.scope ? [query.scope] : (await readEntityList(`${base}/scopes`, 'scopes', signal))
+      .scopes.filter((grant) => grant?.read === true).map((grant) => grant.scope);
+    const snapshots = await Promise.allSettled(scopes.map((scope) =>
+      readEntityList(`${base}/snapshot?${new URLSearchParams({ scope })}`, 'facts', signal)));
+    const facts = snapshots.flatMap((result) => result.status === 'fulfilled' ? result.value.facts : [])
+      .filter((fact) => fact && fact.lifecycle !== 'withdrawn');
+    let record = facts.find((fact) => fact.context_id === id);
+    if (!record) {
+      const failure = snapshots.find((result) => result.status === 'rejected');
+      if (failure) throw failure.reason;
+      const matches = facts.filter((fact) => fact.subject_key === id);
+      if (matches.length > 1) {
+        throw new ResourceRoutingError('RESOURCE_ID_AMBIGUOUS',
+          label('多个记忆范围包含此主题，请指定范围', 'This subject is present in multiple memory scopes. Specify a scope.'), 409);
+      }
+      [record] = matches;
+    }
+    if (!record) notFound(id);
+    return {
+      title: record.subject_key,
+      status: record.lifecycle,
+      summary: record.summary,
+      details: [
+        [label('记忆范围', 'Memory scope'), record.scope],
+        [label('类别', 'Domain'), record.domain],
+        [label('版本', 'Version'), record.version],
+        [label('更新时间', 'Updated'), record.updated_at],
+      ],
+      openMemory: true,
+    };
+  }
+
+  async function resolveTask({ id }, signal) {
+    const snapshot = await readEntityList('/api/features/workshop_redo/tasks', 'tasks', signal);
+    const task = snapshot.tasks.find((row) => (row?.task_id || row?.spec?.task_id) === id);
+    if (!task) notFound(id);
+    if (task.session_id) authorizeSession(ctx, task.session_id, activeSessionId);
+    const attemptId = task.attempt_id || task.current_attempt_id;
+    const attempt = snapshot.attempts?.find((row) => row?.attempt_id === attemptId);
+    const dependencies = (task.spec?.dependencies || []).map((dep) => linkedResource('task', dep));
+    const results = (task.result_links || []).map((link) => ({ uri: link.ref, label: link.ref }));
+    return {
+      title: task.spec?.goal || id,
+      status: task.state,
+      details: [
+        [label('阶段', 'Stage'), task.stage],
+        [label('执行者', 'Runner'), attempt?.runner_ref],
+        [label('尝试', 'Attempt'), attemptId],
+        [label('修订', 'Revision'), task.revision],
+        [label('验收', 'Acceptance'), task.acceptance_proof?.state],
+      ],
+      links: [...dependencies, ...results],
+    };
+  }
+
+  async function resolveDevice({ id }, signal) {
+    const state = await readEntityList('/api/features/environments', 'environments', signal);
+    const paired = state.paired_devices?.find((row) => row?.device_id === id
+      && (!row.principal || row.principal === ctx.auth?.principal)
+      && (!row.profile || row.profile === ctx.auth?.profile));
+    if (paired) {
+      return {
+        title: paired.label || id,
+        status: paired.revoked === true ? label('已撤销', 'Revoked') : label('已配对', 'Paired'),
+        details: [
+          [label('工作区', 'Workspace'), paired.workspace_id],
+          [label('设备密钥', 'Key backing'), paired.key_backing],
+          [label('上次验证', 'Last verified'), paired.last_verified_at],
+          [label('撤销原因', 'Revocation reason'), paired.revocation_reason],
+        ],
+      };
+    }
+    const env = state.environments.find((row) => row?.env_id === id);
+    if (!env) notFound(id);
+    return {
+      title: env.label || id,
+      status: env.status,
+      details: [
+        [label('类型', 'Kind'), env.kind],
+        [label('操作系统', 'OS'), env.os_name],
+        [label('架构', 'Architecture'), env.arch],
+        [label('安全层级', 'Security tier'), env.security_tier?.confidential_tier],
+        [label('当前环境', 'Active environment'), state.active_environment_id === id ? label('是', 'Yes') : null],
+      ],
+      links: env.paired_device_id ? [linkedResource('device', env.paired_device_id)] : [],
+    };
+  }
+
+  async function resolveConnector({ id }, signal) {
+    let sourceFailure;
+    let sources;
+    try {
+      ({ sources } = await readEntityList('/api/features/connections/sources', 'sources', signal));
+    } catch (error) {
+      if (signal.aborted || error?.status === 401 || error?.status === 403) throw error;
+      sourceFailure = error;
+    }
+    const source = sources?.find((row) => row?.source === id);
+    if (source) {
+      return {
+        title: source.display_name || source.source,
+        status: source.full_ready === true ? label('已授权', 'Authorized') : source.reason,
+        details: [
+          [label('上次验证', 'Last verified'), source.last_verified],
+          [label('可用性原因', 'Availability reason'), source.full_ready === true ? source.reason : null],
+          [label('授权范围', 'Activation scope'), source.activation_scope],
+          [label('下一步', 'Next action'), source.next_action],
+        ],
+        openCapabilities: true,
+      };
+    }
+    const { plugins } = await readEntityList('/api/features/plugins/status', 'plugins', signal);
+    const plugin = plugins.find((row) => row?.plugin_id === id);
+    if (!plugin) {
+      if (sourceFailure) throw sourceFailure;
+      notFound(id);
+    }
+    const grants = plugin.active_grant === true
+      ? (plugin.grants || []).filter((grant) => !grant.revoked
+        && (grant.generation == null || grant.generation === plugin.generation)
+        && (!grant.expires_at || Date.parse(grant.expires_at) > Date.now()))
+      : [];
+    return {
+      title: plugin.name || id,
+      status: plugin.runtime_state,
+      details: [
+        [label('组件状态', 'Package state'), plugin.package_state],
+        [label('运行时', 'Runtime'), plugin.runtime_kind],
+        [label('版本', 'Version'), plugin.version],
+      ],
+      scopes: [...new Set(grants.flatMap((grant) => grant.scopes || []))],
+      openCapabilities: true,
+    };
+  }
+
+  const backendResolvers = { concept: resolveConcept, task: resolveTask, device: resolveDevice, connector: resolveConnector };
+
+  async function resolveNonFileResource(parsed, signal) {
     const custom = kindResolvers.get(parsed.kind);
     if (typeof custom === 'function') {
-      return await custom(parsed, { ctx, sessionId: activeSessionId });
+      return await custom(parsed, { ctx, sessionId: activeSessionId, signal });
     }
     if (parsed.kind === 'artifact') {
       const record = artifactRegistry.get(parsed.id);
@@ -418,20 +585,10 @@ export function mountMimiResourceHost(ctx, options = {}) {
       authorizeSession(ctx, record.session_id || parsed.sessionId, activeSessionId);
       return { title: record.name || parsed.id, artifact: record };
     }
-    if (parsed.kind === 'task') {
-      const tasks = ctx?.prototype?.get?.('TASKS') || [];
-      const found = tasks.find((t) => String(t.id) === String(parsed.id));
-      return {
-        title: found?.name || `Task ${parsed.id}`,
-        task: found || { id: parsed.id, name: parsed.id, status: 'UNKNOWN' },
-      };
-    }
-    if (parsed.kind === 'concept') {
-      return {
-        title: parsed.query.title || parsed.id,
-        summary: parsed.query.summary || tr(doc, '受控知识概念卡（仅点击查看，不自动弹出）。', 'Controlled concept reference (opens only on explicit click).'),
-        source_ref: parsed.query.source_ref || null,
-      };
+    const resolve = backendResolvers[parsed.kind];
+    if (resolve) {
+      authorizeSession(ctx, parsed.sessionId, activeSessionId);
+      return resolve(parsed, signal);
     }
     if (parsed.kind === 'paper') {
       return {
@@ -441,14 +598,6 @@ export function mountMimiResourceHost(ctx, options = {}) {
         doi: parsed.query.doi || '',
         abstract: parsed.query.abstract || '',
         fileUri: parsed.query.file || null,
-      };
-    }
-    if (parsed.kind === 'device' || parsed.kind === 'connector') {
-      return {
-        title: parsed.query.title || `${parsed.kind}:${parsed.id}`,
-        status: parsed.query.status || 'UNKNOWN',
-        readOnly: true,
-        scopes: parsed.query.scopes ? parsed.query.scopes.split(',') : [],
       };
     }
     if (parsed.kind === 'web') {
@@ -470,16 +619,22 @@ export function mountMimiResourceHost(ctx, options = {}) {
     pin: (addr, sig) => resources.pin(addr, sig),
     onSurfaceChange: () => { void renderViewport(); },
   });
-  if (activeSessionId) sidebarRight.mountSession(activeSessionId);
 
   const navigator = createWorkspaceNavigator({
     filesClient,
+    changeFeed,
     doc,
+    onChange: () => {
+      const list = root?.querySelector?.('[data-dsh-navigator] .dsh-nav-list');
+      if (list) list.innerHTML = navigator.renderListHTML();
+    },
     onOpenResource: (address) => {
       navigatorOpen = false;
       void openResource(address);
     },
   });
+
+  if (activeSessionId) sidebarRight.mountSession(activeSessionId);
 
   function ensureDetailVisible(expanded) {
     if (!root) return;
@@ -504,6 +659,7 @@ export function mountMimiResourceHost(ctx, options = {}) {
   }
 
   function restoreHostPanelAndChat() {
+    const hostState = captureHostViewState(root);
     const pBody = root?.querySelector?.('#p-body');
     const pTitle = root?.querySelector?.('#p-title');
     if (panelPrevSnapshot && pBody) {
@@ -526,10 +682,7 @@ export function mountMimiResourceHost(ctx, options = {}) {
     if (typeof ctx?.prototype?.get === 'function' && typeof ctx.prototype.get('applyCalm') === 'function') {
       try { ctx.prototype.call('applyCalm'); } catch {}
     }
-    if (hostSnapshotBeforeOpen) {
-      restoreHostViewState(root, hostSnapshotBeforeOpen);
-      hostSnapshotBeforeOpen = null;
-    }
+    restoreHostViewState(root, hostState);
   }
 
   function decodeBase64ToBytes(b64) {
@@ -583,11 +736,12 @@ export function mountMimiResourceHost(ctx, options = {}) {
         viewMode: currentPreviewState.viewMode,
         page: currentPreviewState.page,
         zoom: currentPreviewState.zoom,
+        fitScale: currentPreviewState.fitScale,
         wrap: currentPreviewState.wrap,
         sheetIndex: currentPreviewState.sheetIndex,
       });
     }
-    if (value.kind === 'task') {
+    if (value.kind === 'task' && value.task) {
       const t = value.task || {};
       return Promise.resolve({
         category: 'task',
@@ -618,6 +772,23 @@ export function mountMimiResourceHost(ctx, options = {}) {
         dispose: () => {},
       });
     }
+    const details = (value.details || []).filter(([, val]) =>
+      (typeof val === 'string' && val.trim()) || typeof val === 'number');
+    const links = (value.links || []).filter(({ uri }) => typeof uri === 'string' && uri).map(({ uri, label }) => {
+      if (isSafeWebUrl(uri)) return `<a class="dsh-btn-sm" href="${e(uri)}">${e(label)}</a>`;
+      try {
+        parseMimiResourceUri(uri);
+        return `<button type="button" class="dsh-btn-sm" data-mimi-resource="${e(uri)}">${e(label)}</button>`;
+      } catch {
+        return `<span class="dsh-pill">${e(label)}</span>`;
+      }
+    });
+    if (value.openMemory && ctx?.dispatch) {
+      links.push(`<button type="button" class="dsh-btn-sm" data-dsh-act="open-memory">${e(label('记忆管理', 'Memory management'))}</button>`);
+    }
+    if (value.openCapabilities) {
+      links.push(`<button type="button" class="dsh-btn-sm" data-open-capabilities>${e(label('能力中心', 'Capability Center'))}</button>`);
+    }
     return Promise.resolve({
       category: value.kind,
       html:
@@ -625,7 +796,9 @@ export function mountMimiResourceHost(ctx, options = {}) {
         `<h4>${e(value.title || value.kind)}</h4>` +
         (value.status ? `<div class="dsh-meta-row"><span class="dsh-pill">${e(value.status)}</span></div>` : '') +
         (value.summary ? `<p>${e(value.summary)}</p>` : '') +
+        (details.length ? `<dl class="dsh-entity-details">${details.map(([key, val]) => `<dt>${e(key)}</dt><dd>${e(val)}</dd>`).join('')}</dl>` : '') +
         (Array.isArray(value.scopes) && value.scopes.length ? `<div class="dsh-meta-row">${value.scopes.map((s) => `<span class="dsh-pill">${e(s)}</span>`).join('')}</div>` : '') +
+        (links.length ? `<div class="dsh-entity-links">${links.join('')}</div>` : '') +
         `</div>`,
       mount: () => () => {},
       dispose: () => {},
@@ -646,6 +819,10 @@ export function mountMimiResourceHost(ctx, options = {}) {
     const activeTab = sidebarRight.active(sessionId);
 
     if (!expanded || !activeTab) {
+      navigator.setVisible(false);
+      currentTabUnsub?.();
+      currentTabUnsub = null;
+      currentTabAddress = null;
       currentPreviewCleanup?.();
       currentPreviewCleanup = null;
       restoreHostPanelAndChat();
@@ -661,13 +838,26 @@ export function mountMimiResourceHost(ctx, options = {}) {
         hadCalm: root.classList?.contains('calm') ?? false,
       };
     }
-    ensureDetailVisible(true);
     if (pTitle) pTitle.textContent = activeTab.title || tr(doc, '资源预览', 'Resource preview');
 
     const occ = sidebarRight.tabDomain.occurrence(sessionId, activeTab.id);
     const nav = occ?.navigation.getSnapshot();
     const address = nav?.address || activeTab.contentId;
-    const snap = resources.source(address).getSnapshot();
+    const source = resources.source(address);
+    if (currentTabAddress !== address) {
+      currentTabUnsub?.();
+      currentTabAddress = address;
+      currentTabUnsub = source.subscribe(() => { void renderViewport(); });
+    }
+    if (previewAddress !== address) {
+      previewAddress = address;
+      currentPreviewState = { ...initialPreviewState, fullscreen: currentPreviewState.fullscreen };
+    }
+    navigator.setVisible(navigatorOpen);
+    if (navigatorOpen && navigator.getState().sessionId !== sessionId) {
+      void navigator.openSession(sessionId);
+    }
+    const snap = source.getSnapshot();
 
     const tabsHtml =
       `<div class="dsh-tab-strip" role="tablist">${tabs
@@ -704,6 +894,7 @@ export function mountMimiResourceHost(ctx, options = {}) {
           viewMode: currentPreviewState.viewMode,
           page: currentPreviewState.page,
           zoom: currentPreviewState.zoom,
+          fitScale: currentPreviewState.fitScale,
           line: nav?.params?.line ?? null,
           anchor: nav?.params?.anchor ?? null,
           wrap: currentPreviewState.wrap,
@@ -754,6 +945,8 @@ export function mountMimiResourceHost(ctx, options = {}) {
     currentPreviewCleanup?.();
     currentPreviewCleanup = null;
 
+    const hostState = captureHostViewState(root);
+    ensureDetailVisible(true);
     pBody.innerHTML =
       `<section class="dsh-viewport" data-dsh-viewport data-dsh-address="${e(address)}" data-dsh-version="${e(snap.value?.version || '')}">` +
       tabsHtml +
@@ -768,10 +961,7 @@ export function mountMimiResourceHost(ctx, options = {}) {
       try { rendered?.dispose?.(); } catch {}
     };
 
-    // Preserve chat scrollTop / draft state when opening or switching tabs
-    if (hostSnapshotBeforeOpen) {
-      restoreHostViewState(root, hostSnapshotBeforeOpen);
-    }
+    restoreHostViewState(root, hostState);
   }
 
   async function openResource(rawUri, opts = {}) {
@@ -783,24 +973,16 @@ export function mountMimiResourceHost(ctx, options = {}) {
     if (sid && sidebarRight.mounted.getSnapshot() !== sid) {
       sidebarRight.mountSession(sid);
     }
-    if (!hostSnapshotBeforeOpen) {
-      hostSnapshotBeforeOpen = captureHostViewState(root);
-    }
-    currentPreviewState = {
-      ...currentPreviewState,
-      viewMode: opts.viewMode || null,
-      page: 1,
-      sheetIndex: 0,
-    };
     const canonicalUri = parsed.kind === 'file' && parsed.scope === 'session'
       ? sessionFileAddress(sid, parsed.path)
       : targetUri;
-
-    currentTabUnsub?.();
-    const source = resources.source(canonicalUri);
-    currentTabUnsub = source.subscribe(() => {
-      void renderViewport();
-    });
+    previewAddress = canonicalUri;
+    currentPreviewState = {
+      ...initialPreviewState,
+      fullscreen: currentPreviewState.fullscreen,
+      wrap: currentPreviewState.wrap,
+      viewMode: opts.viewMode || null,
+    };
 
     const tabId = sidebarRight.openResource(canonicalUri, {
       sessionId: sid,
@@ -860,6 +1042,14 @@ export function mountMimiResourceHost(ctx, options = {}) {
       else if (act === 'set-mode') { currentPreviewState.viewMode = actBtn.dataset.mode; void renderViewport(); }
       else if (act === 'toggle-wrap') { currentPreviewState.wrap = !currentPreviewState.wrap; void renderViewport(); }
       else if (act === 'fullscreen') { currentPreviewState.fullscreen = !currentPreviewState.fullscreen; void renderViewport(); }
+      else if (act === 'pdf-actual-size' || act === 'pdf-fit-width') {
+        currentPreviewState.zoom = act === 'pdf-actual-size' ? 100 : null;
+        currentPreviewState.fitScale = 100;
+        void renderViewport();
+      }
+      else if (act === 'open-memory') {
+        void closeAll().then(() => ctx.dispatch('memory')).catch((err) => ctx?.ui?.toast?.(err.message));
+      }
       else if (act === 'quicklook' && address) triggerQuickLook(address);
       else if (act === 'open-mimi-browser' && isSafeWebUrl(actBtn.dataset.url)) {
         ctx?.emit?.('browser:action-receipt', {
@@ -870,11 +1060,7 @@ export function mountMimiResourceHost(ctx, options = {}) {
       }
       else if (act === 'toggle-nav') {
         navigatorOpen = !navigatorOpen;
-        if (navigatorOpen && activeSessionId) {
-          void navigator.openSession(activeSessionId).then(() => renderViewport());
-        } else {
-          void renderViewport();
-        }
+        void renderViewport();
       }
       return;
     }
@@ -889,7 +1075,12 @@ export function mountMimiResourceHost(ctx, options = {}) {
     const zoomBtn = target.closest('[data-dsh-zoom-delta]');
     if (zoomBtn) {
       const delta = Number.parseInt(zoomBtn.dataset.dshZoomDelta, 10) || 0;
-      currentPreviewState.zoom = Math.max(50, Math.min(300, currentPreviewState.zoom + delta));
+      if (currentPreviewState.zoom == null && zoomBtn.closest('[data-dsh-doc-body]')
+        ?.querySelector('[data-dsh-pdf-frame-wrap]')) {
+        currentPreviewState.fitScale = Math.max(25, Math.min(300, currentPreviewState.fitScale + delta));
+      } else {
+        currentPreviewState.zoom = Math.max(50, Math.min(300, (currentPreviewState.zoom ?? 100) + delta));
+      }
       void renderViewport();
       return;
     }
@@ -1024,6 +1215,7 @@ export function mountMimiResourceHost(ctx, options = {}) {
     for (const fn of unsubs) {
       try { fn?.(); } catch {}
     }
+    navigator.setVisible(false);
     changeFeed.dispose();
     resources.dispose();
     if (key) controllersByRuntime.delete(key);

@@ -63,6 +63,10 @@ const copy={
  generation:['代际','Generation'],
  modeNormal:['普通模式 (15fps)','Normal (15fps)'],
  modePerf:['性能模式 (60fps)','Performance (60fps)'],
+ expand:['放大视图','Expand'],
+ restore:['还原视图','Restore'],
+ fullscreen:['全屏','Fullscreen'],
+ exitFullscreen:['退出全屏','Exit fullscreen'],
  transportClosed:['未连接','Disconnected'],
  transportConnecting:['正在建立 Selkies WebRTC…','Connecting Selkies WebRTC…'],
  transportWebrtc:['Selkies WebRTC 连续流','Selkies WebRTC Live'],
@@ -85,13 +89,24 @@ export function mountBrowser(root,{port,onControlChange=null,pointerOptions={}})
  const doc=root.ownerDocument,win=doc.defaultView;
  let disposed=false,epoch=0,state=null,viewport=null,url=null,timer=null,autoRefreshTimer=null,frameInFlight=false,busy=false,moreOpen=false;
  let transportMode='closed',streamMode=pointerOptions.streamMode==='performance'?'performance':'normal';
+ const defaultCaptureIntervalMs=m=>m==='performance'?55:180;
  let rtcPc=null,rtcDc=null,rtcPeerId=null,dcSeq=0,dcInputCount=0,dcTelemetryCount=0,pngFrameFetchCount=0;
- let rtcMeta={streamId:null,codec:null,mode:streamMode,targetFps:streamMode==='performance'?60:15,keyframeSeq:1,frameSeq:0,viewportKind:'wpe_browser_viewport',privacyRedacted:false};
+ let expandMode='inline';
+ let savedRootStyle=null;
+ let rtcMeta={
+  streamId:null,codec:null,mode:streamMode,targetFps:streamMode==='performance'?60:15,
+  keyframeSeq:1,frameSeq:0,viewportKind:'wpe_browser_viewport',privacyRedacted:false,
+  pipelineKind:'wpe_capture_aiortc_webrtc',isNativeGstreamerSelkies:false,
+  captureIntervalMs:defaultCaptureIntervalMs(streamMode),
+  totalFramesEmitted:0,uniqueVisualFrames:0,duplicateFrames:0,duplicateFrameRatio:0,
+  effectiveVisualUpdateFps:0,privacySlateFrames:0,privacyFrameLeakCount:0,
+  lastInputToVisualChangeMs:null,
+ };
  let pointerDownInfo=null,lastMoveSentAt=0;
  const settleTimers=new Set();
  const autoRefreshMs=pointerOptions.autoRefreshMs===0?0:(Number(pointerOptions.autoRefreshMs)>0?Number(pointerOptions.autoRefreshMs):2000);
  const heading=doc.createElement('p'),open=doc.createElement('button'),close=doc.createElement('button'),refresh=doc.createElement('button'),take=doc.createElement('button'),release=doc.createElement('button'),check=doc.createElement('button'),input=doc.createElement('input'),key=doc.createElement('button'),img=doc.createElement('img'),more=doc.createElement('button');
- const video=doc.createElement('video'),transportBadge=doc.createElement('span'),modeBtn=doc.createElement('button');
+ const video=doc.createElement('video'),transportBadge=doc.createElement('span'),modeBtn=doc.createElement('button'),expandBtn=doc.createElement('button'),fullscreenBtn=doc.createElement('button');
  const t=translator(copy,doc);let currentMessage='',currentDetail='';
  heading.className='brw-heading';
  open.type='button';open.className='brw-btn-open';
@@ -108,14 +123,17 @@ export function mountBrowser(root,{port,onControlChange=null,pointerOptions={}})
  video.setAttribute('autoplay','');video.setAttribute('muted','');video.setAttribute('playsinline','');
  transportBadge.className='brw-transport-badge';transportBadge.setAttribute('role','status');
  modeBtn.type='button';modeBtn.className='brw-btn-mode';
+ expandBtn.type='button';expandBtn.className='brw-btn-expand';expandBtn.setAttribute('aria-pressed','false');
+ fullscreenBtn.type='button';fullscreenBtn.className='brw-btn-fullscreen';fullscreenBtn.setAttribute('aria-pressed','false');
  root.classList?.add('brw-preview-root');
  const setRootData=(k,v)=>{if(root.dataset)root.dataset[k]=v;else root.setAttribute?.(`data-${k.replace(/[A-Z]/g,m=>'-'+m.toLowerCase())}`,v);};
  setRootData('brwMore','false');
  setRootData('brwTransport','closed');
- // Strictly preserve root.children[0..11] DOM order (WP-1E test invariant).
+ setRootData('brwExpandMode','inline');
+ // Strictly preserve root.children[0..14] DOM order (WP-1E & Selkies test invariants).
  root.append(heading,open,close,refresh,take,release,check,input,key,img);
  const pointerOverlay=mountPointerOverlay({root,img,win,doc,...pointerOptions});
- root.append(more,video,transportBadge,modeBtn);
+ root.append(more,video,transportBadge,modeBtn,expandBtn,fullscreenBtn);
  root.__mimiPointerOverlay=pointerOverlay;
  const onImgLoad=()=>pointerOverlay.syncBounds();
  const onVideoResize=()=>pointerOverlay.syncBounds();
@@ -125,11 +143,117 @@ export function mountBrowser(root,{port,onControlChange=null,pointerOptions={}})
  const canUseWebRTC=()=>!pointerOptions.disableWebRTC && typeof win?.RTCPeerConnection==='function' && typeof port?.streamOffer==='function';
  const notifyControl=next=>{if(typeof onControlChange==='function'){try{onControlChange(next?{control:next.control,status:next.status,generation:next.generation,human_takeover_active:next.control!=='agent'}:{control:'agent',status:'closed',generation:null,human_takeover_active:false})}catch{}}};
  let pointerFrameFence=null,pointerFeed=null;
+ function drawExpandControls(){
+  expandBtn.textContent=expandMode==='expanded'?t('restore'):t('expand');
+  expandBtn.setAttribute('aria-pressed',expandMode==='expanded'?'true':'false');
+  fullscreenBtn.textContent=expandMode==='fullscreen'?t('exitFullscreen'):t('fullscreen');
+  fullscreenBtn.setAttribute('aria-pressed',expandMode==='fullscreen'?'true':'false');
+  setRootData('brwExpandMode',expandMode);
+  root.classList?.toggle?.('brw-expanded',expandMode==='expanded');
+  root.classList?.toggle?.('brw-fullscreen',expandMode==='fullscreen');
+ }
+ function applyRootExpandStyle(mode){
+  if(!root.style)return;
+  const keys=['position','inset','top','left','right','bottom','width','height','maxWidth','maxHeight','zIndex','background','padding','borderRadius','boxShadow','overflow','boxSizing'];
+  if(mode==='inline'){
+   if(savedRootStyle){
+    for(const k of keys)root.style[k]=savedRootStyle[k]??'';
+    savedRootStyle=null;
+   }
+   video.style.maxHeight='';
+   video.style.width='';
+   img.style.maxHeight='';
+   return;
+  }
+  if(!savedRootStyle){
+   savedRootStyle={};
+   for(const k of keys)savedRootStyle[k]=root.style[k]??'';
+  }
+  const isFull=mode==='fullscreen';
+  Object.assign(root.style,{
+   position:'fixed',
+   top:isFull?'0px':'16px',
+   left:isFull?'0px':'16px',
+   right:isFull?'0px':'16px',
+   bottom:isFull?'0px':'16px',
+   width:isFull?'100vw':'auto',
+   height:isFull?'100vh':'auto',
+   maxWidth:'none',
+   maxHeight:'none',
+   zIndex:isFull?'10000':'9999',
+   background:'var(--sheet, var(--page, #111214))',
+   padding:isFull?'12px':'16px',
+   borderRadius:isFull?'0px':'20px',
+   boxShadow:isFull?'none':'0 24px 64px rgba(0,0,0,0.42)',
+   overflow:'auto',
+   boxSizing:'border-box',
+  });
+  video.style.width='100%';
+  video.style.maxHeight=isFull?'calc(100vh - 96px)':'calc(100vh - 128px)';
+  img.style.maxHeight=isFull?'calc(100vh - 96px)':'calc(100vh - 128px)';
+ }
+ function syncPreviewAfterLayout(){
+  pointerOverlay.syncBounds();
+  if(transportMode==='selkies-webrtc')void video.play?.().catch?.(()=>{});
+  if(typeof win?.requestAnimationFrame==='function'){
+   win.requestAnimationFrame(()=>{if(!disposed)pointerOverlay.syncBounds();});
+  }
+ }
+ function setExpandMode(nextMode){
+  if(disposed)return expandMode;
+  const target=nextMode==='fullscreen'?'fullscreen':(nextMode==='expanded'?'expanded':'inline');
+  if(expandMode==='fullscreen'&&target!=='fullscreen'&&doc?.fullscreenElement===root){
+   try{void doc.exitFullscreen?.()?.catch?.(()=>{});}catch{}
+  }
+  expandMode=target;
+  applyRootExpandStyle(expandMode);
+  drawExpandControls();
+  syncPreviewAfterLayout();
+  return expandMode;
+ }
+ async function toggleFullscreen(){
+  if(disposed)return expandMode;
+  if(expandMode==='fullscreen'||doc?.fullscreenElement===root){
+   if(doc?.fullscreenElement===root){
+    try{await doc.exitFullscreen?.();}catch{}
+   }
+   return setExpandMode('inline');
+  }
+  setExpandMode('fullscreen');
+  if(typeof root.requestFullscreen==='function'){
+   try{await root.requestFullscreen();}catch{}
+   syncPreviewAfterLayout();
+  }
+  return expandMode;
+ }
+ const onFullscreenChange=()=>{
+  if(disposed)return;
+  if(doc?.fullscreenElement===root){
+   expandMode='fullscreen';
+   applyRootExpandStyle('fullscreen');
+   drawExpandControls();
+   syncPreviewAfterLayout();
+  }else if(expandMode==='fullscreen'&&!doc?.fullscreenElement){
+   expandMode='inline';
+   applyRootExpandStyle('inline');
+   drawExpandControls();
+   syncPreviewAfterLayout();
+  }
+ };
+ const onExpandKeydown=ev=>{
+  if(disposed||ev?.key!=='Escape'||expandMode==='inline')return;
+  ev.preventDefault?.();
+  ev.stopPropagation?.();
+  setExpandMode('inline');
+ };
+ doc.addEventListener?.('fullscreenchange',onFullscreenChange);
+ doc.addEventListener?.('keydown',onExpandKeydown,true);
  function drawTransportBadge(){
   if(transportMode==='selkies-webrtc'){
    const codec=rtcMeta.codec||'VP8';
    const fps=rtcMeta.targetFps||(streamMode==='performance'?60:15);
-   transportBadge.textContent=`${t('transportWebrtc')} · ${codec} · ${fps}fps`;
+   const intervalMs=rtcMeta.captureIntervalMs||defaultCaptureIntervalMs(streamMode);
+   transportBadge.textContent=`${t('transportWebrtc')} · ${codec} · ${fps}fps (${intervalMs}ms)`;
   }else if(transportMode==='connecting'){
    transportBadge.textContent=t('transportConnecting');
   }else if(transportMode==='png-polling'){
@@ -140,6 +264,7 @@ export function mountBrowser(root,{port,onControlChange=null,pointerOptions={}})
   transportBadge.setAttribute('data-brw-transport',transportMode);
   modeBtn.textContent=streamMode==='performance'?t('modePerf'):t('modeNormal');
   modeBtn.disabled=!state||busy||state.status!=='confirmed';
+  drawExpandControls();
  }
  function setTransport(nextTransport){
   transportMode=nextTransport;
@@ -227,15 +352,27 @@ export function mountBrowser(root,{port,onControlChange=null,pointerOptions={}})
       const msg=JSON.parse(typeof ev.data==='string'?ev.data:'');
       if(msg?.type==='telemetry'){
        dcTelemetryCount++;
+       const nextMode=msg.mode||rtcMeta.mode;
        rtcMeta={
         streamId:msg.stream_id||rtcMeta.streamId,
         codec:msg.codec||rtcMeta.codec,
-        mode:msg.mode||rtcMeta.mode,
+        mode:nextMode,
         targetFps:Number(msg.target_fps)||rtcMeta.targetFps,
         keyframeSeq:Number(msg.keyframe_seq)||rtcMeta.keyframeSeq,
         frameSeq:Number(msg.frame_seq)||rtcMeta.frameSeq,
         viewportKind:msg.viewport_kind||rtcMeta.viewportKind,
         privacyRedacted:Boolean(msg.privacy_redacted),
+        pipelineKind:typeof msg.pipeline_kind==='string'&&msg.pipeline_kind?msg.pipeline_kind:rtcMeta.pipelineKind,
+        isNativeGstreamerSelkies:typeof msg.is_native_gstreamer_selkies==='boolean'?msg.is_native_gstreamer_selkies:rtcMeta.isNativeGstreamerSelkies,
+        captureIntervalMs:Number.isFinite(Number(msg.capture_interval_ms))?Number(msg.capture_interval_ms):defaultCaptureIntervalMs(nextMode),
+        totalFramesEmitted:Number.isFinite(Number(msg.total_frames_emitted))?Number(msg.total_frames_emitted):(Number.isFinite(Number(msg.encoded_frames))?Number(msg.encoded_frames):rtcMeta.totalFramesEmitted),
+        uniqueVisualFrames:Number.isFinite(Number(msg.unique_visual_frames))?Number(msg.unique_visual_frames):rtcMeta.uniqueVisualFrames,
+        duplicateFrames:Number.isFinite(Number(msg.duplicate_frames))?Number(msg.duplicate_frames):rtcMeta.duplicateFrames,
+        duplicateFrameRatio:Number.isFinite(Number(msg.duplicate_frame_ratio))?Number(msg.duplicate_frame_ratio):rtcMeta.duplicateFrameRatio,
+        effectiveVisualUpdateFps:Number.isFinite(Number(msg.effective_visual_update_fps))?Number(msg.effective_visual_update_fps):rtcMeta.effectiveVisualUpdateFps,
+        privacySlateFrames:Number.isFinite(Number(msg.privacy_slate_frames))?Number(msg.privacy_slate_frames):rtcMeta.privacySlateFrames,
+        privacyFrameLeakCount:Number.isFinite(Number(msg.privacy_frame_leak_count))?Number(msg.privacy_frame_leak_count):rtcMeta.privacyFrameLeakCount,
+        lastInputToVisualChangeMs:msg.last_input_to_visual_change_ms===null||msg.last_input_to_visual_change_ms===undefined?rtcMeta.lastInputToVisualChangeMs:(Number.isFinite(Number(msg.last_input_to_visual_change_ms))?Number(msg.last_input_to_visual_change_ms):rtcMeta.lastInputToVisualChangeMs),
        };
        if(msg.mode==='normal'||msg.mode==='performance')streamMode=msg.mode;
        drawTransportBadge();
@@ -285,15 +422,27 @@ export function mountBrowser(root,{port,onControlChange=null,pointerOptions={}})
     stopWebRTC(false);return false;
    }
    rtcPeerId=ans.peer_id;
+   const ansMode=ans.mode||streamMode;
    rtcMeta={
     streamId:ans.stream_id||null,
     codec:ans.codec||'VP8',
-    mode:ans.mode||streamMode,
-    targetFps:Number(ans.target_fps)||(streamMode==='performance'?60:15),
+    mode:ansMode,
+    targetFps:Number(ans.target_fps)||(ansMode==='performance'?60:15),
     keyframeSeq:1,
     frameSeq:0,
     viewportKind:ans.viewport_kind||'wpe_browser_viewport',
     privacyRedacted:false,
+    pipelineKind:typeof ans.pipeline_kind==='string'&&ans.pipeline_kind?ans.pipeline_kind:'wpe_capture_aiortc_webrtc',
+    isNativeGstreamerSelkies:typeof ans.is_native_gstreamer_selkies==='boolean'?ans.is_native_gstreamer_selkies:false,
+    captureIntervalMs:Number.isFinite(Number(ans.capture_interval_ms))?Number(ans.capture_interval_ms):defaultCaptureIntervalMs(ansMode),
+    totalFramesEmitted:0,
+    uniqueVisualFrames:0,
+    duplicateFrames:0,
+    duplicateFrameRatio:0,
+    effectiveVisualUpdateFps:0,
+    privacySlateFrames:0,
+    privacyFrameLeakCount:0,
+    lastInputToVisualChangeMs:null,
    };
    await pc.setRemoteDescription({type:ans.type||'answer',sdp:ans.sdp});
    const gotVideo=await waitForFirstVideoFrame(token,pc,4500);
@@ -315,6 +464,7 @@ export function mountBrowser(root,{port,onControlChange=null,pointerOptions={}})
   streamMode=target;
   rtcMeta.mode=target;
   rtcMeta.targetFps=target==='performance'?60:15;
+  rtcMeta.captureIntervalMs=defaultCaptureIntervalMs(target);
   drawTransportBadge();
   if(!state||state.status!=='confirmed')return {mode:target};
   if(typeof port?.streamMode==='function'){
@@ -323,6 +473,7 @@ export function mountBrowser(root,{port,onControlChange=null,pointerOptions={}})
     if(res&&typeof res==='object'){
      rtcMeta.mode=res.mode||target;
      rtcMeta.targetFps=Number(res.target_fps)||(target==='performance'?60:15);
+     rtcMeta.captureIntervalMs=Number.isFinite(Number(res.capture_interval_ms))?Number(res.capture_interval_ms):defaultCaptureIntervalMs(rtcMeta.mode);
      if(Number.isFinite(Number(res.keyframe_seq)))rtcMeta.keyframeSeq=Number(res.keyframe_seq);
      if(res.codec)rtcMeta.codec=res.codec;
      streamMode=rtcMeta.mode;
@@ -465,8 +616,17 @@ export function mountBrowser(root,{port,onControlChange=null,pointerOptions={}})
  open.addEventListener('click',()=>{void triggerOpen();});
  root.__mimiBrowserOpen=triggerOpen;
  root.__mimiBrowserSetStreamMode=setStreamMode;
+ root.__mimiBrowserSetExpandMode=setExpandMode;
+ root.__mimiBrowserToggleExpand=()=>setExpandMode(expandMode==='expanded'?'inline':'expanded');
+ root.__mimiBrowserToggleFullscreen=toggleFullscreen;
  root.__mimiSelkiesDiagnostics=()=>({
   transport:transportMode,
+  pipeline_kind:rtcMeta.pipelineKind,
+  pipelineKind:rtcMeta.pipelineKind,
+  is_native_gstreamer_selkies:rtcMeta.isNativeGstreamerSelkies,
+  isNativeGstreamerSelkies:rtcMeta.isNativeGstreamerSelkies,
+  capture_interval_ms:rtcMeta.captureIntervalMs,
+  captureIntervalMs:rtcMeta.captureIntervalMs,
   peerId:rtcPeerId,
   streamId:rtcMeta.streamId,
   mode:streamMode,
@@ -476,6 +636,25 @@ export function mountBrowser(root,{port,onControlChange=null,pointerOptions={}})
   frameSeq:rtcMeta.frameSeq,
   viewportKind:rtcMeta.viewportKind,
   privacyRedacted:rtcMeta.privacyRedacted,
+  privacy_redacted:rtcMeta.privacyRedacted,
+  total_frames_emitted:rtcMeta.totalFramesEmitted,
+  totalFramesEmitted:rtcMeta.totalFramesEmitted,
+  unique_visual_frames:rtcMeta.uniqueVisualFrames,
+  uniqueVisualFrames:rtcMeta.uniqueVisualFrames,
+  duplicate_frames:rtcMeta.duplicateFrames,
+  duplicateFrames:rtcMeta.duplicateFrames,
+  duplicate_frame_ratio:rtcMeta.duplicateFrameRatio,
+  duplicateFrameRatio:rtcMeta.duplicateFrameRatio,
+  effective_visual_update_fps:rtcMeta.effectiveVisualUpdateFps,
+  effectiveVisualUpdateFps:rtcMeta.effectiveVisualUpdateFps,
+  privacy_slate_frames:rtcMeta.privacySlateFrames,
+  privacySlateFrames:rtcMeta.privacySlateFrames,
+  privacy_frame_leak_count:rtcMeta.privacyFrameLeakCount,
+  privacyFrameLeakCount:rtcMeta.privacyFrameLeakCount,
+  last_input_to_visual_change_ms:rtcMeta.lastInputToVisualChangeMs,
+  lastInputToVisualChangeMs:rtcMeta.lastInputToVisualChangeMs,
+  expandMode,
+  isFullscreen:expandMode==='fullscreen',
   pcConnectionState:rtcPc?.connectionState||null,
   iceConnectionState:rtcPc?.iceConnectionState||null,
   dcState:rtcDc?.readyState||null,
@@ -501,6 +680,8 @@ export function mountBrowser(root,{port,onControlChange=null,pointerOptions={}})
  };
  more.addEventListener('click',()=>{if(disposed)return;moreOpen=!moreOpen;setRootData('brwMore',moreOpen?'true':'false');more.setAttribute('aria-expanded',moreOpen?'true':'false');});
  modeBtn.addEventListener('click',()=>{if(!state||busy||disposed||state.status!=='confirmed')return;void setStreamMode(streamMode==='performance'?'normal':'performance');});
+ expandBtn.addEventListener('click',()=>{if(disposed)return;setExpandMode(expandMode==='expanded'?'inline':'expanded');});
+ fullscreenBtn.addEventListener('click',()=>{if(disposed)return;void toggleFullscreen();});
  close.addEventListener('click',stop);
  refresh.addEventListener('click',()=>{
   if(transportMode==='selkies-webrtc'&&rtcDc?.readyState==='open'&&state?.status==='confirmed'){
@@ -570,8 +751,10 @@ export function mountBrowser(root,{port,onControlChange=null,pointerOptions={}})
   sendInput(mapped,{confirmFallback:true});
  });
  onLanguage();
- const dispose=()=>{if(disposed)return;doc.removeEventListener?.('mimi:language',onLanguage);img.removeEventListener?.('load',onImgLoad);video.removeEventListener?.('loadedmetadata',onVideoResize);video.removeEventListener?.('resize',onVideoResize);stop();pointerOverlay.destroy();delete root.__mimiPointerOverlay;delete root.__mimiBrowserOpen;delete root.__mimiBrowserSetStreamMode;delete root.__mimiSelkiesDiagnostics;delete root.__mimiSelkiesStats;disposed=true;root.replaceChildren()};
+ const dispose=()=>{if(disposed)return;if(expandMode!=='inline')setExpandMode('inline');doc.removeEventListener?.('mimi:language',onLanguage);doc.removeEventListener?.('fullscreenchange',onFullscreenChange);doc.removeEventListener?.('keydown',onExpandKeydown,true);img.removeEventListener?.('load',onImgLoad);video.removeEventListener?.('loadedmetadata',onVideoResize);video.removeEventListener?.('resize',onVideoResize);stop();pointerOverlay.destroy();delete root.__mimiPointerOverlay;delete root.__mimiBrowserOpen;delete root.__mimiBrowserSetStreamMode;delete root.__mimiBrowserSetExpandMode;delete root.__mimiBrowserToggleExpand;delete root.__mimiBrowserToggleFullscreen;delete root.__mimiSelkiesDiagnostics;delete root.__mimiSelkiesStats;disposed=true;root.replaceChildren()};
  dispose.open=triggerOpen;
  dispose.setStreamMode=setStreamMode;
+ dispose.setExpandMode=setExpandMode;
+ dispose.toggleFullscreen=toggleFullscreen;
  return dispose;
 }

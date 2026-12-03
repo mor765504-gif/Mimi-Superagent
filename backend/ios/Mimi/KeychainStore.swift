@@ -6,9 +6,15 @@ enum KeychainError: Error {
     case encodingFailed
 }
 
+protocol SessionCredentialStore {
+    func set(_ value: String, forKey account: String) throws
+    func get(forKey account: String) -> String?
+    func delete(forKey account: String)
+}
+
 /// Secure Keychain storage for Mimi iOS remote session tokens and device identity.
 /// Tokens are never stored in UserDefaults, WebStorage, or logs.
-final class KeychainStore {
+final class KeychainStore: SessionCredentialStore {
     private let service: String
 
     init(service: String = "com.mimi.ios.session") {

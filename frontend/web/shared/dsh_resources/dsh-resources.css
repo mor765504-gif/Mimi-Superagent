@@ -341,6 +341,52 @@
   background: #ffffff;
 }
 
+.dsh-pdf-frame-wrap {
+  overflow-x: auto;
+}
+
+.dsh-pdf-frame {
+  display: block;
+  box-sizing: border-box;
+  width: var(--dsh-pdf-width, 100%);
+}
+
+.dsh-pdf-zoom {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.dsh-pdf-selectable {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.dsh-entity-card {
+  overflow-wrap: anywhere;
+}
+
+.dsh-entity-details {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 4px 10px;
+}
+
+.dsh-entity-details dt {
+  color: var(--ink-2, #4a5568);
+}
+
+.dsh-entity-details dd {
+  margin: 0;
+}
+
+.dsh-entity-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
 .dsh-pdf-text-shell {
   margin-top: 8px;
   padding: 10px;

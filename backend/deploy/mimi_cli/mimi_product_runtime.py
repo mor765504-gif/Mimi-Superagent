@@ -157,6 +157,69 @@ def project_orchestration_config(projection, workspace, config=None):
     return projection
 
 
+def project_continuous_learning_config(projection, config=None):
+    """Project explicit MGRS 0.2 local_continuous_learning toggle to native Hermes config keys.
+
+    Maps directly onto pinned Hermes native keys (no parallel learning engine):
+      - auxiliary.background_review.enabled
+      - auxiliary.background_review.defer (default "auto")
+      - curator.enabled
+      - skills.creation_nudge_interval
+
+    Keeps Hermes native `skills` toolset (`skills_list` / `skill_view` / `skill_manage`,
+    constrained by `guard_skill_write` for P6 immutability) enabled on `api_server`
+    without widening top-level `toolsets` or granting any new permissions.
+    """
+    if not isinstance(projection, dict):
+        raise ValueError('native_config_object_required')
+    from .mimi_onboarding import normalize_local_continuous_learning_config
+    raw = config.get('local_continuous_learning') if isinstance(config, dict) else None
+    policy = normalize_local_continuous_learning_config(raw)
+
+    auxiliary = projection.get('auxiliary')
+    if auxiliary is None:
+        auxiliary = {}
+        projection['auxiliary'] = auxiliary
+    if not isinstance(auxiliary, dict):
+        raise ValueError('native_auxiliary_object_required')
+    bg_review = auxiliary.get('background_review')
+    if bg_review is None:
+        bg_review = {}
+        auxiliary['background_review'] = bg_review
+    if not isinstance(bg_review, dict):
+        raise ValueError('native_background_review_object_required')
+    bg_review['enabled'] = bool(policy['enabled'])
+    bg_review['defer'] = policy['defer']
+
+    curator = projection.get('curator')
+    if curator is None:
+        curator = {}
+        projection['curator'] = curator
+    if not isinstance(curator, dict):
+        raise ValueError('native_curator_object_required')
+    curator['enabled'] = bool(policy['curator_enabled'])
+
+    skills = projection.get('skills')
+    if skills is None:
+        skills = {}
+        projection['skills'] = skills
+    if not isinstance(skills, dict):
+        raise ValueError('native_skills_object_required')
+    skills['creation_nudge_interval'] = int(policy['creation_nudge_interval'])
+
+    platform_toolsets = projection.get('platform_toolsets')
+    if platform_toolsets is not None:
+        if not isinstance(platform_toolsets, dict):
+            raise ValueError('native_platform_toolsets_object_required')
+        api_server = platform_toolsets.get('api_server')
+        if api_server is not None:
+            if not isinstance(api_server, list):
+                raise ValueError('native_api_server_toolsets_list_required')
+            if 'skills' not in api_server:
+                api_server.append('skills')
+    return projection
+
+
 def seed_codex_oauth_default_role(v18_state_root: Path, *, codex_auth_path: Path | None = None):
     """Seed Codex OAuth (gpt-6.2-sol, reasoning_effort=high) onto coordinator when ready and unconfigured."""
     from server.features.providers_env.catalog import CodexAuthInspector
@@ -201,6 +264,7 @@ class ProductRuntime:
         self.privacy_settings = None
         self.privacy_controller = None
         self.privacy_egress_uninstall = None
+        self.continuous_learning_policy = None
         self.alive = False
         self.mcp_started = False
         self.environment = {}
@@ -294,6 +358,11 @@ class ProductRuntime:
         config_file = home/'config.yaml'
         projection = yaml.safe_load(config_file.read_text()) if config_file.exists() else {}
         project_orchestration_config(projection, workspace, config)
+        project_continuous_learning_config(projection, config)
+        from .mimi_onboarding import normalize_local_continuous_learning_config
+        self.continuous_learning_policy = normalize_local_continuous_learning_config(
+            config.get('local_continuous_learning')
+        )
         plugins = projection.setdefault('plugins', {})
         enabled = plugins.setdefault('enabled', [])
         if not isinstance(enabled, list): raise ValueError('native_plugins_enabled_list_required')
@@ -347,8 +416,15 @@ class ProductRuntime:
             from .mimi_skill_features import SkillRuntime
             self.skills = SkillRuntime.load(root, home, kernel)
             prepare_profiles(home, backend, root/'host.sock', grant, skill_views=self.skills.views)
-            # Later MCP projection must retain the prepared context and memory settings.
+            # Later MCP projection must retain the prepared context, memory and continuous learning settings.
             projection = yaml.safe_load(config_file.read_text())
+            project_continuous_learning_config(projection, config)
+            ai_daily_cfg_file = home/'profiles/ai-daily/config.yaml'
+            if ai_daily_cfg_file.is_file() and not ai_daily_cfg_file.is_symlink():
+                ai_daily_proj = yaml.safe_load(ai_daily_cfg_file.read_text()) or {}
+                if isinstance(ai_daily_proj, dict):
+                    project_continuous_learning_config(ai_daily_proj, config)
+                    self._write_projection(ai_daily_cfg_file, ai_daily_proj)
             execution_catalog.project(projection)
             from .mimi_enterprise import MimiEnterprise
             self.enterprise = MimiEnterprise(root, 'owner', 'default', account)
@@ -658,6 +734,7 @@ class ProductRuntime:
             options['services']['privacy_gateway'] = self.privacy_hook
             options['services']['privacy_gateway_settings'] = self.privacy_settings
             options['services']['privacy_controller'] = self.privacy_controller
+            options['services']['local_continuous_learning'] = dict(self.continuous_learning_policy or {})
             options['services']['maps_router'] = self.maps_router
             options['services']['payment_sandbox'] = self.payment_sandbox
             options['services']['payment_handoff_readback_verifier'] = MerchantOrderReadbackVerifier(
@@ -1161,6 +1238,33 @@ class ProductRuntime:
             except Exception: pass
             raise
 
+    def record_subcontroller_experience_for_review(
+        self,
+        receipt,
+        *,
+        executor_kind=None,
+        redactor=None,
+        privacy_scope=None,
+        result_rule=None,
+        result_verifier=None,
+        cwd=None,
+        existing_messages=None,
+    ):
+        """Bridge verified Codex/AGY sub-controller receipts into native Hermes background_review input."""
+        from .mimi_skill_features import record_subcontroller_experience_for_review as _record
+        use_hook = self.privacy_hook if (self.privacy_hook is not None and privacy_scope is not None) else None
+        return _record(
+            receipt,
+            executor_kind=executor_kind,
+            redactor=redactor,
+            privacy_hook=use_hook,
+            privacy_scope=privacy_scope,
+            result_rule=result_rule,
+            result_verifier=result_verifier,
+            cwd=cwd,
+            existing_messages=existing_messages,
+        )
+
     def close(self):
         # Wake joined UI readers before the existing native/HTTP drain. Node work
         # already running may finish, but cannot publish into a closed repository.
@@ -1222,6 +1326,7 @@ class ProductRuntime:
         self.privacy_controller = None
         self.privacy_settings = None
         self.privacy_hook = None
+        self.continuous_learning_policy = None
         if self.skills is not None:
             self.skills.close(); self.skills = None
         if self.loop is not None:

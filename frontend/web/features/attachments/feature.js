@@ -3,6 +3,7 @@ const displayText=(zh,en)=>language()==='en'?en:zh;
 import {createMaterialsClient, assertMaterialRef as validateMaterial, bytesBase64, materialEnvelope, originalBlob as decodeOriginal} from '../../shared/materials/client.js';
 import {createLinks,signedPreview} from '../../shared/materials/links.js';
 import {mountMimiResourceHost, getMimiResourceController} from '../../shared/dsh_resources/mimi-router.js';
+import {mountWorkspaceLibrary} from '../library/workspace-library.js';
 import {buildStaticHtmlSrcdoc} from '../../shared/dsh_resources/document-preview.js';
 
 const DSH_RESOURCES_CSS_PATH = '/web/shared/dsh_resources/dsh-resources.css';
@@ -699,42 +700,8 @@ export default {
     }
     const resourceHost=mountMimiResourceHost(ctx,{doc});
     const api=createAttachmentController(ctx);controllers.set(ctx.runtimeKey??ctx,api);
-    let libraryEpoch=0;
-    async function hydrateLibraryView(){
-      if(ctx.prototype?.get?.('view')!=='a2')return;
-      const host=ctx.root?.querySelector?.('[data-r2-library-view="true"]');
-      if(!host)return;
-      const myEpoch=++libraryEpoch;
-      try {
-        const res=await ctx.http('/api/features/attachments/library');
-        if(myEpoch!==libraryEpoch||ctx.prototype?.get?.('view')!=='a2')return;
-        const freshHost=ctx.root?.querySelector?.('[data-r2-library-view="true"]');
-        if(!freshHost)return;
-        const rows=(res?.attachments||[]).filter(a=>a&&a.material_ref&&a.session_id&&a.request_key);
-        freshHost.querySelector('[data-library-live-list]')?.remove();
-        if(!rows.length)return;
-        const emptyEl=freshHost.querySelector('[data-r2-library-empty="true"]');
-        if(emptyEl)emptyEl.remove();
-        const wrap=doc.createElement('div');
-        wrap.dataset.libraryLiveList='true';
-        wrap.innerHTML=rows.map(att=>{
-          const ref=att.material_ref||{};
-          const name=ref.original_name||att.request_key||'attachment';
-          const mime=ref.mime||'application/octet-stream';
-          const bytes=Number(att.bytes||ref.size||0);
-          const sizeStr=bytes>=1048576?`${(bytes/1048576).toFixed(2)} MB`:`${Math.max(1,Math.round(bytes/1024))} KB`;
-          const shaShort=ref.sha256?` · sha256:${String(ref.sha256).slice(0,12)}`:'';
-          const statusLabel=label(att.status||'registered');
-          return `<button type="button" class="plain-row" data-act="attachment-original" data-library-item="true" data-status="${escape(att.status||'')}" data-message-id="${escape(att.message_id||'')}" data-session="${escape(att.session_id)}" data-key="${escape(att.request_key)}" data-material-id="${escape(ref.material_id||'')}" data-sha256="${escape(ref.sha256||'')}"><span class="row-icon" aria-hidden="true">${mime==='application/pdf'?'PDF':'DOC'}</span><span class="row-body"><b>${escape(name)}</b><small>${escape(`${mime} · ${sizeStr}${shaShort}`)}</small></span><span class="row-spacer"></span><span class="row-end">${escape(statusLabel)}</span></button>`;
-        }).join('');
-        freshHost.append(wrap);
-      } catch {
-        // Keep honest empty state if library endpoint is unavailable.
-      }
-    }
+    const offLibrary=mountWorkspaceLibrary(ctx,{doc,resourceHost,label});
     const off=ctx.on('chat:session',event=>{api.setSession(event.session_id);resourceHost.setSession(event.session_id);});
-    const offView=ctx.on('shell:view',event=>{if(event?.id==='a2')void hydrateLibraryView();});
-    const offRenderThread=ctx.on('shell:render-thread',event=>{if(event?.view==='a2')void hydrateLibraryView();});
     const offProjection=ctx.on('chat:projection',event=>{void api.projectHistory(event).catch(api.historyError);});
     const offStale=ctx.on('auth:stale',()=>api.invalidateAuth(false));
     const offRetired=ctx.on('auth:retired',()=>api.invalidateAuth(true));
@@ -777,7 +744,7 @@ export default {
       composer?.removeEventListener?.('dragover',onDragOver);
       composer?.removeEventListener?.('drop',onDrop);
       doc?.removeEventListener?.('mimi:language',onLanguage);
-      offRetired?.();offStale?.();offProjection();offRenderThread?.();offView?.();off();resourceHost?.dispose?.();api.dispose();controllers.delete(ctx.runtimeKey??ctx);
+      offRetired?.();offStale?.();offProjection();offLibrary();off();resourceHost?.dispose?.();api.dispose();controllers.delete(ctx.runtimeKey??ctx);
     };
   },
   actions:{

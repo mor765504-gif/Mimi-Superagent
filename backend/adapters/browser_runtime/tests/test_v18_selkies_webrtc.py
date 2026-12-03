@@ -155,6 +155,9 @@ class SelkiesWebRTCTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertTrue(st['webrtc_available'])
         self.assertEqual(st['transport'], 'selkies-webrtc')
+        self.assertEqual(st['pipeline_kind'], 'wpe_capture_aiortc_webrtc')
+        self.assertFalse(st['is_native_gstreamer_selkies'])
+        self.assertEqual(st['capture_interval_ms'], 180)
         self.assertEqual(st['viewport_kind'], 'wpe_browser_viewport')
         self.assertFalse(st['full_desktop_available'])
 
@@ -199,6 +202,9 @@ class SelkiesWebRTCTests(unittest.TestCase):
             )
             self.assertEqual(ans['version'], 'selkies-webrtc/1')
             self.assertEqual(ans['transport'], 'selkies-webrtc')
+            self.assertEqual(ans['pipeline_kind'], 'wpe_capture_aiortc_webrtc')
+            self.assertFalse(ans['is_native_gstreamer_selkies'])
+            self.assertEqual(ans['capture_interval_ms'], 180)
             self.assertEqual(ans['viewport_kind'], 'wpe_browser_viewport')
             self.assertFalse(ans['gpu_accel'])
             peer_id = ans['peer_id']
@@ -261,17 +267,72 @@ class SelkiesWebRTCTests(unittest.TestCase):
                 self.assertTrue(acks_by_seq[s]['ok'], f'seq {s} failed: {acks_by_seq[s]}')
             self.assertGreater(len(decoded_frames), frames_before_dc + 2)
 
+            # Request fresh telemetry after DC inputs changed visual frames and verify honest metrics
+            dc.send(json.dumps({'type': 'keyframe', 'generation': 2}))
+            for _ in range(40):
+                if any(
+                    m.get('unique_visual_frames', 0) >= 2
+                    and m.get('last_input_to_visual_change_ms') is not None
+                    for m in telemetry_msgs
+                ):
+                    break
+                await asyncio.sleep(0.05)
+
+            latest_after_dc = telemetry_msgs[-1]
+            self.assertEqual(latest_after_dc['transport'], 'selkies-webrtc')
+            self.assertEqual(latest_after_dc['pipeline_kind'], 'wpe_capture_aiortc_webrtc')
+            self.assertFalse(latest_after_dc['is_native_gstreamer_selkies'])
+            self.assertEqual(latest_after_dc['capture_interval_ms'], 55)
+            self.assertGreaterEqual(latest_after_dc['total_frames_emitted'], 6)
+            self.assertGreaterEqual(latest_after_dc['unique_visual_frames'], 2)
+            self.assertGreaterEqual(latest_after_dc['duplicate_frames'], 0)
+            self.assertGreaterEqual(latest_after_dc['duplicate_frame_ratio'], 0.0)
+            self.assertLessEqual(latest_after_dc['duplicate_frame_ratio'], 1.0)
+            self.assertGreater(latest_after_dc['effective_visual_update_fps'], 0.0)
+            self.assertIsNotNone(latest_after_dc['last_input_to_visual_change_ms'])
+            self.assertGreaterEqual(latest_after_dc['last_input_to_visual_change_ms'], 0.0)
+            self.assertEqual(latest_after_dc['privacy_frame_leak_count'], 0)
+
             # 4. Privacy boundary: sensitive login handoff sets privacy_redacted without leaking screenshots
-            self.svc.handoffs.request_handoff(
+            handoff_rec = self.svc.handoffs.request_handoff(
                 session_id=self.sid, reason='login', target_url='https://example.org/login'
             )
             self.assertTrue(self.svc.handoffs.is_screenshot_blocked(self.sid))
             pump = self.svc.webrtc._pumps[( 'p', 'q', self.sid )]
             for _ in range(40):
-                if pump.privacy_redacted:
+                if pump.privacy_redacted and any(
+                    m.get('privacy_redacted') is True and m.get('privacy_slate_frames', 0) >= 1
+                    for m in telemetry_msgs
+                ):
                     break
                 await asyncio.sleep(0.05)
             self.assertTrue(pump.privacy_redacted)
+            dc.send(json.dumps({'type': 'keyframe', 'generation': 2}))
+            await asyncio.sleep(0.1)
+            priv_telem = telemetry_msgs[-1]
+            self.assertTrue(priv_telem['privacy_redacted'])
+            self.assertGreaterEqual(priv_telem['privacy_slate_frames'], 1)
+            self.assertEqual(priv_telem['privacy_frame_leak_count'], 0)
+
+            # Resume handoff and confirm HTTP input also records last_input_to_visual_change_ms
+            self.svc.handoffs.resume_after_user_auth(handoff_rec['handoff_id'], user_confirmed=True)
+            self.assertFalse(self.svc.handoffs.is_screenshot_blocked(self.sid))
+            prev_unique = priv_telem['unique_visual_frames']
+            await asyncio.to_thread(
+                self._post, 'input', {'handle': h, 'generation': 2, 'kind': 'click', 'x': 80, 'y': 60}
+            )
+            for _ in range(40):
+                if not pump.privacy_redacted and any(
+                    m.get('unique_visual_frames', 0) > prev_unique
+                    for m in telemetry_msgs
+                ):
+                    break
+                await asyncio.sleep(0.05)
+            self.assertFalse(pump.privacy_redacted)
+            after_http = telemetry_msgs[-1]
+            self.assertGreater(after_http['unique_visual_frames'], prev_unique)
+            self.assertIsNotNone(after_http['last_input_to_visual_change_ms'])
+            self.assertEqual(after_http['privacy_frame_leak_count'], 0)
 
             # 5. Release control (gen 2 -> 3) keeps peer alive, switches back to normal mode
             _, released = await asyncio.to_thread(self._post, 'release', {'handle': h, 'generation': 2})
@@ -281,6 +342,14 @@ class SelkiesWebRTCTests(unittest.TestCase):
             )
             self.assertEqual(sw_norm['mode'], 'normal')
             self.assertGreater(sw_norm['keyframe_seq'], kf_after_perf)
+            _, st_norm = await asyncio.to_thread(
+                self._post, 'stream/status', {'handle': h, 'generation': 3}
+            )
+            self.assertEqual(st_norm['capture_interval_ms'], 180)
+            self.assertEqual(st_norm['pipeline_kind'], 'wpe_capture_aiortc_webrtc')
+            self.assertFalse(st_norm['is_native_gstreamer_selkies'])
+            self.assertEqual(st_norm['privacy_frame_leak_count'], 0)
+            self.assertGreaterEqual(st_norm['unique_visual_frames'], 2)
 
             # 6. Explicit close reaps server peer cleanly
             _, closed = await asyncio.to_thread(self._post, 'stream/close', {'handle': h, 'peer_id': peer_id})
@@ -289,6 +358,73 @@ class SelkiesWebRTCTests(unittest.TestCase):
             await pc.close()
 
         asyncio.run(_drive_webrtc())
+
+    @unittest.skipUnless(webrtc_available(), 'aiortc+av required for live WebRTC loopback test')
+    def test_static_scene_honestly_reports_duplicate_frame_ratio_and_single_unique_visual_frame(self) -> None:
+        from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
+
+        _, opened = self._post('open', {'session_id': self.sid})
+        h, g = opened['handle'], opened['generation']
+
+        async def _check_static():
+            pc = RTCPeerConnection(configuration=RTCConfiguration(iceServers=[]))
+            pc.addTransceiver('video', direction='recvonly')
+            dc = pc.createDataChannel(DATACHANNEL_LABEL, ordered=True)
+            telemetry_msgs = []
+            dc_open = asyncio.Event()
+            decoded = []
+
+            @dc.on('open')
+            def _on_open():
+                dc_open.set()
+
+            @dc.on('message')
+            def _on_msg(raw):
+                msg = json.loads(raw)
+                if msg.get('type') == 'telemetry':
+                    telemetry_msgs.append(msg)
+
+            @pc.on('track')
+            def _on_track(track):
+                async def _drain():
+                    try:
+                        while len(decoded) < 30:
+                            decoded.append(await track.recv())
+                    except Exception:
+                        return
+                asyncio.create_task(_drain())
+
+            offer = await pc.createOffer()
+            await pc.setLocalDescription(offer)
+            _, ans = await asyncio.to_thread(
+                self._post,
+                'stream/offer',
+                {'handle': h, 'generation': g, 'type': 'offer', 'sdp': pc.localDescription.sdp, 'mode': 'normal'},
+            )
+            await pc.setRemoteDescription(RTCSessionDescription(sdp=ans['sdp'], type=ans['type']))
+            await asyncio.wait_for(dc_open.wait(), timeout=5.0)
+
+            for _ in range(40):
+                if len(decoded) >= 10:
+                    break
+                await asyncio.sleep(0.05)
+
+            dc.send(json.dumps({'type': 'keyframe', 'generation': g}))
+            await asyncio.sleep(0.15)
+            static_msg = telemetry_msgs[-1]
+            self.assertEqual(static_msg['pipeline_kind'], 'wpe_capture_aiortc_webrtc')
+            self.assertFalse(static_msg['is_native_gstreamer_selkies'])
+            self.assertEqual(static_msg['capture_interval_ms'], 180)
+            self.assertEqual(static_msg['unique_visual_frames'], 1)
+            self.assertGreaterEqual(static_msg['duplicate_frames'], 5)
+            self.assertGreater(static_msg['duplicate_frame_ratio'], 0.5)
+            self.assertIsNone(static_msg['last_input_to_visual_change_ms'])
+            self.assertEqual(static_msg['privacy_frame_leak_count'], 0)
+
+            await asyncio.to_thread(self._post, 'stream/close', {'handle': h, 'peer_id': ans['peer_id']})
+            await pc.close()
+
+        asyncio.run(_check_static())
 
 
 if __name__ == '__main__':

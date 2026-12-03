@@ -222,16 +222,30 @@ function renderEnvironmentsSection(state, en) {
     const metrics = envState.runtimeMetrics?.[env.env_id];
     const status = metrics ? (metrics.service_running ? 'running' : 'stopped') : env.status;
     const caps = env.capabilities || {};
+    const hasFullDesktop = Boolean(
+      caps.full_desktop === true
+      || env.full_desktop_available === true
+      || env.viewport_kind === 'linux_desktop',
+    );
+    const envViewportKind = env.viewport_kind
+      || (hasFullDesktop ? 'linux_desktop' : ((caps.browser || caps.gui) ? 'wpe_browser_viewport' : 'none'));
     const capsText = ['shell', 'files', 'browser', 'gui']
       .map(c => `${c}:${caps[c] ? '✓' : '✗'}`)
       .join(' · ');
+    const viewportBadge = isLocal
+      ? ''
+      : (hasFullDesktop
+        ? `<span class="sc-badge" data-tone="ok" data-sc-env-viewport-kind="linux_desktop" data-sc-full-desktop-available="true">${t('完整 Linux 桌面', 'Full Linux Desktop')}</span>`
+        : (envViewportKind === 'wpe_browser_viewport'
+          ? `<span class="sc-badge" data-tone="warn" data-sc-env-viewport-kind="wpe_browser_viewport" data-sc-full-desktop-available="false">${t('仅 WPE 浏览器视口（非完整 Linux 桌面）', 'WPE Browser Viewport Only (Not Full Linux Desktop)')}</span>`
+          : `<span class="sc-badge" data-sc-env-viewport-kind="none" data-sc-full-desktop-available="false">${t('无头终端（无图形桌面）', 'Headless (No Desktop GUI)')}</span>`));
     return `
-      <div class="sc-row" data-sc-env="${esc(env.env_id)}" data-sc-env-kind="${esc(env.kind)}">
+      <div class="sc-row" data-sc-env="${esc(env.env_id)}" data-sc-env-kind="${esc(env.kind)}" data-sc-viewport-kind="${esc(envViewportKind)}" data-sc-full-desktop-available="${String(hasFullDesktop)}">
         <div class="sc-row-main">
           <div class="sc-row-text">
             <b>${esc(env.label)} ${isActive ? `<span class="sc-badge" data-tone="accent">${t('当前活动', 'Active')}</span>` : ''}</b>
             <span>${esc(status)} · ${esc(env.os_name || '?')}/${esc(env.arch || '?')} · ${esc(capsText)}</span>
-            <div style="margin-top:4px">${renderSecurityTierBadge(env.security_tier, en)}</div>
+            <div style="margin-top:4px;display:flex;gap:6px;flex-wrap:wrap">${renderSecurityTierBadge(env.security_tier, en)}${viewportBadge}</div>
             ${!isLocal && env.install_job_id ? renderRuntimeMetrics(metrics, en) : ''}
           </div>
         </div>
@@ -244,7 +258,7 @@ function renderEnvironmentsSection(state, en) {
               <button type="button" class="sc-btn" data-sc-act="install-cloud" data-env-id="${esc(env.env_id)}">${t('安装', 'Install')}</button>
               <button type="button" class="sc-btn" data-sc-act="${status === 'running' ? 'stop-cloud' : 'start-cloud'}" data-env-id="${esc(env.env_id)}">${status === 'running' ? t('停止', 'Stop') : t('启动', 'Start')}</button>
               <button type="button" class="sc-btn" data-sc-act="pair-cloud" data-env-id="${esc(env.env_id)}">${t('配对', 'Pair')}</button>
-              <button type="button" class="sc-btn" data-sc-act="open-desktop" data-env-id="${esc(env.env_id)}">${caps.full_desktop ? t('远程桌面', 'Remote Desktop') : t('浏览器视口', 'Browser Viewport')}</button>
+              <button type="button" class="sc-btn" data-sc-act="open-desktop" data-env-id="${esc(env.env_id)}">${hasFullDesktop ? t('完整 Linux 桌面', 'Full Linux Desktop') : t('浏览器视口', 'Browser Viewport')}</button>
               ${env.install_job_id ? `<button type="button" class="sc-btn sc-btn-danger" data-sc-act="confirm-rollback-cloud" data-env-id="${esc(env.env_id)}" data-label="${esc(env.label)}">${t('回滚', 'Rollback')}</button>` : ''}
               <button type="button" class="sc-btn sc-btn-danger" data-sc-act="confirm-remove-cloud" data-env-id="${esc(env.env_id)}" data-label="${esc(env.label)}">${t('移除', 'Remove')}</button>
             `}
@@ -254,13 +268,20 @@ function renderEnvironmentsSection(state, en) {
 
   const desktop = envState.activeDesktop;
   const isFullDesktop = Boolean(desktop?.full_desktop_available === true || desktop?.viewport_kind === 'linux_desktop');
+  const resolvedViewportKind = desktop?.viewport_kind || (isFullDesktop ? 'linux_desktop' : 'wpe_browser_viewport');
   const viewportTitle = isFullDesktop
     ? t('完整 Linux 桌面', 'Full Linux Desktop')
     : t('WPE 浏览器视口（非完整 Linux 桌面）', 'WPE Browser Viewport (Not Full Linux Desktop)');
+  const viewportHonestNote = isFullDesktop
+    ? t('当前提供完整 Linux 桌面会话（viewport_kind: linux_desktop，full_desktop_available: true）。', 'Full Linux desktop session available (viewport_kind: linux_desktop, full_desktop_available: true).')
+    : t('当前仅提供受隔离的 WPE 浏览器视口（viewport_kind: wpe_browser_viewport），不提供完整 Linux 桌面会话（full_desktop_available: false）。', 'Isolated WPE browser viewport only (viewport_kind: wpe_browser_viewport); full Linux desktop session is not available (full_desktop_available: false).');
   const desktopHtml = desktop ? `
-    <div class="sc-desktop-viewport" data-sc-remote-desktop="${esc(desktop.env_id)}" data-sc-viewport-kind="${esc(desktop.viewport_kind || (isFullDesktop ? 'linux_desktop' : 'wpe_browser_viewport'))}">
+    <div class="sc-desktop-viewport" data-sc-remote-desktop="${esc(desktop.env_id)}" data-sc-viewport-kind="${esc(resolvedViewportKind)}" data-sc-full-desktop-available="${String(isFullDesktop)}">
       <div class="sc-row">
-        <b>${viewportTitle} · ${esc(desktop.env_id)}</b>
+        <div class="sc-row-text">
+          <b>${viewportTitle} · ${esc(desktop.env_id)}</b>
+          <span class="sc-sub" data-sc-viewport-disclosure>${esc(viewportHonestNote)}</span>
+        </div>
         <button type="button" class="sc-btn" data-sc-act="close-desktop">${t('关闭', 'Close')}</button>
       </div>
       ${desktop.supported
