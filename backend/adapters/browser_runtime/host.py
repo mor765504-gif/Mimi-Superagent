@@ -26,6 +26,7 @@ from .selkies_stream import (
     PointerTelemetryTracker, SelkiesStreamManager, SelkiesTransportError,
     build_browser_pointer_batch,
 )
+from .selkies_webrtc import SelkiesWebRTCBroker
 from .takeover import AtomicSessionAuthority, HandoffCoordinator, redact_sensitive_data
 from .perception import PerceptionSnapshot, redact_sensitive_element
 
@@ -61,6 +62,7 @@ class BrowserHostService:
         self.handoffs = handoffs if handoffs is not None else HandoffCoordinator()
         self.payment_handoff_event_sink = None
         self.streams = streams if streams is not None else SelkiesStreamManager()
+        self.webrtc = SelkiesWebRTCBroker(self)
         self._bindings, self._handles = {}, {}
         self._closed = False
         self._uncertain = threading.Event()
@@ -577,6 +579,7 @@ class BrowserHostService:
         env_id = env.environment_id if isinstance(env, BrowserEnvironmentBinding) else None
         owner = 'agent' if ref['control_owner'] == ref['identity'] else 'human'
         self._publish_pointer_owner(binding, owner, ref['generation'])
+        self.webrtc.notify_control_changed(binding, ref)
         try:
             self.handoffs.record_takeover_control(
                 sid,
@@ -603,6 +606,7 @@ class BrowserHostService:
             if self._handles.get(handle) is not row:return
             if self.clock() < row['deadline']:
                 self._timer(row);return
+            await self.webrtc.close_handle(handle)
             self._disconnect_pointer_handle(row)
             self._handles.pop(handle,None)
             if self._unknown(binding):return
@@ -661,6 +665,8 @@ class BrowserHostService:
             return await self._call_handoff(operation,payload,principal,profile,ticket)
         if operation in ('stream_status', 'stream_mode'):
             return await self._call_stream(operation, payload, principal, profile, ticket)
+        if operation in ('webrtc_status', 'webrtc_offer', 'webrtc_ice', 'webrtc_mode', 'webrtc_close'):
+            return await self._call_webrtc(operation, payload, principal, profile, identity, ticket)
         if operation == 'downloads':
             return await self._call_downloads(payload,principal,profile,ticket)
         if operation not in ('status','frame','takeover','release','renew','input','navigate','disconnect'):
@@ -678,13 +684,20 @@ class BrowserHostService:
             kind = payload.get('kind') if type(payload) is dict else None
             input_fields = {
                 'click': ('handle', 'generation', 'kind', 'x', 'y'),
+                'move': ('handle', 'generation', 'kind', 'x', 'y'),
+                'mouse_down': ('handle', 'generation', 'kind', 'x', 'y'),
+                'mouse_up': ('handle', 'generation', 'kind', 'x', 'y'),
+                'drag': ('handle', 'generation', 'kind', 'x1', 'y1', 'x2', 'y2'),
                 'key': ('handle', 'generation', 'kind', 'key'),
                 'type_text': ('handle', 'generation', 'kind', 'text'),
                 'scroll': ('handle', 'generation', 'kind', 'dx', 'dy'),
             }
             if kind not in input_fields:
                 raise _error(400, 'BROWSER_BAD_REQUEST')
-            self._fields(payload, input_fields[kind])
+            if kind in ('mouse_down', 'mouse_up') and 'button' in payload:
+                self._fields(payload, (*input_fields[kind], 'button'))
+            else:
+                self._fields(payload, input_fields[kind])
         else:self._fields(payload,('handle','generation'))
         handle=payload.get('handle')
         if type(handle) is not str or len(handle)!=32 or any(x not in '0123456789abcdef' for x in handle):raise _error(400,'BROWSER_BAD_REQUEST')
@@ -719,6 +732,7 @@ class BrowserHostService:
                 return self._state(binding,row,current,False)
             if operation=='disconnect':
                 released=False
+                await self.webrtc.close_handle(handle)
                 if row['owned_generation']==ref['generation'] and ref['control_owner']==row['actor']:
                     result=await binding['bound'].release(row['actor'],ref);self._result(result);released=True
                     self._disconnect_pointer_handle(row)
@@ -744,9 +758,28 @@ class BrowserHostService:
                     effect=lambda: self._invoke_input(nav_fn, payload['url'])
                 elif operation=='input' and payload['kind']=='click':
                     x,y=payload['x'],payload['y'];v=binding['viewport']
-                    if any(type(n) not in (int,float) or not math.isfinite(n) for n in (x,y)) or not 0<=x<v['width'] or not 0<=y<v['height']:raise _error(400,'BROWSER_BAD_REQUEST')
+                    if any(type(n) not in (int,float) for n in (x,y)) or not (0<=x<v['width'] and 0<=y<v['height']):raise _error(400,'BROWSER_BAD_REQUEST')
                     click_fn = binding['bound'].engine.click
                     effect=lambda: self._invoke_input(click_fn, x, y)
+                elif operation=='input' and payload['kind']=='move':
+                    x,y=payload['x'],payload['y'];v=binding['viewport']
+                    if any(type(n) not in (int,float) for n in (x,y)) or not (0<=x<v['width'] and 0<=y<v['height']):raise _error(400,'BROWSER_BAD_REQUEST')
+                    move_fn = getattr(binding['bound'].engine, 'move', None)
+                    if not callable(move_fn):raise _error(400,'WPE_OPERATION_UNSUPPORTED')
+                    effect=lambda: self._invoke_input(move_fn, x, y)
+                elif operation=='input' and payload['kind'] in ('mouse_down', 'mouse_up'):
+                    x,y=payload['x'],payload['y'];v=binding['viewport']
+                    button=payload.get('button', 'left')
+                    if any(type(n) not in (int,float) for n in (x,y)) or not (0<=x<v['width'] and 0<=y<v['height']) or button not in ('left','middle','right'):raise _error(400,'BROWSER_BAD_REQUEST')
+                    mouse_fn = getattr(binding['bound'].engine, payload['kind'], None)
+                    if not callable(mouse_fn):raise _error(400,'WPE_OPERATION_UNSUPPORTED')
+                    effect=(lambda fn=mouse_fn, bx=x, by=y, btn=button: fn(bx, by, button=btn, action_id='input_' + uuid.uuid4().hex) if self._accepts_action_id(fn) else fn(bx, by, button=btn))
+                elif operation=='input' and payload['kind']=='drag':
+                    x1,y1,x2,y2=payload['x1'],payload['y1'],payload['x2'],payload['y2'];v=binding['viewport']
+                    if any(type(n) not in (int,float) for n in (x1,y1,x2,y2)) or not (0<=x1<v['width'] and 0<=y1<v['height'] and 0<=x2<v['width'] and 0<=y2<v['height']):raise _error(400,'BROWSER_BAD_REQUEST')
+                    drag_fn = getattr(binding['bound'].engine, 'drag', None)
+                    if not callable(drag_fn):raise _error(400,'WPE_OPERATION_UNSUPPORTED')
+                    effect=lambda: self._invoke_input(drag_fn, x1, y1, x2, y2)
                 elif operation=='input' and payload['kind']=='key':
                     key=payload['key']
                     if type(key) is not str or not key or len(key)>128 or '\x00' in key:raise _error(400,'BROWSER_BAD_REQUEST')
@@ -788,6 +821,7 @@ class BrowserHostService:
                 if denied[0]:raise _error(403,'BROWSER_DENIED')
                 self._result(result)
                 if operation in ('navigate', 'input'):
+                    self.webrtc.notify_scene_dirty(binding)
                     await self._inspect_wpe_cashier(binding)
                 if operation=='frame':
                     if self.handoffs.is_screenshot_blocked(scope[2]) or await self._inspect_wpe_cashier(binding):
@@ -911,9 +945,94 @@ class BrowserHostService:
                 return self.streams.get_stream(sid)
             mode = payload.get('mode')
             try:
-                return self.streams.switch_mode(sid, str(mode or ''))
+                out = self.streams.switch_mode(sid, str(mode or ''))
             except SelkiesTransportError:
                 raise _error(400, 'BROWSER_BAD_REQUEST') from None
+            self.webrtc.notify_mode_changed(binding)
+            return out
+
+    async def _call_webrtc(self, operation, payload, principal, profile, identity, ticket):
+        if operation == 'webrtc_status':
+            self._fields(payload, ('handle', 'generation'))
+        elif operation == 'webrtc_offer':
+            allowed = {'handle', 'generation', 'type', 'sdp', 'mode'}
+            required = {'handle', 'generation', 'type', 'sdp'}
+            if not required.issubset(payload) or not set(payload).issubset(allowed):
+                raise _error(400, 'BROWSER_BAD_REQUEST')
+        elif operation == 'webrtc_ice':
+            self._fields(payload, ('handle', 'peer_id', 'candidate'))
+        elif operation == 'webrtc_mode':
+            self._fields(payload, ('handle', 'generation', 'mode'))
+        else:
+            self._fields(payload, ('handle', 'peer_id'))
+
+        handle = payload.get('handle')
+        if type(handle) is not str or len(handle) != 32 or any(x not in '0123456789abcdef' for x in handle):
+            raise _error(400, 'BROWSER_BAD_REQUEST')
+        if 'generation' in payload and (type(payload['generation']) is not int or payload['generation'] < 1):
+            raise _error(400, 'BROWSER_BAD_REQUEST')
+        if 'peer_id' in payload and not _text(payload['peer_id']):
+            raise _error(400, 'BROWSER_BAD_REQUEST')
+
+        row = self._handles.get(handle)
+        if row is None:
+            if operation == 'webrtc_close':
+                return await self.webrtc.close_peer(handle, payload['peer_id'])
+            raise _error(410, 'BROWSER_HANDLE_EXPIRED')
+        binding = row['binding']
+        scope = binding['scope']
+        if (principal, profile) != scope[:2]:
+            raise _error(403, 'BROWSER_DENIED')
+        self._attach(ticket, binding)
+        async with binding['lock']:
+            if self._handles.get(handle) is not row:
+                if operation == 'webrtc_close':
+                    return await self.webrtc.close_peer(handle, payload['peer_id'])
+                raise _error(410, 'BROWSER_HANDLE_EXPIRED')
+            if operation == 'webrtc_close':
+                return await self.webrtc.close_peer(handle, payload['peer_id'])
+            if self.clock() >= row['deadline']:
+                self.loop.call_soon(self._start_expiry, handle)
+                raise _error(410, 'BROWSER_HANDLE_EXPIRED')
+            self._authorize(scope)
+            if self._unknown(binding):
+                raise _error(503, 'BROWSER_UNKNOWN')
+            current = await binding['authority'].query()
+            self._validate_current(binding, current)
+            self._authorize(scope)
+            if current['status'] == 'unknown':
+                raise _error(503, 'BROWSER_UNKNOWN')
+            if current['closed']:
+                raise _error(410, 'BROWSER_HANDLE_EXPIRED')
+            ref = current['session']
+            if 'generation' in payload and ref['generation'] != payload['generation']:
+                raise _error(409, 'BROWSER_STALE')
+            if operation == 'webrtc_status':
+                return await self.webrtc.status(row, current)
+            if operation == 'webrtc_ice':
+                return await self.webrtc.add_ice_candidate(handle, payload['peer_id'], payload['candidate'])
+            if operation == 'webrtc_mode':
+                mode = payload.get('mode')
+                self.webrtc._ensure_stream_session(binding, current)
+                try:
+                    out = self.streams.switch_mode(scope[2], str(mode or ''))
+                except SelkiesTransportError:
+                    raise _error(400, 'BROWSER_BAD_REQUEST') from None
+                self.webrtc.notify_mode_changed(binding)
+                peer = self.webrtc.active_peer_for_handle(handle)
+                if peer is not None:
+                    out['codec'] = peer['codec']
+                    out['peer_id'] = peer['peer_id']
+                return out
+            # webrtc_offer
+            return await self.webrtc.create_answer(
+                row,
+                current,
+                identity,
+                sdp=payload['sdp'],
+                offer_type=payload['type'],
+                mode=payload.get('mode'),
+            )
 
     async def _call_handoff(self, operation, payload, principal, profile, ticket):
         sid = payload.get('session_id')
@@ -1230,6 +1349,7 @@ class BrowserHostService:
                     deadline=self.clock() + 30)
                 value['observation_id'] = token
             elif track_receipt:
+                self.webrtc.notify_scene_dirty(binding)
                 after_url, after_frame_sha256 = await self._probe_engine_state(
                     binding['bound'].engine,
                     allow_screenshot=not self.handoffs.is_screenshot_blocked(session_id),
@@ -1258,6 +1378,7 @@ class BrowserHostService:
             return False
         async with binding['lock']:
             binding['closing'] = True
+            await self.webrtc.close_binding(binding)
             for handle, row in list(self._handles.items()):
                 if row['binding'] is binding:
                     if row.get('timer') is not None:
@@ -1356,6 +1477,7 @@ class BrowserHostService:
                         row['timer'].cancel();self._handles.pop(handle)
                 binding['reference']=deepcopy(reference);binding['bound']=bound;binding['authority']=authority
                 binding['uncertain'].clear()
+            await self.webrtc.close_binding(binding)
 
     async def shutdown(self):
         if not self._owner_loop():raise RuntimeError('owner_loop_required')
@@ -1377,6 +1499,7 @@ class BrowserHostService:
 
     async def _shutdown_owned(self):
         unknown=False
+        await self.webrtc.close_all()
         for binding in self._bindings.values():
             async with binding['lock']:
                 if binding['uncertain'].is_set():unknown=True

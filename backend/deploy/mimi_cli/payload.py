@@ -818,6 +818,7 @@ DISTRIBUTION_FILES = (INVOCATION_FILES + STUDENT_FILES + FOUNDATION_CORE_FILES +
     'adapters/browser_runtime/perception.py',
     'adapters/browser_runtime/actions.py',
     'adapters/browser_runtime/selkies_stream.py',
+    'adapters/browser_runtime/selkies_webrtc.py',
     # VNext18 next-stage Mac Confidential, Cloud Onboarding, Native Services, Payment Sandbox & RepairBench closure.
     'deploy/mimi_cli/mac_confidential.py',
     'deploy/mimi_cli/cloud_onboarding.py',

@@ -244,7 +244,7 @@ function renderEnvironmentsSection(state, en) {
               <button type="button" class="sc-btn" data-sc-act="install-cloud" data-env-id="${esc(env.env_id)}">${t('安装', 'Install')}</button>
               <button type="button" class="sc-btn" data-sc-act="${status === 'running' ? 'stop-cloud' : 'start-cloud'}" data-env-id="${esc(env.env_id)}">${status === 'running' ? t('停止', 'Stop') : t('启动', 'Start')}</button>
               <button type="button" class="sc-btn" data-sc-act="pair-cloud" data-env-id="${esc(env.env_id)}">${t('配对', 'Pair')}</button>
-              <button type="button" class="sc-btn" data-sc-act="open-desktop" data-env-id="${esc(env.env_id)}">${t('远程桌面', 'Desktop')}</button>
+              <button type="button" class="sc-btn" data-sc-act="open-desktop" data-env-id="${esc(env.env_id)}">${caps.full_desktop ? t('远程桌面', 'Remote Desktop') : t('浏览器视口', 'Browser Viewport')}</button>
               ${env.install_job_id ? `<button type="button" class="sc-btn sc-btn-danger" data-sc-act="confirm-rollback-cloud" data-env-id="${esc(env.env_id)}" data-label="${esc(env.label)}">${t('回滚', 'Rollback')}</button>` : ''}
               <button type="button" class="sc-btn sc-btn-danger" data-sc-act="confirm-remove-cloud" data-env-id="${esc(env.env_id)}" data-label="${esc(env.label)}">${t('移除', 'Remove')}</button>
             `}
@@ -253,17 +253,21 @@ function renderEnvironmentsSection(state, en) {
   }).join('');
 
   const desktop = envState.activeDesktop;
+  const isFullDesktop = Boolean(desktop?.full_desktop_available === true || desktop?.viewport_kind === 'linux_desktop');
+  const viewportTitle = isFullDesktop
+    ? t('完整 Linux 桌面', 'Full Linux Desktop')
+    : t('WPE 浏览器视口（非完整 Linux 桌面）', 'WPE Browser Viewport (Not Full Linux Desktop)');
   const desktopHtml = desktop ? `
-    <div class="sc-desktop-viewport" data-sc-remote-desktop="${esc(desktop.env_id)}">
+    <div class="sc-desktop-viewport" data-sc-remote-desktop="${esc(desktop.env_id)}" data-sc-viewport-kind="${esc(desktop.viewport_kind || (isFullDesktop ? 'linux_desktop' : 'wpe_browser_viewport'))}">
       <div class="sc-row">
-        <b>${t('远程桌面', 'Remote desktop')} · ${esc(desktop.env_id)}</b>
+        <b>${viewportTitle} · ${esc(desktop.env_id)}</b>
         <button type="button" class="sc-btn" data-sc-act="close-desktop">${t('关闭', 'Close')}</button>
       </div>
       ${desktop.supported
         ? '<div class="brw-preview-root" data-sc-wpe-viewport></div>'
         : `<span role="status">${esc(desktop.reason)} · ${desktop.reason === 'GUI_UNSUPPORTED_HEADLESS'
           ? t('此无头环境没有可用的图形会话。', 'This headless host has no graphical session.')
-          : t('在此环境运行聊天任务后打开视口。', 'Start a chat task on this environment to open its viewport.')}</span>`}
+          : t('在此环境运行聊天任务后打开 WPE 浏览器视口。', 'Start a chat task on this environment to open its WPE browser viewport.')}</span>`}
     </div>` : '';
 
   const pairedHtml = pairedDevices.length

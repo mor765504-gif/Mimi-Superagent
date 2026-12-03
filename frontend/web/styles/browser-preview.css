@@ -138,9 +138,11 @@
 .enterprise-surface .brw-preview-root .brw-btn-close:not(.ghost),
 .enterprise-surface .brw-preview-root .brw-btn-refresh:not(.ghost),
 .enterprise-surface .brw-preview-root .brw-btn-check:not(.ghost),
+.enterprise-surface .brw-preview-root .brw-btn-mode:not(.ghost),
 .brw-preview-root .brw-btn-close,
 .brw-preview-root .brw-btn-refresh,
-.brw-preview-root .brw-btn-check {
+.brw-preview-root .brw-btn-check,
+.brw-preview-root .brw-btn-mode {
   display: none;
   order: 4;
 }
@@ -148,9 +150,11 @@
 .enterprise-surface .brw-preview-root[data-brw-more="true"] .brw-btn-close:not(.ghost),
 .enterprise-surface .brw-preview-root[data-brw-more="true"] .brw-btn-refresh:not(.ghost),
 .enterprise-surface .brw-preview-root[data-brw-more="true"] .brw-btn-check:not(.ghost),
+.enterprise-surface .brw-preview-root[data-brw-more="true"] .brw-btn-mode:not(.ghost),
 .brw-preview-root[data-brw-more="true"] .brw-btn-close,
 .brw-preview-root[data-brw-more="true"] .brw-btn-refresh,
-.brw-preview-root[data-brw-more="true"] .brw-btn-check {
+.brw-preview-root[data-brw-more="true"] .brw-btn-check,
+.brw-preview-root[data-brw-more="true"] .brw-btn-mode {
   display: inline-flex;
 }
 
@@ -183,8 +187,39 @@
   flex: 0 0 auto;
 }
 
-/* Live browser canvas dominates the panel */
-.brw-preview-root .brw-canvas {
+/* Transport honesty badge (order: 2, strictly distinguishes WebRTC vs PNG polling) */
+.brw-preview-root .brw-transport-badge {
+  order: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--sheet);
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.brw-preview-root[data-brw-transport="closed"] .brw-transport-badge {
+  display: none;
+}
+
+.brw-preview-root[data-brw-transport="selkies-webrtc"] .brw-transport-badge::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #22c55e;
+  flex: 0 0 auto;
+}
+
+/* Live browser canvas & WebRTC video dominate the panel */
+.brw-preview-root .brw-canvas,
+.brw-preview-root .brw-video {
   order: 10;
   flex: 1 0 100%;
   width: 100%;
@@ -193,8 +228,20 @@
   object-fit: contain;
   border: 1px solid var(--line);
   background: var(--mist);
+  outline: none;
 }
 
-.brw-preview-root .brw-canvas:not([src]) {
+.brw-preview-root .brw-video:focus-visible {
+  border-color: var(--accent, #72246c);
+}
+
+.brw-preview-root .brw-canvas:not([src]),
+.brw-preview-root .brw-canvas[hidden],
+.brw-preview-root[data-brw-transport="selkies-webrtc"] .brw-canvas {
+  display: none;
+}
+
+.brw-preview-root .brw-video[hidden],
+.brw-preview-root:not([data-brw-transport="selkies-webrtc"]) .brw-video {
   display: none;
 }

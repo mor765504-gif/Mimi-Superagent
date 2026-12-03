@@ -10,7 +10,8 @@ mcp==2.3.0
 pdfplumber==0.11.10
 pypdf==6.21.4
 
-# Offline local ASR, tested with the private Mimi runtime.
+# Offline local ASR & Selkies WebRTC streaming, tested with the private Mimi runtime.
 faster-whisper==1.1.1
 av==14.2.0
+aiortc==1.17.2
 lxml==6.1.3

@@ -133,12 +133,16 @@ class DesktopTargets:
     def cloud_desktop(self, auth, env_id):
         view = self.cloud_status(auth, env_id)
         if view['metrics'].get('display_present') is False:
-            return dict(view, supported=False, reason='GUI_UNSUPPORTED_HEADLESS')
+            return dict(view, supported=False, reason='GUI_UNSUPPORTED_HEADLESS',
+                        viewport_kind='none', full_desktop_available=False)
         gateway = self.app.services.get('mimi_orchestration_gateway')
         session = gateway.policy.remote_session(auth, env_id) if gateway else None
         if session is None:
-            return dict(view, supported=False, reason='REMOTE_BROWSER_SESSION_UNAVAILABLE')
+            return dict(view, supported=False, reason='REMOTE_BROWSER_SESSION_UNAVAILABLE',
+                        viewport_kind='wpe_browser_viewport', full_desktop_available=False)
         return dict(view, supported=True, transport='wpe-viewport',
+                    viewport_kind='wpe_browser_viewport', full_desktop_available=False,
+                    stream_protocol='selkies/1',
                     session_id=session['session_id'], lease_id=session['lease_id'])
 
     def cloud_browser(self, auth, env_id, sid, lease_id, operation, body):

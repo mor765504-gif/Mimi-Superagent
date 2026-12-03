@@ -564,6 +564,88 @@ print(json.dumps({{
 
         asyncio.run(_scenario())
 
+    def test_gateway_external_binding_worktree_containment(self):
+        from types import SimpleNamespace
+        from mimi_orchestration.gateway import HostPolicy
+
+        cfg_path = _write_private_json(
+            self.root / "execution-gateway-containment.json",
+            {
+                "version": 1,
+                "processes": {
+                    "codex-sub": {
+                        "kind": "agent_task",
+                        "argv": [sys.executable, "-I", "-c", "print('{}')"],
+                        "env": {"HOME": str(self.agent_home)},
+                        "timeout": 30,
+                        "output_limit": 65536,
+                        "codec": "codex_jsonl",
+                        "resource_key": "codex-slots",
+                        "capacity": 1,
+                        "worktree_subpath": "lanes/codex",
+                    }
+                },
+                "agy_scoped": {
+                    "agy-sub": {
+                        "binary_path": str(self.fake_agy),
+                        "authorized_worktree_root": str(self.agy_lane),
+                        "env": {"HOME": str(self.agent_home)},
+                        "timeout": 30,
+                        "output_limit": 65536,
+                        "resource_key": "agy-slots",
+                        "capacity": 1,
+                    },
+                    "agy-outside": {
+                        "binary_path": str(self.fake_agy),
+                        "authorized_worktree_root": str(self.outside_dir),
+                        "env": {"HOME": str(self.agent_home)},
+                        "timeout": 30,
+                        "output_limit": 65536,
+                        "resource_key": "outside-slots",
+                        "capacity": 1,
+                    },
+                },
+            },
+        )
+        catalog = mimi_execution.load(cfg_path, self.workspace)
+        policy = HostPolicy.__new__(HostPolicy)
+        turn = SimpleNamespace(
+            session_key="agent:default:api_server:chat",
+            source=SimpleNamespace(profile="default", transport_profile="default"),
+        )
+        policy.runner = SimpleNamespace(
+            _mimi_execution_catalog=catalog,
+            _mimi_execution_authorize=lambda b, ref: True,
+            _resume_owner_authorized=lambda sk, src: True,
+        )
+        policy.parents = {("p-t0", "scope-vnext"): (turn, SimpleNamespace())}
+        common_tail = (
+            turn,
+            SimpleNamespace(),
+            {},
+            object(),
+            None,
+            dict(catalog.capacities),
+            str(self.workspace),
+            {"environment_id": "env-work"},
+        )
+
+        # Equal workspace OR contained sub-lane MUST bind cleanly
+        for ref, slot in (("codex-sub", "codex-slots"), ("agy-sub", "agy-slots")):
+            resolved = (*common_tail[:4], {"executor_ref": ref}, *common_tail[5:])
+            task = {"principal_ref": "p-t0", "scope_ref": "scope-vnext", "resource_claims": {slot: 1}}
+            res = policy._external_binding(task, resolved)
+            self.assertEqual(res.get("executor_ref"), ref, res)
+            self.assertEqual(res.get("backend_kind"), "process")
+
+        # Profile outside session workspace MUST fail closed with WAIT_ENVIRONMENT
+        outside_resolved = (*common_tail[:4], {"executor_ref": "agy-outside"}, *common_tail[5:])
+        outside_res = policy._external_binding(
+            {"principal_ref": "p-t0", "scope_ref": "scope-vnext", "resource_claims": {"outside-slots": 1}},
+            outside_resolved,
+        )
+        self.assertEqual(outside_res, {"status": "WAIT_ENVIRONMENT"})
+
 
 if __name__ == "__main__":
     unittest.main()

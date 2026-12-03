@@ -1680,7 +1680,9 @@ class HostPolicy:
         profile = self._external_profile(name)
         if profile is None:
             return {'status': 'WAIT_CAPABILITY'}
-        if profile.cwd != cwd:
+        try:
+            Path(profile.cwd).resolve(strict=True).relative_to(Path(cwd).resolve(strict=True))
+        except (OSError, ValueError):
             return {'status': 'WAIT_ENVIRONMENT'}
         claims = task.get('resource_claims', {})
         if type(claims.get(profile.resource_key)) is not int or claims[profile.resource_key] < 1:

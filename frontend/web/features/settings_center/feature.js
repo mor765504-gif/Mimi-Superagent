@@ -144,7 +144,10 @@ export function bindSettingsCenterActions(rootEl, ctx, state, rerender) {
         { ...options, pollMs: 800 });
     };
     delete port.pointer;
-    disposeViewport = mountBrowser(host, { port });
+    disposeViewport = mountBrowser(host, {
+      port,
+      pointerOptions: desktop.transport === 'selkies-webrtc' ? {} : { disableWebRTC: true },
+    });
     void disposeViewport.open();
   };
   const Observer = rootEl?.ownerDocument?.defaultView?.MutationObserver;

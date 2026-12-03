@@ -35,7 +35,7 @@ _ERRORS={
     404:{'HANDOFF_NOT_FOUND'},
     409:{'BROWSER_STALE','HANDOFF_REQUIRED','HANDOFF_CANCELLED','HANDOFF_STATE_CONFLICT','ENVIRONMENT_MISMATCH'},
     410:{'BROWSER_HANDLE_EXPIRED'},
-    503:{'BROWSER_UNAVAILABLE','BROWSER_UNKNOWN','EGOLITE_UNAVAILABLE','VM_TRANSPORT_UNAVAILABLE','ENVIRONMENT_NOT_READY'},
+    503:{'BROWSER_UNAVAILABLE','BROWSER_UNKNOWN','EGOLITE_UNAVAILABLE','VM_TRANSPORT_UNAVAILABLE','ENVIRONMENT_NOT_READY','SELKIES_WEBRTC_UNAVAILABLE','SELKIES_WEBRTC_NEGOTIATION_FAILED'},
 }
 def bad(): raise ApiError(400,'BROWSER_BAD_REQUEST','Invalid browser request')
 def text(v,limit=256): return type(v) is str and bool(v) and v==v.strip() and len(v)<=limit and '\0' not in v
@@ -413,7 +413,10 @@ def register(app):
         keys={'context':{'session_id'},'open':{'session_id'},'status':{'handle'},'frame':{'handle','generation'},'takeover':{'handle','generation'},'release':{'handle','generation'},'renew':{'handle','generation'},'pointer':{'handle','generation'},'navigate':{'handle','generation','url'},'disconnect':{'handle','generation'}}
         if op=='input':
             kind=b.get('kind')
-            if kind=='click': expected={'handle','generation','kind','x','y'}
+            if kind in ('click','move'): expected={'handle','generation','kind','x','y'}
+            elif kind in ('mouse_down','mouse_up'):
+                expected={'handle','generation','kind','x','y','button'} if 'button' in b else {'handle','generation','kind','x','y'}
+            elif kind=='drag': expected={'handle','generation','kind','x1','y1','x2','y2'}
             elif kind=='key': expected={'handle','generation','kind','key'}
             elif kind=='type_text': expected={'handle','generation','kind','text'}
             elif kind=='scroll': expected={'handle','generation','kind','dx','dy'}
@@ -431,7 +434,11 @@ def register(app):
         if op=='input':
             if b['kind']=='key' and (type(b['key']) is not str or not b['key'] or len(b['key'])>128 or '\0' in b['key']): bad()
             if b['kind']=='type_text' and (type(b['text']) is not str or not b['text'] or len(b['text'])>4096 or '\0' in b['text']): bad()
-            if b['kind']=='click' and any(type(b[k]) not in (int,float) or not 0<=b[k]<limit for k,limit in [('x',2048),('y',1536)]): bad()
+            if b['kind'] in ('click','move','mouse_down','mouse_up'):
+                if any(type(b[k]) not in (int,float) or not 0<=b[k]<limit for k,limit in [('x',2048),('y',1536)]): bad()
+                if 'button' in b and b['button'] not in ('left','middle','right'): bad()
+            if b['kind']=='drag':
+                if any(type(b[k]) not in (int,float) or not 0<=b[k]<limit for k,limit in [('x1',2048),('y1',1536),('x2',2048),('y2',1536)]): bad()
             if b['kind']=='scroll' and any(type(b[k]) is not int or abs(b[k])>10000 for k in ('dx','dy')): bad()
         service=app.services.get('browser_runtime')
         if service is None:
@@ -756,6 +763,63 @@ def register(app):
             return run(request, 'navigate')
         return run_navigate(request)
 
+    def run_stream(request, action):
+        auth = _require_auth(request)
+        b = request.json
+        if request.query or type(b) is not dict:
+            bad()
+        if action == 'webrtc_status':
+            if set(b) != {'handle', 'generation'}:
+                bad()
+        elif action == 'webrtc_offer':
+            if not {'handle', 'generation', 'type', 'sdp'}.issubset(b) or not set(b).issubset({'handle', 'generation', 'type', 'sdp', 'mode'}):
+                bad()
+            if b.get('type') != 'offer' or type(b.get('sdp')) is not str or not b['sdp'].strip() or len(b['sdp']) > 65536 or '\0' in b['sdp']:
+                bad()
+            if 'mode' in b and b['mode'] is not None and b['mode'] not in _POINTER_MODES:
+                bad()
+        elif action == 'webrtc_ice':
+            if set(b) != {'handle', 'peer_id', 'candidate'}:
+                bad()
+            if not text(b.get('peer_id')):
+                bad()
+            cand = b.get('candidate')
+            if cand is not None:
+                if type(cand) is not dict or not set(cand).issubset({'candidate', 'sdpMid', 'sdpMLineIndex', 'usernameFragment'}):
+                    bad()
+                if 'candidate' in cand and (type(cand['candidate']) is not str or len(cand['candidate']) > 2048 or '\0' in cand['candidate']):
+                    bad()
+        elif action == 'webrtc_mode':
+            if set(b) != {'handle', 'generation', 'mode'} or b.get('mode') not in _POINTER_MODES:
+                bad()
+        else:  # webrtc_close
+            if set(b) != {'handle', 'peer_id'} or not text(b.get('peer_id')):
+                bad()
+        if type(b.get('handle')) is not str or not re.fullmatch(r'[0-9a-f]{32}', b['handle']):
+            bad()
+        if 'generation' in b and (type(b['generation']) is not int or not 1 <= b['generation'] <= _MAX_SAFE_INTEGER):
+            bad()
+        service = app.services.get('browser_runtime')
+        if service is None:
+            raise ApiError(503, 'BROWSER_UNAVAILABLE', 'Browser service unavailable')
+        try:
+            payload = deepcopy(b)
+            if action == 'webrtc_offer' and payload.get('mode') is None:
+                payload.pop('mode', None)
+            result = service.call(action, payload, deepcopy(auth))
+        except ApiError:
+            raise
+        except Exception as e:
+            _raise_typed(e, 'Browser stream request unavailable')
+        if type(result) is not dict:
+            raise ApiError(503, 'BROWSER_UNKNOWN', 'Invalid browser stream response')
+        return result
+
+    app.route('POST','/api/features/browser_runtime/stream/status')(lambda request:run_stream(request,'webrtc_status'))
+    app.route('POST','/api/features/browser_runtime/stream/offer')(lambda request:run_stream(request,'webrtc_offer'))
+    app.route('POST','/api/features/browser_runtime/stream/ice')(lambda request:run_stream(request,'webrtc_ice'))
+    app.route('POST','/api/features/browser_runtime/stream/mode')(lambda request:run_stream(request,'webrtc_mode'))
+    app.route('POST','/api/features/browser_runtime/stream/close')(lambda request:run_stream(request,'webrtc_close'))
     app.route('POST','/api/features/browser_runtime/handoff/request')(lambda request:run_handoff(request,'handoff_request'))
     app.route('POST','/api/features/browser_runtime/handoff/status')(lambda request:run_handoff(request,'handoff_status'))
     app.route('POST','/api/features/browser_runtime/handoff/resume')(lambda request:run_handoff(request,'handoff_resume'))

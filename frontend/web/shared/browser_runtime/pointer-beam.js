@@ -85,10 +85,11 @@ export function mountPointerOverlay({
     return {
       element: null, canvas: null, svg: null, update: noop, ingestEvents: noop,
       clear: noop, setTheme: noop, setPreset: noop, setReducedMotion: noop,
-      syncBounds: noop, renderAt: noop, setDeterministicPreview: noop,
+      setTarget: noop, syncBounds: noop, renderAt: noop, setDeterministicPreview: noop,
       getDiagnostics: () => ({ mounted: false }), destroy: noop,
     };
   }
+  let targetEl = img;
 
   if (root.style && !root.style.position) {
     const position = view.getComputedStyle?.(root)?.position;
@@ -147,7 +148,7 @@ export function mountPointerOverlay({
   function setCursor(suppress) {
     if (cursorSuppressed === suppress) return;
     cursorSuppressed = suppress;
-    img.style.cursor = suppress ? 'none' : '';
+    if (targetEl?.style) targetEl.style.cursor = suppress ? 'none' : '';
   }
 
   function erase() {
@@ -355,7 +356,7 @@ export function mountPointerOverlay({
 
   function syncBounds() {
     if (destroyed) return;
-    const imgRect = img.getBoundingClientRect?.();
+    const imgRect = targetEl?.getBoundingClientRect?.();
     const rootRect = root.getBoundingClientRect?.();
     const w = Math.max(0, Number(imgRect?.width) || 0);
     const h = Math.max(0, Number(imgRect?.height) || 0);
@@ -639,16 +640,32 @@ export function mountPointerOverlay({
 
   view.addEventListener?.('resize', syncBounds);
   view.addEventListener?.('scroll', syncBounds, true);
-  img.addEventListener?.('load', syncBounds);
+  targetEl.addEventListener?.('load', syncBounds);
   ownerDoc.addEventListener?.('visibilitychange', onVisibilityChange);
   ownerDoc.addEventListener?.('mimi:theme', syncAppearance);
   mediaQuery?.addEventListener?.('change', onMediaChange);
   syncAppearance();
   monitorDpr();
 
+  function setTarget(nextEl) {
+    if (destroyed || !nextEl || nextEl === targetEl) return;
+    if (cursorSuppressed && targetEl?.style) targetEl.style.cursor = '';
+    resizeObserver?.unobserve?.(targetEl);
+    targetEl.removeEventListener?.('load', syncBounds);
+    targetEl.removeEventListener?.('loadedmetadata', syncBounds);
+    targetEl.removeEventListener?.('resize', syncBounds);
+    targetEl = nextEl;
+    resizeObserver?.observe?.(targetEl);
+    targetEl.addEventListener?.('load', syncBounds);
+    targetEl.addEventListener?.('loadedmetadata', syncBounds);
+    targetEl.addEventListener?.('resize', syncBounds);
+    if (cursorSuppressed && targetEl?.style) targetEl.style.cursor = 'none';
+    syncBounds();
+  }
+
   return {
     canvas, svg: canvas, element: canvas, update, ingestEvents: update, clear, setTheme,
-    setPreset() {}, setReducedMotion, syncBounds, renderAt: renderFrame,
+    setPreset() {}, setReducedMotion, setTarget, syncBounds, renderAt: renderFrame,
     setDeterministicPreview, getDiagnostics,
     destroy() {
       if (destroyed) return;
@@ -658,7 +675,9 @@ export function mountPointerOverlay({
       themeObserver?.disconnect();
       view.removeEventListener?.('resize', syncBounds);
       view.removeEventListener?.('scroll', syncBounds, true);
-      img.removeEventListener?.('load', syncBounds);
+      targetEl.removeEventListener?.('load', syncBounds);
+      targetEl.removeEventListener?.('loadedmetadata', syncBounds);
+      targetEl.removeEventListener?.('resize', syncBounds);
       ownerDoc.removeEventListener?.('visibilitychange', onVisibilityChange);
       ownerDoc.removeEventListener?.('mimi:theme', syncAppearance);
       mediaQuery?.removeEventListener?.('change', onMediaChange);
