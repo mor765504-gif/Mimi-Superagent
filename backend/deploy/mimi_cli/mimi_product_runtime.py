@@ -220,8 +220,13 @@ def project_continuous_learning_config(projection, config=None):
     return projection
 
 
-def seed_codex_oauth_default_role(v18_state_root: Path, *, codex_auth_path: Path | None = None):
-    """Seed Codex OAuth (gpt-6.2-sol, reasoning_effort=high) onto coordinator when ready and unconfigured."""
+def seed_codex_oauth_default_role(
+    v18_state_root: Path,
+    *,
+    codex_auth_path: Path | None = None,
+    preferred_model: str | None = None,
+):
+    """Seed Codex OAuth onto coordinator when ready and unconfigured."""
     from server.features.providers_env.catalog import CodexAuthInspector
     from server.features.providers_env.providers_store import ProvidersStore
 
@@ -229,6 +234,8 @@ def seed_codex_oauth_default_role(v18_state_root: Path, *, codex_auth_path: Path
     codex_state = inspector.inspect(probe_cli=False)
     if not codex_state.get('ready'):
         return None
+    target_model = (preferred_model or '').strip() or 'gpt-6.2-sol'
+    target_effort = 'high' if target_model == 'gpt-6.2-sol' else 'medium'
     store = ProvidersStore(Path(v18_state_root), codex_inspector=inspector)
     try:
         catalog = store.list_catalog_and_state(probe_codex_cli=False)
@@ -239,7 +246,7 @@ def seed_codex_oauth_default_role(v18_state_root: Path, *, codex_auth_path: Path
             and roles_state.get('version', 0) == 0
             and coord.get('provider_id') == 'openai-codex'
         ):
-            return store.reuse_codex_auth(model_id='gpt-6.2-sol', reasoning_effort='high')
+            return store.reuse_codex_auth(model_id=target_model, reasoning_effort=target_effort)
         return None
     finally:
         store.close()
@@ -323,15 +330,25 @@ class ProductRuntime:
         from .native_prepare import COMMIT
         if config.get('version') != 1 or config.get('kernel_commit') != COMMIT:
             raise ValueError('product_config_version_or_kernel_mismatch')
-        for field in ('provider', 'model', 'provider_key_file', 'workspace'):
+        from .mimi_onboarding import Onboarding, PROVIDER_KEYS, OAUTH_PROVIDERS, SUPPORTED_PROVIDERS, inspect_codex_oauth_session
+        for field in ('provider', 'model', 'workspace'):
             if not isinstance(config.get(field), str) or not config[field]:
                 raise ValueError('product_config_missing_' + field)
+        if config['provider'] not in SUPPORTED_PROVIDERS: raise ValueError('unsupported_provider')
         workspace = Path(config['workspace']).expanduser().resolve(strict=True)
         if not workspace.is_dir(): raise ValueError('workspace_directory_required')
-        key = self._private(Path(config['provider_key_file']).expanduser().resolve(strict=True))
-        if not key: raise ValueError('provider_key_empty')
-        from .mimi_onboarding import Onboarding, PROVIDER_KEYS, OAUTH_PROVIDERS, SUPPORTED_PROVIDERS
-        if config['provider'] not in SUPPORTED_PROVIDERS: raise ValueError('unsupported_provider')
+        is_oauth = config['provider'] in OAUTH_PROVIDERS
+        if is_oauth:
+            if config.get('auth_mode') != 'oauth':
+                raise ValueError('product_config_oauth_auth_mode_required')
+            if str(config.get('provider_key_file') or '').strip():
+                raise ValueError('product_config_oauth_forbids_api_key_file')
+            key = ''
+        else:
+            if not isinstance(config.get('provider_key_file'), str) or not config['provider_key_file']:
+                raise ValueError('product_config_missing_provider_key_file')
+            key = self._private(Path(config['provider_key_file']).expanduser().resolve(strict=True))
+            if not key: raise ValueError('provider_key_empty')
         kernel, tools = (root/'kernel').resolve(), (root/'native-tools').resolve()
         if not (kernel/'run_agent.py').is_file() or not (tools/'native-prepared.json').is_file():
             raise ValueError('prepared_kernel_required')
@@ -395,9 +412,14 @@ class ProductRuntime:
         elif config['provider'] in OAUTH_PROVIDERS:
             self._setenv('HERMES_INFERENCE_PROVIDER', config['provider'])
             if config['provider'] == 'openai-codex':
+                oauth_state = inspect_codex_oauth_session(state_root=root)
                 from hermes_cli.auth import get_codex_auth_status, _import_codex_cli_tokens, _save_codex_tokens
                 codex_status = get_codex_auth_status()
                 if not codex_status.get('logged_in'):
+                    if oauth_state.get('state') == 'expired':
+                        raise RuntimeError('codex_oauth_session_expired')
+                    if oauth_state.get('state') == 'invalid':
+                        raise RuntimeError('codex_oauth_session_invalid')
                     imported = _import_codex_cli_tokens()
                     if not imported:
                         raise RuntimeError('codex_oauth_login_required')
@@ -536,6 +558,9 @@ class ProductRuntime:
             # invocation; its private reference never enters browser input.
             projection.setdefault('mcp_servers', {})['assisthub-core'] = {
                 'command': sys.executable, 'args': ['-m', 'assisthub_core.tools.mcp_server'],
+                # The owned proxy does not need the user workspace. On macOS,
+                # resolving a Documents cwd can block Python before MCP starts.
+                'cwd': str(root),
                 'env': {'PYTHONPATH': os.pathsep.join((str(backend/'core'), str(backend))),
                         'ASSISTHUB_CORE_SOCKET': str(root/'core.sock'),
                         'ASSISTHUB_MCP_BINDING_REF': self.invocation.reference}}
@@ -555,10 +580,30 @@ class ProductRuntime:
                 raise RuntimeError('native_delegate_loaded_before_kernel_binding')
             native_tools.__path__.insert(0, str(kernel/'tools'))
             from tools.mcp_tool_discovery import discover_mcp_tools
+            # Match the owned GatewayRunner's multiplex mode before discovery;
+            # an unscoped connection will not be callable inside routed turns.
+            from agent.secret_scope import is_multiplex_active, set_multiplex_active
+            previous_multiplex_mode = is_multiplex_active()
+            self._previous_multiplex_mode = previous_multiplex_mode
+            set_multiplex_active(True)
             self.mcp_started = True
             discovered = discover_mcp_tools(['assisthub-core'])
-            if not any(name.endswith('get_tasks') for name in discovered):
+            from tools.registry import registry
+            from toolsets import TOOLSETS
+            owned_get_tasks = [name for name in discovered
+                if name.endswith('__get_tasks')
+                and registry.get_toolset_for_tool(name) == 'mcp-assisthub-core']
+            if len(owned_get_tasks) != 1:
                 raise RuntimeError('owned_core_mcp_discovery_failed')
+            # The API-server list is explicit. Expose only the owned read-only
+            # task-list tool, not the full set of Core/third-party operations.
+            # Its registered handler still enforces the same invocation binding.
+            task_reader = 'mimi_core_task_reader'
+            TOOLSETS[task_reader] = {'description': 'Read Mimi tasks', 'tools': owned_get_tasks, 'includes': []}
+            api_tools = projection['platform_toolsets']['api_server']
+            if task_reader not in api_tools:
+                api_tools.append(task_reader)
+                self._write_projection(config_file, projection)
             from deploy.hermes.privacy_gateway.egress import (
                 ProductPrivacyController,
                 build_product_privacy_hook,
@@ -725,7 +770,10 @@ class ProductRuntime:
                 signing_key_path=v18_state_root / 'payment_sandbox_hmac.key',
             )
             if (self.frontend / 'server' / 'features' / 'providers_env').is_dir():
-                seed_codex_oauth_default_role(v18_state_root)
+                seed_codex_oauth_default_role(
+                    v18_state_root,
+                    preferred_model=config['model'] if config['provider'] == 'openai-codex' else None,
+                )
             options['services']['v18_state_root'] = v18_state_root
             options['services']['workspace_roots'] = _workspace_root_for_session
             options['services']['plugin_gateway'] = self.plugin_gateway
@@ -1336,6 +1384,11 @@ class ProductRuntime:
             from tools.mcp_tool_lifecycle import shutdown_mcp_servers
             shutdown_mcp_servers(names={'assisthub-core'})
             self.mcp_started = False
+        previous_multiplex_mode = getattr(self, '_previous_multiplex_mode', None)
+        if previous_multiplex_mode is not None:
+            from agent.secret_scope import set_multiplex_active
+            set_multiplex_active(previous_multiplex_mode)
+            self._previous_multiplex_mode = None
         if self.attached is not None:
             self.attached.close(); self.attached = None
         if self.invocation is not None:

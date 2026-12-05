@@ -35,8 +35,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>Mimi</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>12.0</string>
-<key>CFBundleShortVersionString</key><string>1.8.0</string>
-<key>CFBundleVersion</key><string>1800</string>
+<key>CFBundleShortVersionString</key><string>0.1.18</string>
+<key>CFBundleVersion</key><string>1802</string>
 <key>CFBundleURLTypes</key><array><dict>
 <key>CFBundleTypeRole</key><string>Viewer</string>
 <key>CFBundleURLName</key><string></string>

@@ -1,0 +1,14 @@
+files = [(defines["app"], "Mimi.app")]
+symlinks = {"Applications": "/Applications"}
+background = defines["background"]
+window_rect = ((240, 160), (680, 390))
+icon_locations = {"Mimi.app": (212, 218), "Applications": (468, 218)}
+icon_size = 84
+text_size = 13
+show_icon_preview = False
+show_toolbar = False
+show_status_bar = False
+show_pathbar = False
+show_sidebar = False
+default_view = "icon-view"
+format = "UDZO"

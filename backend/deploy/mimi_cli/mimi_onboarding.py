@@ -4,14 +4,17 @@ The HTTP host is responsible for authentication and same-origin checks before
 calling this module. The provider credential is never returned to that host.
 """
 from datetime import datetime, timezone
+import base64
 import hashlib
 import fcntl
 import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import stat
 import threading
+import time
 
 
 OFFICIAL_PROVIDER = 'deepseek'
@@ -114,9 +117,189 @@ def normalize_local_continuous_learning_config(raw=None):
 
 
 def route_policy(provider, model):
+    if provider in OAUTH_PROVIDERS:
+        return {'kind': 'oauth', 'profiles': ['default']}
     official = provider == OFFICIAL_PROVIDER and model == OFFICIAL_MODEL
     return {'kind': 'official' if official else 'byok',
             'profiles': ['default', 'ai-daily'] if official else ['default']}
+
+
+def _decode_jwt_claims_nonsecret(token):
+    """Extract only non-secret JWT claims (exp, email, plan, account_id) in memory."""
+    if not isinstance(token, str) or token.count('.') < 2:
+        return {}
+    try:
+        payload_b64 = token.split('.')[1]
+        padded = payload_b64 + '=' * (-len(payload_b64) % 4)
+        decoded = json.loads(base64.urlsafe_b64decode(padded.encode('ascii')).decode('utf-8'))
+        return decoded if isinstance(decoded, dict) else {}
+    except Exception:
+        return {}
+
+
+def _mask_email_nonsecret(value):
+    if not isinstance(value, str) or '@' not in value:
+        return None
+    local, domain = value.split('@', 1)
+    prefix = local[:1] if len(local) <= 2 else local[:2]
+    return f'{prefix}***@{domain}'
+
+
+def _mask_id_nonsecret(value):
+    if not isinstance(value, str) or not value.strip():
+        return None
+    clean = value.strip()
+    if len(clean) <= 6:
+        return clean[:2] + '****'
+    return clean[:4] + '****' + clean[-4:]
+
+
+def _find_codex_cli_binary():
+    home = Path.home()
+    candidates = [
+        shutil.which('codex'),
+        '/opt/homebrew/bin/codex',
+        '/usr/local/bin/codex',
+        str(home / '.local/bin/codex'),
+        str(home / '.npm-global/bin/codex'),
+    ]
+    for item in candidates:
+        if not item:
+            continue
+        p = Path(item)
+        if p.is_file() and os.access(p, os.X_OK):
+            return str(p)
+    return None
+
+
+def _inspect_oauth_token_bundle(tokens, *, raw_auth=None, source_label='codex_auth_json'):
+    if not isinstance(tokens, dict):
+        return None
+    access_tok = tokens.get('access_token')
+    refresh_tok = tokens.get('refresh_token')
+    id_tok = tokens.get('id_token')
+    has_access = isinstance(access_tok, str) and bool(access_tok.strip())
+    has_refresh = isinstance(refresh_tok, str) and bool(refresh_tok.strip())
+    if not (has_access or has_refresh):
+        return None
+
+    claims = _decode_jwt_claims_nonsecret(access_tok or '')
+    id_claims = _decode_jwt_claims_nonsecret(id_tok or '')
+    auth_claims = claims.get('https://api.openai.com/auth')
+    if not isinstance(auth_claims, dict):
+        auth_claims = id_claims.get('https://api.openai.com/auth')
+    if not isinstance(auth_claims, dict):
+        auth_claims = {}
+
+    exp = claims.get('exp') or id_claims.get('exp')
+    now = time.time()
+    # Treat as expired when exp is in the past and no refresh token exists to renew it.
+    expired = bool(isinstance(exp, (int, float)) and exp <= now and not has_refresh)
+    expires_at = (
+        datetime.fromtimestamp(float(exp), tz=timezone.utc).isoformat().replace('+00:00', 'Z')
+        if isinstance(exp, (int, float))
+        else None
+    )
+    email = (
+        id_claims.get('email')
+        or claims.get('email')
+        or (raw_auth.get('email') if isinstance(raw_auth, dict) and isinstance(raw_auth.get('email'), str) else None)
+    )
+    account_id = tokens.get('account_id') or auth_claims.get('chatgpt_account_id')
+    plan_type = auth_claims.get('chatgpt_plan_type') or (
+        raw_auth.get('auth_mode') if isinstance(raw_auth, dict) and isinstance(raw_auth.get('auth_mode'), str) else None
+    )
+    return {
+        'state': 'expired' if expired else 'ready',
+        'detected': True,
+        'ready': not expired,
+        'expired': expired,
+        'has_refresh_token': has_refresh,
+        'auth_source': source_label,
+        'plan_type': str(plan_type) if plan_type else None,
+        'email_masked': _mask_email_nonsecret(email),
+        'account_id_masked': _mask_id_nonsecret(str(account_id) if account_id else None),
+        'expires_at': expires_at,
+    }
+
+
+def inspect_codex_oauth_session(*, state_root=None, codex_auth_path=None):
+    """Inspect official Codex / Hermes OAuth login readiness without exposing raw tokens.
+
+    Read-only: never modifies existing login files and never returns, logs, or copies tokens.
+    """
+    cli_path = _find_codex_cli_binary()
+    base = {
+        'state': 'missing',
+        'detected': False,
+        'ready': False,
+        'expired': False,
+        'has_refresh_token': False,
+        'auth_source': 'none',
+        'plan_type': None,
+        'email_masked': None,
+        'account_id_masked': None,
+        'expires_at': None,
+        'cli_available': bool(cli_path),
+        'cli_path': cli_path,
+        'detail': 'No active Codex OAuth session found. Sign in with official Codex login, then refresh. / 未检测到有效的 Codex 官方登录会话，请先完成官方登录再刷新。',
+    }
+
+    candidates = []
+    if state_root is not None:
+        candidates.append(('hermes_auth_json', Path(state_root).expanduser() / 'hermes-home' / 'auth.json'))
+    if codex_auth_path is not None:
+        candidates.append(('codex_auth_json', Path(codex_auth_path).expanduser()))
+    else:
+        codex_home = os.environ.get('CODEX_HOME')
+        if codex_home:
+            candidates.append(('codex_auth_json', Path(codex_home).expanduser() / 'auth.json'))
+        else:
+            candidates.append(('codex_auth_json', Path.home() / '.codex' / 'auth.json'))
+
+    saw_expired = None
+    saw_invalid = False
+    for source_label, path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            raw = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+            saw_invalid = True
+            continue
+        if not isinstance(raw, dict):
+            saw_invalid = True
+            continue
+
+        if source_label == 'hermes_auth_json':
+            providers = raw.get('providers')
+            entry = providers.get('openai-codex') if isinstance(providers, dict) else None
+            tokens = entry.get('tokens') if isinstance(entry, dict) and isinstance(entry.get('tokens'), dict) else entry
+            parsed = _inspect_oauth_token_bundle(tokens, raw_auth=entry if isinstance(entry, dict) else raw, source_label=source_label)
+        else:
+            tokens = raw.get('tokens') if isinstance(raw.get('tokens'), dict) else raw
+            parsed = _inspect_oauth_token_bundle(tokens, raw_auth=raw, source_label=source_label)
+
+        if parsed is None:
+            continue
+        if parsed['ready']:
+            result = dict(base, **parsed)
+            result['detail'] = 'Active official Codex OAuth session detected. / 已检测到有效的 Codex 官方登录会话。'
+            return result
+        if parsed['expired'] and saw_expired is None:
+            saw_expired = dict(base, **parsed)
+            saw_expired['detail'] = 'Codex OAuth session has expired and cannot be refreshed automatically. Sign in again via official Codex login. / Codex 官方登录会话已过期且无法自动刷新，请重新进行官方登录。'
+
+    if saw_expired is not None:
+        return saw_expired
+    if saw_invalid:
+        return dict(
+            base,
+            state='invalid',
+            auth_source='codex_auth_invalid',
+            detail='Local Codex auth file is unreadable or malformed. Re-authenticate via official Codex login. / 本地 Codex 认证文件无法解析，请重新完成官方登录。',
+        )
+    return base
 
 
 def _official_name(value):
@@ -152,16 +335,36 @@ class Onboarding:
 
     def _configured(self, data):
         if not all(isinstance(data.get(k), str) and data[k].strip() for k in
-                   ('model', 'provider', 'provider_key_file', 'workspace')):
+                   ('model', 'provider', 'workspace')):
+            return False
+        workspace = Path(data['workspace']).expanduser()
+        if not workspace.is_dir():
+            return False
+        provider = data['provider'].strip()
+        if provider in OAUTH_PROVIDERS:
+            return data.get('auth_mode') == 'oauth' and not str(data.get('provider_key_file') or '').strip()
+        if not (isinstance(data.get('provider_key_file'), str) and data['provider_key_file'].strip()):
             return False
         key = Path(data['provider_key_file']).expanduser()
-        workspace = Path(data['workspace']).expanduser()
         try:
             st = key.lstat()
             return (stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid()
-                    and not st.st_mode & 0o077 and bool(key.read_text().strip()) and workspace.is_dir())
+                    and not st.st_mode & 0o077 and bool(key.read_text().strip()))
         except OSError:
             return False
+
+    def codex_oauth_status(self, *, codex_auth_path=None):
+        return inspect_codex_oauth_session(state_root=self.root, codex_auth_path=codex_auth_path)
+
+    def _require_codex_oauth_ready(self, *, codex_auth_path=None):
+        status = self.codex_oauth_status(codex_auth_path=codex_auth_path)
+        if status['ready']:
+            return status
+        if status['state'] == 'expired':
+            raise ValueError('codex_oauth_session_expired')
+        if status['state'] == 'invalid':
+            raise ValueError('codex_oauth_session_invalid')
+        raise ValueError('codex_oauth_login_required')
 
     def status(self):
         try:
@@ -169,16 +372,42 @@ class Onboarding:
         except (json.JSONDecodeError, UnicodeDecodeError):
             return {'configured': False}
 
-    def configure(self, value):
-        if not isinstance(value, dict) or set(value) != {'model', 'provider', 'credential', 'workspace'}:
+    def configure(self, value, *, codex_auth_path=None):
+        required_keys = {'model', 'provider', 'credential', 'workspace'}
+        allowed_keys = required_keys | {'auth_mode'}
+        if not isinstance(value, dict) or not required_keys.issubset(value) or set(value) - allowed_keys:
             raise ValueError('invalid_configuration_fields')
-        for name in ('model', 'provider', 'credential', 'workspace'):
+        for name in ('model', 'provider', 'workspace'):
             v = value[name]
             if not isinstance(v, str) or not v.strip() or len(v) > 4096 or '\x00' in v or '\n' in v or '\r' in v:
                 raise ValueError('invalid_' + name)
+        cred = value['credential']
+        if not isinstance(cred, str) or len(cred) > 4096 or '\x00' in cred or '\n' in cred or '\r' in cred:
+            raise ValueError('invalid_credential')
+        chosen_provider = value['provider'].strip()
+        is_oauth = chosen_provider in OAUTH_PROVIDERS
+        auth_mode_raw = value.get('auth_mode')
+        if auth_mode_raw is not None:
+            if not isinstance(auth_mode_raw, str) or auth_mode_raw.strip() not in ('oauth', 'api_key'):
+                raise ValueError('invalid_auth_mode')
+            auth_mode = auth_mode_raw.strip()
+        else:
+            auth_mode = 'oauth' if is_oauth else 'api_key'
+        if is_oauth:
+            if auth_mode != 'oauth':
+                raise ValueError('oauth_provider_requires_oauth_auth_mode')
+            if cred.strip():
+                raise ValueError('oauth_provider_forbids_api_key_credential')
+        else:
+            if auth_mode == 'oauth':
+                raise ValueError('oauth_unsupported_for_provider')
+            if not cred.strip():
+                raise ValueError('invalid_credential')
         workspace = Path(value['workspace']).expanduser().resolve(strict=True)
         if not workspace.is_dir():
             raise ValueError('workspace_must_be_directory')
+        if is_oauth:
+            self._require_codex_oauth_ready(codex_auth_path=codex_auth_path)
         lock_path = self.root / '.onboarding.lock'
         fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
         try:
@@ -195,19 +424,27 @@ class Onboarding:
             if any(data.get(k) for k in ('model', 'provider', 'provider_key_file', 'workspace')):
                 backup = self.path.with_name(self.path.name + '.recovery-' + secrets.token_hex(12))
                 os.link(self.path, backup, follow_symlinks=False)
-            # Unique private credential prevents overwriting an existing key. A crash
-            # before config replacement can leave an unreferenced file, never a false
-            # configured state; retry can create a new one safely.
-            key = self.root / 'authority' / ('provider-' + secrets.token_hex(16))
-            key_fd = os.open(str(key), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+            key = None
             try:
-                with os.fdopen(key_fd, 'w') as stream:
-                    stream.write(value['credential'])
-                    stream.flush(); os.fsync(stream.fileno())
-                data.update(model=value['model'].strip(), provider=value['provider'].strip(),
-                            provider_key_file=str(key), workspace=str(workspace),
-                            provider_route=dict(route_policy(value['provider'].strip(), value['model'].strip()),
-                                                profiles=['default', 'ai-daily']))
+                if is_oauth:
+                    data.update(model=value['model'].strip(), provider=chosen_provider,
+                                auth_mode='oauth', provider_key_file='', workspace=str(workspace),
+                                provider_route=dict(route_policy(chosen_provider, value['model'].strip()),
+                                                    profiles=['default', 'ai-daily']))
+                else:
+                    # Unique private credential prevents overwriting an existing key. A crash
+                    # before config replacement can leave an unreferenced file, never a false
+                    # configured state; retry can create a new one safely.
+                    key = self.root / 'authority' / ('provider-' + secrets.token_hex(16))
+                    key_fd = os.open(str(key), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+                    with os.fdopen(key_fd, 'w') as stream:
+                        stream.write(cred)
+                        stream.flush(); os.fsync(stream.fileno())
+                    data.pop('auth_mode', None)
+                    data.update(model=value['model'].strip(), provider=chosen_provider,
+                                provider_key_file=str(key), workspace=str(workspace),
+                                provider_route=dict(route_policy(chosen_provider, value['model'].strip()),
+                                                    profiles=['default', 'ai-daily']))
                 tmp = self.path.with_name('.' + self.path.name + '.' + secrets.token_hex(12))
                 try:
                     cfg_fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -218,15 +455,18 @@ class Onboarding:
                 finally:
                     tmp.unlink(missing_ok=True)
             except BaseException:
-                key.unlink(missing_ok=True)
+                if key is not None:
+                    key.unlink(missing_ok=True)
                 raise
         finally:
             os.close(fd)
         return {'configured': True}
 
-    def update(self, value, *, _migration=None):
+    def update(self, value, *, _migration=None, codex_auth_path=None):
         """Update a configured installation without modifying the running service."""
-        if not isinstance(value, dict) or set(value) != {'model', 'provider', 'credential', 'workspace'}:
+        required_keys = {'model', 'provider', 'credential', 'workspace'}
+        allowed_keys = required_keys | {'auth_mode'}
+        if not isinstance(value, dict) or not required_keys.issubset(value) or set(value) - allowed_keys:
             raise ValueError('invalid_configuration_fields')
         for name in ('model', 'provider', 'credential', 'workspace'):
             v = value[name]
@@ -234,9 +474,27 @@ class Onboarding:
                 raise ValueError('invalid_' + name)
         if value['credential'] and not value['credential'].strip():
             raise ValueError('invalid_credential')
+        chosen_provider = value['provider'].strip()
+        is_oauth = chosen_provider in OAUTH_PROVIDERS
+        auth_mode_raw = value.get('auth_mode')
+        if auth_mode_raw is not None:
+            if not isinstance(auth_mode_raw, str) or auth_mode_raw.strip() not in ('oauth', 'api_key'):
+                raise ValueError('invalid_auth_mode')
+            auth_mode = auth_mode_raw.strip()
+        else:
+            auth_mode = 'oauth' if is_oauth else 'api_key'
+        if is_oauth:
+            if auth_mode != 'oauth':
+                raise ValueError('oauth_provider_requires_oauth_auth_mode')
+            if value['credential'].strip():
+                raise ValueError('oauth_provider_forbids_api_key_credential')
+        elif auth_mode == 'oauth':
+            raise ValueError('oauth_unsupported_for_provider')
         workspace = Path(value['workspace']).expanduser().resolve(strict=True)
         if not workspace.is_dir():
             raise ValueError('workspace_must_be_directory')
+        if is_oauth:
+            self._require_codex_oauth_ready(codex_auth_path=codex_auth_path)
         fd = os.open(str(self.root / '.onboarding.lock'), os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
@@ -247,28 +505,38 @@ class Onboarding:
                 expected, profiles, snapshot = _migration
                 if data != snapshot or (data['provider'], data['model']) != expected:
                     raise ValueError('migration_source_changed')
-            if value['provider'].strip() != data['provider'] and not value['credential']:
-                raise ValueError('new_provider_credential_required')
-            old_key = Path(data['provider_key_file']).expanduser()
-            if not value['credential']:
-                keyfd = os.open(str(old_key), os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
-                try:
-                    st = os.fstat(keyfd)
-                    if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077 or not os.read(keyfd, 1):
-                        raise ValueError('existing_credential_invalid')
-                finally:
-                    os.close(keyfd)
+            if not is_oauth:
+                if chosen_provider != data['provider'] and not value['credential']:
+                    raise ValueError('new_provider_credential_required')
+                old_key = Path(data['provider_key_file']).expanduser() if data.get('provider_key_file') else None
+                if not value['credential']:
+                    if old_key is None:
+                        raise ValueError('new_provider_credential_required')
+                    keyfd = os.open(str(old_key), os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
+                    try:
+                        st = os.fstat(keyfd)
+                        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077 or not os.read(keyfd, 1):
+                            raise ValueError('existing_credential_invalid')
+                    finally:
+                        os.close(keyfd)
+            else:
+                old_key = None
             backup = self.path.with_name(self.path.name + '.recovery-' + secrets.token_hex(12))
             os.link(self.path, backup, follow_symlinks=False)
             new_key = None
             try:
-                if value['credential']:
-                    new_key = self.root / 'authority' / ('provider-' + secrets.token_hex(16))
-                    keyfd = os.open(str(new_key), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o600)
-                    with os.fdopen(keyfd, 'w') as stream:
-                        stream.write(value['credential']); stream.flush(); os.fsync(stream.fileno())
-                data.update(model=value['model'].strip(), provider=value['provider'].strip(),
-                            workspace=str(workspace), provider_key_file=str(new_key or old_key))
+                if is_oauth:
+                    data.update(model=value['model'].strip(), provider=chosen_provider,
+                                workspace=str(workspace), auth_mode='oauth', provider_key_file='')
+                else:
+                    if value['credential']:
+                        new_key = self.root / 'authority' / ('provider-' + secrets.token_hex(16))
+                        keyfd = os.open(str(new_key), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+                        with os.fdopen(keyfd, 'w') as stream:
+                            stream.write(value['credential']); stream.flush(); os.fsync(stream.fileno())
+                    data.pop('auth_mode', None)
+                    data.update(model=value['model'].strip(), provider=chosen_provider,
+                                workspace=str(workspace), provider_key_file=str(new_key or old_key))
                 policy = route_policy(data['provider'], data['model'])
                 if _migration is not None:
                     policy.update(profiles=profiles, migration=secrets.token_hex(16))
@@ -379,9 +647,10 @@ class Onboarding:
             if len(set(profiles)) != len(profiles) or 'default' not in profiles or set(profiles) - {'default', 'ai-daily'}:
                 raise ValueError('managed_provider_profiles_invalid')
             official = policy.get('kind') == 'official'
+            is_oauth_provider = config['provider'] in OAUTH_PROVIDERS
             if official and (config['provider'], config['model']) != (OFFICIAL_PROVIDER, OFFICIAL_MODEL):
                 raise ValueError('official_provider_route_mismatch')
-            if not key.strip() or not bearer.strip():
+            if not bearer.strip() or (not is_oauth_provider and not (key or '').strip()):
                 raise ValueError('provider_credentials_required')
             home = self.root/'hermes-home'
             # Validate all selected ancestors before any profile is written.

@@ -1179,6 +1179,571 @@ enum MimiNativeAppleMapsEngine {
     }
 }
 
+// MARK: - First-Run Runtime Setup Types & Native Overlay
+
+struct MimiPythonCandidate: Equatable {
+    let path: String
+    let version: String
+}
+
+enum MimiRuntimeInstallState: Equatable {
+    case installed
+    case missingBundledSource
+    case freshInstallNeeded
+    case interruptedUncommitted(token: String)
+    case incompleteDependencies(detail: String)
+    case existingDataProtected(detail: String)
+}
+
+final class MimiRuntimeSetupOverlayView: NSView {
+    private let cardView = NSView()
+    private let iconView = NSImageView()
+    private let titleLabel = NSTextField(labelWithString: "初始化秘秘运行环境 / Initialize Mimi Runtime")
+    private let subtitleLabel = NSTextField(wrappingLabelWithString: "")
+    private let targetPathLabel = NSTextField(wrappingLabelWithString: "")
+    private let pythonStatusLabel = NSTextField(wrappingLabelWithString: "")
+    private let progressBar = NSProgressIndicator()
+    private let statusLabel = NSTextField(wrappingLabelWithString: "")
+    private let logScrollView = NSScrollView()
+    private let logTextView = NSTextView()
+    private let primaryButton = NSButton(title: "安装并继续 / Install and Continue", target: nil, action: nil)
+    private let choosePythonButton = NSButton(title: "选择 Python… / Choose Python…", target: nil, action: nil)
+    private let downloadPythonButton = NSButton(title: "下载官方 Python / Download Python", target: nil, action: nil)
+    private let cancelButton = NSButton(title: "取消安装 / Cancel", target: nil, action: nil)
+    private let logsButton = NSButton(title: "打开日志 / Open Logs", target: nil, action: nil)
+
+    var onPrimaryAction: (() -> Void)?
+    var onChoosePython: (() -> Void)?
+    var onDownloadPython: (() -> Void)?
+    var onCancel: (() -> Void)?
+    var onOpenLogs: (() -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        buildUI()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private func buildUI() {
+        cardView.translatesAutoresizingMaskIntoConstraints = false
+        cardView.wantsLayer = true
+        cardView.layer?.cornerRadius = 18
+        cardView.layer?.borderWidth = 1
+        addSubview(cardView)
+
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.imageScaling = .scaleProportionallyUpOrDown
+        if let icnsURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let img = NSImage(contentsOf: icnsURL) {
+            iconView.image = img
+        } else {
+            iconView.image = NSApp?.applicationIconImage
+        }
+
+        titleLabel.font = NSFont.systemFont(ofSize: 20, weight: .semibold)
+        titleLabel.lineBreakMode = .byWordWrapping
+        titleLabel.maximumNumberOfLines = 2
+
+        subtitleLabel.font = NSFont.systemFont(ofSize: 13, weight: .regular)
+        subtitleLabel.stringValue = "首次使用需要在隔离数据目录中联网初始化私有 Python 依赖与固定版本 Hermes 内核（无需管理员权限，不会改动系统目录或已有数据）。\nFirst launch initializes an isolated Python runtime and SHA-256-verified Hermes kernel online (no sudo, no system changes)."
+
+        targetPathLabel.font = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
+        targetPathLabel.isSelectable = true
+
+        pythonStatusLabel.font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+        pythonStatusLabel.isSelectable = true
+
+        progressBar.style = .bar
+        progressBar.isIndeterminate = false
+        progressBar.minValue = 0
+        progressBar.maxValue = 100
+        progressBar.doubleValue = 0
+        progressBar.isHidden = true
+        progressBar.translatesAutoresizingMaskIntoConstraints = false
+
+        statusLabel.font = NSFont.systemFont(ofSize: 12.5, weight: .regular)
+        statusLabel.isSelectable = true
+        statusLabel.stringValue = ""
+
+        logTextView.isEditable = false
+        logTextView.isSelectable = true
+        logTextView.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        logTextView.textContainerInset = NSSize(width: 8, height: 8)
+        logTextView.autoresizingMask = [.width]
+        logScrollView.translatesAutoresizingMaskIntoConstraints = false
+        logScrollView.documentView = logTextView
+        logScrollView.hasVerticalScroller = true
+        logScrollView.borderType = .bezelBorder
+        logScrollView.isHidden = true
+
+        primaryButton.bezelStyle = .rounded
+        primaryButton.keyEquivalent = "\r"
+        primaryButton.target = self
+        primaryButton.action = #selector(handlePrimary)
+
+        choosePythonButton.bezelStyle = .rounded
+        choosePythonButton.target = self
+        choosePythonButton.action = #selector(handleChoosePython)
+
+        downloadPythonButton.bezelStyle = .rounded
+        downloadPythonButton.target = self
+        downloadPythonButton.action = #selector(handleDownloadPython)
+        downloadPythonButton.isHidden = true
+
+        cancelButton.bezelStyle = .rounded
+        cancelButton.target = self
+        cancelButton.action = #selector(handleCancel)
+        cancelButton.isHidden = true
+
+        logsButton.bezelStyle = .rounded
+        logsButton.target = self
+        logsButton.action = #selector(handleOpenLogs)
+
+        let headerRow = NSStackView(views: [iconView, titleLabel])
+        headerRow.orientation = .horizontal
+        headerRow.alignment = .centerY
+        headerRow.spacing = 12
+
+        let actionRow = NSStackView(views: [primaryButton, downloadPythonButton, choosePythonButton, cancelButton, NSView(), logsButton])
+        actionRow.orientation = .horizontal
+        actionRow.alignment = .centerY
+        actionRow.spacing = 10
+
+        let stack = NSStackView(views: [headerRow, subtitleLabel, targetPathLabel, pythonStatusLabel, progressBar, statusLabel, logScrollView, actionRow])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        cardView.addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            cardView.centerXAnchor.constraint(equalTo: centerXAnchor),
+            cardView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            cardView.widthAnchor.constraint(lessThanOrEqualToConstant: 660),
+            cardView.widthAnchor.constraint(greaterThanOrEqualToConstant: 520),
+            cardView.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 28),
+            cardView.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -28),
+
+            iconView.widthAnchor.constraint(equalToConstant: 44),
+            iconView.heightAnchor.constraint(equalToConstant: 44),
+
+            stack.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 24),
+            stack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -24),
+            stack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 24),
+            stack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -24),
+
+            subtitleLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            targetPathLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            pythonStatusLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            progressBar.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            statusLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            logScrollView.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            logScrollView.heightAnchor.constraint(equalToConstant: 150),
+            actionRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
+        ])
+    }
+
+    func applyTheme(_ theme: MimiThemeState) {
+        layer?.backgroundColor = theme.environmentSolidColor.cgColor
+        cardView.layer?.backgroundColor = theme.frontstageSolidSurfaceColor.cgColor
+        cardView.layer?.borderColor = theme.frontstageHairlineColor.cgColor
+        titleLabel.textColor = theme.primaryTextColor
+        subtitleLabel.textColor = theme.secondaryTextColor
+        targetPathLabel.textColor = theme.secondaryTextColor
+        pythonStatusLabel.textColor = theme.primaryTextColor
+        statusLabel.textColor = theme.secondaryTextColor
+        logTextView.textColor = theme.primaryTextColor
+        logTextView.backgroundColor = theme.isDark
+            ? NSColor(srgbRed: 0.04, green: 0.04, blue: 0.05, alpha: 1.0)
+            : NSColor(srgbRed: 0.965, green: 0.973, blue: 0.984, alpha: 1.0)
+    }
+
+    func setTargetPath(_ path: String) {
+        targetPathLabel.stringValue = "隔离数据目录 / Isolated data directory: \(path)"
+    }
+
+    func renderChecking(dataPath: String) {
+        setTargetPath(dataPath)
+        pythonStatusLabel.stringValue = "正在检测受支持的 Python 3.11–3.13 环境… / Checking for supported Python 3.11–3.13…"
+        statusLabel.stringValue = ""
+        progressBar.isHidden = false
+        progressBar.isIndeterminate = true
+        progressBar.startAnimation(nil)
+        primaryButton.title = "检测中… / Checking…"
+        primaryButton.isEnabled = false
+        choosePythonButton.isEnabled = false
+        downloadPythonButton.isHidden = true
+        cancelButton.isHidden = true
+    }
+
+    func renderReady(
+        state: MimiRuntimeInstallState,
+        python: MimiPythonCandidate?,
+        statusMessage: String? = nil
+    ) {
+        progressBar.stopAnimation(nil)
+        progressBar.isIndeterminate = false
+        progressBar.isHidden = true
+        cancelButton.isHidden = true
+        logsButton.isEnabled = true
+
+        switch state {
+        case .installed:
+            primaryButton.title = "继续 / Continue"
+            primaryButton.isEnabled = true
+            choosePythonButton.isHidden = true
+            downloadPythonButton.isHidden = true
+            pythonStatusLabel.stringValue = "运行环境已就绪 / Runtime is ready."
+            statusLabel.stringValue = statusMessage ?? ""
+
+        case .missingBundledSource:
+            primaryButton.title = "重新检查 / Recheck"
+            primaryButton.isEnabled = true
+            choosePythonButton.isHidden = true
+            downloadPythonButton.isHidden = true
+            pythonStatusLabel.stringValue = "当前应用包未内嵌完整源码与安装脚本。 / This app bundle is missing the paired source and setup script."
+            statusLabel.stringValue = statusMessage ?? "请使用完整安装包（DMG）或 mac/release.py prepare 构建的应用。 / Use the complete DMG package or an app built with mac/release.py prepare."
+
+        case .existingDataProtected(let detail):
+            primaryButton.title = "重新检查 / Recheck"
+            primaryButton.isEnabled = true
+            choosePythonButton.isHidden = true
+            downloadPythonButton.isHidden = true
+            pythonStatusLabel.stringValue = "已保护现有目录，未执行覆盖 / Existing data preserved"
+            statusLabel.stringValue = statusMessage ?? detail
+
+        case .incompleteDependencies(let detail):
+            primaryButton.title = "仅重试依赖安装 / Retry Dependencies"
+            primaryButton.isEnabled = true
+            choosePythonButton.isHidden = true
+            downloadPythonButton.isHidden = true
+            pythonStatusLabel.stringValue = "检测到已提交的配置与状态，将继续保留并补装依赖 / Preserving existing state and config"
+            statusLabel.stringValue = statusMessage ?? detail
+
+        case .freshInstallNeeded, .interruptedUncommitted:
+            choosePythonButton.isHidden = false
+            choosePythonButton.isEnabled = true
+            if let py = python {
+                downloadPythonButton.isHidden = true
+                pythonStatusLabel.stringValue = "已检测到受支持 Python \(py.version)：\(py.path)"
+                if case .interruptedUncommitted(let token) = state {
+                    primaryButton.title = "清理未完成安装并重试 / Clean & Retry"
+                    statusLabel.stringValue = statusMessage ?? "检测到上次未完成的安装尝试（\(token)），未写入用户数据。点击按钮将仅清理该未完成尝试并重新安装。 / Previous interrupted setup (\(token)) found with no user data; clicking will clean it safely and retry."
+                } else {
+                    primaryButton.title = "安装并继续 / Install and Continue"
+                    statusLabel.stringValue = statusMessage ?? "将从受信任来源联网安装依赖与 SHA-256 校验的固定 Hermes 内核，完成后直接进入首次模型配置。 / Downloads pinned dependencies and SHA-256-verified Hermes kernel, then opens first-time model setup."
+                }
+                primaryButton.isEnabled = true
+            } else {
+                downloadPythonButton.isHidden = false
+                downloadPythonButton.isEnabled = true
+                pythonStatusLabel.stringValue = "未找到受支持的 Python 3.11–3.13（含 venv） / No supported Python 3.11–3.13 (with venv) found"
+                primaryButton.title = "重新检测 / Recheck"
+                primaryButton.isEnabled = true
+                statusLabel.stringValue = statusMessage ?? "无需打开终端：点击「下载官方 Python」安装 python.org 官方签名安装包（3.12 或 3.13），完成后点「重新检测」；或点击「选择 Python…」直接指定已安装的解释器。（开发者也可用 brew install python@3.12）"
+            }
+        }
+    }
+
+    func renderInstalling(stepText: String, percent: Double) {
+        progressBar.isHidden = false
+        progressBar.isIndeterminate = false
+        progressBar.doubleValue = max(0, min(100, percent))
+        statusLabel.stringValue = stepText
+        primaryButton.title = "正在安装… / Installing…"
+        primaryButton.isEnabled = false
+        choosePythonButton.isEnabled = false
+        downloadPythonButton.isHidden = true
+        cancelButton.isHidden = false
+        cancelButton.isEnabled = true
+        logScrollView.isHidden = false
+    }
+
+    func resetLog() {
+        logTextView.string = ""
+    }
+
+    func appendLog(_ text: String) {
+        guard !text.isEmpty else { return }
+        logScrollView.isHidden = false
+        let current = logTextView.string
+        let combined = current + text
+        let trimmed = combined.count > 24000 ? String(combined.suffix(24000)) : combined
+        logTextView.string = trimmed
+        logTextView.scrollToEndOfDocument(nil)
+    }
+
+    @objc private func handlePrimary() { onPrimaryAction?() }
+    @objc private func handleChoosePython() { onChoosePython?() }
+    @objc private func handleDownloadPython() { onDownloadPython?() }
+    @objc private func handleCancel() { onCancel?() }
+    @objc private func handleOpenLogs() { onOpenLogs?() }
+}
+
+struct MimiCodexOAuthStatus {
+    let state: String          // ready | expired | missing | invalid
+    let ready: Bool
+    let detected: Bool
+    let expired: Bool
+    let planType: String?
+    let emailMasked: String?
+    let accountIdMasked: String?
+    let cliAvailable: Bool
+    let cliPath: String?
+    let detail: String
+
+    static let unavailable = MimiCodexOAuthStatus(
+        state: "missing",
+        ready: false,
+        detected: false,
+        expired: false,
+        planType: nil,
+        emailMasked: nil,
+        accountIdMasked: nil,
+        cliAvailable: false,
+        cliPath: nil,
+        detail: "未检测到 Codex 官方登录会话，请先完成官方登录再刷新。 / No active Codex official session detected."
+    )
+
+    static func from(json dict: [String: Any]) -> MimiCodexOAuthStatus {
+        MimiCodexOAuthStatus(
+            state: (dict["state"] as? String) ?? "missing",
+            ready: (dict["ready"] as? Bool) ?? false,
+            detected: (dict["detected"] as? Bool) ?? false,
+            expired: (dict["expired"] as? Bool) ?? false,
+            planType: dict["plan_type"] as? String,
+            emailMasked: dict["email_masked"] as? String,
+            accountIdMasked: dict["account_id_masked"] as? String,
+            cliAvailable: (dict["cli_available"] as? Bool) ?? false,
+            cliPath: dict["cli_path"] as? String,
+            detail: (dict["detail"] as? String) ?? ""
+        )
+    }
+
+    var summaryText: String {
+        if ready {
+            var meta: [String] = []
+            if let plan = planType, !plan.isEmpty { meta.append(plan) }
+            if let mail = emailMasked, !mail.isEmpty { meta.append(mail) }
+            else if let acct = accountIdMasked, !acct.isEmpty { meta.append(acct) }
+            let suffix = meta.isEmpty ? "" : "（\(meta.joined(separator: " · "))）"
+            return "✓ 已检测到有效的 Codex 官方 OAuth 会话\(suffix)。保存将直接复用官方会话，不写入 API Key，也不读取或复制令牌。"
+        }
+        if state == "expired" {
+            return "! 本地 Codex 会话已过期，请点击「官方登录 Codex」重新登录后点「刷新状态」。"
+        }
+        if state == "invalid" {
+            return "! 本地 Codex 认证文件格式异常，请通过「官方登录 Codex」重新授权。"
+        }
+        return "未检测到本地 Codex 官方会话。点击「官方登录 Codex」完成正规登录，随后点「刷新状态」即可启用。"
+    }
+}
+
+final class MimiProviderConfigFormController: NSObject {
+    static let providerOptions: [(id: String, label: String, defaultModel: String)] = [
+        ("openai-codex", "Codex / ChatGPT OAuth (openai-codex)", "gpt-6.2-sol"),
+        ("deepseek", "DeepSeek API (deepseek)", "deepseek-flash"),
+        ("openai", "OpenAI API (openai)", "gpt-5"),
+        ("anthropic", "Anthropic API (anthropic)", "claude-sonnet-4-5"),
+        ("openrouter", "OpenRouter (openrouter)", "openai/gpt-5"),
+        ("google", "Google Gemini API (google)", "gemini-2.5-pro"),
+    ]
+
+    let containerView: NSStackView
+    let providerPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    let modelField = NSTextField()
+    let workspaceField = NSTextField()
+    let secret = NSSecureTextField()
+
+    private let browseButton = NSButton(title: "选择目录… / Browse…", target: nil, action: nil)
+    private let codexBox = NSStackView()
+    private let codexStatusLabel = NSTextField(wrappingLabelWithString: "")
+    private let codexLoginButton = NSButton(title: "官方登录 Codex / Sign in", target: nil, action: nil)
+    private let codexRefreshButton = NSButton(title: "刷新状态 / Refresh", target: nil, action: nil)
+
+    private weak var hostWindow: NSWindow?
+    private let statusProvider: (@escaping (MimiCodexOAuthStatus) -> Void) -> Void
+    private let loginLauncher: (String?, @escaping (String?) -> Void, @escaping () -> Void) -> Void
+    private var currentCodexStatus: MimiCodexOAuthStatus
+    private var lastAutoDefaultModel: String = ""
+
+    init(
+        hostWindow: NSWindow?,
+        initialProvider: String,
+        initialModel: String,
+        initialWorkspace: String,
+        initialCodexStatus: MimiCodexOAuthStatus,
+        updating: Bool,
+        statusProvider: @escaping (@escaping (MimiCodexOAuthStatus) -> Void) -> Void,
+        loginLauncher: @escaping (String?, @escaping (String?) -> Void, @escaping () -> Void) -> Void
+    ) {
+        self.hostWindow = hostWindow
+        self.statusProvider = statusProvider
+        self.loginLauncher = loginLauncher
+        self.currentCodexStatus = initialCodexStatus
+        self.containerView = NSStackView(frame: NSRect(x: 0, y: 0, width: 470, height: 220))
+        super.init()
+
+        containerView.orientation = .vertical
+        containerView.alignment = .leading
+        containerView.spacing = 8
+
+        for item in Self.providerOptions {
+            providerPopup.addItem(withTitle: item.label)
+            providerPopup.lastItem?.representedObject = item.id
+        }
+        providerPopup.widthAnchor.constraint(equalToConstant: 460).isActive = true
+        providerPopup.target = self
+        providerPopup.action = #selector(providerChanged)
+        containerView.addArrangedSubview(providerPopup)
+
+        modelField.placeholderString = "Model / 模型"
+        modelField.widthAnchor.constraint(equalToConstant: 460).isActive = true
+        containerView.addArrangedSubview(modelField)
+
+        workspaceField.placeholderString = "Workspace path / 工作目录路径"
+        workspaceField.widthAnchor.constraint(equalToConstant: 326).isActive = true
+        browseButton.bezelStyle = .rounded
+        browseButton.target = self
+        browseButton.action = #selector(browseWorkspace)
+        let wsRow = NSStackView(views: [workspaceField, browseButton])
+        wsRow.orientation = .horizontal
+        wsRow.spacing = 8
+        wsRow.widthAnchor.constraint(equalToConstant: 460).isActive = true
+        containerView.addArrangedSubview(wsRow)
+
+        secret.placeholderString = updating
+            ? "Provider key (leave blank to keep) / 服务商密钥（留空保留）"
+            : "Provider key / 服务商密钥"
+        secret.widthAnchor.constraint(equalToConstant: 460).isActive = true
+        containerView.addArrangedSubview(secret)
+
+        codexBox.orientation = .vertical
+        codexBox.alignment = .leading
+        codexBox.spacing = 6
+        codexStatusLabel.font = NSFont.systemFont(ofSize: 12)
+        codexStatusLabel.preferredMaxLayoutWidth = 456
+        codexStatusLabel.widthAnchor.constraint(equalToConstant: 460).isActive = true
+        codexLoginButton.bezelStyle = .rounded
+        codexLoginButton.target = self
+        codexLoginButton.action = #selector(launchOfficialCodexLogin)
+        codexRefreshButton.bezelStyle = .rounded
+        codexRefreshButton.target = self
+        codexRefreshButton.action = #selector(refreshCodexStatus)
+        let codexBtnRow = NSStackView(views: [codexLoginButton, codexRefreshButton])
+        codexBtnRow.orientation = .horizontal
+        codexBtnRow.spacing = 8
+        codexBox.addArrangedSubview(codexStatusLabel)
+        codexBox.addArrangedSubview(codexBtnRow)
+        containerView.addArrangedSubview(codexBox)
+
+        let chosenId = Self.providerOptions.contains(where: { $0.id == initialProvider }) ? initialProvider : "deepseek"
+        if let idx = Self.providerOptions.firstIndex(where: { $0.id == chosenId }) {
+            providerPopup.selectItem(at: idx)
+        }
+        let defaultForChosen = Self.providerOptions.first(where: { $0.id == chosenId })?.defaultModel ?? "deepseek-flash"
+        modelField.stringValue = initialModel.isEmpty ? defaultForChosen : initialModel
+        lastAutoDefaultModel = modelField.stringValue
+        workspaceField.stringValue = initialWorkspace
+
+        updateAuthUI()
+    }
+
+    var selectedProvider: String {
+        (providerPopup.selectedItem?.representedObject as? String) ?? "deepseek"
+    }
+
+    var isCodexOAuthSelected: Bool {
+        selectedProvider == "openai-codex"
+    }
+
+    private func updateAuthUI() {
+        let oauth = isCodexOAuthSelected
+        secret.isHidden = oauth
+        if oauth {
+            secret.stringValue = ""
+        }
+        codexBox.isHidden = !oauth
+        codexStatusLabel.stringValue = currentCodexStatus.summaryText
+        codexLoginButton.title = currentCodexStatus.cliAvailable
+            ? "官方登录 Codex / Sign in with Codex"
+            : "获取官方 Codex CLI / Official Codex Login Guide"
+        containerView.setFrameSize(NSSize(width: 470, height: oauth ? 215 : 155))
+    }
+
+    @objc private func providerChanged() {
+        let pid = selectedProvider
+        if let def = Self.providerOptions.first(where: { $0.id == pid })?.defaultModel {
+            let trimmed = modelField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty || trimmed == lastAutoDefaultModel || Self.providerOptions.contains(where: { $0.defaultModel == trimmed }) {
+                modelField.stringValue = def
+                lastAutoDefaultModel = def
+            }
+        }
+        updateAuthUI()
+        if isCodexOAuthSelected {
+            refreshCodexStatus()
+        }
+    }
+
+    @objc private func browseWorkspace() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        if !workspaceField.stringValue.isEmpty {
+            panel.directoryURL = URL(fileURLWithPath: workspaceField.stringValue, isDirectory: true)
+        }
+        let completion: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            if response == .OK, let path = panel.url?.path {
+                self?.workspaceField.stringValue = path
+            }
+        }
+        if let win = hostWindow {
+            panel.beginSheetModal(for: win, completionHandler: completion)
+        } else {
+            completion(panel.runModal())
+        }
+    }
+
+    @objc private func refreshCodexStatus() {
+        codexRefreshButton.isEnabled = false
+        codexStatusLabel.stringValue = "正在检测本地 Codex 官方会话状态… / Checking Codex OAuth session…"
+        statusProvider { [weak self] status in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.currentCodexStatus = status
+                self.codexRefreshButton.isEnabled = true
+                self.updateAuthUI()
+            }
+        }
+    }
+
+    @objc private func launchOfficialCodexLogin() {
+        codexLoginButton.isEnabled = false
+        loginLauncher(
+            currentCodexStatus.cliPath,
+            { [weak self] msg in
+                DispatchQueue.main.async {
+                    if let msg, !msg.isEmpty {
+                        self?.codexStatusLabel.stringValue = msg
+                    }
+                }
+            },
+            { [weak self] in
+                DispatchQueue.main.async {
+                    self?.codexLoginButton.isEnabled = true
+                    self?.refreshCodexStatus()
+                }
+            }
+        )
+    }
+}
+
 // MARK: - Unified macOS Desktop Window & Application Delegate
 
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, URLSessionTaskDelegate {
@@ -1195,6 +1760,15 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
     var configurationCheckPending = false
     var configurationResult: String?
     var nodeWarningShown = false
+    private var runtimeSetupOverlay: MimiRuntimeSetupOverlayView?
+    private var runtimeSetupState: MimiRuntimeInstallState = .freshInstallNeeded
+    private var detectedPythonCandidate: MimiPythonCandidate?
+    private var customSelectedPythonPath: String?
+    private var isRuntimeSetupRunning = false
+    private var runtimeSetupProcess: Process?
+    private var runtimeSetupCanceledByUser = false
+    private let runtimeSetupLogLock = NSLock()
+    private var runtimeSetupLogTail = ""
     var origin = URL(string: "http://127.0.0.1:18260/")!
     private var allowedOriginPort: Int = 18260
     private var acceptanceConfigPath: String? = nil
@@ -1767,6 +2341,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
         themeState = MimiThemeState(brand: brand, mode: mode)
         window?.appearance = NSAppearance(named: themeState.isDark ? .darkAqua : .aqua)
         updateNativeChromeBackdropAppearance()
+        runtimeSetupOverlay?.applyTheme(themeState)
         applyNativeAppIcon()
         if let wsWin = workshopWindowController?.window {
             wsWin.appearance = themeState.isDark ? NSAppearance(named: .darkAqua) : NSAppearance(named: .aqua)
@@ -2092,7 +2667,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
 
     @objc func showAboutMimi() {
         let alert = NSAlert()
-        alert.messageText = "秘秘 · Mimi 1.8.0 (Build 1800)"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        alert.messageText = "秘秘 · Mimi \(version) (Build \(build))"
         alert.informativeText = """
         此为测试版，部分功能仅供预览。
         AI 生成的信息需要结合实际情况进行甄别，重要内容请参考可靠来源进一步核实。
@@ -2273,57 +2850,831 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
         let logs = dataRoot.appendingPathComponent("logs", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            let log = logs.appendingPathComponent("host.log")
-            if !FileManager.default.fileExists(atPath: log.path) { _ = FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600]) }
-            NSWorkspace.shared.activateFileViewerSelecting([log])
+            let setupLog = logs.appendingPathComponent("setup.log")
+            let hostLog = logs.appendingPathComponent("host.log")
+            let targetLog: URL
+            if FileManager.default.fileExists(atPath: setupLog.path) && !FileManager.default.fileExists(atPath: hostLog.path) {
+                targetLog = setupLog
+            } else {
+                if !FileManager.default.fileExists(atPath: hostLog.path) {
+                    _ = FileManager.default.createFile(atPath: hostLog.path, contents: nil, attributes: [.posixPermissions: 0o600])
+                }
+                targetLog = hostLog
+            }
+            NSWorkspace.shared.activateFileViewerSelecting([targetLog])
         } catch { message("Could not open logs. / 无法打开日志。") }
     }
 
+    // MARK: - First-Run Runtime Setup & Recovery
+
+    private static let officialPythonDownloadURL = URL(string: "https://www.python.org/downloads/macos/")!
+
+    private func pathExistsOrSymlink(_ url: URL) -> Bool {
+        var st = stat()
+        return lstat(url.path, &st) == 0
+    }
+
+    private func isSymlink(_ url: URL) -> Bool {
+        var st = stat()
+        guard lstat(url.path, &st) == 0 else { return false }
+        return (st.st_mode & S_IFMT) == S_IFLNK
+    }
+
+    private func isRegularFileNoFollow(_ url: URL) -> Bool {
+        var st = stat()
+        guard lstat(url.path, &st) == 0 else { return false }
+        return (st.st_mode & S_IFMT) == S_IFREG
+    }
+
+    private func bundledSetupScriptURL() -> URL? {
+        guard hasPairedUI26Assets() else { return nil }
+        let candidate = sourceRoot.appendingPathComponent("mac/setup_runtime.sh")
+        guard isRegularFileNoFollow(candidate) else { return nil }
+        let resolvedSource = sourceRoot.resolvingSymlinksInPath().path
+        let resolvedScript = candidate.resolvingSymlinksInPath().path
+        guard resolvedScript.hasPrefix(resolvedSource + "/") else { return nil }
+        return candidate
+    }
+
+    private func inspectRuntimeInstallState() -> MimiRuntimeInstallState {
+        guard hasPairedUI26Assets() else { return .missingBundledSource }
+        let runtimeDir = dataRoot.appendingPathComponent("runtime", isDirectory: true)
+        let stateDir = dataRoot.appendingPathComponent("state", isDirectory: true)
+        let configFile = dataRoot.appendingPathComponent("config.json")
+        let runtimePython = runtimeDir.appendingPathComponent("bin/python3")
+        let setupMarker = stateDir.appendingPathComponent("mimi-setup.json")
+        let kernelEntry = stateDir.appendingPathComponent("kernel/run_agent.py")
+        let uncommittedMarker = runtimeDir.appendingPathComponent(".setup-uncommitted")
+        let hermesRequirements = runtimeDir.appendingPathComponent("hermes-requirements.txt")
+
+        let hasRuntime = pathExistsOrSymlink(runtimeDir)
+        let hasState = pathExistsOrSymlink(stateDir)
+        let hasConfig = pathExistsOrSymlink(configFile)
+
+        if FileManager.default.isExecutableFile(atPath: runtimePython.path),
+           FileManager.default.fileExists(atPath: setupMarker.path),
+           FileManager.default.fileExists(atPath: kernelEntry.path),
+           !pathExistsOrSymlink(uncommittedMarker) {
+            return .installed
+        }
+
+        if !hasRuntime && !hasState && !hasConfig {
+            return bundledSetupScriptURL() != nil ? .freshInstallNeeded : .missingBundledSource
+        }
+
+        if hasRuntime && !hasState && !hasConfig && !isSymlink(runtimeDir) && isRegularFileNoFollow(uncommittedMarker),
+           let rawToken = try? String(contentsOf: uncommittedMarker, encoding: .utf8) {
+            let token = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
+            let tokenValid = !token.isEmpty && token.count <= 64 && token.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
+            let ownerMarker = runtimeDir.appendingPathComponent(".setup-owner.\(token)")
+            if tokenValid && isRegularFileNoFollow(ownerMarker) {
+                return bundledSetupScriptURL() != nil
+                    ? .interruptedUncommitted(token: token)
+                    : .missingBundledSource
+            }
+        }
+
+        if FileManager.default.isExecutableFile(atPath: runtimePython.path),
+           FileManager.default.fileExists(atPath: setupMarker.path),
+           FileManager.default.fileExists(atPath: hermesRequirements.path),
+           !pathExistsOrSymlink(uncommittedMarker) {
+            return .incompleteDependencies(detail: "已保留现有配置与状态，仅补装 Python 依赖。 / Existing config and state are preserved; only Python dependencies will be retried.")
+        }
+
+        return .existingDataProtected(detail: "检测到目录中已存在秘秘数据或未识别残留，为防止覆盖已拒绝自动写入。请打开日志排查，或保留该目录后使用新的数据目录。 / Existing Mimi data or unrecognized files were detected and preserved without overwriting.")
+    }
+
+    private func isInsideAnyMimiHome(_ resolvedPath: String) -> Bool {
+        let currentRoot = dataRoot.resolvingSymlinksInPath().path
+        let defaultRoot = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Mimi", isDirectory: true)
+            .resolvingSymlinksInPath().path
+        for root in [currentRoot, defaultRoot] where !root.isEmpty && root != "/" {
+            if resolvedPath == root || resolvedPath.hasPrefix(root + "/") {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func validatePythonInterpreter(at path: String) -> MimiPythonCandidate? {
+        guard path.hasPrefix("/") else { return nil }
+        let fm = FileManager.default
+        guard fm.isExecutableFile(atPath: path) else { return nil }
+        let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        guard !isInsideAnyMimiHome(resolved) else { return nil }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = ["-c", "import sys, venv, ensurepip; v = sys.version_info; assert (3, 11) <= v[:2] < (3, 14); print(f'{v[0]}.{v[1]}.{v[2]}')"]
+        p.environment = [
+            "HOME": NSHomeDirectory(),
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "PYTHONDONTWRITEBYTECODE": "1",
+        ]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        do {
+            try p.run()
+            let timeout = DispatchWorkItem { if p.isRunning { p.terminate() } }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 8, execute: timeout)
+            let data = out.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            timeout.cancel()
+            guard p.terminationStatus == 0,
+                  let version = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !version.isEmpty else { return nil }
+            return MimiPythonCandidate(path: path, version: version)
+        } catch {
+            return nil
+        }
+    }
+
+    private func discoverSupportedPython() -> MimiPythonCandidate? {
+        if let custom = customSelectedPythonPath, let valid = validatePythonInterpreter(at: custom) {
+            return valid
+        }
+        let homeDir = FileManager.default.homeDirectoryForCurrentUser.path
+        var candidates: [String] = [
+            "/opt/homebrew/bin/python3.13",
+            "/opt/homebrew/bin/python3.12",
+            "/opt/homebrew/bin/python3.11",
+            "/opt/homebrew/opt/python@3.13/bin/python3.13",
+            "/opt/homebrew/opt/python@3.12/bin/python3.12",
+            "/opt/homebrew/opt/python@3.11/bin/python3.11",
+            "/Library/Frameworks/Python.framework/Versions/3.13/bin/python3",
+            "/Library/Frameworks/Python.framework/Versions/3.12/bin/python3",
+            "/Library/Frameworks/Python.framework/Versions/3.11/bin/python3",
+            "/usr/local/bin/python3.13",
+            "/usr/local/bin/python3.12",
+            "/usr/local/bin/python3.11",
+            "/opt/homebrew/bin/python3",
+            "/usr/local/bin/python3",
+            "\(homeDir)/.local/bin/python3.13",
+            "\(homeDir)/.local/bin/python3.12",
+            "\(homeDir)/.local/bin/python3.11",
+            "\(homeDir)/.pyenv/shims/python3",
+        ]
+        let pyenvVersions = URL(fileURLWithPath: "\(homeDir)/.pyenv/versions", isDirectory: true)
+        if let entries = try? FileManager.default.contentsOfDirectory(at: pyenvVersions, includingPropertiesForKeys: nil) {
+            let sorted = entries.map { $0.lastPathComponent }.sorted(by: >)
+            for name in sorted where name.hasPrefix("3.13") || name.hasPrefix("3.12") || name.hasPrefix("3.11") {
+                candidates.append(pyenvVersions.appendingPathComponent("\(name)/bin/python3").path)
+            }
+        }
+        candidates.append("/usr/bin/python3")
+
+        var seen = Set<String>()
+        for path in candidates {
+            let canonical = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+            if seen.contains(canonical) { continue }
+            seen.insert(canonical)
+            if let valid = validatePythonInterpreter(at: path) {
+                return valid
+            }
+        }
+        return nil
+    }
+
+    private func ensureRuntimeSetupOverlay() -> MimiRuntimeSetupOverlayView {
+        if let existing = runtimeSetupOverlay {
+            return existing
+        }
+        let overlay = MimiRuntimeSetupOverlayView(frame: .zero)
+        overlay.applyTheme(themeState)
+        overlay.onPrimaryAction = { [weak self] in self?.handleRuntimeSetupPrimaryAction() }
+        overlay.onChoosePython = { [weak self] in self?.choosePythonInterpreterForSetup() }
+        overlay.onDownloadPython = { NSWorkspace.shared.open(Self.officialPythonDownloadURL) }
+        overlay.onCancel = { [weak self] in self?.cancelRunningRuntimeSetup() }
+        overlay.onOpenLogs = { [weak self] in self?.openLogs() }
+
+        let rootView = rootViewController.view
+        if let splash = rootView.subviews.first(where: { $0 is MimiOpeningSplashView }) {
+            rootView.addSubview(overlay, positioned: .below, relativeTo: splash)
+        } else {
+            rootView.addSubview(overlay)
+        }
+        NSLayoutConstraint.activate([
+            overlay.topAnchor.constraint(equalTo: rootView.topAnchor),
+            overlay.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
+            overlay.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
+            overlay.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+        ])
+        runtimeSetupOverlay = overlay
+        return overlay
+    }
+
+    private func dismissRuntimeSetupOverlay() {
+        runtimeSetupOverlay?.removeFromSuperview()
+        runtimeSetupOverlay = nil
+    }
+
+    private func presentRuntimeSetupOverlay(for state: MimiRuntimeInstallState, statusMessage: String? = nil) {
+        guard !isRuntimeSetupRunning else { return }
+        runtimeSetupState = state
+        let overlay = ensureRuntimeSetupOverlay()
+        overlay.applyTheme(themeState)
+        overlay.setTargetPath(dataRoot.path)
+        switch state {
+        case .freshInstallNeeded, .interruptedUncommitted:
+            overlay.renderChecking(dataPath: dataRoot.path)
+            DispatchQueue.global(qos: .userInitiated).async {
+                let candidate = self.discoverSupportedPython()
+                DispatchQueue.main.async {
+                    guard !self.isRuntimeSetupRunning else { return }
+                    self.detectedPythonCandidate = candidate
+                    self.runtimeSetupOverlay?.renderReady(state: self.runtimeSetupState, python: candidate, statusMessage: statusMessage)
+                }
+            }
+        default:
+            overlay.renderReady(state: state, python: detectedPythonCandidate, statusMessage: statusMessage)
+        }
+    }
+
+    private func handleRuntimeSetupPrimaryAction() {
+        guard !isRuntimeSetupRunning else { return }
+        switch runtimeSetupState {
+        case .installed:
+            dismissRuntimeSetupOverlay()
+            configurationResult = nil
+            startHarness()
+        case .missingBundledSource, .existingDataProtected:
+            let refreshed = inspectRuntimeInstallState()
+            if refreshed == .installed {
+                dismissRuntimeSetupOverlay()
+                configurationResult = nil
+                startHarness()
+            } else {
+                presentRuntimeSetupOverlay(for: refreshed)
+            }
+        case .incompleteDependencies:
+            beginDependencyRetrySetup()
+        case .freshInstallNeeded, .interruptedUncommitted:
+            guard let python = detectedPythonCandidate else {
+                presentRuntimeSetupOverlay(for: inspectRuntimeInstallState())
+                return
+            }
+            beginRuntimeSetup(python: python)
+        }
+    }
+
+    private func choosePythonInterpreterForSetup() {
+        guard !isRuntimeSetupRunning else { return }
+        let panel = NSOpenPanel()
+        panel.title = "选择受支持的 Python 3.11–3.13 / Choose Python 3.11–3.13"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.showsHiddenFiles = true
+        panel.directoryURL = URL(fileURLWithPath: "/opt/homebrew/bin", isDirectory: true)
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .OK, let path = panel.url?.path else { return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let validated = self.validatePythonInterpreter(at: path)
+                DispatchQueue.main.async {
+                    if let valid = validated {
+                        self.customSelectedPythonPath = valid.path
+                        self.detectedPythonCandidate = valid
+                        self.runtimeSetupOverlay?.renderReady(
+                            state: self.runtimeSetupState,
+                            python: valid,
+                            statusMessage: "已选择 Python \(valid.version)，可以点击「安装并继续」。 / Selected Python \(valid.version); ready to install."
+                        )
+                    } else {
+                        self.runtimeSetupOverlay?.renderReady(
+                            state: self.runtimeSetupState,
+                            python: self.detectedPythonCandidate,
+                            statusMessage: "所选文件不是受支持的 Python 3.11–3.13（含 venv），或位于秘秘目录内；请重新选择。 / Selected file is not a supported Python 3.11–3.13 (with venv) outside Mimi home."
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private func setupSubprocessEnvironment() -> [String: String] {
+        let inherited = ProcessInfo.processInfo.environment
+        var env: [String: String] = [
+            "HOME": NSHomeDirectory(),
+            "MIMI_HOME": dataRoot.path,
+            "PATH": "/opt/homebrew/bin:/usr/local/bin:/Library/Frameworks/Python.framework/Versions/3.13/bin:/Library/Frameworks/Python.framework/Versions/3.12/bin:/Library/Frameworks/Python.framework/Versions/3.11/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTHONUNBUFFERED": "1",
+            "CUA_DRIVER_RS_TELEMETRY_ENABLED": "0",
+        ]
+        for key in [
+            "LANG", "LC_ALL", "TZ", "TMPDIR",
+            "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
+            "http_proxy", "https_proxy", "no_proxy", "all_proxy",
+            "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE",
+            "MIMI_KERNEL_ARCHIVE", "MIMI_CUA_DRIVER_ARCHIVE",
+            "MIMI_CUA_DRIVER_EXPECTED_SHA256", "MIMI_SKIP_CUA_DRIVER",
+        ] {
+            if let value = inherited[key], !value.isEmpty {
+                env[key] = value
+            }
+        }
+        return env
+    }
+
+    private func openPrivateSetupLogHandle() -> FileHandle? {
+        let logs = dataRoot.appendingPathComponent("logs", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            let logURL = logs.appendingPathComponent("setup.log")
+            if !FileManager.default.fileExists(atPath: logURL.path) {
+                _ = FileManager.default.createFile(atPath: logURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
+            }
+            let handle = try FileHandle(forWritingTo: logURL)
+            try handle.seekToEnd()
+            let stamp = "\n=== Mimi first-run setup \(ISO8601DateFormatter().string(from: Date())) ===\n"
+            if let data = stamp.data(using: .utf8) {
+                try handle.write(contentsOf: data)
+            }
+            return handle
+        } catch {
+            return nil
+        }
+    }
+
+    private func inferSetupProgress(from chunk: String, currentPercent: Double) -> (Double, String)? {
+        let lower = chunk.lowercased()
+        if lower.contains("mimi setup complete") {
+            return (96, "运行环境安装完成，正在检查可选工具… / Runtime installed; checking optional tools…")
+        }
+        if lower.contains("cua_driver_bundle") || lower.contains("cua-driver") {
+            return (max(currentPercent, 88), "正在安装并校验固定版本 Cua Driver… / Installing and verifying pinned Cua Driver…")
+        }
+        if lower.contains("mimi direct pin authority") || lower.contains("hermes-requirements.txt") {
+            return (max(currentPercent, 68), "正在安装固定 Hermes 内核依赖… / Installing pinned Hermes kernel dependencies…")
+        }
+        if lower.contains("uncommitted setup attempt") {
+            return (max(currentPercent, 18), "正在创建隔离 Python 虚拟环境并安装核心依赖… / Creating isolated venv and installing core dependencies…")
+        }
+        if lower.contains("successfully installed") {
+            return (max(currentPercent, currentPercent < 50 ? 48 : 82), "Python 依赖包安装中，继续校验与配置… / Installing Python packages…")
+        }
+        return nil
+    }
+
+    private func runStreamingSetupProcess(
+        executable: String,
+        arguments: [String],
+        initialStep: String,
+        initialPercent: Double,
+        logHandle: FileHandle?,
+        onFinished: @escaping (Int32, String) -> Void
+    ) {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: executable)
+        proc.arguments = arguments
+        proc.currentDirectoryURL = sourceRoot
+        proc.environment = setupSubprocessEnvironment()
+
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = pipe
+        proc.standardInput = FileHandle.nullDevice
+
+        var currentPercent = initialPercent
+        runtimeSetupLogLock.lock()
+        runtimeSetupLogTail = ""
+        runtimeSetupLogLock.unlock()
+
+        DispatchQueue.main.async {
+            self.runtimeSetupProcess = proc
+            self.runtimeSetupOverlay?.renderInstalling(stepText: initialStep, percent: initialPercent)
+        }
+
+        pipe.fileHandleForReading.readabilityHandler = { [weak self] fh in
+            let data = fh.availableData
+            guard !data.isEmpty else { return }
+            if let logHandle {
+                try? logHandle.write(contentsOf: data)
+            }
+            guard let text = String(data: data, encoding: .utf8), !text.isEmpty, let self else { return }
+            self.runtimeSetupLogLock.lock()
+            self.runtimeSetupLogTail = String((self.runtimeSetupLogTail + text).suffix(4000))
+            let milestone = self.inferSetupProgress(from: text, currentPercent: currentPercent)
+            if let milestone { currentPercent = milestone.0 }
+            self.runtimeSetupLogLock.unlock()
+
+            DispatchQueue.main.async {
+                self.runtimeSetupOverlay?.appendLog(text)
+                if let milestone {
+                    self.runtimeSetupOverlay?.renderInstalling(stepText: milestone.1, percent: milestone.0)
+                }
+            }
+        }
+
+        proc.terminationHandler = { [weak self] finished in
+            pipe.fileHandleForReading.readabilityHandler = nil
+            let remainder = pipe.fileHandleForReading.readDataToEndOfFile()
+            if !remainder.isEmpty {
+                if let logHandle { try? logHandle.write(contentsOf: remainder) }
+                if let text = String(data: remainder, encoding: .utf8), !text.isEmpty {
+                    self?.runtimeSetupLogLock.lock()
+                    self?.runtimeSetupLogTail = String(((self?.runtimeSetupLogTail ?? "") + text).suffix(4000))
+                    self?.runtimeSetupLogLock.unlock()
+                    DispatchQueue.main.async {
+                        self?.runtimeSetupOverlay?.appendLog(text)
+                    }
+                }
+            }
+            self?.runtimeSetupLogLock.lock()
+            let tail = self?.runtimeSetupLogTail ?? ""
+            self?.runtimeSetupLogLock.unlock()
+            onFinished(finished.terminationStatus, tail)
+        }
+
+        do {
+            try proc.run()
+        } catch {
+            pipe.fileHandleForReading.readabilityHandler = nil
+            onFinished(-1, error.localizedDescription)
+        }
+    }
+
+    private func beginRuntimeSetup(python: MimiPythonCandidate) {
+        guard !isRuntimeSetupRunning else { return }
+        guard let scriptURL = bundledSetupScriptURL() else {
+            presentRuntimeSetupOverlay(for: .missingBundledSource)
+            return
+        }
+        let currentState = inspectRuntimeInstallState()
+        guard currentState == .freshInstallNeeded || {
+            if case .interruptedUncommitted = currentState { return true }
+            return false
+        }() else {
+            presentRuntimeSetupOverlay(for: currentState)
+            return
+        }
+
+        isRuntimeSetupRunning = true
+        runtimeSetupCanceledByUser = false
+        let overlay = ensureRuntimeSetupOverlay()
+        overlay.resetLog()
+        overlay.renderInstalling(stepText: "正在启动签名应用包内安装脚本… / Starting bundled setup_runtime.sh…", percent: 8)
+        let logHandle = openPrivateSetupLogHandle()
+
+        func launchFreshInstall() {
+            self.runStreamingSetupProcess(
+                executable: "/bin/sh",
+                arguments: [scriptURL.path, self.sourceRoot.path, "", python.path],
+                initialStep: "正在创建隔离虚拟环境并联网初始化（约需 1–3 分钟）… / Initializing isolated runtime online…",
+                initialPercent: 12,
+                logHandle: logHandle
+            ) { [weak self] exitCode, tail in
+                guard let self else {
+                    try? logHandle?.close()
+                    return
+                }
+                self.finishRuntimeSetup(exitCode: exitCode, logTail: tail, logHandle: logHandle)
+            }
+        }
+
+        if case .interruptedUncommitted(let token) = currentState {
+            runStreamingSetupProcess(
+                executable: "/bin/sh",
+                arguments: [scriptURL.path, "--discard-uncommitted", token, sourceRoot.path],
+                initialStep: "正在安全清理上次未完成的安装尝试（\(token)）… / Cleaning previous uncommitted attempt…",
+                initialPercent: 5,
+                logHandle: logHandle
+            ) { [weak self] discardCode, tail in
+                guard let self else {
+                    try? logHandle?.close()
+                    return
+                }
+                if discardCode == 0 && !self.runtimeSetupCanceledByUser {
+                    launchFreshInstall()
+                } else {
+                    self.finishRuntimeSetup(exitCode: discardCode, logTail: tail, logHandle: logHandle)
+                }
+            }
+        } else {
+            launchFreshInstall()
+        }
+    }
+
+    private func beginDependencyRetrySetup() {
+        guard !isRuntimeSetupRunning else { return }
+        let runtimePython = dataRoot.appendingPathComponent("runtime/bin/python3")
+        let hermesReqs = dataRoot.appendingPathComponent("runtime/hermes-requirements.txt")
+        let convergenceReqs = sourceRoot.appendingPathComponent("requirements-convergence.txt")
+        guard FileManager.default.isExecutableFile(atPath: runtimePython.path),
+              FileManager.default.fileExists(atPath: hermesReqs.path),
+              FileManager.default.fileExists(atPath: convergenceReqs.path) else {
+            presentRuntimeSetupOverlay(for: inspectRuntimeInstallState())
+            return
+        }
+
+        isRuntimeSetupRunning = true
+        runtimeSetupCanceledByUser = false
+        let overlay = ensureRuntimeSetupOverlay()
+        overlay.resetLog()
+        overlay.renderInstalling(stepText: "正在保留现有数据并重试安装 Python 依赖… / Retrying Python dependencies while preserving existing data…", percent: 40)
+        let logHandle = openPrivateSetupLogHandle()
+
+        runStreamingSetupProcess(
+            executable: runtimePython.path,
+            arguments: ["-m", "pip", "install", "-r", hermesReqs.path, "-r", convergenceReqs.path],
+            initialStep: "正在补装固定版本 Python 依赖… / Installing pinned Python dependencies…",
+            initialPercent: 50,
+            logHandle: logHandle
+        ) { [weak self] exitCode, tail in
+            guard let self else {
+                try? logHandle?.close()
+                return
+            }
+            self.finishRuntimeSetup(exitCode: exitCode, logTail: tail, logHandle: logHandle)
+        }
+    }
+
+    private func finishRuntimeSetup(exitCode: Int32, logTail: String, logHandle: FileHandle?) {
+        try? logHandle?.close()
+        if exitCode == 0 && !runtimeSetupCanceledByUser {
+            DispatchQueue.global(qos: .userInitiated).async {
+                let python = self.dataRoot.appendingPathComponent("runtime/bin/python3").path
+                let toolsHelper = Bundle.main.resourceURL?.appendingPathComponent("tools.py").path
+                if let toolsHelper, FileManager.default.isExecutableFile(atPath: python), FileManager.default.fileExists(atPath: toolsHelper) {
+                    _ = self.command(python, [toolsHelper, "--home", self.dataRoot.path, "discover"])
+                }
+                DispatchQueue.main.async {
+                    self.runtimeSetupProcess = nil
+                    self.isRuntimeSetupRunning = false
+                    self.configurationResult = nil
+                    self.dismissRuntimeSetupOverlay()
+                    self.startHarness()
+                }
+            }
+            return
+        }
+
+        DispatchQueue.main.async {
+            let wasCanceled = self.runtimeSetupCanceledByUser
+            self.runtimeSetupProcess = nil
+            self.isRuntimeSetupRunning = false
+            self.runtimeSetupCanceledByUser = false
+            let refreshed = self.inspectRuntimeInstallState()
+            let lastLine = logTail
+                .split(whereSeparator: \.isNewline)
+                .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+                .last(where: { !$0.isEmpty }) ?? ""
+            let summary: String
+            if wasCanceled {
+                summary = "安装已取消，未完成残留已按保护策略处理，可直接重试。 / Setup canceled; uncommitted files were handled safely and you can retry."
+            } else if lastLine.isEmpty {
+                summary = "安装未完成（退出码 \(exitCode)）。请检查网络或打开日志查看详情后重试。 / Setup did not complete (exit \(exitCode)). Check network or logs and retry."
+            } else {
+                summary = "安装未完成（退出码 \(exitCode)）：\(String(lastLine.prefix(220)))"
+            }
+            self.presentRuntimeSetupOverlay(for: refreshed, statusMessage: summary)
+        }
+    }
+
+    private func cancelRunningRuntimeSetup() {
+        guard isRuntimeSetupRunning, let proc = runtimeSetupProcess, proc.isRunning else { return }
+        runtimeSetupCanceledByUser = true
+        proc.terminate()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        if let proc = runtimeSetupProcess, proc.isRunning {
+            proc.terminate()
+        }
+    }
+
+    private static let officialCodexDocsURL = URL(string: "https://developers.openai.com/codex/cli")!
+
+    private func onboardingProcessEnvironment() -> [String: String] {
+        let inherited = ProcessInfo.processInfo.environment
+        var env: [String: String] = [
+            "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+            "HOME": NSHomeDirectory(),
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTHONPATH": backendRoot.path + ":" + backendRoot.path + "/core",
+        ]
+        for key in ["CODEX_HOME", "LANG", "LC_ALL", "TZ", "TMPDIR"] {
+            if let value = inherited[key], !value.isEmpty {
+                env[key] = value
+            }
+        }
+        return env
+    }
+
+    private func inspectCodexOAuthStatus() -> MimiCodexOAuthStatus {
+        let python = dataRoot.appendingPathComponent("runtime/bin/python3").path
+        guard FileManager.default.isExecutableFile(atPath: python) else { return .unavailable }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: python)
+        proc.currentDirectoryURL = sourceRoot
+        proc.arguments = [
+            "-c",
+            "import json, sys; from deploy.mimi_cli.mimi_onboarding import inspect_codex_oauth_session; print(json.dumps(inspect_codex_oauth_session(state_root=sys.argv[1])))",
+            dataRoot.appendingPathComponent("state").path,
+        ]
+        proc.environment = onboardingProcessEnvironment()
+        let out = Pipe()
+        proc.standardOutput = out
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+            let timeout = DispatchWorkItem { if proc.isRunning { proc.terminate() } }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 10, execute: timeout)
+            let data = out.fileHandleForReading.readDataToEndOfFile()
+            proc.waitUntilExit()
+            timeout.cancel()
+            guard proc.terminationStatus == 0,
+                  let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+                return .unavailable
+            }
+            return MimiCodexOAuthStatus.from(json: dict)
+        } catch {
+            return .unavailable
+        }
+    }
+
+    private func launchOfficialCodexLogin(
+        cliPath: String?,
+        statusUpdate: @escaping (String?) -> Void,
+        completion: @escaping () -> Void
+    ) {
+        if let cliPath, !cliPath.isEmpty, FileManager.default.isExecutableFile(atPath: cliPath) {
+            statusUpdate("正在唤起官方 Codex 登录（请在浏览器完成授权）… / Launching official Codex sign-in in browser…")
+            DispatchQueue.global(qos: .userInitiated).async {
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: cliPath)
+                proc.arguments = ["login"]
+                var env = self.onboardingProcessEnvironment()
+                env.removeValue(forKey: "PYTHONPATH")
+                proc.environment = env
+                proc.standardInput = FileHandle.nullDevice
+                proc.standardOutput = FileHandle.nullDevice
+                proc.standardError = FileHandle.nullDevice
+                do {
+                    try proc.run()
+                    let timeout = DispatchWorkItem { if proc.isRunning { proc.terminate() } }
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 180, execute: timeout)
+                    proc.waitUntilExit()
+                    timeout.cancel()
+                } catch {
+                    statusUpdate("无法启动官方 codex 登录命令，请手动运行 codex login 后点「刷新状态」。")
+                }
+                completion()
+            }
+            return
+        }
+        NSWorkspace.shared.open(Self.officialCodexDocsURL)
+        statusUpdate("未检测到本机 codex 命令，已打开官方安装与登录说明。完成 codex login 后请点击「刷新状态」。")
+        completion()
+    }
+
     @objc func configureHost() {
+        guard !isRuntimeSetupRunning else { return }
+        let runtimeState = inspectRuntimeInstallState()
+        guard runtimeState == .installed else {
+            presentRuntimeSetupOverlay(for: runtimeState)
+            return
+        }
         let updating = configurationStatus() == "ready"
         let configURL = dataRoot.appendingPathComponent("config.json")
         let raw = (try? Data(contentsOf: configURL)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
-        let alert = NSAlert(); alert.messageText = updating ? "Change settings / 修改设置" : "Set up Mimi / 设置秘秘"
-        alert.informativeText = "Choose openai, openrouter, anthropic, deepseek or google. The workspace must already exist. / 请输入 openai、openrouter、anthropic、deepseek 或 google；工作目录须已存在。"
-        let stack = NSStackView(); stack.orientation = .vertical; stack.spacing = 8; stack.frame = NSRect(x: 0, y: 0, width: 440, height: 125)
-        func field(_ placeholder: String) -> NSTextField { let f = NSTextField(); f.placeholderString = placeholder; f.widthAnchor.constraint(equalToConstant: 440).isActive = true; stack.addArrangedSubview(f); return f }
-        let provider = field("Provider / 服务商"), model = field("Model / 模型"), workspace = field("Workspace path / 工作目录路径")
-        provider.stringValue = "deepseek"; model.stringValue = "deepseek-flash"
-        if updating { provider.stringValue = raw["provider"] as? String ?? ""; model.stringValue = raw["model"] as? String ?? ""; workspace.stringValue = raw["workspace"] as? String ?? ""; alert.informativeText += "\nLeave the key blank to keep it. Changes apply after a restart. / 密钥留空则保留，设置在重新启动后生效。" }
-        let secret = NSSecureTextField(); secret.placeholderString = "Provider key / 服务商密钥"; secret.widthAnchor.constraint(equalToConstant: 440).isActive = true; stack.addArrangedSubview(secret)
-        alert.accessoryView = stack; alert.addButton(withTitle: "Save / 保存"); alert.addButton(withTitle: "Cancel / 取消")
+        let codexStatus = inspectCodexOAuthStatus()
+
+        let initialProvider: String
+        let initialModel: String
+        let initialWorkspace: String
+        if updating {
+            initialProvider = (raw["provider"] as? String ?? "deepseek").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let savedModel = raw["model"] as? String ?? ""
+            initialModel = initialProvider == "openai-codex" && savedModel == "gpt-5.3-codex" ? "gpt-6.2-sol" : savedModel
+            initialWorkspace = raw["workspace"] as? String ?? ""
+        } else if codexStatus.ready {
+            initialProvider = "openai-codex"
+            initialModel = "gpt-6.2-sol"
+            initialWorkspace = raw["workspace"] as? String ?? ""
+        } else {
+            initialProvider = "deepseek"
+            initialModel = "deepseek-flash"
+            initialWorkspace = raw["workspace"] as? String ?? ""
+        }
+
+        let form = MimiProviderConfigFormController(
+            hostWindow: window,
+            initialProvider: initialProvider,
+            initialModel: initialModel,
+            initialWorkspace: initialWorkspace,
+            initialCodexStatus: codexStatus,
+            updating: updating,
+            statusProvider: { [weak self] cb in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    cb(self?.inspectCodexOAuthStatus() ?? .unavailable)
+                }
+            },
+            loginLauncher: { [weak self] cliPath, statusUpdate, done in
+                self?.launchOfficialCodexLogin(cliPath: cliPath, statusUpdate: statusUpdate, completion: done)
+            }
+        )
+
+        let alert = NSAlert()
+        alert.messageText = updating ? "Change settings / 修改设置" : "Set up Mimi / 设置秘秘"
+        alert.informativeText = "支持复用官方 Codex OAuth（openai-codex）或使用自有 API Key（deepseek、openai、anthropic、openrouter、google）。工作目录须已存在。\nSupports official Codex OAuth (openai-codex) or BYOK API keys. Workspace must exist."
+        if updating {
+            alert.informativeText += "\nBYOK 密钥留空则保留；修改在重新启动秘秘后生效。 / Leave BYOK key blank to keep it; restart to apply."
+        }
+        alert.accessoryView = form.containerView
+        alert.addButton(withTitle: "Save / 保存")
+        alert.addButton(withTitle: "Cancel / 取消")
         alert.beginSheetModal(for: window) { response in
-            guard response == .alertFirstButtonReturn else { return }
-            let chosen = provider.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            guard ["openai", "openrouter", "anthropic", "deepseek", "google"].contains(chosen) else { self.message("Choose a supported provider and try again. / 请选择支持的服务商后重试。 "); return }
-            let payload = ["provider": chosen, "model": model.stringValue, "workspace": workspace.stringValue, "credential": secret.stringValue]
+            // Retain `form` for the duration of the modal sheet.
+            let chosen = form.selectedProvider
+            let chosenModel = form.modelField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let chosenWorkspace = form.workspaceField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let secret = form.secret
+            let credentialValue = chosen == "openai-codex" ? "" : secret.stringValue
             secret.stringValue = ""
+            guard response == .alertFirstButtonReturn else { return }
+            guard ["openai-codex", "openai", "openrouter", "anthropic", "deepseek", "google"].contains(chosen) else {
+                self.message("Choose a supported provider and try again. / 请选择支持的服务商后重试。 ")
+                return
+            }
+            var payload: [String: String] = [
+                "provider": chosen,
+                "model": chosenModel,
+                "workspace": chosenWorkspace,
+                "credential": credentialValue,
+            ]
+            if chosen == "openai-codex" {
+                payload["auth_mode"] = "oauth"
+            }
             do {
-                let proc = Process(); proc.executableURL = self.dataRoot.appendingPathComponent("runtime/bin/python3"); proc.currentDirectoryURL = self.sourceRoot
-                proc.arguments = ["-c", "import json,sys; from deploy.mimi_cli.mimi_onboarding import Onboarding; getattr(Onboarding(sys.argv[1],sys.argv[2]),sys.argv[3])(json.load(sys.stdin))", self.dataRoot.appendingPathComponent("state").path, self.dataRoot.appendingPathComponent("config.json").path, updating ? "update" : "configure"]
-                proc.environment = ["PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory(), "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": self.backendRoot.path + ":" + self.backendRoot.path + "/core"]
-                let input = Pipe(), output = Pipe(); proc.standardInput = input; proc.standardError = output
-                try proc.run(); try input.fileHandleForWriting.write(contentsOf: JSONSerialization.data(withJSONObject: payload)); try input.fileHandleForWriting.close()
-                let error = String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""; proc.waitUntilExit()
+                let proc = Process()
+                proc.executableURL = self.dataRoot.appendingPathComponent("runtime/bin/python3")
+                proc.currentDirectoryURL = self.sourceRoot
+                proc.arguments = [
+                    "-c",
+                    "import json,sys; from deploy.mimi_cli.mimi_onboarding import Onboarding; getattr(Onboarding(sys.argv[1],sys.argv[2]),sys.argv[3])(json.load(sys.stdin))",
+                    self.dataRoot.appendingPathComponent("state").path,
+                    self.dataRoot.appendingPathComponent("config.json").path,
+                    updating ? "update" : "configure",
+                ]
+                proc.environment = self.onboardingProcessEnvironment()
+                let input = Pipe(), output = Pipe()
+                proc.standardInput = input
+                proc.standardError = output
+                try proc.run()
+                try input.fileHandleForWriting.write(contentsOf: JSONSerialization.data(withJSONObject: payload))
+                try input.fileHandleForWriting.close()
+                let error = String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+                proc.waitUntilExit()
                 guard proc.terminationStatus == 0 else {
-                    if error.contains("configuration_already_started") { self.message("Mimi is already configured. Existing settings were kept. / 秘秘已配置，现有设置已保留。") }
-                    else { self.message("Check all fields and the workspace, then try again. / 请检查所有项目和工作目录后重试。") }; return
+                    if error.contains("configuration_already_started") {
+                        self.message("Mimi is already configured. Existing settings were kept. / 秘秘已配置，现有设置已保留。")
+                    } else if error.contains("codex_oauth_session_expired") {
+                        self.message("Codex official session has expired. Sign in via official Codex login, refresh status, and save again. / Codex 官方登录会话已过期，请重新完成官方登录并刷新状态后再保存。")
+                    } else if error.contains("codex_oauth_login_required") {
+                        self.message("No active Codex official session was detected. Sign in with Codex first, then save. / 未检测到有效的 Codex 官方登录会话，请先完成官方登录后再保存。")
+                    } else if error.contains("codex_oauth_session_invalid") {
+                        self.message("Local Codex auth file is malformed or unreadable. Re-authenticate via official Codex login. / 本地 Codex 认证文件无法解析，请重新进行官方登录。")
+                    } else if error.contains("workspace_must_be_directory") || error.contains("FileNotFoundError") {
+                        self.message("The workspace path must be an existing directory. / 工作目录路径必须是已存在的文件夹。")
+                    } else if error.contains("new_provider_credential_required") {
+                        self.message("Enter the API key for the newly selected BYOK provider. / 切换至该 API 服务商时请填写对应密钥。")
+                    } else {
+                        self.message("Check all fields and the workspace, then try again. / 请检查所有项目和工作目录后重试。")
+                    }
+                    return
                 }
                 self.configurationResult = "ready"
-                if updating { self.message("Settings saved. They apply after you choose Restart Mimi; running tasks may be interrupted. / 设置已保存。选择重新启动秘秘后生效；运行中任务可能中断。") }
-                else { self.startHarness() }
-            } catch { self.message("Could not save settings. Open Logs for help. / 无法保存设置，请打开日志查看。") }
+                if updating {
+                    self.message("Settings saved. They apply after you choose Restart Mimi; running tasks may be interrupted. / 设置已保存。选择重新启动秘秘后生效；运行中任务可能中断。")
+                } else {
+                    self.startHarness()
+                }
+            } catch {
+                self.message("Could not save settings. Open Logs for help. / 无法保存设置，请打开日志查看。")
+            }
         }
     }
 
     func configurationStatus() -> String? {
-        let script = "import sys; from deploy.mimi_cli.mimi_onboarding import Onboarding; print('ready' if Onboarding(sys.argv[1],sys.argv[2]).status()['configured'] else 'setup')"
+        let script = "import sys, importlib.metadata as md; from deploy.mimi_cli.mimi_onboarding import Onboarding; assert md.version('presidio-analyzer') == '2.2.366' and md.version('piighost') == '2.1.1', 'Mimi runtime dependency upgrade needed'; print('ready' if Onboarding(sys.argv[1],sys.argv[2]).status()['configured'] else 'setup')"
         return command(dataRoot.appendingPathComponent("runtime/bin/python3").path, ["-c", "import sys; sys.path[:0]=[sys.argv[3],sys.argv[3]+'/core']; " + script, dataRoot.appendingPathComponent("state").path, dataRoot.appendingPathComponent("config.json").path, backendRoot.path])
     }
 
     @objc func startHarness() {
+        guard !isRuntimeSetupRunning else { return }
+        let runtimeState = inspectRuntimeInstallState()
+        guard runtimeState == .installed else {
+            presentRuntimeSetupOverlay(for: runtimeState)
+            return
+        }
+        dismissRuntimeSetupOverlay()
         let lock = open(dataRoot.appendingPathComponent(".host-launch.lock").path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard lock >= 0 else { message("Mimi setup is incomplete. Complete installation, then try again. / 秘秘安装尚未完成，请完成安装后重试。 "); return }
+        guard lock >= 0 else {
+            presentRuntimeSetupOverlay(for: .existingDataProtected(detail: "无法打开数据目录启动锁，请检查目录权限或打开日志查看。 / Could not open host launch lock; check directory permissions or open logs."))
+            return
+        }
         guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { close(lock); DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.startHarness() }; return }
         defer { flock(lock, LOCK_UN); close(lock) }
         if !nodeWarningShown, FileManager.default.isExecutableFile(atPath: dataRoot.appendingPathComponent("runtime/bin/python3").path),
@@ -2345,7 +3696,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
                 let status = self.configurationStatus()
                 DispatchQueue.main.async {
                     self.configurationCheckPending = false
-                    guard let status = status else { self.message("Mimi setup is incomplete. Complete installation, then try again. / 秘秘安装尚未完成，请完成安装后重试。 "); return }
+                    guard let status = status else {
+                        let fallbackState = FileManager.default.fileExists(atPath: self.dataRoot.appendingPathComponent("runtime/hermes-requirements.txt").path)
+                            ? MimiRuntimeInstallState.incompleteDependencies(detail: "运行环境依赖尚未完成，已保留现有状态与配置，可安全重试依赖安装。 / Runtime dependencies appear incomplete; existing state is preserved and you can retry installing dependencies.")
+                            : self.inspectRuntimeInstallState()
+                        self.presentRuntimeSetupOverlay(for: fallbackState)
+                        return
+                    }
                     self.configurationResult = status; self.startHarness()
                 }
             }
@@ -2355,13 +3712,39 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
         guard configured == "ready" else { message("Mimi could not read its settings. Open Logs for help. / 秘秘无法读取设置，请打开日志查看。 "); return }
         let python = dataRoot.appendingPathComponent("runtime/bin/python3").path
         let state = dataRoot.appendingPathComponent("state").path, config = dataRoot.appendingPathComponent("config.json").path
-        guard FileManager.default.isExecutableFile(atPath: python), hasPairedUI26Assets() else { message("Mimi setup is incomplete. Complete installation, then try again. / 秘秘安装尚未完成，请完成安装后重试。 "); return }
+        guard FileManager.default.isExecutableFile(atPath: python), hasPairedUI26Assets() else {
+            presentRuntimeSetupOverlay(for: inspectRuntimeInstallState())
+            return
+        }
+        if let rawCfg = (try? Data(contentsOf: URL(fileURLWithPath: config))).flatMap({ try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any],
+           (rawCfg["provider"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "openai-codex" {
+            let oauthStatus = inspectCodexOAuthStatus()
+            if oauthStatus.ready, (rawCfg["model"] as? String) == "gpt-5.3-codex" {
+                configureHost()
+                return
+            }
+            if !oauthStatus.ready {
+                let alert = NSAlert()
+                alert.messageText = oauthStatus.state == "expired"
+                    ? "Codex 会话已过期 / Codex Session Expired"
+                    : "需要 Codex 官方登录 / Codex Sign-In Required"
+                alert.informativeText = "\(oauthStatus.summaryText)\n\n现有配置与数据已保留，未被覆盖。 / Existing settings and data were preserved."
+                alert.addButton(withTitle: "打开设置 / Open Settings")
+                alert.addButton(withTitle: "打开日志 / Open Logs")
+                alert.addButton(withTitle: "关闭 / Close")
+                alert.beginSheetModal(for: window) { response in
+                    if response == .alertFirstButtonReturn { self.configureHost() }
+                    else if response == .alertSecondButtonReturn { self.openLogs() }
+                }
+                return
+            }
+        }
         do {
             let proc = Process(); proc.executableURL = URL(fileURLWithPath: python); proc.currentDirectoryURL = sourceRoot
             proc.arguments = ["-m", "deploy.mimi_cli.mimi_harness", "start", "--state-root", state, "--frontend-root", frontendRoot.path, "--config", config, "--port", "18260"]
             let inherited = ProcessInfo.processInfo.environment
             var env: [String: String] = [:]
-            for key in ["HOME", "LANG", "LC_ALL", "TZ", "TMPDIR", "MIMI_WPE_LIMA_INSTANCE", "LIMA_HOME"] {
+            for key in ["HOME", "CODEX_HOME", "LANG", "LC_ALL", "TZ", "TMPDIR", "MIMI_WPE_LIMA_INSTANCE", "LIMA_HOME"] {
                 if let value = inherited[key], !value.isEmpty { env[key] = value }
             }
             let basePath = toolsStatus()?["path"] as? String ?? "/usr/bin:/bin:/usr/sbin:/sbin"

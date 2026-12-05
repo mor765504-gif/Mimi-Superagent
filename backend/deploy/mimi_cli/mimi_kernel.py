@@ -24,6 +24,10 @@ def web_turn_tool_kwargs(agent_kwargs):
     """
     from .native_browser_bridge import TOOLSET
     enabled = list(agent_kwargs['enabled_toolsets'])
+    # Default MCP discovery can also add the entire owned server by alias.
+    # Ordinary chat only needs the explicit read-only slice; keep unrelated MCPs intact.
+    if 'mimi_core_task_reader' in enabled:
+        enabled = [s for s in enabled if s not in ('assisthub-core', 'mcp-assisthub-core')]
     disabled = list(agent_kwargs.get('disabled_toolsets') or ())
     if TOOLSET not in enabled:
         enabled.append(TOOLSET)
@@ -42,7 +46,9 @@ def preserve_web_browser_definition(assembled, selected):
     # Native desktop must also remain direct when selected by the existing
     # registry/toolsets; a window-only turn cannot use the generic search bridge.
     result = assembled
-    for name in (TOOL_NAME, 'desktop_gui'):
+    toolsets = getattr(sys.modules.get('toolsets'), 'TOOLSETS', {})
+    owned_read_names = toolsets.get('mimi_core_task_reader', {}).get('tools', ())
+    for name in (TOOL_NAME, 'desktop_gui', *owned_read_names):
         if not any(td['function']['name'] == name for td in result):
             direct = [td for td in selected if td['function']['name'] == name]
             if direct:
