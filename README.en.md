@@ -15,8 +15,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v18.0.0-alpha.1"><img src="https://img.shields.io/badge/Alpha_01-Developer_Preview_(Pre--release)-8B5CF6?style=flat-square" alt="Alpha 01 · Developer Preview (Pre-release)" /></a>
-  <a href="https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v18.0.0-alpha.1"><img src="https://img.shields.io/badge/macOS_arm64-Notarized_Pre--release-16A34A?style=flat-square" alt="macOS arm64 Notarized" /></a>
+  <a href="https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v0.1.18"><img src="https://img.shields.io/badge/0.1.18-Developer_Preview_(Pre--release)-8B5CF6?style=flat-square" alt="0.1.18 · Developer Preview (Pre-release)" /></a>
+  <a href="https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v0.1.18"><img src="https://img.shields.io/badge/macOS_arm64-Notarized_Pre--release-16A34A?style=flat-square" alt="macOS arm64 Notarized" /></a>
   <a href="docs/releases/v18.0.0-alpha.1-evidence.md#ios-internal-testflight-status"><img src="https://img.shields.io/badge/iOS_TestFlight-Pending_Xcode_Cloud-D97706?style=flat-square" alt="iOS TestFlight Pending Xcode Cloud" /></a>
 </p>
 
@@ -28,7 +28,7 @@
 
 <p align="center">
   <a href="README.md">简体中文</a> · <a href="README.zh-Hant.md">繁體中文</a> · <strong>English</strong> ·
-  <a href="https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v18.0.0-alpha.1"><strong>Download Alpha 01</strong></a> ·
+  <a href="https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v0.1.18"><strong>Download 0.1.18</strong></a> ·
   <a href="docs/guide/OVERVIEW.en.md">Documentation</a> ·
   <a href="https://github.com/mor765504-gif/MGRS">MGRS</a>
 </p>
@@ -39,7 +39,7 @@ Give Mimi a goal. Follow the work as it unfolds, change direction when needed, a
 
 ## Download · macOS Developer Preview (Pre-release)
 
-- **macOS (Apple Silicon `arm64`)**: Download **`Mimi-v18.0.0-alpha.1-macos-arm64.zip`** and `SHA256SUMS.txt` from [Mimi · 秘秘 Alpha 01 | Developer Preview (`v18.0.0-alpha.1`)](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v18.0.0-alpha.1) (Developer ID signed, Apple notarized & offline-stapled). Unzip, drag `Mimi.app` to `/Applications` or `~/Applications`, and launch.
+- **macOS (Apple Silicon `arm64`)**: Download the [Mimi 0.1.18 DMG](https://github.com/mor765504-gif/Mimi-Superagent/releases/download/v0.1.18/Mimi-v0.1.18-macos-arm64.dmg). The DMG is Apple-notarized. Open it, then drag Mimi to Applications.
 - **iOS (Internal TestFlight)**: Currently `WAIT_USER_XCODE_CLOUD_LINK` (41/41 local Xcode 16.4 simulator tests passing; awaiting one-time Xcode Cloud GitHub OAuth onboarding for Internal Team distribution; no Public Beta; older ASC build `1.8.0 (61)` is pre-RC-2 and not Alpha 01).
 
 ## Source setup · CLI installation
@@ -74,7 +74,7 @@ Once the provider is configured, you can also chat directly in the terminal (reu
   --state-root "$MIMI_HOME/cli-state"
 ```
 
-The commands above cover source and CLI entry points; for the notarized macOS Apple Silicon app, download directly from the [`v18.0.0-alpha.1` Releases page](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v18.0.0-alpha.1). Do not reinitialize an existing installation. Terminal chat does not establish that all workspace capabilities are exposed through the CLI. [CLI documentation](backend/deploy/mimi_cli/README.md) · [Known limitations](docs/PUBLICATION.md)
+The commands above cover source and CLI entry points; for the notarized macOS Apple Silicon app, download directly from the [`v0.1.18` Releases page](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v0.1.18). Do not reinitialize an existing installation. Terminal chat does not establish that all workspace capabilities are exposed through the CLI. [CLI documentation](backend/deploy/mimi_cli/README.md) · [Known limitations](docs/PUBLICATION.md)
 
 ## Why Mimi exists
 

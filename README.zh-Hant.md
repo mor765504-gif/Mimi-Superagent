@@ -15,8 +15,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v18.0.0-alpha.1"><img src="https://img.shields.io/badge/Alpha_01-Developer_Preview_(Pre--release)-8B5CF6?style=flat-square" alt="Alpha 01 · Developer Preview (Pre-release)" /></a>
-  <a href="https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v18.0.0-alpha.1"><img src="https://img.shields.io/badge/macOS_arm64-Notarized_Pre--release-16A34A?style=flat-square" alt="macOS arm64 Notarized" /></a>
+  <a href="https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v0.1.18"><img src="https://img.shields.io/badge/0.1.18-Developer_Preview_(Pre--release)-8B5CF6?style=flat-square" alt="0.1.18 · Developer Preview (Pre-release)" /></a>
+  <a href="https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v0.1.18"><img src="https://img.shields.io/badge/macOS_arm64-Notarized_Pre--release-16A34A?style=flat-square" alt="macOS arm64 Notarized" /></a>
   <a href="docs/releases/v18.0.0-alpha.1-evidence.md#ios-internal-testflight-status"><img src="https://img.shields.io/badge/iOS_TestFlight-Pending_Xcode_Cloud-D97706?style=flat-square" alt="iOS TestFlight Pending Xcode Cloud" /></a>
 </p>
 
@@ -28,7 +28,7 @@
 
 <p align="center">
   <a href="README.md">简体中文</a> · <strong>繁體中文</strong> · <a href="README.en.md">English</a> ·
-  <a href="https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v18.0.0-alpha.1"><strong>下載 Alpha 01</strong></a> ·
+  <a href="https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v0.1.18"><strong>下載 0.1.18</strong></a> ·
   <a href="docs/guide/OVERVIEW.zh-CN.md">產品文檔</a> ·
   <a href="https://github.com/mor765504-gif/MGRS">MGRS</a>
 </p>
@@ -39,7 +39,7 @@
 
 ## 下載安裝 · macOS Developer Preview（Pre-release）
 
-- **macOS（Apple Silicon `arm64`）**：前往 [Mimi · 秘秘 Alpha 01 | Developer Preview（`v18.0.0-alpha.1`）](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v18.0.0-alpha.1) 下載 **`Mimi-v18.0.0-alpha.1-macos-arm64.zip`** 與 `SHA256SUMS.txt`（已完成 Developer ID 簽名、Apple 公證與離線 Staple），解壓後拖入 `/Applications` 或 `~/Applications` 雙擊啟動。
+- **macOS（Apple Silicon `arm64`）**：下載 [秘秘 0.1.18 DMG](https://github.com/mor765504-gif/Mimi-Superagent/releases/download/v0.1.18/Mimi-v0.1.18-macos-arm64.dmg)。安裝程式已通過 Apple 公證；開啟 DMG 後將「秘秘」拖到「應用程式」。
 - **iOS（內部 TestFlight）**：目前為 `WAIT_USER_XCODE_CLOUD_LINK`（Xcode 16.4 本地測試 41/41 通過，待一次性完成 Xcode Cloud 免費通道綁定後推送至內部測試組，不開放公開 Beta；ASC 舊版 `1.8.0 (61)` 並非 Alpha 01）。
 
 ## 源碼啟動 · CLI 安裝
@@ -74,7 +74,7 @@ export PYTHONPATH="$MIMI_SOURCE/backend:$MIMI_SOURCE/backend/core"
   --state-root "$MIMI_HOME/cli-state"
 ```
 
-上述為源碼與 CLI 入口；已公證的 macOS Apple Silicon 桌面安裝包請直接前往 [`v18.0.0-alpha.1` Releases 下載頁](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v18.0.0-alpha.1) 獲取。已有安裝請勿重複執行初始化。終端對話入口不代表完整工作區能力均已接入 CLI。[CLI 文檔](backend/deploy/mimi_cli/README.md) · [已知限制](docs/PUBLICATION.md)
+上述為源碼與 CLI 入口；已公證的 macOS Apple Silicon 桌面安裝包請直接前往 [`v0.1.18` Releases 下載頁](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v0.1.18) 獲取。已有安裝請勿重複執行初始化。終端對話入口不代表完整工作區能力均已接入 CLI。[CLI 文檔](backend/deploy/mimi_cli/README.md) · [已知限制](docs/PUBLICATION.md)
 
 ## 為什麼做秘秘
 
