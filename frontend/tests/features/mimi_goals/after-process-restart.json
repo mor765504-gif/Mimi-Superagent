@@ -1,0 +1,72 @@
+{
+  "status": "PASS",
+  "expected": "Exact aggregate survives actual process restart",
+  "before": {
+    "goals": [
+      {
+        "goal_id": "e8b3ce82dfeb4f7ab2a6f5eb76ea8bf9",
+        "owner": "isolated-u23",
+        "profile": "private",
+        "title": "U23 浏览器持久化验收",
+        "sub": "",
+        "version": 5,
+        "deleted_at": null,
+        "created_at": "2026-10-25T17:12:41.595424+00:00",
+        "updated_at": "2026-10-25T17:16:12.491657+00:00",
+        "steps": [
+          {
+            "step_id": "37154596d60b4c36a139f57a7f0de9b5",
+            "title": "核对真实 Core 回读",
+            "position": 0,
+            "done": true
+          },
+          {
+            "step_id": "f0624174b6f4488692ce76fe92dbbd62",
+            "title": "验证删除后恢复",
+            "position": 1,
+            "done": false
+          }
+        ],
+        "progress": {
+          "completed": 1,
+          "total": 2,
+          "ratio": 0.5
+        }
+      }
+    ]
+  },
+  "after": {
+    "goals": [
+      {
+        "goal_id": "e8b3ce82dfeb4f7ab2a6f5eb76ea8bf9",
+        "owner": "isolated-u23",
+        "profile": "private",
+        "title": "U23 浏览器持久化验收",
+        "sub": "",
+        "version": 5,
+        "deleted_at": null,
+        "created_at": "2026-10-25T17:12:41.595424+00:00",
+        "updated_at": "2026-10-25T17:16:12.491657+00:00",
+        "steps": [
+          {
+            "step_id": "37154596d60b4c36a139f57a7f0de9b5",
+            "title": "核对真实 Core 回读",
+            "position": 0,
+            "done": true
+          },
+          {
+            "step_id": "f0624174b6f4488692ce76fe92dbbd62",
+            "title": "验证删除后恢复",
+            "position": 1,
+            "done": false
+          }
+        ],
+        "progress": {
+          "completed": 1,
+          "total": 2,
+          "ratio": 0.5
+        }
+      }
+    ]
+  }
+}

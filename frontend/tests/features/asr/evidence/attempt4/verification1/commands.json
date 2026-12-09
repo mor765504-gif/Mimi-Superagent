@@ -1,0 +1,141 @@
+{
+  "platform": "macOS-15.3.1-arm64-arm-64bit",
+  "python": "/private/tmp/ui26-i0-a5-runtime/bin/python",
+  "supplied_fixed_inputs": {
+    "lab": "2e704aa245d23d25c54804867b82530e01e5c188",
+    "backend": "0e37b7b9b7e244f05446a0d788fca940a1579ee1"
+  },
+  "evidence_level": "isolated mounted app/native sessions/Core verification/real MM; provider fake only",
+  "environment": {
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "PYTHONPATH": "/home/mimi/Documents/Codex/ui26/U10/.local/backend:/home/mimi/Documents/Codex/ui26/U10/.local/backend/core",
+    "UI26_I0_HOST_SHA256": "9977a7cc2da379f8a8fc4bc756c3da2597bc4a9c18a14fe8664f7c15526e2231"
+  },
+  "source_before": {
+    "/home/mimi/Documents/Codex/ui26/U10/.local/backend/adapters/secretary_school/turn_auth.py": "3eece18e1f53bf2b27b25750e14399ee4aed7094c23d1dc27d962aad1697f542",
+    "/home/mimi/Documents/Codex/ui26/U10/.local/backend/deploy/mimi_cli/ui26_asr_authority.py": "29a6ae12ef9f9ed9aa7153728fbaede3660f5efcc090ed266f1633367aa47b8b",
+    "/home/mimi/Documents/Codex/ui26/U10/.local/backend/core/assisthub_core/material_authority.py": "a895fe7bd5cdffad28ed538b76c63af6e63d2c12489eec2fbba1342cee0b7b3e",
+    "/home/mimi/Documents/Codex/ui26/U10/.local/backend/core/assisthub_core/ui26_material_authority.py": "91dcae3a5eb1b36539382e0eb480f76048dd1a60fb0d078bdc6f890192b50dfe",
+    "/home/mimi/Documents/Codex/ui26/U10/.local/backend/core/assisthub_core/processing_authority.py": "a78ab54093775d6bead2f7c5260cd377665c70a6bfbc9eabf7b9189cf9e43f8a",
+    "/home/mimi/Documents/Codex/ui26/U10/.local/backend/adapters/multimodal/ui26_asr.py": "b4000f5084ef54b7f95d1c0040d6ccc4d94b4d7aadc342532af4132367f836a9",
+    "/home/mimi/Documents/Codex/ui26/U10/.local/backend/tests/ui26/asr/test_native_authority.py": "b3c3f11125a1b8c0044096b1699ca4eace122c862954bf7fbd645ad316e9343b",
+    "/home/mimi/Documents/Codex/ui26/U10/.local/backend/tests/ui26/asr/test_native_scopes.py": "1744129662cd022afd484912233f2afe1910260900f3fcafec77bce54bed8cd2",
+    "/home/mimi/Documents/Codex/ui26/U10/server/features/asr/feature.py": "f01cbea334637f27d5f46d4f7c5de7afece2af0f925afbd7ffdb582d669aa28d",
+    "/home/mimi/Documents/Codex/ui26/I0/.local/backend/deploy/mimi_cli/ui26_host.py": "9977a7cc2da379f8a8fc4bc756c3da2597bc4a9c18a14fe8664f7c15526e2231",
+    "/home/mimi/Documents/Codex/ui26/U09/server/features/attachments/feature.py": "0ee35614ab59726db14ea92e2b01b4bd38752716d59a581a5fc43100e7664e4e",
+    "/home/mimi/Documents/Codex/ui26/U09/server/shared/materials.py": "5fbaccef7e48d68f1d58d6d731f17536ba68f381056d15542916c26aae45e8af",
+    "/home/mimi/Documents/Codex/ui26/U09/.local/backend/adapters/multimodal/ui26_materials.py": "e8289f455e5be456720846149f5172b80083a50cec0ec3071389ff048ce79d19"
+  },
+  "source_after": {
+    "/home/mimi/Documents/Codex/ui26/U10/.local/backend/adapters/secretary_school/turn_auth.py": "3eece18e1f53bf2b27b25750e14399ee4aed7094c23d1dc27d962aad1697f542",
+    "/home/mimi/Documents/Codex/ui26/U10/.local/backend/deploy/mimi_cli/ui26_asr_authority.py": "29a6ae12ef9f9ed9aa7153728fbaede3660f5efcc090ed266f1633367aa47b8b",
+    "/home/mimi/Documents/Codex/ui26/U10/.local/backend/core/assisthub_core/material_authority.py": "a895fe7bd5cdffad28ed538b76c63af6e63d2c12489eec2fbba1342cee0b7b3e",
+    "/home/mimi/Documents/Codex/ui26/U10/.local/backend/core/assisthub_core/ui26_material_authority.py": "91dcae3a5eb1b36539382e0eb480f76048dd1a60fb0d078bdc6f890192b50dfe",
+    "/home/mimi/Documents/Codex/ui26/U10/.local/backend/core/assisthub_core/processing_authority.py": "a78ab54093775d6bead2f7c5260cd377665c70a6bfbc9eabf7b9189cf9e43f8a",
+    "/home/mimi/Documents/Codex/ui26/U10/.local/backend/adapters/multimodal/ui26_asr.py": "b4000f5084ef54b7f95d1c0040d6ccc4d94b4d7aadc342532af4132367f836a9",
+    "/home/mimi/Documents/Codex/ui26/U10/.local/backend/tests/ui26/asr/test_native_authority.py": "b3c3f11125a1b8c0044096b1699ca4eace122c862954bf7fbd645ad316e9343b",
+    "/home/mimi/Documents/Codex/ui26/U10/.local/backend/tests/ui26/asr/test_native_scopes.py": "1744129662cd022afd484912233f2afe1910260900f3fcafec77bce54bed8cd2",
+    "/home/mimi/Documents/Codex/ui26/U10/server/features/asr/feature.py": "f01cbea334637f27d5f46d4f7c5de7afece2af0f925afbd7ffdb582d669aa28d",
+    "/home/mimi/Documents/Codex/ui26/I0/.local/backend/deploy/mimi_cli/ui26_host.py": "9977a7cc2da379f8a8fc4bc756c3da2597bc4a9c18a14fe8664f7c15526e2231",
+    "/home/mimi/Documents/Codex/ui26/U09/server/features/attachments/feature.py": "0ee35614ab59726db14ea92e2b01b4bd38752716d59a581a5fc43100e7664e4e",
+    "/home/mimi/Documents/Codex/ui26/U09/server/shared/materials.py": "5fbaccef7e48d68f1d58d6d731f17536ba68f381056d15542916c26aae45e8af",
+    "/home/mimi/Documents/Codex/ui26/U09/.local/backend/adapters/multimodal/ui26_materials.py": "e8289f455e5be456720846149f5172b80083a50cec0ec3071389ff048ce79d19"
+  },
+  "inputs_unchanged": true,
+  "results": [
+    {
+      "name": "native-scopes",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "/home/mimi/Documents/Codex/ui26/U10/.local/backend/tests/ui26/asr",
+        "-p",
+        "test_native_scopes.py",
+        "-v"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U10",
+      "exit": 0,
+      "started_at": "2026-10-26T00:23:30.197335+00:00",
+      "finished_at": "2026-10-26T00:23:37.434261+00:00",
+      "stdout": "/home/mimi/Documents/Codex/ui26/U10/tests/features/asr/evidence/attempt4/verification1/native-scopes.log",
+      "stdout_sha256": "5ac145ef72e3c5c44055062b584a72f7435aecf80c315ddabefaadb355403318"
+    },
+    {
+      "name": "original-native-a3",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "/home/mimi/Documents/Codex/ui26/U10/.local/backend/tests/ui26/asr",
+        "-p",
+        "test_native_authority.py",
+        "-v"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U10",
+      "exit": 0,
+      "started_at": "2026-10-26T00:23:30.197614+00:00",
+      "finished_at": "2026-10-26T00:23:42.125408+00:00",
+      "stdout": "/home/mimi/Documents/Codex/ui26/U10/tests/features/asr/evidence/attempt4/verification1/original-native-a3.log",
+      "stdout_sha256": "ab67c30078942b764ea9afbcd65de3ed75fdc485ba00ac64695f28f17ed93f74"
+    },
+    {
+      "name": "original-asr",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "/home/mimi/Documents/Codex/ui26/U10/.local/backend/tests/ui26/asr",
+        "-p",
+        "test_asr.py",
+        "-v"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U10",
+      "exit": 0,
+      "started_at": "2026-10-26T00:23:30.197546+00:00",
+      "finished_at": "2026-10-26T00:23:31.046132+00:00",
+      "stdout": "/home/mimi/Documents/Codex/ui26/U10/tests/features/asr/evidence/attempt4/verification1/original-asr.log",
+      "stdout_sha256": "9441335f818457875e7643f90087c502bd81995bab21ef76279a69f1bd404a22"
+    },
+    {
+      "name": "original-core-authorities",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "core.tests.test_material_authority",
+        "core.tests.test_processing_authority",
+        "-v"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U10/.local/backend",
+      "exit": 0,
+      "started_at": "2026-10-26T00:23:30.197688+00:00",
+      "finished_at": "2026-10-26T00:23:47.398153+00:00",
+      "stdout": "/home/mimi/Documents/Codex/ui26/U10/tests/features/asr/evidence/attempt4/verification1/original-core-authorities.log",
+      "stdout_sha256": "863fef5e638972fc3fda59e590bcd33daef352d77cdc8e08cd85752ff632dad1"
+    },
+    {
+      "name": "legacy-school",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "adapters.secretary_school.tests.test_processing_bridge",
+        "adapters.secretary_school.tests.test_native_authority_assembly.NativeAssemblyTests.test_exact_old_turn_nonce_no_replay_and_expiry",
+        "-v"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U10/.local/backend",
+      "exit": 0,
+      "started_at": "2026-10-26T00:23:30.198896+00:00",
+      "finished_at": "2026-10-26T00:23:33.273191+00:00",
+      "stdout": "/home/mimi/Documents/Codex/ui26/U10/tests/features/asr/evidence/attempt4/verification1/legacy-school.log",
+      "stdout_sha256": "f402165adcca6c7611258105aa1b42642d3140693a29c785962aa5b7918f7bc9"
+    }
+  ]
+}

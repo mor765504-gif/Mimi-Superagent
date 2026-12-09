@@ -1,0 +1,1379 @@
+{
+  "protocol_version": "capability/v1",
+  "cases": [
+    {
+      "name": "MaterialRef_missing_field",
+      "operation": "parse",
+      "type": "MaterialRef",
+      "payload": {
+        "revision": "synthetic-r1",
+        "sha256": "75718f205b1951080757f2d5fdf5b0295da678358ad25604f72312d14bf664ea",
+        "mime": "application/pdf",
+        "original_name": "synthetic.pdf",
+        "blob_ref": "blob:synthetic-file",
+        "fetched_at": "2026-01-02T03:04:05Z",
+        "locators": [
+          {
+            "kind": "page",
+            "page": 1
+          }
+        ],
+        "kind": "original"
+      }
+    },
+    {
+      "name": "MaterialRef_undeclared_owner",
+      "operation": "parse",
+      "type": "MaterialRef",
+      "payload": {
+        "source_ref": {
+          "site_ref": "synthetic-site",
+          "account_ref": "synthetic-account",
+          "course_id": 1001,
+          "kind": "assignment",
+          "object_id": 3001
+        },
+        "revision": "synthetic-r1",
+        "sha256": "75718f205b1951080757f2d5fdf5b0295da678358ad25604f72312d14bf664ea",
+        "mime": "application/pdf",
+        "original_name": "synthetic.pdf",
+        "blob_ref": "blob:synthetic-file",
+        "fetched_at": "2026-01-02T03:04:05Z",
+        "locators": [
+          {
+            "kind": "page",
+            "page": 1
+          }
+        ],
+        "kind": "original",
+        "owner": "synthetic-other-owner"
+      }
+    },
+    {
+      "name": "EvidenceItem_missing_field",
+      "operation": "parse",
+      "type": "EvidenceItem",
+      "payload": {
+        "material_ref": {
+          "source_ref": {
+            "site_ref": "synthetic-site",
+            "account_ref": "synthetic-account",
+            "course_id": 1001,
+            "kind": "assignment",
+            "object_id": 3001
+          },
+          "revision": "synthetic-r1",
+          "sha256": "75718f205b1951080757f2d5fdf5b0295da678358ad25604f72312d14bf664ea",
+          "mime": "application/pdf",
+          "original_name": "synthetic.pdf",
+          "blob_ref": "blob:synthetic-file",
+          "fetched_at": "2026-01-02T03:04:05Z",
+          "locators": [
+            {
+              "kind": "page",
+              "page": 1
+            }
+          ],
+          "kind": "original"
+        },
+        "locator": null,
+        "excerpt": "Synthetic example only.",
+        "evidence_kind": "original",
+        "language": "en",
+        "scope": "synthetic assignment introduction",
+        "published_at": null,
+        "effective_at": null,
+        "retrieved_at": "2026-01-02T03:04:05Z",
+        "derivation_refs": []
+      }
+    },
+    {
+      "name": "EvidenceItem_undeclared_owner",
+      "operation": "parse",
+      "type": "EvidenceItem",
+      "payload": {
+        "evidence_id": "synthetic-evidence",
+        "material_ref": {
+          "source_ref": {
+            "site_ref": "synthetic-site",
+            "account_ref": "synthetic-account",
+            "course_id": 1001,
+            "kind": "assignment",
+            "object_id": 3001
+          },
+          "revision": "synthetic-r1",
+          "sha256": "75718f205b1951080757f2d5fdf5b0295da678358ad25604f72312d14bf664ea",
+          "mime": "application/pdf",
+          "original_name": "synthetic.pdf",
+          "blob_ref": "blob:synthetic-file",
+          "fetched_at": "2026-01-02T03:04:05Z",
+          "locators": [
+            {
+              "kind": "page",
+              "page": 1
+            }
+          ],
+          "kind": "original"
+        },
+        "locator": null,
+        "excerpt": "Synthetic example only.",
+        "evidence_kind": "original",
+        "language": "en",
+        "scope": "synthetic assignment introduction",
+        "published_at": null,
+        "effective_at": null,
+        "retrieved_at": "2026-01-02T03:04:05Z",
+        "derivation_refs": [],
+        "owner": "synthetic-other-owner"
+      }
+    },
+    {
+      "name": "EvidencePack_missing_field",
+      "operation": "parse",
+      "type": "EvidencePack",
+      "payload": {
+        "items": [
+          {
+            "evidence_id": "synthetic-evidence",
+            "material_ref": {
+              "source_ref": {
+                "site_ref": "synthetic-site",
+                "account_ref": "synthetic-account",
+                "course_id": 1001,
+                "kind": "assignment",
+                "object_id": 3001
+              },
+              "revision": "synthetic-r1",
+              "sha256": "75718f205b1951080757f2d5fdf5b0295da678358ad25604f72312d14bf664ea",
+              "mime": "application/pdf",
+              "original_name": "synthetic.pdf",
+              "blob_ref": "blob:synthetic-file",
+              "fetched_at": "2026-01-02T03:04:05Z",
+              "locators": [
+                {
+                  "kind": "page",
+                  "page": 1
+                }
+              ],
+              "kind": "original"
+            },
+            "locator": null,
+            "excerpt": "Synthetic example only.",
+            "evidence_kind": "original",
+            "language": "en",
+            "scope": "synthetic assignment introduction",
+            "published_at": null,
+            "effective_at": null,
+            "retrieved_at": "2026-01-02T03:04:05Z",
+            "derivation_refs": []
+          }
+        ],
+        "conflicts": [],
+        "missing_items": [],
+        "coverage": {
+          "status": "complete",
+          "scope": "synthetic introduction only"
+        },
+        "as_of": "2026-01-02T03:04:05Z"
+      }
+    },
+    {
+      "name": "EvidencePack_undeclared_owner",
+      "operation": "parse",
+      "type": "EvidencePack",
+      "payload": {
+        "task_ref": "synthetic-task",
+        "items": [
+          {
+            "evidence_id": "synthetic-evidence",
+            "material_ref": {
+              "source_ref": {
+                "site_ref": "synthetic-site",
+                "account_ref": "synthetic-account",
+                "course_id": 1001,
+                "kind": "assignment",
+                "object_id": 3001
+              },
+              "revision": "synthetic-r1",
+              "sha256": "75718f205b1951080757f2d5fdf5b0295da678358ad25604f72312d14bf664ea",
+              "mime": "application/pdf",
+              "original_name": "synthetic.pdf",
+              "blob_ref": "blob:synthetic-file",
+              "fetched_at": "2026-01-02T03:04:05Z",
+              "locators": [
+                {
+                  "kind": "page",
+                  "page": 1
+                }
+              ],
+              "kind": "original"
+            },
+            "locator": null,
+            "excerpt": "Synthetic example only.",
+            "evidence_kind": "original",
+            "language": "en",
+            "scope": "synthetic assignment introduction",
+            "published_at": null,
+            "effective_at": null,
+            "retrieved_at": "2026-01-02T03:04:05Z",
+            "derivation_refs": []
+          }
+        ],
+        "conflicts": [],
+        "missing_items": [],
+        "coverage": {
+          "status": "complete",
+          "scope": "synthetic introduction only"
+        },
+        "as_of": "2026-01-02T03:04:05Z",
+        "owner": "synthetic-other-owner"
+      }
+    },
+    {
+      "name": "CapabilityResult_missing_field",
+      "operation": "parse",
+      "type": "CapabilityResult",
+      "payload": {
+        "data": {
+          "synthetic": true
+        },
+        "evidence_refs": [
+          "synthetic-evidence"
+        ],
+        "gaps": [],
+        "usage_refs": [],
+        "job_ref": null
+      }
+    },
+    {
+      "name": "CapabilityResult_undeclared_owner",
+      "operation": "parse",
+      "type": "CapabilityResult",
+      "payload": {
+        "status": "ok",
+        "data": {
+          "synthetic": true
+        },
+        "evidence_refs": [
+          "synthetic-evidence"
+        ],
+        "gaps": [],
+        "usage_refs": [],
+        "job_ref": null,
+        "owner": "synthetic-other-owner"
+      }
+    },
+    {
+      "name": "ProviderJob_missing_field",
+      "operation": "parse",
+      "type": "ProviderJob",
+      "payload": {
+        "attempt_id": "synthetic-attempt",
+        "provider_job_id": null,
+        "provider": "synthetic-provider",
+        "model": null,
+        "state": "unknown",
+        "artifact_refs": [],
+        "usage_refs": []
+      }
+    },
+    {
+      "name": "ProviderJob_undeclared_owner",
+      "operation": "parse",
+      "type": "ProviderJob",
+      "payload": {
+        "task_ref": "synthetic-task",
+        "attempt_id": "synthetic-attempt",
+        "provider_job_id": null,
+        "provider": "synthetic-provider",
+        "model": null,
+        "state": "unknown",
+        "artifact_refs": [],
+        "usage_refs": [],
+        "owner": "synthetic-other-owner"
+      }
+    },
+    {
+      "name": "SourceProfile_missing_field",
+      "operation": "parse",
+      "type": "SourceProfile",
+      "payload": {
+        "authority": null,
+        "jurisdiction": null,
+        "campus": null,
+        "topic": "synthetic examples",
+        "official_urls": [
+          "https://example.invalid/official"
+        ],
+        "language": "en",
+        "valid_from": null,
+        "valid_to": null,
+        "reviewed_at": "2026-01-02T03:04:05Z",
+        "access_mode": "public"
+      }
+    },
+    {
+      "name": "SourceProfile_undeclared_owner",
+      "operation": "parse",
+      "type": "SourceProfile",
+      "payload": {
+        "source_id": "synthetic-source",
+        "authority": null,
+        "jurisdiction": null,
+        "campus": null,
+        "topic": "synthetic examples",
+        "official_urls": [
+          "https://example.invalid/official"
+        ],
+        "language": "en",
+        "valid_from": null,
+        "valid_to": null,
+        "reviewed_at": "2026-01-02T03:04:05Z",
+        "access_mode": "public",
+        "owner": "synthetic-other-owner"
+      }
+    },
+    {
+      "name": "MemoryProjection_missing_field",
+      "operation": "parse",
+      "type": "MemoryProjection",
+      "payload": {
+        "scope": "synthetic-preferences",
+        "revision": "r1",
+        "facts": [
+          {
+            "text": "Synthetic fact."
+          }
+        ],
+        "source_refs": [
+          "synthetic-evidence"
+        ],
+        "validity": "active"
+      }
+    },
+    {
+      "name": "MemoryProjection_undeclared_owner",
+      "operation": "parse",
+      "type": "MemoryProjection",
+      "payload": {
+        "owner_ref": "synthetic-owner",
+        "scope": "synthetic-preferences",
+        "revision": "r1",
+        "facts": [
+          {
+            "text": "Synthetic fact."
+          }
+        ],
+        "source_refs": [
+          "synthetic-evidence"
+        ],
+        "validity": "active",
+        "owner": "synthetic-other-owner"
+      }
+    },
+    {
+      "name": "EngineeringRole_missing_field",
+      "operation": "parse",
+      "type": "EngineeringRole",
+      "payload": {
+        "model_id": "synthetic-model",
+        "effort": "high",
+        "available": true,
+        "verified_at": "2026-01-02T03:04:05Z"
+      }
+    },
+    {
+      "name": "EngineeringRole_undeclared_owner",
+      "operation": "parse",
+      "type": "EngineeringRole",
+      "payload": {
+        "role": "builder",
+        "model_id": "synthetic-model",
+        "effort": "high",
+        "available": true,
+        "verified_at": "2026-01-02T03:04:05Z",
+        "owner": "synthetic-other-owner"
+      }
+    },
+    {
+      "name": "material_bad_hash",
+      "operation": "parse",
+      "type": "MaterialRef",
+      "payload": {
+        "source_ref": {
+          "site_ref": "synthetic-site",
+          "account_ref": "synthetic-account",
+          "course_id": 1001,
+          "kind": "assignment",
+          "object_id": 3001
+        },
+        "revision": "synthetic-r1",
+        "sha256": "not-a-content-hash",
+        "mime": "application/pdf",
+        "original_name": "synthetic.pdf",
+        "blob_ref": "blob:synthetic-file",
+        "fetched_at": "2026-01-02T03:04:05Z",
+        "locators": [
+          {
+            "kind": "page",
+            "page": 1
+          }
+        ],
+        "kind": "original"
+      }
+    },
+    {
+      "name": "material_unknown_not_empty_string",
+      "operation": "parse",
+      "type": "MaterialRef",
+      "payload": {
+        "source_ref": {
+          "site_ref": "synthetic-site",
+          "account_ref": "synthetic-account",
+          "course_id": 1001,
+          "kind": "assignment",
+          "object_id": 3001
+        },
+        "revision": "",
+        "sha256": "75718f205b1951080757f2d5fdf5b0295da678358ad25604f72312d14bf664ea",
+        "mime": "application/pdf",
+        "original_name": "synthetic.pdf",
+        "blob_ref": "blob:synthetic-file",
+        "fetched_at": "2026-01-02T03:04:05Z",
+        "locators": [
+          {
+            "kind": "page",
+            "page": 1
+          }
+        ],
+        "kind": "original"
+      }
+    },
+    {
+      "name": "material_bad_kind",
+      "operation": "parse",
+      "type": "MaterialRef",
+      "payload": {
+        "source_ref": {
+          "site_ref": "synthetic-site",
+          "account_ref": "synthetic-account",
+          "course_id": 1001,
+          "kind": "assignment",
+          "object_id": 3001
+        },
+        "revision": "synthetic-r1",
+        "sha256": "75718f205b1951080757f2d5fdf5b0295da678358ad25604f72312d14bf664ea",
+        "mime": "application/pdf",
+        "original_name": "synthetic.pdf",
+        "blob_ref": "blob:synthetic-file",
+        "fetched_at": "2026-01-02T03:04:05Z",
+        "locators": [
+          {
+            "kind": "page",
+            "page": 1
+          }
+        ],
+        "kind": "summary"
+      }
+    },
+    {
+      "name": "material_bad_locator",
+      "operation": "parse",
+      "type": "MaterialRef",
+      "payload": {
+        "source_ref": {
+          "site_ref": "synthetic-site",
+          "account_ref": "synthetic-account",
+          "course_id": 1001,
+          "kind": "assignment",
+          "object_id": 3001
+        },
+        "revision": "synthetic-r1",
+        "sha256": "75718f205b1951080757f2d5fdf5b0295da678358ad25604f72312d14bf664ea",
+        "mime": "application/pdf",
+        "original_name": "synthetic.pdf",
+        "blob_ref": "blob:synthetic-file",
+        "fetched_at": "2026-01-02T03:04:05Z",
+        "locators": [
+          {
+            "kind": "page",
+            "page": 0
+          }
+        ],
+        "kind": "original"
+      }
+    },
+    {
+      "name": "material_naive_fetch_time",
+      "operation": "parse",
+      "type": "MaterialRef",
+      "payload": {
+        "source_ref": {
+          "site_ref": "synthetic-site",
+          "account_ref": "synthetic-account",
+          "course_id": 1001,
+          "kind": "assignment",
+          "object_id": 3001
+        },
+        "revision": "synthetic-r1",
+        "sha256": "75718f205b1951080757f2d5fdf5b0295da678358ad25604f72312d14bf664ea",
+        "mime": "application/pdf",
+        "original_name": "synthetic.pdf",
+        "blob_ref": "blob:synthetic-file",
+        "fetched_at": "2026-01-02T03:04:05",
+        "locators": [
+          {
+            "kind": "page",
+            "page": 1
+          }
+        ],
+        "kind": "original"
+      }
+    },
+    {
+      "name": "ok_with_gaps",
+      "operation": "parse",
+      "type": "CapabilityResult",
+      "payload": {
+        "status": "ok",
+        "data": {
+          "synthetic": true
+        },
+        "evidence_refs": [
+          "synthetic-evidence"
+        ],
+        "gaps": [
+          "synthetic-missing"
+        ],
+        "usage_refs": [],
+        "job_ref": null
+      }
+    },
+    {
+      "name": "running_without_job",
+      "operation": "parse",
+      "type": "CapabilityResult",
+      "payload": {
+        "status": "running",
+        "data": {
+          "synthetic": true
+        },
+        "evidence_refs": [
+          "synthetic-evidence"
+        ],
+        "gaps": [],
+        "usage_refs": [],
+        "job_ref": null
+      }
+    },
+    {
+      "name": "empty_hiding_failure",
+      "operation": "parse",
+      "type": "CapabilityResult",
+      "payload": {
+        "status": "empty",
+        "data": null,
+        "evidence_refs": [
+          "synthetic-evidence"
+        ],
+        "gaps": [
+          "fetch failed"
+        ],
+        "usage_refs": [],
+        "job_ref": null
+      }
+    },
+    {
+      "name": "empty_with_content",
+      "operation": "parse",
+      "type": "CapabilityResult",
+      "payload": {
+        "status": "empty",
+        "data": {
+          "synthetic": true
+        },
+        "evidence_refs": [
+          "synthetic-evidence"
+        ],
+        "gaps": [],
+        "usage_refs": [],
+        "job_ref": null
+      }
+    },
+    {
+      "name": "invented_locator_kind",
+      "operation": "parse",
+      "type": "EvidenceItem",
+      "payload": {
+        "evidence_id": "synthetic-evidence",
+        "material_ref": {
+          "source_ref": {
+            "site_ref": "synthetic-site",
+            "account_ref": "synthetic-account",
+            "course_id": 1001,
+            "kind": "assignment",
+            "object_id": 3001
+          },
+          "revision": "synthetic-r1",
+          "sha256": "75718f205b1951080757f2d5fdf5b0295da678358ad25604f72312d14bf664ea",
+          "mime": "application/pdf",
+          "original_name": "synthetic.pdf",
+          "blob_ref": "blob:synthetic-file",
+          "fetched_at": "2026-01-02T03:04:05Z",
+          "locators": [
+            {
+              "kind": "page",
+              "page": 1
+            }
+          ],
+          "kind": "original"
+        },
+        "locator": {
+          "kind": "guessed_page",
+          "page": 7
+        },
+        "excerpt": "Synthetic example only.",
+        "evidence_kind": "original",
+        "language": "en",
+        "scope": "synthetic assignment introduction",
+        "published_at": null,
+        "effective_at": null,
+        "retrieved_at": "2026-01-02T03:04:05Z",
+        "derivation_refs": []
+      }
+    },
+    {
+      "name": "invented_page",
+      "operation": "parse",
+      "type": "EvidenceItem",
+      "payload": {
+        "evidence_id": "synthetic-evidence",
+        "material_ref": {
+          "source_ref": {
+            "site_ref": "synthetic-site",
+            "account_ref": "synthetic-account",
+            "course_id": 1001,
+            "kind": "assignment",
+            "object_id": 3001
+          },
+          "revision": "synthetic-r1",
+          "sha256": "75718f205b1951080757f2d5fdf5b0295da678358ad25604f72312d14bf664ea",
+          "mime": "application/pdf",
+          "original_name": "synthetic.pdf",
+          "blob_ref": "blob:synthetic-file",
+          "fetched_at": "2026-01-02T03:04:05Z",
+          "locators": [
+            {
+              "kind": "page",
+              "page": 1
+            }
+          ],
+          "kind": "original"
+        },
+        "locator": {
+          "kind": "page",
+          "page": "guessed"
+        },
+        "excerpt": "Synthetic example only.",
+        "evidence_kind": "original",
+        "language": "en",
+        "scope": "synthetic assignment introduction",
+        "published_at": null,
+        "effective_at": null,
+        "retrieved_at": "2026-01-02T03:04:05Z",
+        "derivation_refs": []
+      }
+    },
+    {
+      "name": "locator_undeclared_fields",
+      "operation": "parse",
+      "type": "EvidenceItem",
+      "payload": {
+        "evidence_id": "synthetic-evidence",
+        "material_ref": {
+          "source_ref": {
+            "site_ref": "synthetic-site",
+            "account_ref": "synthetic-account",
+            "course_id": 1001,
+            "kind": "assignment",
+            "object_id": 3001
+          },
+          "revision": "synthetic-r1",
+          "sha256": "75718f205b1951080757f2d5fdf5b0295da678358ad25604f72312d14bf664ea",
+          "mime": "application/pdf",
+          "original_name": "synthetic.pdf",
+          "blob_ref": "blob:synthetic-file",
+          "fetched_at": "2026-01-02T03:04:05Z",
+          "locators": [
+            {
+              "kind": "page",
+              "page": 1
+            }
+          ],
+          "kind": "original"
+        },
+        "locator": {
+          "kind": "page",
+          "page": 1,
+          "fabricated": true
+        },
+        "excerpt": "Synthetic example only.",
+        "evidence_kind": "original",
+        "language": "en",
+        "scope": "synthetic assignment introduction",
+        "published_at": null,
+        "effective_at": null,
+        "retrieved_at": "2026-01-02T03:04:05Z",
+        "derivation_refs": []
+      }
+    },
+    {
+      "name": "invalid_time_range",
+      "operation": "parse",
+      "type": "EvidenceItem",
+      "payload": {
+        "evidence_id": "synthetic-evidence",
+        "material_ref": {
+          "source_ref": {
+            "site_ref": "synthetic-site",
+            "account_ref": "synthetic-account",
+            "course_id": 1001,
+            "kind": "assignment",
+            "object_id": 3001
+          },
+          "revision": "synthetic-r1",
+          "sha256": "75718f205b1951080757f2d5fdf5b0295da678358ad25604f72312d14bf664ea",
+          "mime": "application/pdf",
+          "original_name": "synthetic.pdf",
+          "blob_ref": "blob:synthetic-file",
+          "fetched_at": "2026-01-02T03:04:05Z",
+          "locators": [
+            {
+              "kind": "page",
+              "page": 1
+            }
+          ],
+          "kind": "original"
+        },
+        "locator": {
+          "kind": "time_range",
+          "start_s": 10,
+          "end_s": 1
+        },
+        "excerpt": "Synthetic example only.",
+        "evidence_kind": "original",
+        "language": "en",
+        "scope": "synthetic assignment introduction",
+        "published_at": null,
+        "effective_at": null,
+        "retrieved_at": "2026-01-02T03:04:05Z",
+        "derivation_refs": []
+      }
+    },
+    {
+      "name": "bad_evidence_kind",
+      "operation": "parse",
+      "type": "EvidenceItem",
+      "payload": {
+        "evidence_id": "synthetic-evidence",
+        "material_ref": {
+          "source_ref": {
+            "site_ref": "synthetic-site",
+            "account_ref": "synthetic-account",
+            "course_id": 1001,
+            "kind": "assignment",
+            "object_id": 3001
+          },
+          "revision": "synthetic-r1",
+          "sha256": "75718f205b1951080757f2d5fdf5b0295da678358ad25604f72312d14bf664ea",
+          "mime": "application/pdf",
+          "original_name": "synthetic.pdf",
+          "blob_ref": "blob:synthetic-file",
+          "fetched_at": "2026-01-02T03:04:05Z",
+          "locators": [
+            {
+              "kind": "page",
+              "page": 1
+            }
+          ],
+          "kind": "original"
+        },
+        "locator": null,
+        "excerpt": "Synthetic example only.",
+        "evidence_kind": "official",
+        "language": "en",
+        "scope": "synthetic assignment introduction",
+        "published_at": null,
+        "effective_at": null,
+        "retrieved_at": "2026-01-02T03:04:05Z",
+        "derivation_refs": []
+      }
+    },
+    {
+      "name": "bad_independent_time",
+      "operation": "parse",
+      "type": "EvidenceItem",
+      "payload": {
+        "evidence_id": "synthetic-evidence",
+        "material_ref": {
+          "source_ref": {
+            "site_ref": "synthetic-site",
+            "account_ref": "synthetic-account",
+            "course_id": 1001,
+            "kind": "assignment",
+            "object_id": 3001
+          },
+          "revision": "synthetic-r1",
+          "sha256": "75718f205b1951080757f2d5fdf5b0295da678358ad25604f72312d14bf664ea",
+          "mime": "application/pdf",
+          "original_name": "synthetic.pdf",
+          "blob_ref": "blob:synthetic-file",
+          "fetched_at": "2026-01-02T03:04:05Z",
+          "locators": [
+            {
+              "kind": "page",
+              "page": 1
+            }
+          ],
+          "kind": "original"
+        },
+        "locator": null,
+        "excerpt": "Synthetic example only.",
+        "evidence_kind": "original",
+        "language": "en",
+        "scope": "synthetic assignment introduction",
+        "published_at": "",
+        "effective_at": null,
+        "retrieved_at": "2026-01-02T03:04:05Z",
+        "derivation_refs": []
+      }
+    },
+    {
+      "name": "pack_missing_but_complete",
+      "operation": "parse",
+      "type": "EvidencePack",
+      "payload": {
+        "task_ref": "synthetic-task",
+        "items": [
+          {
+            "evidence_id": "synthetic-evidence",
+            "material_ref": {
+              "source_ref": {
+                "site_ref": "synthetic-site",
+                "account_ref": "synthetic-account",
+                "course_id": 1001,
+                "kind": "assignment",
+                "object_id": 3001
+              },
+              "revision": "synthetic-r1",
+              "sha256": "75718f205b1951080757f2d5fdf5b0295da678358ad25604f72312d14bf664ea",
+              "mime": "application/pdf",
+              "original_name": "synthetic.pdf",
+              "blob_ref": "blob:synthetic-file",
+              "fetched_at": "2026-01-02T03:04:05Z",
+              "locators": [
+                {
+                  "kind": "page",
+                  "page": 1
+                }
+              ],
+              "kind": "original"
+            },
+            "locator": null,
+            "excerpt": "Synthetic example only.",
+            "evidence_kind": "original",
+            "language": "en",
+            "scope": "synthetic assignment introduction",
+            "published_at": null,
+            "effective_at": null,
+            "retrieved_at": "2026-01-02T03:04:05Z",
+            "derivation_refs": []
+          }
+        ],
+        "conflicts": [],
+        "missing_items": [
+          "rubric"
+        ],
+        "coverage": {
+          "status": "complete",
+          "scope": "synthetic introduction only"
+        },
+        "as_of": "2026-01-02T03:04:05Z"
+      }
+    },
+    {
+      "name": "pack_no_declared_scope",
+      "operation": "parse",
+      "type": "EvidencePack",
+      "payload": {
+        "task_ref": "synthetic-task",
+        "items": [
+          {
+            "evidence_id": "synthetic-evidence",
+            "material_ref": {
+              "source_ref": {
+                "site_ref": "synthetic-site",
+                "account_ref": "synthetic-account",
+                "course_id": 1001,
+                "kind": "assignment",
+                "object_id": 3001
+              },
+              "revision": "synthetic-r1",
+              "sha256": "75718f205b1951080757f2d5fdf5b0295da678358ad25604f72312d14bf664ea",
+              "mime": "application/pdf",
+              "original_name": "synthetic.pdf",
+              "blob_ref": "blob:synthetic-file",
+              "fetched_at": "2026-01-02T03:04:05Z",
+              "locators": [
+                {
+                  "kind": "page",
+                  "page": 1
+                }
+              ],
+              "kind": "original"
+            },
+            "locator": null,
+            "excerpt": "Synthetic example only.",
+            "evidence_kind": "original",
+            "language": "en",
+            "scope": "synthetic assignment introduction",
+            "published_at": null,
+            "effective_at": null,
+            "retrieved_at": "2026-01-02T03:04:05Z",
+            "derivation_refs": []
+          }
+        ],
+        "conflicts": [],
+        "missing_items": [],
+        "coverage": {
+          "status": "complete"
+        },
+        "as_of": "2026-01-02T03:04:05Z"
+      }
+    },
+    {
+      "name": "pack_conflicts_but_complete",
+      "operation": "parse",
+      "type": "EvidencePack",
+      "payload": {
+        "task_ref": "synthetic-task",
+        "items": [
+          {
+            "evidence_id": "synthetic-evidence",
+            "material_ref": {
+              "source_ref": {
+                "site_ref": "synthetic-site",
+                "account_ref": "synthetic-account",
+                "course_id": 1001,
+                "kind": "assignment",
+                "object_id": 3001
+              },
+              "revision": "synthetic-r1",
+              "sha256": "75718f205b1951080757f2d5fdf5b0295da678358ad25604f72312d14bf664ea",
+              "mime": "application/pdf",
+              "original_name": "synthetic.pdf",
+              "blob_ref": "blob:synthetic-file",
+              "fetched_at": "2026-01-02T03:04:05Z",
+              "locators": [
+                {
+                  "kind": "page",
+                  "page": 1
+                }
+              ],
+              "kind": "original"
+            },
+            "locator": null,
+            "excerpt": "Synthetic example only.",
+            "evidence_kind": "original",
+            "language": "en",
+            "scope": "synthetic assignment introduction",
+            "published_at": null,
+            "effective_at": null,
+            "retrieved_at": "2026-01-02T03:04:05Z",
+            "derivation_refs": []
+          }
+        ],
+        "conflicts": [
+          "inconsistent synthetic sources"
+        ],
+        "missing_items": [],
+        "coverage": {
+          "status": "complete",
+          "scope": "synthetic introduction only"
+        },
+        "as_of": "2026-01-02T03:04:05Z"
+      }
+    },
+    {
+      "name": "job_invalid_state",
+      "operation": "parse",
+      "type": "ProviderJob",
+      "payload": {
+        "task_ref": "synthetic-task",
+        "attempt_id": "synthetic-attempt",
+        "provider_job_id": null,
+        "provider": "synthetic-provider",
+        "model": null,
+        "state": "empty",
+        "artifact_refs": [],
+        "usage_refs": []
+      }
+    },
+    {
+      "name": "job_missing_attempt",
+      "operation": "parse",
+      "type": "ProviderJob",
+      "payload": {
+        "task_ref": "synthetic-task",
+        "attempt_id": "",
+        "provider_job_id": null,
+        "provider": "synthetic-provider",
+        "model": null,
+        "state": "unknown",
+        "artifact_refs": [],
+        "usage_refs": []
+      }
+    },
+    {
+      "name": "source_url_not_array",
+      "operation": "parse",
+      "type": "SourceProfile",
+      "payload": {
+        "source_id": "synthetic-source",
+        "authority": null,
+        "jurisdiction": null,
+        "campus": null,
+        "topic": "synthetic examples",
+        "official_urls": "https://example.invalid",
+        "language": "en",
+        "valid_from": null,
+        "valid_to": null,
+        "reviewed_at": "2026-01-02T03:04:05Z",
+        "access_mode": "public"
+      }
+    },
+    {
+      "name": "source_embedded_credentials",
+      "operation": "parse",
+      "type": "SourceProfile",
+      "payload": {
+        "source_id": "synthetic-source",
+        "authority": null,
+        "jurisdiction": null,
+        "campus": null,
+        "topic": "synthetic examples",
+        "official_urls": [
+          "https://synthetic:synthetic@example.invalid"
+        ],
+        "language": "en",
+        "valid_from": null,
+        "valid_to": null,
+        "reviewed_at": "2026-01-02T03:04:05Z",
+        "access_mode": "public"
+      }
+    },
+    {
+      "name": "source_reversed_validity",
+      "operation": "parse",
+      "type": "SourceProfile",
+      "payload": {
+        "source_id": "synthetic-source",
+        "authority": null,
+        "jurisdiction": null,
+        "campus": null,
+        "topic": "synthetic examples",
+        "official_urls": [
+          "https://example.invalid/official"
+        ],
+        "language": "en",
+        "valid_from": "2026-02-01T00:00:00Z",
+        "valid_to": "2026-01-01T00:00:00Z",
+        "reviewed_at": "2026-01-02T03:04:05Z",
+        "access_mode": "public"
+      }
+    },
+    {
+      "name": "memory_invalid_validity",
+      "operation": "parse",
+      "type": "MemoryProjection",
+      "payload": {
+        "owner_ref": "synthetic-owner",
+        "scope": "synthetic-preferences",
+        "revision": "r1",
+        "facts": [
+          {
+            "text": "Synthetic fact."
+          }
+        ],
+        "source_refs": [
+          "synthetic-evidence"
+        ],
+        "validity": "authorized_to_send"
+      }
+    },
+    {
+      "name": "memory_unknown_owner",
+      "operation": "parse",
+      "type": "MemoryProjection",
+      "payload": {
+        "owner_ref": null,
+        "scope": "synthetic-preferences",
+        "revision": "r1",
+        "facts": [
+          {
+            "text": "Synthetic fact."
+          }
+        ],
+        "source_refs": [
+          "synthetic-evidence"
+        ],
+        "validity": "active"
+      }
+    },
+    {
+      "name": "role_false_boolean",
+      "operation": "parse",
+      "type": "EngineeringRole",
+      "payload": {
+        "role": "builder",
+        "model_id": "synthetic-model",
+        "effort": "high",
+        "available": "true",
+        "verified_at": "2026-01-02T03:04:05Z"
+      }
+    },
+    {
+      "name": "role_available_missing_model",
+      "operation": "parse",
+      "type": "EngineeringRole",
+      "payload": {
+        "role": "builder",
+        "model_id": null,
+        "effort": "high",
+        "available": true,
+        "verified_at": "2026-01-02T03:04:05Z"
+      }
+    },
+    {
+      "name": "unknown_job_must_not_resubmit",
+      "operation": "resubmit",
+      "type": "ProviderJob",
+      "payload": {
+        "task_ref": "synthetic-task",
+        "attempt_id": "synthetic-attempt",
+        "provider_job_id": null,
+        "provider": "synthetic-provider",
+        "model": null,
+        "state": "unknown",
+        "artifact_refs": [],
+        "usage_refs": []
+      },
+      "forbidden_may_resubmit": true,
+      "expected_may_resubmit": false
+    },
+    {
+      "name": "cross_owner_model_bindings",
+      "operation": "strip",
+      "payload": {
+        "owner": "synthetic-other",
+        "task_ref": "synthetic-other-task",
+        "budget": 9,
+        "items": [
+          {
+            "owner_ref": "synthetic-other",
+            "chat_id": "synthetic-destination",
+            "credential_ref": "synthetic-key-ref",
+            "excerpt": "safe synthetic text"
+          }
+        ]
+      },
+      "expected": {
+        "items": [
+          {
+            "excerpt": "safe synthetic text"
+          }
+        ]
+      }
+    },
+    {
+      "name": "assignment_object_is_cmid",
+      "operation": "moodle",
+      "payload": {
+        "source_ref": {
+          "site_ref": "synthetic-site",
+          "account_ref": "synthetic-account",
+          "course_id": 1001,
+          "kind": "assignment",
+          "object_id": 3001
+        },
+        "revision": "synthetic-r1",
+        "sha256": "75718f205b1951080757f2d5fdf5b0295da678358ad25604f72312d14bf664ea",
+        "mime": "application/pdf",
+        "original_name": "synthetic.pdf",
+        "blob_ref": "blob:synthetic-file",
+        "fetched_at": "2026-01-02T03:04:05Z",
+        "locators": [
+          {
+            "kind": "page",
+            "page": 1
+          }
+        ],
+        "kind": "original",
+        "cmid": 2001,
+        "module_instance_id": 9999
+      }
+    },
+    {
+      "name": "cmid_substituted_for_assignment_instance",
+      "operation": "moodle",
+      "payload": {
+        "source_ref": {
+          "site_ref": "synthetic-site",
+          "account_ref": "synthetic-account",
+          "course_id": 1001,
+          "kind": "assignment",
+          "object_id": 3001
+        },
+        "revision": "synthetic-r1",
+        "sha256": "75718f205b1951080757f2d5fdf5b0295da678358ad25604f72312d14bf664ea",
+        "mime": "application/pdf",
+        "original_name": "synthetic.pdf",
+        "blob_ref": "blob:synthetic-file",
+        "fetched_at": "2026-01-02T03:04:05Z",
+        "locators": [
+          {
+            "kind": "page",
+            "page": 1
+          }
+        ],
+        "kind": "original",
+        "cmid": 2001
+      }
+    },
+    {
+      "name": "missing_moodle_field",
+      "operation": "moodle",
+      "payload": {
+        "revision": "synthetic-r1",
+        "sha256": "75718f205b1951080757f2d5fdf5b0295da678358ad25604f72312d14bf664ea",
+        "mime": "application/pdf",
+        "original_name": "synthetic.pdf",
+        "blob_ref": "blob:synthetic-file",
+        "fetched_at": "2026-01-02T03:04:05Z",
+        "locators": [
+          {
+            "kind": "page",
+            "page": 1
+          }
+        ],
+        "kind": "original"
+      }
+    },
+    {
+      "name": "module_object_is_instance",
+      "operation": "moodle",
+      "payload": {
+        "source_ref": {
+          "site_ref": "synthetic-site",
+          "account_ref": "synthetic-account",
+          "course_id": 1001,
+          "kind": "course_module",
+          "object_id": 3001
+        },
+        "revision": "synthetic-r1",
+        "sha256": "75718f205b1951080757f2d5fdf5b0295da678358ad25604f72312d14bf664ea",
+        "mime": "application/pdf",
+        "original_name": "synthetic.pdf",
+        "blob_ref": "blob:synthetic-file",
+        "fetched_at": "2026-01-02T03:04:05Z",
+        "locators": [
+          {
+            "kind": "page",
+            "page": 1
+          }
+        ],
+        "kind": "original",
+        "cmid": 2001,
+        "module_instance_id": 3001
+      }
+    },
+    {
+      "name": "original_mislabeled_snapshot",
+      "operation": "parse",
+      "type": "EvidenceItem",
+      "payload": {
+        "evidence_id": "synthetic-evidence",
+        "material_ref": {
+          "source_ref": {
+            "site_ref": "synthetic-site",
+            "account_ref": "synthetic-account",
+            "course_id": 1001,
+            "kind": "assignment",
+            "object_id": 3001
+          },
+          "revision": "synthetic-r1",
+          "sha256": "75718f205b1951080757f2d5fdf5b0295da678358ad25604f72312d14bf664ea",
+          "mime": "application/pdf",
+          "original_name": "synthetic.pdf",
+          "blob_ref": "blob:synthetic-file",
+          "fetched_at": "2026-01-02T03:04:05Z",
+          "locators": [
+            {
+              "kind": "page",
+              "page": 1
+            }
+          ],
+          "kind": "web_snapshot"
+        },
+        "locator": null,
+        "excerpt": "Synthetic example only.",
+        "evidence_kind": "original",
+        "language": "en",
+        "scope": "synthetic assignment introduction",
+        "published_at": null,
+        "effective_at": null,
+        "retrieved_at": "2026-01-02T03:04:05Z",
+        "derivation_refs": []
+      }
+    },
+    {
+      "name": "snapshot_mislabeled_original",
+      "operation": "parse",
+      "type": "EvidenceItem",
+      "payload": {
+        "evidence_id": "synthetic-evidence",
+        "material_ref": {
+          "source_ref": {
+            "site_ref": "synthetic-site",
+            "account_ref": "synthetic-account",
+            "course_id": 1001,
+            "kind": "assignment",
+            "object_id": 3001
+          },
+          "revision": "synthetic-r1",
+          "sha256": "75718f205b1951080757f2d5fdf5b0295da678358ad25604f72312d14bf664ea",
+          "mime": "application/pdf",
+          "original_name": "synthetic.pdf",
+          "blob_ref": "blob:synthetic-file",
+          "fetched_at": "2026-01-02T03:04:05Z",
+          "locators": [
+            {
+              "kind": "page",
+              "page": 1
+            }
+          ],
+          "kind": "original"
+        },
+        "locator": null,
+        "excerpt": "Synthetic example only.",
+        "evidence_kind": "web_snapshot",
+        "language": "en",
+        "scope": "synthetic assignment introduction",
+        "published_at": null,
+        "effective_at": null,
+        "retrieved_at": "2026-01-02T03:04:05Z",
+        "derivation_refs": []
+      }
+    }
+  ]
+}

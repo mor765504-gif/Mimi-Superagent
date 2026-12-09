@@ -1,0 +1,401 @@
+{
+  "candidate_root": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0",
+  "backend_root": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend",
+  "static_root": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0",
+  "source_overlay": false,
+  "schema_initialization": {
+    "mode": "store_registered_migration",
+    "schema_version": "35",
+    "scripts": [
+      {
+        "version": 25,
+        "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/schema_v25.sql",
+        "sha256": "995b98572f6ad694b140ab413d71cd5bc69d0160b147ff7ec8628ca70ea10996"
+      }
+    ]
+  },
+  "sources": {
+    "adapters": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/adapters/__init__.py",
+      "sha256": "79c49358fafa5b4a4962d89129bd7cdf59b1bbc4a6a47c75f866e01ebf41d392"
+    },
+    "adapters.multimodal": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/adapters/multimodal/__init__.py",
+      "sha256": "cce69f6d9382f25d1534cea846660719995e2e4ccc744221aab78760f756a7d1"
+    },
+    "adapters.capability_contracts.models": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/adapters/capability_contracts/models.py",
+      "sha256": "577dd81a0ba0cfd1452a78d5133218136e11672d2a5f455385961f447b4bc33a"
+    },
+    "adapters.capability_contracts.mapping": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/adapters/capability_contracts/mapping.py",
+      "sha256": "ce34b65843b29e007b6255a538cc46abd4b7a2440ee0eabc8748dcf7df16989a"
+    },
+    "adapters.capability_contracts": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/adapters/capability_contracts/__init__.py",
+      "sha256": "1739f56b1468fa9dbcab8ebe8431c568d213f2d36e8db0a29755ecb70bc9ff05"
+    },
+    "adapters.multimodal.intake": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/adapters/multimodal/intake.py",
+      "sha256": "3bafcf6878d94c0430ae5c39695f50f26513c43bfe635d74d8101a42eaec5971"
+    },
+    "adapters.multimodal.providers.bailian": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/adapters/multimodal/providers/bailian.py",
+      "sha256": "83899304c947367c31d235ade04c97c83f990d6426710cea9970f163b988fefc"
+    },
+    "adapters.multimodal.providers": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/adapters/multimodal/providers/__init__.py",
+      "sha256": "7e3fc617a1db2fc3f04996d273f8fe0141649d074400cc9aa82cf34b44655dd4"
+    },
+    "adapters.multimodal.production": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/adapters/multimodal/production.py",
+      "sha256": "fd818476d7570063dbc92039f8e0337127bd2899cdf1922cd98537e2c60ae1b3"
+    },
+    "adapters.multimodal.ui26_materials": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/adapters/multimodal/ui26_materials.py",
+      "sha256": "e8289f455e5be456720846149f5172b80083a50cec0ec3071389ff048ce79d19"
+    },
+    "assisthub_core": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/__init__.py",
+      "sha256": "160d7be0a2aab4d2d077460613fe7e405a837e3e2a081c53f467b83315917e26"
+    },
+    "assisthub_core.contracts": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/contracts.py",
+      "sha256": "f28f294a3954df60425684e55bd6156a21699fa5c562444caf3d767436a97202"
+    },
+    "assisthub_core.ui26_task_restore": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/ui26_task_restore.py",
+      "sha256": "ca74b7b7cbf4a0ab762ce286f023b8897230d8e70bd622a233bdd5381eec983e"
+    },
+    "assisthub_core.tasks": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/tasks.py",
+      "sha256": "2140858b6d847a86c163f6c776729caa740fa125262956f632d4504ab3446c04"
+    },
+    "assisthub_core.scheduling": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/scheduling.py",
+      "sha256": "b677174ec3fc1885aeccaf1c036afcd0b9ca01aa152ffcb7c7182b7caf27885a"
+    },
+    "assisthub_core.day_plans": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/day_plans.py",
+      "sha256": "b4a6c0be7c5aa1929a73269d7c3e1a26792f5bc07a0ea2f489a6cfdf68adbe32"
+    },
+    "assisthub_core.planner_state": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/planner_state.py",
+      "sha256": "a42228b00cb23a6440b39bade809fca72b74d83dd9b04df95d0c0354afc605c5"
+    },
+    "assisthub_core.plan_patch": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/plan_patch.py",
+      "sha256": "69c467fe71e59e8326fd7ead0fd810759015166c6aa0d1c1d61e01898b89753e"
+    },
+    "assisthub_core.events": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/events.py",
+      "sha256": "48241f96d3b9072db24de246d5e1c6601e9c77dfbc32affc154672f0433ba911"
+    },
+    "assisthub_core.actions": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/actions.py",
+      "sha256": "4d18fde5d37c7642469b493d25bf5d930251cdd410ea6fdcb78b62ac12df6140"
+    },
+    "assisthub_core.projections": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/projections.py",
+      "sha256": "a27f6b4dad97b1e5f9bbd259f3947f689ca11a301c5567e016306d0413d96e03"
+    },
+    "assisthub_core.waiting": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/waiting.py",
+      "sha256": "b0b9da3fdba50bf39294fad69c274346d545a2fb54655c3d0cc707484cbf9eff"
+    },
+    "assisthub_core.context": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/context.py",
+      "sha256": "1d18cc878a6fa50c2e39ddaae9c3e3fa3b40562fbd3b7c4dff804179359b8755"
+    },
+    "assisthub_core.case_persistence": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/case_persistence.py",
+      "sha256": "082b7254c1364c7480d732e5bfe00ff27996c3106832c8e3061abb4ee8147089"
+    },
+    "assisthub_core.cases": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/cases.py",
+      "sha256": "8fa05d8278dea1f6b7c7fecf590e7f46cfe943697e4aad823d04571dc444a2f2"
+    },
+    "assisthub_core.interpretation": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/interpretation.py",
+      "sha256": "07ed362922794222142e8d1645b73c4ad2c22e9430b89626127904e4ccfed618"
+    },
+    "assisthub_core.reconcile": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/reconcile.py",
+      "sha256": "bd8e1ae057aad278acff10498a54a41e492fc78ac9501d0f99fb29e121b737ac"
+    },
+    "assisthub_core.usage": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/usage/__init__.py",
+      "sha256": "6afe6ec2420a12990687b18e3bbf88b634fcda50ebcd4f4a8c0cb26b841099be"
+    },
+    "assisthub_core.usage.ledger": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/usage/ledger.py",
+      "sha256": "359a26a75df5ed362ecbe52e4440e1133e68f2bf37357529f013458da0522c14"
+    },
+    "assisthub_core.subscriptions": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/subscriptions/__init__.py",
+      "sha256": "09e060b452a9c4ec6ffdd2bd6fa3caf04f9fb808cf76a15ec97e10e6cde60897"
+    },
+    "assisthub_core.subscriptions.contracts": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/subscriptions/contracts.py",
+      "sha256": "b2ecc74f3290d689a41cdad6f9d7481bcca39a33f7670f3c2afb602b8569df27"
+    },
+    "assisthub_core.subscriptions.repository": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/subscriptions/repository.py",
+      "sha256": "5ad9614b4e85a4f42eb7b12cf576b1cdd7e70355f8d5f900334769fb588aaed0"
+    },
+    "assisthub_core.subscriptions.reminders": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/subscriptions/reminders.py",
+      "sha256": "3136e8d1fbfb0ae6c1237fbf2dffa2b50d766204c63c2d14e5c821b862fa85b2"
+    },
+    "assisthub_core.subscriptions.service": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/subscriptions/service.py",
+      "sha256": "856cb0b25e59ea8547113b958acef3efa524870fea681c4e2a6ecd1c5d9237f4"
+    },
+    "assisthub_core.store": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/store.py",
+      "sha256": "bb2e8aba57ee6602cff5293e7363303eb31869809000424bd52da70d06a1da0a"
+    },
+    "assisthub_core.research": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/research/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "assisthub_core.research.repository": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/research/repository.py",
+      "sha256": "5de9db9896b0b94f0c8ee8abced4b2f388c12d9e62962ace7bb2d6619d8e6cc6"
+    },
+    "assisthub_core.research.service": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/research/service.py",
+      "sha256": "c1a70aa5e8b8cf4efd95919447e0e7de318b4290e39f01bb4a3f5c2e8ba1e476"
+    },
+    "assisthub_core.resources.repository": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/resources/repository.py",
+      "sha256": "4e76d68bd76efb965efc09d26068482b2131296d9ab17dbbee1645db5a03cc45"
+    },
+    "assisthub_core.resources.service": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/resources/service.py",
+      "sha256": "d6f860f34d7eee134b7a33d4a562664db7e030675939cba1c18fb74dff7831d8"
+    },
+    "assisthub_core.resources": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/resources/__init__.py",
+      "sha256": "e5a106b7692796d8fe87b6099d7b886da63c0410d70a6da24050e22396fae276"
+    },
+    "assisthub_core.learning": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/learning/__init__.py",
+      "sha256": "6a34eb8905fb7fa8206d3f82c308b756b5bcd061f0d5b5f2f1b68ee46b576820"
+    },
+    "assisthub_core.learning.contracts": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/learning/contracts.py",
+      "sha256": "6f62e29c5b0d8350ed21f6355043b53cad20c46cda56aebef5476caad8e60f16"
+    },
+    "assisthub_core.learning.repository": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/learning/repository.py",
+      "sha256": "d85a48aee820dee65c49f7e876058058686e5ebd9a6bc545f8c89301e2633113"
+    },
+    "assisthub_core.learning.service": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/learning/service.py",
+      "sha256": "3bf6be3db025d0831f93d22f4cee29c92b5a4b1a4f86417a175f268b64e56236"
+    },
+    "assisthub_core.travel": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/travel/__init__.py",
+      "sha256": "f0873167b802c7cd13fab60f4d2e15bcd51d8c21dfcb99df605a48cedead5257"
+    },
+    "assisthub_core.travel.contracts": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/travel/contracts.py",
+      "sha256": "54fa8ddc8ff767bebf8fa0abd947226e7264080d9467d249f7ad0405509fcaba"
+    },
+    "assisthub_core.memory_service": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/memory_service.py",
+      "sha256": "98cae4ccb6be58a125bd8fdcd73bc2238e7fae80acc0babcda88696c95c132de"
+    },
+    "assisthub_core.core_protocol": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/core_protocol.py",
+      "sha256": "11e1ffd3ac626b3aac3ab813c35bfe833031743c76e94fa27654de41016cd459"
+    },
+    "assisthub_core.service_host": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/service_host.py",
+      "sha256": "b61161e6ae077beec31f09e85489f32fcfb94edd3661cc3349b2258148cf249e"
+    },
+    "server.shared.materials": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/server/shared/materials.py",
+      "sha256": "5fbaccef7e48d68f1d58d6d731f17536ba68f381056d15542916c26aae45e8af"
+    },
+    "server.features.attachments.feature": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/server/features/attachments/feature.py",
+      "sha256": "0ee35614ab59726db14ea92e2b01b4bd38752716d59a581a5fc43100e7664e4e"
+    },
+    "server.shared.transport": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/server/shared/transport.py",
+      "sha256": "74e9e33f519ee45eba9c977222d5787b87a9227c2ac247e50979f4effde21da4"
+    },
+    "server.auth.context": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/server/auth/context.py",
+      "sha256": "04211a886b5f739e29e522bb723fdf751a7a7c802c954b413b301a2268c2ab4d"
+    },
+    "server.app": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/server/app.py",
+      "sha256": "35dbf9c35b405da855099d008a0c12c270b3fbe8930e1d273f97aef9e7f58689"
+    },
+    "adapters.share_intake": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/adapters/share_intake/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "adapters.share_intake.cache": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/adapters/share_intake/cache.py",
+      "sha256": "06786862f519134c2e7d9a58eb2492fd318a878aff76731bdd59963da395a63d"
+    },
+    "adapters.tests": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/adapters/tests/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "assisthub_core.subscriptions.tools": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/subscriptions/tools.py",
+      "sha256": "249afe142cceeca7c1cc0c9f44d163238bae5b5669c85cb076abcf9fba131b50"
+    },
+    "assisthub_core.tools.moodle_gateway": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/tools/moodle_gateway.py",
+      "sha256": "93f50a9c22db55d8c4914088a5781f265438509d29b2dafd42a971fe2b882f80"
+    },
+    "assisthub_core.tools": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/tools/__init__.py",
+      "sha256": "04214c44a326e448a927a4a05c877f6eb9d6488d6513c8e6398d794096b7161a"
+    },
+    "assisthub_core.tools.source_health": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/tools/source_health.py",
+      "sha256": "a1cc6f5b19a8009437c1ca1614ae33af00ae91e9077e101a375357d85e34d2f0"
+    },
+    "assisthub_core.brief_revision": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/brief_revision.py",
+      "sha256": "ac739d6ecb88e271b8f5c6900420288ae4a7ce008716d3b1924a796efce52b8a"
+    },
+    "assisthub_core.usage.query": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/usage/query.py",
+      "sha256": "87230f741232e0edd162c676daeee4003340af25e7ef17487e37e2405d5f6848"
+    },
+    "assisthub_core.tools.attendance": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/tools/attendance.py",
+      "sha256": "5abae62623886d6bf9ebb5303dd62a3474fb85ed9adce9a10909461ee57c23f9"
+    },
+    "assisthub_core.tools.email_thread": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/tools/email_thread.py",
+      "sha256": "60e76abc8869cb0730fdacd711453ad42574d563ab8f5b350da335b7004eabca"
+    },
+    "assisthub_core.tools.moodle_assignments": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/tools/moodle_assignments.py",
+      "sha256": "41db0d073bcf88c9e7eca262a27a8dec4605884a5ec655f167c58e08bd4c4f22"
+    },
+    "assisthub_core.tools.brief": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/tools/brief.py",
+      "sha256": "e9ffbc9966cf629a19d17508065cbf2d7c2512020a2096df078e2db421053d8a"
+    },
+    "assisthub_core.tools.system_overview": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/tools/system_overview.py",
+      "sha256": "15d4a7bdf250053709ac5806201c7f7f4a182b7a9a1812e449a2d01d6ab51cbb"
+    },
+    "assisthub_core.tools.registry": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/tools/registry.py",
+      "sha256": "0d395c3742489ba7fedfed682dae3569200ccffe9f0b014cc91dd0dc04ee9999"
+    },
+    "assisthub_core.server": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/server.py",
+      "sha256": "d2af472f7297be784e6ac7abd8ae0942727e25b37261329fd3748b3ee33c4933"
+    },
+    "adapters.share_intake.cards": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/adapters/share_intake/cards.py",
+      "sha256": "9f544c88b62cafb731cab04aa853a2718bf783eb62717be24342fe2b29cbb1b9"
+    },
+    "adapters.share_intake.contracts": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/adapters/share_intake/contracts.py",
+      "sha256": "cbb7caf8a68bf996c8b5f0141d731f3b0b92c4f3539b18ca2792d9ccf442068d"
+    },
+    "adapters.share_intake.signer": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/adapters/share_intake/signer.py",
+      "sha256": "233ee3c51847ba4bc9d7973928856e2c152c0108d4e83f1d7dbc83e96370a736"
+    },
+    "adapters.share_intake.delivery_recovery": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/adapters/share_intake/delivery_recovery.py",
+      "sha256": "969ce655d45de2c22a7a6dff6629e2ff3491488a2dbba2e7d6414c7ab7bd5e04"
+    },
+    "adapters.share_intake.download_server": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/adapters/share_intake/download_server.py",
+      "sha256": "c4c074acc3d22b059f33fec7e75a1a1f2cccac42f055f41dddf1446a11be0618"
+    },
+    "adapters.share_intake.extractor": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/adapters/share_intake/extractor.py",
+      "sha256": "85ab568376d6983f58e601ea61ad1e0de8bb8e26739503541d9275db22efb841"
+    },
+    "adapters.share_intake.mcp_server": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/adapters/share_intake/mcp_server.py",
+      "sha256": "62b9f42fffae67dfa71387f442ca861110a6c04434adb14e365b3e77c17f8861"
+    },
+    "assisthub_core.usage.normalize": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/usage/normalize.py",
+      "sha256": "280d8842981bce15e40714779365c9c5384feaab9343cb031c561e987244dc94"
+    },
+    "assisthub_core.usage.pricing": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/usage/pricing.py",
+      "sha256": "10a11bf12493ecebd15950bec827d848d0b407409828881a526e7e6774f002bf"
+    },
+    "adapters.share_intake.analyzer": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/adapters/share_intake/analyzer.py",
+      "sha256": "58bf39dc2db20610cc4086bbe002139c981b55c53f631cf18ec1369fcfc45212"
+    },
+    "adapters.share_intake.service": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/adapters/share_intake/service.py",
+      "sha256": "9bddf4e9f5463fd5523b14269f1083ef9eb285a45c1df6a6b37e26a66a82a7bc"
+    },
+    "adapters.share_intake.release_authority": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/adapters/share_intake/release_authority.py",
+      "sha256": "8efe7ee4a652d761ad1b4530d5d72ce3cbd7801a722bebd48294dcf499ea53af"
+    },
+    "adapters.tests.share_intake_fixtures": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/adapters/tests/share_intake_fixtures.py",
+      "sha256": "f8a0f2c3c05db047ea5840448423df33b7bd4706e0065191eb35c7d34ea8e256"
+    },
+    "adapters.tests.test_share_intake_analyzer": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/adapters/tests/test_share_intake_analyzer.py",
+      "sha256": "8e7a36ca708717a973c289e306f58047c4abb13e5c91db00f6c89b41f16a768f"
+    },
+    "adapters.tests.test_share_intake_apply": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/adapters/tests/test_share_intake_apply.py",
+      "sha256": "3b66d2ca4946eb662990f1557f0ca524152d3ad58581fecd168a943a5abfa8ba"
+    },
+    "assisthub_core.material_authority": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/material_authority.py",
+      "sha256": "a895fe7bd5cdffad28ed538b76c63af6e63d2c12489eec2fbba1342cee0b7b3e"
+    },
+    "assisthub_core.manual_authority": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/manual_authority.py",
+      "sha256": "d28fa5a827c47f534fcf95da728f9d90e98d79cb91092f32659a4fb5a9c11103"
+    },
+    "assisthub_core.processing_authority": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/processing_authority.py",
+      "sha256": "a78ab54093775d6bead2f7c5260cd377665c70a6bfbc9eabf7b9189cf9e43f8a"
+    },
+    "assisthub_core.admin_cases": {
+      "path": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend/core/assisthub_core/admin_cases.py",
+      "sha256": "0c38f1bc53e6bf672fcfe65cb49c8b1a0ef8dbe50173177ce9dae93fb0e51053"
+    }
+  },
+  "fixture_inputs": {
+    "auth": {
+      "authenticated": true,
+      "principal": "isolated-owner",
+      "profile": "isolated-u09",
+      "allowed_sessions": [
+        "session-a",
+        "session-b"
+      ],
+      "allowed_seats": []
+    },
+    "source_url": "https://chatgpt.com/share/68d1c492-1540-8006-aa29-ee2e0a831385",
+    "page_sha256": "36bba9848a1eb14ebee8a0aa2d64f73d0848833df6cbc9c82659f92f73648287",
+    "analysis_sha256": "63a26d657776c28198395a8845778b77b26d52d78040c7d5fb1f63dcb85af7b1",
+    "clock": "2026-09-23T04:00:00+00:00",
+    "senders": "FakeLark in-memory only",
+    "analysis": "FakeChat fixed reply",
+    "channels": [
+      "secretary:fixture-chat-a",
+      "link:fixture-chat-b"
+    ]
+  }
+}

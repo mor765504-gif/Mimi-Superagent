@@ -1,0 +1,75 @@
+{
+  "package_id": "U22",
+  "provided_feature_head": "b57a531cef6a4247f0a74882fa61e179f25ef0cc",
+  "provided_backend_base": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+  "candidate": "uncommitted scoped worktree files; no Git commands executed",
+  "observed_at": "2026-10-25T17:33:48.985626+00:00",
+  "tested_sources": {
+    "web/features/routines_guard/feature.js": "2dc80af7e105ca40d6534f0271d889b4a6ffa83eeae4d8e6ed3a17015338f89c",
+    "web/shared/workshop/quota.js": "709af147be1e053a3407e81b125f3f4178d69f96a395861bae7bd42819c25d47",
+    "server/features/routines_guard/feature.py": "0740b31f79cb31c8a9408d5302943b8a87187bae3def3da15a957170c8d8de6c",
+    "server/features/routines_guard/core_client.py": "f915802ded26d963ee71e8eb782538eb92f911902d33d585b3cd6593f5dee2ae",
+    ".local/backend/core/assisthub_core/ui26_routines.py": "1965e8f127bb94c9727cb4b1c4c71bc55d96a83946ca121b81ab6243c3cde8f2",
+    ".local/backend/core/assisthub_core/ui26_schema_routines_guard.sql": "92368a21cc00dae6935b5c013fa029c2de86b100ccaf2dd34690ae5598829eac",
+    ".local/backend/deploy/hermes/ui26_routines.py": "a54a547cebcea73ed8249233fef196ee703d0f0b56746432278734ec79e6e9a9"
+  },
+  "checks": [
+    {
+      "status": "PASS",
+      "stage": "core_isolated",
+      "command": "PYTHONPATH=.local/backend/core python3 -m unittest discover -s .local/backend/core/tests -p test_ui26_routines_guard.py -v",
+      "exit_status": 0,
+      "output": "tests/features/routines_guard/core.log",
+      "evidence_level": "actual Core Store temporary SQLite; source job/timer fixtures",
+      "test_count": 15
+    },
+    {
+      "status": "PASS",
+      "stage": "mount_api_and_native_transports",
+      "command": "python3 -m unittest discover -s tests/features/routines_guard -p 'test_*.py' -v",
+      "exit_status": 0,
+      "output": "tests/features/routines_guard/api.log",
+      "evidence_level": "actual I0 App/CoreClient/Transport and Core service; isolated protocol server/remote fixtures",
+      "test_count": 5
+    },
+    {
+      "status": "PASS",
+      "stage": "frontend_contract",
+      "command": "node --test tests/features/routines_guard/frontend.test.mjs",
+      "exit_status": 0,
+      "output": "tests/features/routines_guard/frontend.log",
+      "evidence_level": "real feature module with fixture ctx/http and original source renderers",
+      "test_count": 2
+    },
+    {
+      "status": "PASS",
+      "stage": "browser_pause_undo_earlier_baseline",
+      "output": "tests/features/routines_guard/browser-paused.png",
+      "evidence_level": "actual I0 browser shell/U22/Core; remote jobs and monitor fixtures",
+      "limit": "before later viewed-time/IPC/source-preservation fixes; not final-candidate browser acceptance"
+    },
+    {
+      "status": "NOT_RUN",
+      "stage": "final_candidate_browser_result_flow",
+      "actual": "Chrome/CDP controls timed out repeatedly; no successful final result-view observation",
+      "suspected_class": "ENVIRONMENT"
+    },
+    {
+      "status": "NOT_RUN",
+      "stage": "independent_luna_acceptance",
+      "actual": "C0 owns dispatch; worker did not recursively delegate"
+    },
+    {
+      "status": "NOT_RUN",
+      "stage": "live_and_shared_integration",
+      "actual": "I0 registrations, real Hermes/monitor/timer producers, U07/U11 and live environment remain C0 responsibilities"
+    }
+  ],
+  "report_output": {
+    "status": "NOT_RUN",
+    "requested": "/home/mimi/.control-plane/lanes/ui26/results/U22-a1.md",
+    "actual": "tests/features/routines_guard/DELIVERY.md",
+    "attempt_exit_status": 1,
+    "message": "Operation not permitted; restricted filesystem; C0 collection required"
+  }
+}

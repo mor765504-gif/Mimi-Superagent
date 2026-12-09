@@ -1,0 +1,12 @@
+{
+ "tool": "get_system_overview",
+ "contract_version": "1.0",
+ "status": "unavailable",
+ "as_of": "2026-09-22T12:00:00+00:00",
+ "freshness_s": null,
+ "coverage_gaps": [],
+ "pending_count": 0,
+ "data": null,
+ "evidence": [],
+ "error": "component_health unreadable"
+}

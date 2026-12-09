@@ -1,0 +1,10 @@
+{
+  "status": "PASS",
+  "stage": "handoff_artifacts",
+  "artifacts_checked": 18,
+  "STOP_REQUESTED": false,
+  "independent_luna": "NOT_RUN",
+  "final_real_candidate": "NOT_RUN",
+  "git_operations": false,
+  "exit": 0
+}

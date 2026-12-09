@@ -1,0 +1,25 @@
+{
+  "status": "PASS",
+  "stage": "browser_fixture_final_drafts",
+  "checks": [
+    {
+      "name": "unsent task draft survives actual U03 repaint",
+      "status": "PASS"
+    },
+    {
+      "name": "task drafts do not overwrite another task due date",
+      "status": "PASS"
+    },
+    {
+      "name": "waiting draft survives actual U03 repaint",
+      "status": "PASS"
+    },
+    {
+      "name": "all completed entries retain native completion message",
+      "status": "PASS"
+    }
+  ],
+  "exit_status": 0,
+  "evidence": "file-browser-dom.html",
+  "scope": "fixture reads; final draft rendering/actions only; no live or independent acceptance"
+}

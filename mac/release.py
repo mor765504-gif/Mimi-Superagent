@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Build, inspect, install or roll back a paired-source local Mimi package."""
+import argparse
+import ast
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+
+MAC = Path(__file__).resolve().parent
+FINDER_PATH = '/opt/homebrew/opt/node@22/bin:/usr/local/opt/node@22/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'
+DEFAULT_HOME = Path.home()/'Library/Application Support/Mimi'
+
+
+def run(argv, env=None):
+    p = subprocess.run([str(a) for a in argv], env=env, text=True, capture_output=True)
+    if p.returncode: raise ValueError('command_failed: ' + str(argv[0]) + ': ' + p.stderr.strip()[-1000:])
+    return p.stdout.strip()
+
+
+def digest_tree(root):
+    root = Path(root)
+    result = []
+    for directory, dirs, files in os.walk(root, followlinks=False):
+        dirs.sort(); files.sort()
+        for name in dirs + files:
+            p = Path(directory)/name; rel = p.relative_to(root).as_posix()
+            if p.is_symlink(): result.append([rel, 'link', os.readlink(p)])
+            elif p.is_dir(): result.append([rel, 'directory'])
+            elif p.is_file():
+                h = hashlib.sha256()
+                with p.open('rb') as stream:
+                    for chunk in iter(lambda: stream.read(1024*1024), b''): h.update(chunk)
+                result.append([rel, 'file', h.hexdigest()])
+            else: raise ValueError('unsupported_source_file: '+rel)
+    raw = json.dumps(result, separators=(',', ':'), ensure_ascii=True).encode()
+    return hashlib.sha256(raw).hexdigest(), len(result)
+
+
+def kernel_commit(source):
+    path = source/'backend/deploy/mimi_cli/native_prepare.py'
+    if not path.is_file(): return None
+    tree = ast.parse(path.read_text())
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'COMMIT' for t in node.targets):
+            try: return ast.literal_eval(node.value)
+            except (ValueError, TypeError): return None
+    return None
+
+
+def app_info(app):
+    binary = app/'Contents/MacOS/Mimi'
+    plist = plistlib.loads((app/'Contents/Info.plist').read_bytes())
+    arch = run(['/usr/bin/lipo','-archs',binary])
+    lines = run(['/usr/bin/otool','-l',binary]).splitlines()
+    minimum = None
+    for i, line in enumerate(lines):
+        if line.strip() in ('cmd LC_BUILD_VERSION','cmd LC_VERSION_MIN_MACOSX'):
+            for item in lines[i+1:i+8]:
+                parts = item.strip().split()
+                if len(parts) == 2 and parts[0] in ('minos','version'):
+                    minimum = parts[1]; break
+            if minimum: break
+    if minimum is None: raise ValueError('binary_minimum_macos_not_found')
+    return {'architecture':arch.split(), 'minimum_macos_binary':minimum,
+            'binary_sha256':hashlib.sha256(binary.read_bytes()).hexdigest(),
+            'bundle_version':plist.get('CFBundleShortVersionString'),
+            'bundle_identifier':plist.get('CFBundleIdentifier'), 'test_home':plist.get('MimiHome')}
+
+
+def check_package(package):
+    package=Path(package).resolve(strict=True); app=package/'Mimi.app'; source=app/'Contents/Resources/source'
+    manifest=json.loads((package/'release-manifest.json').read_text())
+    if manifest.get('kind') != 'paired-source-runtime-setup-required' or not (source/'backend/deploy/mimi_cli/mimi_harness.py').is_file() or not (source/'frontend/server/app.py').is_file() or not (source/'requirements-convergence.txt').is_file():
+        raise ValueError('complete_paired_source_required')
+    if manifest.get('kernel_commit') != kernel_commit(source) or manifest.get('requirements') != (source/'requirements-convergence.txt').read_text(): raise ValueError('package_runtime_metadata_mismatch')
+    digest,count=digest_tree(source)
+    if digest != manifest.get('source_tree_sha256') or count != manifest.get('source_entries') or app_info(app) != manifest.get('app'):
+        raise ValueError('packaged_source_or_binary_metadata_mismatch')
+    for name, digest in manifest.get('tools_sha256', {}).items():
+        if name not in ('Mimi.swift','build.sh','install.py','setup_runtime.sh','release.py','tools.py','tool-help.html','verify_tools.py') or hashlib.sha256((package/'mac'/name).read_bytes()).hexdigest() != digest: raise ValueError('package_tool_mismatch')
+    if len(manifest.get('tools_sha256', {})) != 8: raise ValueError('package_tool_manifest_missing')
+    run(['/usr/bin/codesign','--verify','--deep','--strict',app])
+    return manifest
+
+
+def prepare(source, output, test_home):
+    source=Path(source).resolve(strict=True); output=Path(output).absolute()
+    for rel in ('backend/deploy/mimi_cli/mimi_harness.py','frontend/server/app.py','requirements-convergence.txt'):
+        if not (source/rel).is_file(): raise ValueError('missing_source_component: '+rel)
+    if output.exists(): raise ValueError('output_already_exists')
+    if source == output or source in output.parents: raise ValueError('output_inside_source')
+    if any('.git' in dirs for _,dirs,_ in os.walk(source,followlinks=False)): raise ValueError('git_metadata_in_source')
+    pin=kernel_commit(source)
+    if not isinstance(pin,str) or not re.fullmatch(r'[0-9a-f]{40}',pin): raise ValueError('kernel_pin_missing_or_invalid')
+    original,count=digest_tree(source)
+    output.mkdir(parents=True)
+    args=[str(MAC/'build.sh'),str(output),str(source)]
+    if test_home:
+        if not Path(test_home).is_absolute(): raise ValueError('test_home_must_be_absolute')
+        args.append(test_home)
+    run(args)
+    app=output/'Mimi.app'; packaged,packaged_count=digest_tree(app/'Contents/Resources/source')
+    if (original,count)!=(packaged,packaged_count): raise ValueError('source_changed_during_build')
+    tools_dir=output/'mac'; tools_dir.mkdir()
+    for name in ('Mimi.swift','build.sh','install.py','setup_runtime.sh','release.py','tools.py','tool-help.html','verify_tools.py'):
+        shutil.copy2(MAC/name,tools_dir/name)
+    manifest={'kind':'paired-source-runtime-setup-required', 'source_review':'caller_must_confirm',
+              'source_tree_sha256':packaged,'source_entries':count,'kernel_commit':pin,
+              'source_version':'not_supplied_use_tree_sha256','app':app_info(app),
+              'signing':'ad-hoc', 'notarized':False,'runtime_included':False,
+              'python_requirement':'3.11 through 3.13; separate setup required',
+              'host_path':'validated private tool paths plus /usr/bin:/bin:/usr/sbin:/sbin','requirements':(source/'requirements-convergence.txt').read_text(),
+              'tools_sha256':{name:hashlib.sha256((tools_dir/name).read_bytes()).hexdigest() for name in ('Mimi.swift','build.sh','install.py','setup_runtime.sh','release.py','tools.py','tool-help.html','verify_tools.py')}}
+    (output/'release-manifest.json').write_text(json.dumps(manifest,indent=2,ensure_ascii=False)+'\n')
+    check_package(output)
+    return manifest
+
+
+def dependency_report(runtime):
+    configured=None
+    if runtime:
+        import importlib.util
+        spec=importlib.util.spec_from_file_location('mimi_tool_config',MAC/'tools.py'); helper=importlib.util.module_from_spec(spec); spec.loader.exec_module(helper)
+        home=Path(runtime).expanduser().absolute().parent.parent.parent
+        configured=helper.status(helper.private_home(home))
+    path=configured['path'] if configured else '/usr/bin:/bin:/usr/sbin:/sbin'
+    env={'HOME':str(Path.home()),'PATH':path,'PYTHONDONTWRITEBYTECODE':'1'}
+    result={'finder_path':path,'configured_tools':configured,'tools':{},'browser_apps':{},'runtime':None}
+    for name in ('brew','node','npm','npx','agent-browser','browser-use','uvx','ffmpeg','ffprobe','pdftotext','pdfinfo'):
+        path=shutil.which(name,path=env['PATH'])
+        if not path: result['tools'][name]={'available':False}; continue
+        flag='-v' if name in ('pdftotext','pdfinfo') else '-version' if name in ('ffmpeg','ffprobe') else '--version'
+        p=subprocess.run([path,flag],env=env,capture_output=True,text=True,timeout=15)
+        lines=(p.stdout+'\n'+p.stderr).strip().splitlines()
+        result['tools'][name]={'available':p.returncode==0,'path':path,'version':lines[0] if lines else None}
+    for name,path in {'EgoLite':'/Applications/ego lite.app/Contents/MacOS/ego lite','Google Chrome':'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome','Chromium':'/Applications/Chromium.app/Contents/MacOS/Chromium'}.items():
+        result['browser_apps'][name]={'path':path,'executable':os.access(path,os.X_OK) or (name=='EgoLite' and Path('/Applications/ego lite.app').is_dir())}
+    if runtime:
+        py=Path(runtime).expanduser().absolute()
+        if not py.is_file() or not os.access(py,os.X_OK): raise ValueError('runtime_python_missing')
+        code='import sys,json,importlib.metadata as m; names=["httpx","PyYAML","mcp","aiohttp","openai","playwright","pypdf","PyMuPDF","pdfplumber"]; out={}; exec("for name in names:\\n try: out[name]=m.version(name)\\n except m.PackageNotFoundError: out[name]=None"); print(json.dumps({"version":sys.version.split()[0],"packages":out}))'
+        report=json.loads(run([py,'-c',code],env=env))
+        p=subprocess.run([str(py),'-m','pip','check'],env=env,capture_output=True,text=True,timeout=60)
+        report['pip_check_passed']=p.returncode==0; report['pip_check_output']=(p.stdout+p.stderr).strip()
+        requirements = py.parent.parent/'hermes-requirements.txt'
+        report['kernel_requirements'] = requirements.read_text().splitlines() if requirements.is_file() else None
+        result['runtime']=report
+    return result
+
+
+def check_runtime_compatibility(home, manifest):
+    py=home/'runtime/bin/python3'
+    if not os.access(py,os.X_OK) or not (home/'state/kernel/run_agent.py').is_file() or not (home/'config.json').is_file():
+        raise ValueError('runtime_not_installed_use_setup')
+    metadata=json.loads((home/'state/mimi-setup.json').read_text())
+    if metadata.get('kernel_commit') != manifest.get('kernel_commit'): raise ValueError('kernel_pin_mismatch_preserve_data_and_use_compatible_runtime')
+    required={}
+    for line in manifest['requirements'].splitlines():
+        line=line.strip()
+        if not line or line.startswith('#'): continue
+        match=re.fullmatch(r'([A-Za-z0-9_.-]+)==([^ ;]+)',line)
+        if not match: raise ValueError('unsupported_requirement_format_verify_runtime_manually')
+        required[match.group(1)]=match.group(2)
+    code = """import sys,json,importlib.metadata as m,tomllib
+from pathlib import Path
+from packaging.requirements import Requirement
+names=json.loads(sys.argv[1]); home=Path(sys.argv[2]); out={}; problems=[]
+for name in names:
+    try: out[name]=m.version(name)
+    except m.PackageNotFoundError: out[name]=None
+project=tomllib.loads((home/'state/kernel/pyproject.toml').read_text())['project']
+aiohttp=[x for x in project['optional-dependencies']['homeassistant'] if x.startswith('aiohttp==')]
+if len(aiohttp)!=1: raise ValueError('kernel_aiohttp_pin_missing')
+expected=project['dependencies']+aiohttp
+recorded=(home/'runtime/hermes-requirements.txt').read_text().splitlines()
+if expected!=recorded: raise ValueError('kernel_requirements_manifest_mismatch')
+for line in expected:
+    req=Requirement(line)
+    if req.marker and not req.marker.evaluate(): continue
+    try: installed=m.version(req.name)
+    except m.PackageNotFoundError: problems.append(req.name); continue
+    if req.specifier and installed not in req.specifier: problems.append(req.name)
+print(json.dumps({'version':list(sys.version_info[:2]),'packages':out,'kernel_missing_or_incompatible':problems}))
+"""
+    env={'HOME':str(Path.home()),'PATH':FINDER_PATH,'PYTHONDONTWRITEBYTECODE':'1'}
+    actual=json.loads(run([py,'-c',code,json.dumps(list(required)),home],env=env))
+    if not [3,11] <= actual['version'] < [3,14]: raise ValueError('runtime_python_version_incompatible')
+    if actual['packages'] != required or actual['kernel_missing_or_incompatible']: raise ValueError('runtime_requirements_mismatch_preserve_data')
+    check=subprocess.run([str(py),'-m','pip','check'],env=env,capture_output=True,text=True,timeout=60)
+    if check.returncode: raise ValueError('runtime_dependency_check_failed_preserve_data')
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__); sub=parser.add_subparsers(dest='command',required=True)
+    p=sub.add_parser('prepare'); p.add_argument('--source',required=True); p.add_argument('--output',required=True); p.add_argument('--test-home')
+    v=sub.add_parser('verify'); v.add_argument('--package',required=True); v.add_argument('--runtime')
+    i=sub.add_parser('install'); i.add_argument('--package',required=True); i.add_argument('--apps',required=True); i.add_argument('--home',default=str(DEFAULT_HOME)); i.add_argument('--setup',action='store_true'); i.add_argument('--python',default='python3'); i.add_argument('--kernel-source',default=''); i.add_argument('--kernel-archive',default='')
+    b=sub.add_parser('rollback'); b.add_argument('--previous',required=True); b.add_argument('--apps',required=True); b.add_argument('--home',default=str(DEFAULT_HOME))
+    a=parser.parse_args()
+    try:
+        if a.command=='prepare': result=prepare(a.source,a.output,a.test_home)
+        elif a.command=='verify': result={'package':check_package(a.package),'dependencies':dependency_report(a.runtime)}
+        else:
+            sys.path.insert(0,str(MAC)); import install
+            if a.command=='install':
+                manifest=check_package(a.package); home=Path(a.home).expanduser().absolute(); test_home=manifest['app']['test_home']
+                if test_home and Path(test_home).resolve()!=home.resolve(): raise ValueError('package_test_home_mismatch')
+                if not test_home and home.resolve()!=DEFAULT_HOME.resolve(): raise ValueError('finder_requires_test_home_bundle_for_isolation')
+                apps=Path(a.apps).expanduser().resolve(strict=True)
+                if not apps.is_dir(): raise ValueError('apps_directory_required')
+                if a.setup:
+                    env={'HOME':str(Path.home()),'PATH':FINDER_PATH,'MIMI_HOME':str(home),'PYTHONDONTWRITEBYTECODE':'1'}
+                    if a.kernel_archive: env['MIMI_KERNEL_ARCHIVE']=str(Path(a.kernel_archive).resolve(strict=True))
+                    run([MAC/'setup_runtime.sh',Path(a.package)/'Mimi.app/Contents/Resources/source',a.kernel_source,a.python],env=env)
+                check_runtime_compatibility(home,manifest)
+                tool_report=json.loads(run([home/'runtime/bin/python3',Path(a.package)/'Mimi.app/Contents/Resources/tools.py','--home',home,'discover']))
+                target,previous=install.install(Path(a.package)/'Mimi.app',apps)
+            else:
+                app=Path(a.previous).resolve(strict=True)
+                if not (app/'Contents/Resources/source/backend/deploy/mimi_cli/mimi_harness.py').is_file(): raise ValueError('previous_app_missing_paired_source')
+                run(['/usr/bin/codesign','--verify','--deep','--strict',app])
+                old_info=app_info(app); rollback_home=Path(a.home).expanduser().absolute(); test_home=old_info['test_home']
+                if test_home and Path(test_home).resolve()!=rollback_home.resolve(): raise ValueError('previous_app_test_home_mismatch')
+                if not test_home and rollback_home.resolve()!=DEFAULT_HOME.resolve(): raise ValueError('previous_app_uses_default_home')
+                old_source=app/'Contents/Resources/source'; pin=kernel_commit(old_source)
+                if not pin or not (old_source/'requirements-convergence.txt').is_file(): raise ValueError('previous_source_metadata_missing')
+                check_runtime_compatibility(Path(a.home).expanduser().absolute(),{'kernel_commit':pin,'requirements':(old_source/'requirements-convergence.txt').read_text()})
+                target,previous=install.install(app,a.apps)
+            result={'installed':str(target),'previous_retained':str(previous) if previous else None}
+            if a.command=='install': result['tool_status']=tool_report
+        print(json.dumps(result,indent=2,ensure_ascii=False)); return 0
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired, json.JSONDecodeError) as e:
+        print('Mimi release: '+str(e),file=sys.stderr); return 1
+
+if __name__=='__main__': sys.exit(main())

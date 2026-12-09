@@ -1,0 +1,44 @@
+{
+  "independent_acceptance": "NOT_RUN_C0_OWNS_LUNA_RECHECK",
+  "state_altered": false,
+  "checks": [
+    {
+      "status": "PASS",
+      "stage": "exact_crash_recovery",
+      "expected": "same op survives successful Git CAS before receipt without second effect",
+      "actual": "original UNKNOWN assertion reproduced, native atomic proof recovers after reopening P1 store/socket and host; single launch",
+      "evidence": [
+        "red-crash.log",
+        "green-crash.log",
+        "isolated-git-complete.log"
+      ],
+      "suspected_class": "PRODUCT_DEFECT",
+      "reproducibility": "actual disposable Git crash injection",
+      "downstream_impact": [
+        "same-op U20 recovery"
+      ]
+    },
+    {
+      "status": "PASS",
+      "stage": "direct_consumer_closure",
+      "expected": "visible UNKNOWN, reload UNKNOWN, same-op SUCCEEDED only with proof/version identity; completed native chain",
+      "actual": "isolated original-shell DOM mouse journey passed; one launch; six complete segments; final screenshot inspected",
+      "evidence": [
+        "browser-git-check-complete.log",
+        "browser-git-http-complete.jsonl",
+        "browser-dom.json",
+        "browser-recovered.png"
+      ],
+      "suspected_class": "PRODUCT_DEFECT",
+      "reproducibility": "isolated Chrome/CDP 18509 and real local HTTP 18500",
+      "downstream_impact": [
+        "U20 delivery display"
+      ]
+    }
+  ],
+  "not_run": [
+    "actual shared U17/U19/U09/monitor/task-projection composition",
+    "real external/live delivery"
+  ],
+  "report": "U20-a2.md"
+}

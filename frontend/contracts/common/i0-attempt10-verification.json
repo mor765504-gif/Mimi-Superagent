@@ -1,0 +1,252 @@
+{
+  "scope": "External browser bootstrap readiness repair; no real provider/VPS request; C0 commits and reruns remote browser",
+  "fixed_inputs": {
+    "ui": "145528448d2baf3c76807befcab3d89245323f7d",
+    "backend": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146"
+  },
+  "commands": [
+    {
+      "name": "readiness-stub-clock",
+      "command": [
+        "node",
+        "--test",
+        "tests/integration/ui26/native-browser-readiness.test.mjs"
+      ],
+      "exit": 0,
+      "started_at": 1792979318.395741,
+      "ended_at": 1792979318.535383,
+      "log": ".local/i0-attempt10/logs/readiness-stub-clock.log",
+      "log_sha256": "18005510d8d08d4d26996a9fb4a985ca0d9fb70de752498650fb5f2c2f920907"
+    },
+    {
+      "name": "syntax",
+      "command": [
+        "node",
+        "--check",
+        "tests/integration/ui26/native-browser-check.mjs"
+      ],
+      "exit": 0,
+      "started_at": 1792979318.535667,
+      "ended_at": 1792979318.566835,
+      "log": ".local/i0-attempt10/logs/syntax.log",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "fd-external",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-s",
+        "tests/integration/ui26/credential_handle_check.py"
+      ],
+      "exit": 0,
+      "started_at": 1792979318.567085,
+      "ended_at": 1792979366.1109068,
+      "log": ".local/i0-attempt10/logs/fd-external.log",
+      "log_sha256": "da0c8af0e1dda03d9c07d2b216e001044166cee8d9713b9f59ff89366704e8a1"
+    },
+    {
+      "name": "diff-check",
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit": 0,
+      "started_at": 1792979449.732374,
+      "ended_at": 1792979449.7465549,
+      "log": ".local/i0-attempt10/logs/diff-check.log",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "verification_environment": {
+    "UI26_NATIVE_ROOT": "/home/mimi/Documents/Codex/ui26/I0/.local/i0-attempt8/native-final",
+    "UI26_FD_EVIDENCE_DIR": "/home/mimi/Documents/Codex/ui26/I0/.local/i0-attempt10/fd-external",
+    "PYTHONDONTWRITEBYTECODE": "1"
+  },
+  "readiness_stub_clock": {
+    "status": "PASS",
+    "tests": 7,
+    "virtual_delayed_readiness_ms": 30100,
+    "virtual_external_timeout_ms": 120000,
+    "boundary": "Actual driver setup/helper/initial and reload sections in VM; no real transport timing"
+  },
+  "external_browser_adapter": {
+    "status": "PASS",
+    "boundary": "LOCAL_FAKE_MODEL_HTTP_ONLY",
+    "report": ".local/i0-attempt10/fd-external/report.json",
+    "report_sha256": "d928c71e6ac320084cec52e3a41baedcecd36520dbfeeadbe8fd7a31de119633",
+    "checks": [
+      {
+        "name": "all 25 features mount on full-native host",
+        "status": "PASS",
+        "actual": true
+      },
+      {
+        "name": "external cookie is host-bound HTTP-only session cookie",
+        "status": "PASS",
+        "actual": true
+      },
+      {
+        "name": "native generation binds canonical row to live U13 controls",
+        "status": "PASS",
+        "actual": true
+      },
+      {
+        "name": "unchanged nested-button assertion",
+        "status": "PASS",
+        "actual": true
+      },
+      {
+        "name": "slider retains App browsing context",
+        "status": "PASS",
+        "actual": true
+      },
+      {
+        "name": "state PUT persisted on original canonical message",
+        "status": "PASS",
+        "actual": true
+      },
+      {
+        "name": "U14 clicked native next turn includes chosen state",
+        "status": "PASS",
+        "actual": true
+      },
+      {
+        "name": "App continuity across actual next native turn",
+        "status": "PASS",
+        "actual": true
+      },
+      {
+        "name": "canonical assistant feedback saves through U25",
+        "status": "PASS",
+        "actual": true
+      },
+      {
+        "name": "iPad native layout remains in viewport",
+        "status": "PASS",
+        "actual": true
+      },
+      {
+        "name": "native history restores persisted control",
+        "status": "PASS",
+        "actual": true
+      }
+    ],
+    "bootstrap": {
+      "timeoutMs": 120000,
+      "observations": [
+        {
+          "phase": "initial",
+          "status": "PASS",
+          "elapsedMs": 313,
+          "observed": {
+            "ready": true
+          }
+        },
+        {
+          "phase": "reload",
+          "status": "PASS",
+          "elapsedMs": 215,
+          "observed": {
+            "ready": true
+          }
+        }
+      ]
+    },
+    "exceptions": 0,
+    "console_errors": 0,
+    "source_before": {
+      "localHarness": {
+        "head": null,
+        "files": {
+          "tools/run-ui26-model.py": "f527ad5411dd43dd49ad74df9b12356f4a539d734748bf3a98c1e12df912c85a",
+          "tests/integration/ui26/native-browser-check.mjs": "2ddeed2b4c28404d7b83798b5795926ed25775470ea69c9dcd411350f6ec47c1",
+          "tests/integration/ui26/credential_handle_check.py": "99fad44bae9b1d65b861a91a49b88fc0b5f26b35626e336b23b8bd2d9d258211",
+          "tests/integration/ui26/model_journey.py": "c6f4596f5e05c5cd3f13e40a86c54edafe6b0614d35dfec000473bbb631e5bd3"
+        }
+      }
+    },
+    "source_after": {
+      "localHarness": {
+        "head": null,
+        "files": {
+          "tools/run-ui26-model.py": "f527ad5411dd43dd49ad74df9b12356f4a539d734748bf3a98c1e12df912c85a",
+          "tests/integration/ui26/native-browser-check.mjs": "2ddeed2b4c28404d7b83798b5795926ed25775470ea69c9dcd411350f6ec47c1",
+          "tests/integration/ui26/credential_handle_check.py": "99fad44bae9b1d65b861a91a49b88fc0b5f26b35626e336b23b8bd2d9d258211",
+          "tests/integration/ui26/model_journey.py": "c6f4596f5e05c5cd3f13e40a86c54edafe6b0614d35dfec000473bbb631e5bd3"
+        }
+      }
+    },
+    "backend_started_by_external_driver": false,
+    "model_started_by_external_driver": false,
+    "browser_archive_has_no_backend_or_git": true,
+    "token_writer_open_without_eof": true,
+    "credential_and_session_token_separate": true,
+    "secret_in_argv": false,
+    "secret_logged": false,
+    "secret_persisted": false,
+    "synthetic_leaf_calls": {
+      "api_journey": 3,
+      "browser": 2
+    },
+    "max_output_tokens": 4096,
+    "max_iterations": 4
+  },
+  "operation_assertion_diff": {
+    "status": "PASS",
+    "comparison": "remove exactly readiness CLI/config/helper, substitute the two old polling loops, remove bootstrap report field; remaining driver is byte-identical",
+    "all_11_product_assertions_exact_and_order_unchanged": [
+      "await check('all 25 features mount on full-native host',`window.ui26?.mounted.length===25 && window.ui26.failed.length===0`);",
+      "if(external)await check('external cookie is host-bound HTTP-only session cookie',`document.cookie.indexOf('ui26_test_session=')===-1`);",
+      "await check('native generation binds canonical row to live U13 controls',`!!document.querySelector('[data-gu-block] [data-gu-slider]:not(:disabled)') && !!document.querySelector('iframe.gu-app')`);",
+      "await check('unchanged nested-button assertion',`document.querySelectorAll('[data-gu-block] button button').length===0 && !document.querySelector('[data-gu-block] button [data-act=\"notification-compose\"]')`);",
+      "await check('slider retains App browsing context',`window.__firstApp===document.querySelector('iframe.gu-app') && window.__firstWindow===window.__firstApp.contentWindow && window.__appTicks[window.__appBoot]>window.__tickBefore`);",
+      "await check('state PUT persisted on original canonical message',`(async()=>{const r=await fetch('/api/features/gu_renderer/blocks?session_id=session-a&message_id='+window.__canonical);const j=await r.json();return j.record.blocks[0].state.hours===5})()`);",
+      "await check('U14 clicked native next turn includes chosen state',`document.querySelector('#thread').textContent.includes('Use 5 hours')`);",
+      "await check('App continuity across actual next native turn',`window.__firstApp.isConnected && window.__firstApp.contentWindow===window.__firstWindow && window.__appTicks[window.__appBoot]>window.__tickBefore`);",
+      "await check('canonical assistant feedback saves through U25',`(async()=>{const r=await fetch('/api/features/chat_feedback/rating',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id:'session-a',message_id:window.__canonical,rating:'up',expected_version:0,request_key:'browser-native-feedback'})});const j=await r.json();return r.ok&&j.applied===true})()`);",
+      "await check('iPad native layout remains in viewport',`document.documentElement.scrollWidth<=innerWidth+1`);",
+      "await check('native history restores persisted control',`document.querySelector('[data-gu-slider]')?.value==='5'`);"
+    ],
+    "existing_CDP_cookie_FD_network_ops_and_chat_operations_unchanged": true,
+    "model_generation_turn_polling_and_caps_unchanged": true,
+    "tracked_source_changes": [
+      "tests/integration/ui26/native-browser-check.mjs"
+    ],
+    "product_source_changes": [],
+    "before_driver_sha256": "26450f467948f661adcb7c0d153bbcd0b562c026bd35c5c329561d8dd0f85f4a",
+    "after_driver_sha256": "2ddeed2b4c28404d7b83798b5795926ed25775470ea69c9dcd411350f6ec47c1"
+  },
+  "original_private_a9_report": {
+    "preserved": true,
+    "sha256": "1b1e2cfae2eb0678226630269f7b8057d43d66cee149dba6b64ed29bf97a17ce",
+    "exceptions": 0,
+    "console_errors": 0,
+    "classification": "TEST_HARNESS precondition budget mismatch; original report left unchanged; no product/model failure inferred"
+  },
+  "readiness_option": {
+    "name": "--readiness-timeout-ms",
+    "external_default_ms": 120000,
+    "local_default_ms": 20000,
+    "min_inclusive_ms": 1,
+    "max_inclusive_ms": 300000,
+    "applies_to": [
+      "initial",
+      "reload"
+    ]
+  },
+  "changed_deliverable_hashes_sha256": {
+    "tests/integration/ui26/native-browser-check.mjs": "2ddeed2b4c28404d7b83798b5795926ed25775470ea69c9dcd411350f6ec47c1",
+    "tests/integration/ui26/native-browser-readiness.test.mjs": "95102662d1e1f4eb2d70cb275f378d6aa739ac2d72236325a878ebdb93090cc4",
+    "contracts/common/i0-attempt10-results.md": "a5eb7eb12b102301e6295cc48bbbd4b1900b7644997bd787fe11b7a3cfa0e322"
+  },
+  "hash_manifest_exclusion": "This verification JSON excludes its own hash to avoid self-reference; final collection prints it separately.",
+  "product_source_changed": false,
+  "git_mutations": false,
+  "real_provider_or_vps_calls": false,
+  "stop_requested": false,
+  "remaining": {
+    "C0_commit_and_publication": "NOT_RUN_BY_WORKER",
+    "C0_real_VPS_browser_rerun": "NOT_RUN_BY_WORKER"
+  }
+}

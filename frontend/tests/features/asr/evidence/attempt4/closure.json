@@ -1,0 +1,17 @@
+{
+  "scoped_manifest": "source-manifest-a4.json",
+  "all_scoped_hashes_match": true,
+  "tested_runtime_and_direct_producers_still_match": true,
+  "final_focused_tests": 9,
+  "final_focused_exit": 0,
+  "original_checks_exits": [
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "independent_luna_high": "NOT_RUN; C0-owned",
+  "final_real_candidate": "NOT_RUN; C0/I0-owned",
+  "stop_requested": false
+}

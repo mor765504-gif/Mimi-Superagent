@@ -1,0 +1,18 @@
+{
+  "argv": [
+    "/private/tmp/ui26-i0-a5-runtime/bin/python",
+    "-I",
+    "-B",
+    ".github/scripts/run_required_tests.py",
+    "core/tests/test_ui26_mimi_memory.py"
+  ],
+  "cwd": "/private/tmp/ui26-u05-ci-40315115754-7gc7y0s_/backend",
+  "env": {
+    "PATH": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path:/home/mimi/.local/bin:/home/mimi/.local/node/bin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/home/mimi/.codex/tmp/arg0-macos/codex-arg0gxndf4:/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path:/home/mimi/.control-plane/lanes/ui26/bin:/home/mimi/.local/bin:/home/mimi/.local/node/bin:/home/mimi/.codex/tmp/arg0-macos/codex-arg03ZGzbQ:/home/mimi/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override:/home/mimi/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback:/Applications/ChatGPT.app/Contents/Resources:/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS",
+    "HOME": "/private/tmp/ui26-u05-ci-40315115754-7gc7y0s_/home",
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "LC_ALL": "C",
+    "UI26_LAB_ROOT": "/private/tmp/ui26-u05-ci-40315115754-7gc7y0s_/ui"
+  },
+  "exit": 0
+}

@@ -1,0 +1,370 @@
+diff --git a/.github/scripts/check_public_extract.py b/.github/scripts/check_public_extract.py
+index 97d6236b1..273834c8f 100644
+--- a/.github/scripts/check_public_extract.py
++++ b/.github/scripts/check_public_extract.py
+@@ -88,7 +88,7 @@ def _allowlist():
+     # Neither source_root nor an artifact supplies an ownership manifest.
+     compiler = _path(Path(__file__).absolute().parents[2]/'deploy/mimi_cli/payload.py')
+     tree = ast.parse(_read(compiler), filename='payload.py')
+-    wanted = {'CLI_FILES', 'PLUGIN_FILES', 'STUDENT_FILES', 'FOUNDATION_CORE_FILES',
++    wanted = {'CLI_FILES', 'PLUGIN_FILES', 'STUDENT_FILES', 'FOUNDATION_CORE_FILES', 'REGISTERED_CORE_FILES',
+               'LARK_STATUS_FILES', 'NOTIFY_FILES', 'WECOM_CARD_FILES', 'DISTRIBUTION_FILES'}
+     values = {}
+     def literal(node):
+diff --git a/adapters/secretary_school/tests/test_core_runtime_selection.py b/adapters/secretary_school/tests/test_core_runtime_selection.py
+index 0ee05af9d..505f585e8 100644
+--- a/adapters/secretary_school/tests/test_core_runtime_selection.py
++++ b/adapters/secretary_school/tests/test_core_runtime_selection.py
+@@ -32,7 +32,7 @@ class FiniteSelectionRuntimeTests(unittest.TestCase):
+                     values[node.targets[0].id] = ast.literal_eval(node.value)
+                 except (ValueError, TypeError):
+                     pass
+-        names = sum((values[k] for k in ('STUDENT_FILES', 'FOUNDATION_CORE_FILES',
++        names = sum((values[k] for k in ('STUDENT_FILES', 'FOUNDATION_CORE_FILES', 'REGISTERED_CORE_FILES',
+             'LARK_STATUS_FILES', 'NOTIFY_FILES', 'WECOM_CARD_FILES')), ())
+         for name in names:
+             target = cls.app/name
+diff --git a/core/tests/test_context_scope.py b/core/tests/test_context_scope.py
+index 529157182..b6390c7ce 100644
+--- a/core/tests/test_context_scope.py
++++ b/core/tests/test_context_scope.py
+@@ -374,6 +374,8 @@ class ContextMigrationTests(unittest.TestCase):
+                 self.assertEqual(store.conn.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
+ 
+     def test_v19_upgrade_retains_unprovable_events_without_inventing_request(self):
++        from assisthub_core import contracts
++        from core.tests.test_integration_migrations import historical_store_version
+         with tempfile.TemporaryDirectory() as td:
+             root = Path(td)
+             db = root/'db'
+@@ -387,7 +389,9 @@ class ContextMigrationTests(unittest.TestCase):
+                 conn.execute("INSERT INTO context_events VALUES(8,'c','update','latest','active','later-key',2,'now','alice','shared')")
+                 rows = conn.execute('SELECT * FROM context_items').fetchall()
+                 events = conn.execute('SELECT * FROM context_events').fetchall()
+-            with Store(db, root/'blobs') as store:
++            # Scope this version-specific fixture to the real v20 registry;
++            # current context operations require the commitment introduced here.
++            with historical_store_version(20), Store(db, root/'blobs') as store:
+                 self.assertEqual(store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '20')
+                 self.assertEqual([tuple(r) for r in store.conn.execute('SELECT * FROM context_items')], rows)
+                 self.assertEqual([tuple(r) for r in store.conn.execute('SELECT * FROM context_events')], [r+(None,) for r in events])
+@@ -401,6 +405,7 @@ class ContextMigrationTests(unittest.TestCase):
+                 new = dict(subject_key='subject', summary='new', expected_version=2, request_key='new')
+                 self.assertTrue(store.command('upsert_context', new, NOW, owner_ref='alice')['applied'])
+             with Store(db, root/'blobs') as store:
++                self.assertEqual(store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], str(contracts.SCHEMA_VERSION))
+                 self.assertEqual(store.command('upsert_context', new, NOW, owner_ref='alice')['reason'], 'already_recorded')
+ 
+     def test_failed_v20_migration_rolls_back_column_and_version(self):
+diff --git a/core/tests/test_integration_migrations.py b/core/tests/test_integration_migrations.py
+index 006358781..122096882 100644
+--- a/core/tests/test_integration_migrations.py
++++ b/core/tests/test_integration_migrations.py
+@@ -2,6 +2,7 @@
+ import sqlite3
+ import tempfile
+ import unittest
++from contextlib import contextmanager
+ from datetime import datetime, timezone
+ from pathlib import Path
+ from unittest.mock import patch
+@@ -44,6 +45,14 @@ CONTEXT_V17_SQL = {
+ }
+ 
+ 
++@contextmanager
++def historical_store_version(version):
++    """Run the real Store migrator against exactly the named historical registry."""
++    with patch('assisthub_core.store.MIGRATIONS', [(v, p) for v, p in MIGRATIONS if v <= version]), \
++            patch.object(contracts, 'SCHEMA_VERSION', version):
++        yield
++
++
+ def seed_legacy_context(conn):
+     """Exercise populated context tables on each historical baseline."""
+     conn.execute("INSERT INTO context_items VALUES "
+@@ -53,11 +62,19 @@ def seed_legacy_context(conn):
+                  "(7,'context-fixture','update','fixture summary','active','fixture-key',4,'updated')")
+ 
+ 
+-def assert_v17_context_upgrade(case, conn, table, old_sql, old_rows):
+-    """Pin the intentional v17/v18 DDL changes and preserve every legacy field/row/FK."""
++def assert_context_upgrade(case, conn, table, old_sql, old_rows, target_version):
++    """Pin v17/v18 scope DDL and the sole v20 event commitment delta separately."""
+     actual_sql = conn.execute('SELECT sql FROM sqlite_master WHERE name=?', (table,)).fetchone()[0]
++    digest = table == 'context_events' and target_version >= 20
++    with sqlite3.connect(':memory:') as expected:
++        expected.execute(CONTEXT_V17_SQL[table])
++        if digest:
++            expected.execute("ALTER TABLE context_events ADD COLUMN request_digest TEXT "
++                             "CHECK (request_digest IS NULL OR (length(request_digest) = 64 "
++                             "AND request_digest NOT GLOB '*[^0-9a-f]*'))")
++        expected_sql = expected.execute('SELECT sql FROM sqlite_master WHERE name=?', (table,)).fetchone()[0]
+     # Whitespace is formatting; every column, CHECK, FK and UNIQUE must match.
+-    case.assertEqual(' '.join(actual_sql.split()), ' '.join(CONTEXT_V17_SQL[table].split()))
++    case.assertEqual(' '.join(actual_sql.split()), ' '.join(expected_sql.split()))
+     with sqlite3.connect(':memory:') as old:
+         old.execute(old_sql)
+         old_columns = old.execute('PRAGMA table_info("'+table+'")').fetchall()
+@@ -66,10 +83,10 @@ def assert_v17_context_upgrade(case, conn, table, old_sql, old_rows):
+     case.assertEqual(columns, old_columns + [
+         (len(old_columns), 'owner_ref', 'TEXT', 1, "'legacy'", 0),
+         (len(old_columns) + 1, 'scope', 'TEXT', 1, "'shared'", 0),
+-    ])
++    ] + ([(len(old_columns) + 2, 'request_digest', 'TEXT', 0, None, 0)] if digest else []))
+     case.assertEqual([tuple(r) for r in conn.execute('PRAGMA foreign_key_list("'+table+'")')], old_fks)
+     case.assertEqual([tuple(r) for r in conn.execute('SELECT * FROM "'+table+'"')],
+-                     [tuple(r) + ('legacy', 'shared') for r in old_rows])
++                     [tuple(r) + ('legacy', 'shared') + ((None,) if digest else ()) for r in old_rows])
+ 
+ 
+ def source_v18_sql(old_sql):
+@@ -95,8 +112,13 @@ class IntegrationMigrations(unittest.TestCase):
+             waiting.record_waiting(conn, {"subject": "old waiting", "request_key": "waiting-old"}, now)
+             events.record_event(conn, {"title": "old event", "starts_at": "2026-10-08T01:00:00+00:00",
+                 "ends_at": "2026-10-08T02:00:00+00:00", "request_key": "event-old"}, now)
+-            context.upsert_context(conn, {"subject_key": "old", "summary": "old scoped context",
+-                "request_key": "context-old"}, now, owner_ref="fixture", scope="private")
++            # Historical v18 rows have no v20 request commitment. A failed Store
++            # migration does not make current digest-requiring APIs valid here.
++            conn.execute("INSERT INTO context_items VALUES ('context-v18','old',NULL,"
++                         "'old scoped context','active','medium',NULL,'fixture',NULL,1,"
++                         "'created','updated','fixture','private')")
++            conn.execute("INSERT INTO context_events VALUES (1,'context-v18','create',"
++                         "'old scoped context','active','context-old',1,'created','fixture','private')")
+             conn.execute("INSERT INTO blobs VALUES ('fixture','text/plain',1,'today')")
+             definitions = dict(conn.execute("SELECT name,sql FROM sqlite_master WHERE type='table'"))
+             rows = {t: [tuple(r) for r in conn.execute('SELECT * FROM "'+t+'"')]
+@@ -104,8 +126,8 @@ class IntegrationMigrations(unittest.TestCase):
+         return definitions, rows
+ 
+     def test_v18_to_v19_preserves_all_tables_rows_and_foreign_keys(self):
+-        self.assertEqual(contracts.SCHEMA_VERSION, 19)
+-        with tempfile.TemporaryDirectory() as td:
++        with historical_store_version(19), tempfile.TemporaryDirectory() as td:
++            self.assertEqual(contracts.SCHEMA_VERSION, 19)
+             db = Path(td)/'db'
+             definitions, rows = self.seed_v18(db)
+             with Store(db, Path(td)/'blobs') as st:
+@@ -142,19 +164,29 @@ class IntegrationMigrations(unittest.TestCase):
+     def test_v18_supported_reader_and_writer_refuse_v19_without_writes(self):
+         with tempfile.TemporaryDirectory() as td:
+             db = Path(td)/'db'
+-            with Store(db, Path(td)/'blobs') as st:
++            with historical_store_version(19), Store(db, Path(td)/'blobs') as st:
+                 self.assertEqual(st.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '19')
++            before = db.read_bytes()
+             with patch.object(contracts, 'SCHEMA_VERSION', 18):
+                 with self.assertRaises(SchemaError):
+                     open_reader(db)
+                 with self.assertRaises(SchemaError):
+                     Store(db, Path(td)/'blobs')
++            self.assertEqual(db.read_bytes(), before)
+             with sqlite3.connect(db) as conn:
+                 self.assertEqual(conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '19')
+ 
+     def test_zero_and_existing_baselines(self):
++        # Both the exact historical scope DDL and the current registry upgrade
++        # remain covered. Do not label current Store as a v18 runtime.
++        with historical_store_version(18):
++            self.check_zero_and_existing_baselines(18)
++        self.assertEqual(MIGRATIONS[-1][0], contracts.SCHEMA_VERSION)
++        self.check_zero_and_existing_baselines(contracts.SCHEMA_VERSION)
++
++    def check_zero_and_existing_baselines(self, target_version):
+         for baseline in (0, 8, 9):
+-            with self.subTest(baseline=baseline), tempfile.TemporaryDirectory() as td:
++            with self.subTest(baseline=baseline, target=target_version), tempfile.TemporaryDirectory() as td:
+                 db = Path(td) / 'core.db'
+                 definitions, rows = {}, {}
+                 if baseline:
+@@ -180,7 +212,7 @@ class IntegrationMigrations(unittest.TestCase):
+                     self.assertEqual(st.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], str(contracts.SCHEMA_VERSION))
+                     for table, sql in definitions.items():
+                         if table in CONTEXT_V17_SQL:
+-                            assert_v17_context_upgrade(self, st.conn, table, sql, rows[table])
++                            assert_context_upgrade(self, st.conn, table, sql, rows[table], target_version)
+                             continue
+                         if table == 'source_events':
+                             # v18 appends only these three nullable columns; pin
+diff --git a/deploy/mimi_cli/payload.py b/deploy/mimi_cli/payload.py
+index 692594b55..47b8e55ad 100644
+--- a/deploy/mimi_cli/payload.py
++++ b/deploy/mimi_cli/payload.py
+@@ -201,6 +201,59 @@ FOUNDATION_CORE_FILES = (
+     'core/assisthub_core/usage/hooks.py',
+     'core/assisthub_core/usage/normalize.py',
+ )
++# Current Store registration and tasks' direct import closure. This is a new
++# foundation dependency set, not a change to the fixed Student entry baseline.
++# Shipping these bytes supplies existing CLI lifecycle imports/migrations only;
++# it neither installs a UI host binding nor expands finite entry capabilities.
++REGISTERED_CORE_FILES = (
++    'core/assisthub_core/ui26_task_restore.py',
++    'core/assisthub_core/schema_v20.sql',
++    'core/assisthub_core/schema_v21.sql',
++    'core/assisthub_core/schema_v22.sql',
++    'core/assisthub_core/schema_v23.sql',
++    'core/assisthub_core/schema_v24.sql',
++    'core/assisthub_core/schema_v25.sql',
++    'core/assisthub_core/schema_v26.sql',
++    'core/assisthub_core/schema_v27.sql',
++    'core/assisthub_core/schema_v28.sql',
++    'core/assisthub_core/schema_v29.sql',
++    'core/assisthub_core/schema_v30.sql',
++    'core/assisthub_core/schema_v31.sql',
++    'core/assisthub_core/schema_v32.sql',
++    'core/assisthub_core/schema_v33.sql',
++    'core/assisthub_core/schema_v34.sql',
++    'core/assisthub_core/schema_v35.sql',
++)
++
++# Known UI26 source siblings outside that lifecycle closure. Recognize only these
++# literal paths in a source checkout; do not include them in the distribution.
++# In particular pending schema fragments duplicate registered versioned SQL.
++KNOWN_UI26_SOURCE_FILES = (
++    'core/assisthub_core/chat_feedback.py',
++    'core/assisthub_core/feed_state.py',
++    'core/assisthub_core/goals.py',
++    'core/assisthub_core/groups.py',
++    'core/assisthub_core/preferences.py',
++    'core/assisthub_core/ui26_material_authority.py',
++    'core/assisthub_core/ui26_routines.py',
++    'core/assisthub_core/ui26_schema_approval.sql',
++    'core/assisthub_core/ui26_schema_asr.sql',
++    'core/assisthub_core/ui26_schema_attachments.sql',
++    'core/assisthub_core/ui26_schema_chat_feedback.sql',
++    'core/assisthub_core/ui26_schema_connections.sql',
++    'core/assisthub_core/ui26_schema_groups.sql',
++    'core/assisthub_core/ui26_schema_gu_actions.sql',
++    'core/assisthub_core/ui26_schema_gu_renderer.sql',
++    'core/assisthub_core/ui26_schema_mimi_feed_state.sql',
++    'core/assisthub_core/ui26_schema_mimi_goals.sql',
++    'core/assisthub_core/ui26_schema_mimi_tasks.sql',
++    'core/assisthub_core/ui26_schema_notifications.sql',
++    'core/assisthub_core/ui26_schema_org_actual.sql',
++    'core/assisthub_core/ui26_schema_preferences.sql',
++    'core/assisthub_core/ui26_schema_routines_guard.sql',
++    'core/assisthub_core/ui26_schema_workshop_flags.sql',
++    'core/assisthub_core/ui26_schema_workshop_hold_stop.sql',
++)
+ LARK_STATUS_FILES = (
+     'adapters/lark_status/__init__.py',
+     'adapters/lark_status/__main__.py',
+@@ -232,7 +285,7 @@ WECOM_CARD_FILES = ('deploy/hermes/wecom_cards.py',)
+ # below are the existing canonical MM read guard's import closure, not providers.
+ # Inline literal membership keeps the trusted static extractor finite without
+ # teaching it to accept arbitrary package discovery or a source-owned manifest.
+-DISTRIBUTION_FILES = (STUDENT_FILES + FOUNDATION_CORE_FILES + LARK_STATUS_FILES
++DISTRIBUTION_FILES = (STUDENT_FILES + FOUNDATION_CORE_FILES + REGISTERED_CORE_FILES + LARK_STATUS_FILES
+                       + NOTIFY_FILES + WECOM_CARD_FILES + (
+     'deploy/hermes/plugins/school_ingress/__init__.py',
+     'deploy/hermes/plugins/school_ingress/plugin.yaml',
+@@ -286,7 +339,7 @@ def payload(root, profile):
+         if source.suffix not in ('.py', '.sql') or any(
+                 p.startswith('.') or p in ('tests', '__pycache__') for p in relative.parts):
+             continue
+-        if str(source.relative_to(distribution)) not in DISTRIBUTION_FILES:
++        if str(source.relative_to(distribution)) not in DISTRIBUTION_FILES + KNOWN_UI26_SOURCE_FILES:
+             raise ValueError('payload_core_source_unrecognized')
+     result = {}
+ 
+diff --git a/deploy/mimi_cli/tests/test_installed.py b/deploy/mimi_cli/tests/test_installed.py
+index a67b59e0e..694acf918 100644
+--- a/deploy/mimi_cli/tests/test_installed.py
++++ b/deploy/mimi_cli/tests/test_installed.py
+@@ -496,6 +496,24 @@ class InstalledConsumerTests(unittest.TestCase):
+             'adapters/link_intake/locators.py',
+             'adapters/link_intake/retention.py',
+             'adapters/link_intake/service.py',
++            # Current registered Core lifecycle dependencies (Student pins unchanged).
++            'core/assisthub_core/ui26_task_restore.py',
++            'core/assisthub_core/schema_v20.sql',
++            'core/assisthub_core/schema_v21.sql',
++            'core/assisthub_core/schema_v22.sql',
++            'core/assisthub_core/schema_v23.sql',
++            'core/assisthub_core/schema_v24.sql',
++            'core/assisthub_core/schema_v25.sql',
++            'core/assisthub_core/schema_v26.sql',
++            'core/assisthub_core/schema_v27.sql',
++            'core/assisthub_core/schema_v28.sql',
++            'core/assisthub_core/schema_v29.sql',
++            'core/assisthub_core/schema_v30.sql',
++            'core/assisthub_core/schema_v31.sql',
++            'core/assisthub_core/schema_v32.sql',
++            'core/assisthub_core/schema_v33.sql',
++            'core/assisthub_core/schema_v34.sql',
++            'core/assisthub_core/schema_v35.sql',
+             # CLI_FILES (11)
+             'deploy/mimi_cli/__init__.py',
+             'deploy/mimi_cli/__main__.py',
+diff --git a/deploy/mimi_cli/tests/test_public_extract.py b/deploy/mimi_cli/tests/test_public_extract.py
+index 5465e4793..ac18dfe9d 100644
+--- a/deploy/mimi_cli/tests/test_public_extract.py
++++ b/deploy/mimi_cli/tests/test_public_extract.py
+@@ -39,6 +39,34 @@ class PublicExtractTests(unittest.TestCase):
+             shutil.copyfile(REPO/name, target)
+         return source
+ 
++    def test_current_core_foundation_closure_is_finite_without_ui_activation(self):
++        from assisthub_core.store import MIGRATIONS
++        from deploy.mimi_cli.payload import (
++            STUDENT_FILES, FOUNDATION_CORE_FILES, REGISTERED_CORE_FILES,
++            KNOWN_UI26_SOURCE_FILES,
++        )
++        expected = ('core/assisthub_core/ui26_task_restore.py',) + tuple(
++            'core/assisthub_core/schema_v%d.sql' % version for version in range(20, 36))
++        self.assertEqual(REGISTERED_CORE_FILES, expected)
++        self.assertEqual(len(STUDENT_FILES), 173)
++        self.assertEqual(len(FOUNDATION_CORE_FILES), 10)
++        self.assertFalse(set(REGISTERED_CORE_FILES) & set(STUDENT_FILES + FOUNDATION_CORE_FILES))
++        self.assertFalse(set(KNOWN_UI26_SOURCE_FILES) & set(DISTRIBUTION_FILES))
++        for _, sql in MIGRATIONS:
++            self.assertIn(sql.relative_to(REPO).as_posix(), DISTRIBUTION_FILES)
++        compiled = payload(self.base/'installed', 'synthetic')
++        self.assertFalse(any('ui26_schema_' in str(p) for p in compiled))
++        for name in KNOWN_UI26_SOURCE_FILES:
++            self.assertNotIn(self.base/'installed/app'/name, compiled)
++        # The real source checkout has known UI siblings; an unknown sibling
++        # still refuses before any installation plan is returned.
++        source = self.source_fixture()
++        unknown = source/'core/assisthub_core/unknown_ui26.py'
++        unknown.write_text('# unknown fixture source\n')
++        with patch('deploy.mimi_cli.payload.__file__', str(source/'deploy/mimi_cli/payload.py')):
++            with self.assertRaisesRegex(ValueError, '^payload_core_source_unrecognized$'):
++                payload(self.base/'refused', 'synthetic')
++
+     def test_exact_payload_source_layout_and_generated_plugin_mapping(self):
+         expected_lark = (
+             'adapters/lark_status/__init__.py',
+@@ -119,10 +147,11 @@ print(json.dumps(origins, sort_keys=True))
+             self.base/'install/profiles/synthetic/plugins'/plugin/name:
+                 (self.destination/'deploy/hermes/plugins'/plugin/name).read_bytes()
+             for plugin,name in profile_members})
+-        # B15 plus the 24 School leaves not already in its Student baseline.
+-        self.assertEqual(len(PATHS), 243)
++        # B15 + 24 School leaves + 17 current Core lifecycle dependencies.
++        # Student's accepted 173-path baseline remains fixed above.
++        self.assertEqual(len(PATHS), 260)
+         self.assertEqual(len(set(PATHS)), len(PATHS))
+-        self.assertEqual(len(compiled), 249)
++        self.assertEqual(len(compiled), 266)
+         self.assertEqual(compiled, expected_compiled)
+         for name in PLUGIN_FILES:
+             self.assertEqual(compiled[self.base/'install/profiles/synthetic/plugins/mimi_memory'/name],
+diff --git a/deploy/mimi_cli/tests/test_school_input_closure.py b/deploy/mimi_cli/tests/test_school_input_closure.py
+index 14b49e035..472d5eae6 100644
+--- a/deploy/mimi_cli/tests/test_school_input_closure.py
++++ b/deploy/mimi_cli/tests/test_school_input_closure.py
+@@ -393,9 +393,9 @@ class SchoolInputClosureTests(unittest.TestCase):
+             report = check.extract_payload(REPO,extracted,profile='synthetic')
+             self.assertEqual(report['state'],'extracted',report)
+             paths = report['relative_paths']
+-            from deploy.mimi_cli.payload import (STUDENT_FILES, FOUNDATION_CORE_FILES,
++            from deploy.mimi_cli.payload import (STUDENT_FILES, FOUNDATION_CORE_FILES, REGISTERED_CORE_FILES,
+                 LARK_STATUS_FILES, NOTIFY_FILES, WECOM_CARD_FILES, CLI_FILES, PLUGIN_FILES)
+-            baseline = (STUDENT_FILES + FOUNDATION_CORE_FILES + LARK_STATUS_FILES +
++            baseline = (STUDENT_FILES + FOUNDATION_CORE_FILES + REGISTERED_CORE_FILES + LARK_STATUS_FILES +
+                 NOTIFY_FILES + WECOM_CARD_FILES + tuple('deploy/mimi_cli/'+n for n in CLI_FILES) +
+                 tuple('deploy/hermes/plugins/mimi_memory/'+n for n in PLUGIN_FILES) + (
+                     'deploy/hermes/plugins/school_ingress/__init__.py',

@@ -1,0 +1,156 @@
+{
+  "line": 9,
+  "feature_id": "attachments",
+  "name": "文件与图片附件",
+  "original_group": "必须补代码逻辑",
+  "owner": "U09 负责人",
+  "branch": "feat/ui26-u09-attachments",
+  "worktree": "../ui26-worktrees/u09-attachments",
+  "bounded_deliverable": "复用附件 chip、选择/移除和引用；补浏览器上传至私有 staging、宿主登记 MaterialRef 与会话绑定。维护直接复用的链接收取/原件/预览接线。",
+  "proposed_owned_paths": [
+    "web/features/attachments/",
+    "server/features/attachments/",
+    "tests/features/attachments/",
+    "web/shared/materials/",
+    "server/shared/materials.py"
+  ],
+  "minimum_acceptance": "选文件后真实上传并拿到 MaterialRef，发送消息能重新读取原件引用；拒绝类型/大小显示错误；取消未发送附件不会留下已发送假状态。",
+  "implementation_start_condition": "上传元数据与 MaterialRef 契约固定后可用受控临时文件完成本地组件/网关开发。",
+  "live_acceptance_condition": "受控 staging、materials/adopt_original、MaterialRegistry 和授权原件读取可用。",
+  "parallel_start": true,
+  "original_index": 15,
+  "reused_ui": {
+    "objects": [
+      "attached"
+    ],
+    "functions": [
+      "renderAttach",
+      "send"
+    ],
+    "actions": [
+      "pick-file",
+      "pick-img",
+      "unattach",
+      "quote",
+      "quote-one"
+    ],
+    "source": "https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html"
+  },
+  "existing_gap": "浏览器目前只记文件名和本地图片预览，需接实际上传及素材登记，Hermes artifacts 端点不等于通用聊天上传。",
+  "backend_evidence": [
+    {
+      "repo": "mor765504-gif/Mimi-Superagent",
+      "path": "core/assisthub_core/service_host.py",
+      "symbol": "CoreServiceHost.call",
+      "api": "host-only materials/adopt_original：staged_name、declared_mime、original_name、source_ref",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "branch": "main",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/Mimi-Superagent",
+      "path": "adapters/multimodal/production.py",
+      "symbol": "MaterialRegistry.register(ref, content, category)",
+      "api": "接收完整 MaterialRef 并验证字节 sha256、owner 与绑定，返回同一 ref；不是上传生成 MaterialRef 的接口。",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "branch": "main",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/Mimi-Superagent",
+      "path": "adapters/multimodal/mcp_server.py",
+      "symbol": "tools_list / call_tool",
+      "api": "inspect_media / parse_document / inspect_visual",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "branch": "main",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/Mimi-Superagent",
+      "path": "deploy/hermes/plugins/school_ingress/__init__.py",
+      "symbol": "_register_media",
+      "api": "wecom owner DM：media_urls → MaterialRef，支持 PDF/EPUB 附件",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "branch": "main",
+      "note": ""
+    }
+  ],
+  "reuse_interpretation": "按以下路径和符号复用既有能力；不表示浏览器接口已存在、宿主已绑定或已部署。",
+  "line_id": "U09",
+  "cross_feature_final_acceptance": [
+    "connections",
+    "target_role"
+  ],
+  "dependency_note": "上列是共享契约/最终联调交点，不要求先等另一条前端完成或ACCEPTED；本线可直接调用既有后端原语，并以冻结契约fixture同期开工。",
+  "lab_adapter_scope": "server/features仅写浏览器到既有/同线新增后端的适配、身份绑定和状态投影；不在lab成为新的领域状态权威。",
+  "backend_reuse_rule": "backend_evidence中“不是/不等于”条目是排除误配的邻近证据，不能当成可直接复用实现；生产复用只取其实际存在的子能力。",
+  "same_line_backend_work": {
+    "repo": "mor765504-gif/Mimi-Superagent",
+    "proposed_paths": [
+      "core/assisthub_core/service_host.py",
+      "adapters/multimodal/production.py"
+    ],
+    "scope_note": "路径含“拟/接点”者是设计落点，需实施时按现有结构确定；仅补缺口，复用现成实现。UI源/官方Hermes不在此设计阶段改写。"
+  },
+  "required_contracts": [
+    "upload/staging",
+    "MaterialRef",
+    "session附件引用",
+    "先通过 CoreServiceHost.call materials/adopt_original（staged_name/declared_mime/original_name/source_ref）取得完整 MaterialRef；MaterialRegistry.register(ref, content, category) 验证既有 ref/字节/owner/绑定，不自行生成引用。"
+  ],
+  "document_kind": "construction_guidance",
+  "implementation_status_at_preparation": "NOT_IMPLEMENTED_NOT_ACCEPTED",
+  "guide": "docs/worklines/U09/IMPLEMENTATION.md",
+  "start_requires": "upload/staging、完整 MaterialRef、阶段回执及消息引用契约固定即可，可用受控临时文件并行。",
+  "integration_requires": "U07/I0 可信上传挂载、Core adopt_original/MaterialRegistry/原件授权读取可用，U01 发送桥和既有 LinkHost 接线。",
+  "acceptance_requires": "隔离私有 staging/材料存储、真实测试会话与原件读回；外部链接来源/签名宿主只约束相应 live 节点，U10 可先用本线 fixture。",
+  "direct_reuse_owned": [
+    {
+      "feature_id": "links_preview",
+      "name": "链接收取、原件与预览",
+      "owner_line": 9,
+      "owner_feature_id": "attachments",
+      "owned_path": "web/shared/materials/links.js",
+      "scope": "link intake、原件、签名预览与引用",
+      "backend_evidence": [
+        {
+          "repo": "mor765504-gif/Mimi-Superagent",
+          "path": "adapters/share_intake/mcp_server.py",
+          "symbol": "TOOL_SPECS",
+          "api": "link_intake_create(text) / share_intake_create / share_intake_apply / share_intake_dismiss",
+          "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+          "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+          "branch": "main",
+          "note": ""
+        },
+        {
+          "repo": "mor765504-gif/Mimi-Superagent",
+          "path": "adapters/share_intake/link_host.py",
+          "symbol": "LinkHost",
+          "api": "SecureFetcher → Core original adoption → snapshot / signed download",
+          "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+          "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+          "branch": "main",
+          "note": ""
+        },
+        {
+          "repo": "mor765504-gif/Mimi-Superagent",
+          "path": "adapters/share_intake/README.md",
+          "symbol": "link intake / material delivery",
+          "api": "12 类链接来源、原件与派生文本、retention、apply/dismiss 回执",
+          "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+          "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+          "branch": "main",
+          "note": ""
+        }
+      ],
+      "minimum_acceptance": "可投影 snapshot_id、proposal_set_hash、MaterialRef、原件下载签名和 evidence refs。 已有链接收取、采纳和忽略工具；前端提交时仍需绑定 owner/session 与真实回执。",
+      "count_as_feature_line": false
+    }
+  ],
+  "source_precision_note": "已同步施工指导中的源符号补正；拟新增接口不是现有端点，历史分支引用不代表已合入。"
+}

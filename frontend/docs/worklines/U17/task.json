@@ -1,0 +1,176 @@
+{
+  "line": 17,
+  "feature_id": "workshop_hold_stop",
+  "name": "先放着与停止 Worker",
+  "original_group": "必须补代码逻辑",
+  "owner": "U17 负责人",
+  "branch": "feat/ui26-u17-workshop_hold_stop",
+  "worktree": "../ui26-worktrees/u17-workshop_hold_stop",
+  "bounded_deliverable": "将“先放着”落实为明确阻塞/恢复规则，将停止绑定 cancel_controlled 与退出核验；维护工坊总览和 Worker 列表读接口。",
+  "proposed_owned_paths": [
+    "web/features/workshop_hold_stop/",
+    "server/features/workshop_hold_stop/",
+    "tests/features/workshop_hold_stop/",
+    "web/shared/workshop/monitor.js",
+    "web/shared/workshop/workers.js",
+    "server/shared/workshop_control.py"
+  ],
+  "minimum_acceptance": "hold 阻止 READY 再调度但不假称停止现进程；停止先显示 CANCEL_REQUESTED，确认退出后显示已停；UNKNOWN 仍占资源并可继续查。",
+  "implementation_start_condition": "固定 task/attempt、hold reason、取消请求与确认退出回执后即可开发；沿用原有控制规则。",
+  "live_acceptance_condition": "可信宿主 ControlClient/Supervisor、进程身份核验及退出回执可用。",
+  "parallel_start": true,
+  "original_index": 29,
+  "reused_ui": {
+    "objects": [
+      "TASKS",
+      "WORKERS"
+    ],
+    "functions": [
+      "taskDetail",
+      "renderPanel",
+      "logTo"
+    ],
+    "actions": [
+      "hold",
+      "wstop"
+    ],
+    "source": "https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html"
+  },
+  "existing_gap": "需定义 hold 的暂停原因和恢复规则并绑定受控宿主，BLOCKED 不会停止进程且取消请求不能立即显示已停。",
+  "backend_evidence": [
+    {
+      "repo": "mor765504-gif/Mimi-Superagent",
+      "path": "engineering/parallel_control/store.py",
+      "symbol": "Transition(task, BLOCKED) / ReleaseResources / Store._apply",
+      "api": "P1 持久阻塞、取消准入与资源释放",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "branch": "main",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/Mimi-Superagent",
+      "path": "engineering/parallel_control/supervisor.py",
+      "symbol": "Supervisor.cancel_controlled / cancel / _guard / publish_control",
+      "api": "真实 PID/启动身份校验；SIGTERM→超时 SIGKILL→终止 receipt",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "branch": "main",
+      "note": ""
+    }
+  ],
+  "reuse_interpretation": "按以下路径和符号复用既有能力；不表示浏览器接口已存在、宿主已绑定或已部署。",
+  "line_id": "U17",
+  "cross_feature_final_acceptance": [
+    "connections"
+  ],
+  "dependency_note": "上列是共享契约/最终联调交点，不要求先等另一条前端完成或ACCEPTED；本线可直接调用既有后端原语，并以冻结契约fixture同期开工。",
+  "lab_adapter_scope": "server/features仅写浏览器到既有/同线新增后端的适配、身份绑定和状态投影；不在lab成为新的领域状态权威。",
+  "backend_reuse_rule": "backend_evidence中“不是/不等于”条目是排除误配的邻近证据，不能当成可直接复用实现；生产复用只取其实际存在的子能力。",
+  "same_line_backend_work": {
+    "repo": "mor765504-gif/Mimi-Superagent",
+    "proposed_paths": [
+      "engineering/parallel_control/（hold恢复策略/宿主绑定）"
+    ],
+    "scope_note": "路径含“拟/接点”者是设计落点，需实施时按现有结构确定；仅补缺口，复用现成实现。UI源/官方Hermes不在此设计阶段改写。"
+  },
+  "required_contracts": [
+    "task/attempt 与进程启动身份",
+    "hold/resume；hold reason 元数据为拟新增，不是现有 Transition 字段",
+    "cancel_controlled / publish_control(confirm_exit=Authority.confirm_exit)",
+    "confirm_exit 不自动释放资源；ReleaseResources 独立准入"
+  ],
+  "document_kind": "construction_guidance",
+  "implementation_status_at_preparation": "NOT_IMPLEMENTED_NOT_ACCEPTED",
+  "guide": "docs/worklines/U17/IMPLEMENTATION.md",
+  "start_requires": "task/attempt、hold/resume 与取消/退出回执契约固定即可；U18 不需等本线页面完成才能用既有后端原语。",
+  "integration_requires": "真实 ControlClient/Supervisor 绑定、共享 workshop_control 适配及本线 hold/resume companion PR 可接线。",
+  "acceptance_requires": "隔离宿主可启动并核验真实进程，confirm_exit 可登记，claims 释放可读；未知状态不得被计作停止通过。",
+  "direct_reuse_owned": [
+    {
+      "feature_id": "workshop_overview",
+      "name": "工坊总览与监控读接口",
+      "owner_line": 17,
+      "owner_feature_id": "workshop_hold_stop",
+      "owned_path": "web/shared/workshop/monitor.js",
+      "scope": "monitor HTTP的观察投影与来源时间",
+      "backend_evidence": [
+        {
+          "repo": "mor765504-gif/research-agent-v2",
+          "path": "tools/agent-monitor/agent_monitor.py",
+          "symbol": "Monitor.collect_once / Monitor.get_snapshot / make_handler",
+          "api": "GET /api/status：generated_at/interval_s/control_plane/anomalies/sources/status",
+          "ref": "4a92006e515147d994491a19c196cc3ad76f47e6",
+          "url": "https://github.com/mor765504-gif/research-agent-v2/blob/4a92006e515147d994491a19c196cc3ad76f47e6/tools/agent-monitor/agent_monitor.py",
+          "branch": "main（已核验固定源）",
+          "note": ""
+        },
+        {
+          "repo": "mor765504-gif/research-agent-v2",
+          "path": "tools/dash-gateway/dash_gateway.py",
+          "symbol": "DEFAULT_ROUTES / GatewayHandler._dispatch / POST_ALLOWED_SUFFIX",
+          "api": "ops/branches/jeon/boards Host 路由；GET/HEAD；仅 /api/refresh POST 例外",
+          "ref": "4a92006e515147d994491a19c196cc3ad76f47e6",
+          "url": "https://github.com/mor765504-gif/research-agent-v2/blob/4a92006e515147d994491a19c196cc3ad76f47e6/tools/dash-gateway/dash_gateway.py",
+          "branch": "main（已核验固定源）",
+          "note": ""
+        },
+        {
+          "repo": "mor765504-gif/research-agent-v2",
+          "path": "tools/agent-monitor/monitor_view.py",
+          "symbol": "unbound_authority",
+          "api": "canonical ControlClient snapshot/events/event_payload = not_bound",
+          "ref": "4a92006e515147d994491a19c196cc3ad76f47e6",
+          "url": "https://github.com/mor765504-gif/research-agent-v2/blob/4a92006e515147d994491a19c196cc3ad76f47e6/tools/agent-monitor/monitor_view.py",
+          "branch": "main（已核验固定源）",
+          "note": "HTTP 是现有观察投影，不是权威控制口。"
+        }
+      ],
+      "minimum_acceptance": "已有 HTTP 可读取 control、workers、quotas、lanes、execution、pipelines 与 anomalies。 此监控网关没有通用任务写入；/api/refresh 只刷新观察数据。",
+      "count_as_feature_line": false
+    },
+    {
+      "feature_id": "workshop_workers",
+      "name": "Worker 列表、搜索与执行详情",
+      "owner_line": 17,
+      "owner_feature_id": "workshop_hold_stop",
+      "owned_path": "web/shared/workshop/workers.js",
+      "scope": "worker搜索/详情与task/attempt关联",
+      "backend_evidence": [
+        {
+          "repo": "mor765504-gif/research-agent-v2",
+          "path": "tools/agent-monitor/agent_monitor.py",
+          "symbol": "load_registry_sources / collect_workers / bind_worker_processes / collect_execution",
+          "api": "GET /api/status；JSON sources.execution.executors；historical_executors；workers.items",
+          "ref": "4a92006e515147d994491a19c196cc3ad76f47e6",
+          "url": "https://github.com/mor765504-gif/research-agent-v2/blob/4a92006e515147d994491a19c196cc3ad76f47e6/tools/agent-monitor/agent_monitor.py",
+          "branch": "main（已核验固定源）",
+          "note": ""
+        },
+        {
+          "repo": "mor765504-gif/research-agent-v2",
+          "path": "tools/agent-monitor/monitor_view.py",
+          "symbol": "activity_receipt / task_state / describe / build_execution",
+          "api": "executor_id/task_id/attempt_id/model/role/effort/started_at/input_refs/output_refs/provenance",
+          "ref": "4a92006e515147d994491a19c196cc3ad76f47e6",
+          "url": "https://github.com/mor765504-gif/research-agent-v2/blob/4a92006e515147d994491a19c196cc3ad76f47e6/tools/agent-monitor/monitor_view.py",
+          "branch": "main（已核验固定源）",
+          "note": ""
+        },
+        {
+          "repo": "mor765504-gif/research-agent-v2",
+          "path": "tools/agent-monitor/worker_digest.py",
+          "symbol": "digest / summarize / terminal_state",
+          "api": "worker 结果摘要与验收来源",
+          "ref": "4a92006e515147d994491a19c196cc3ad76f47e6",
+          "url": "https://github.com/mor765504-gif/research-agent-v2/blob/4a92006e515147d994491a19c196cc3ad76f47e6/tools/agent-monitor/worker_digest.py",
+          "branch": "main（已核验固定源）",
+          "note": ""
+        }
+      ],
+      "minimum_acceptance": "HTTP 结构可直接支持 worker 搜索、模型、当前工作、时间、结果和历史；未知字段保持 unknown。 筛选、搜索与展开是本地 UI；收集、重做、停止分别调用真实工程控制能力。",
+      "count_as_feature_line": false
+    }
+  ],
+  "source_precision_note": "已同步施工指导中的源符号补正；拟新增接口不是现有端点，历史分支引用不代表已合入。"
+}

@@ -1,0 +1,6 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><title>Mimi tools / 秘秘工具</title><body><h1>Tools / 工具</h1><p>Use Mimi → Tools to select Node. Install Node if it is missing, then select its executable and restart Mimi. / 在秘秘 → 工具中选择 Node；如尚未安装，请先安装 Node，然后选择可执行文件并重新启动。</p><p>For other tools use Terminal. Replace APP and HOME_DIR with your installed app and Mimi data directory. / 其他工具可在终端配置。将 APP 和 HOME_DIR 换成实际应用及数据目录。</p><pre>APP="$HOME/Applications/Mimi.app"
+HOME_DIR="$HOME/Library/Application Support/Mimi"
+PY="$HOME_DIR/runtime/bin/python3"
+"$PY" "$APP/Contents/Resources/tools.py" --home "$HOME_DIR" status
+"$PY" "$APP/Contents/Resources/tools.py" --home "$HOME_DIR" configure --tool pdftotext=/absolute/path/to/pdftotext --tool pdfinfo=/absolute/path/to/pdfinfo
+"$PY" "$APP/Contents/Resources/tools.py" --home "$HOME_DIR" install-ffmpeg</pre><p>Install FFmpeg downloads a verified optional package. Other optional tools can be registered with configure --tool NAME=/absolute/path. Existing state remains in place. / 安装 FFmpeg 会下载并验证可选包；其他可选工具可用 configure --tool 名称=绝对路径 配置，已有数据会保留。</p></body></html>

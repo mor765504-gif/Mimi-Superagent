@@ -1,0 +1,125 @@
+{
+  "supplied": {
+    "lab": "10cb68313f20fc0d1f2bad7d82220ce71a0e4143",
+    "backend": "1dfdd015e6db92783e90b3bc0b90e01babf54622",
+    "i0_ui": "921ea7659805085c7392a4e95f52bec095c97bdb",
+    "i0_backend": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146"
+  },
+  "ref_verification": "NOT_RUN: Git prohibited; exact selected source bytes pinned below",
+  "files": {
+    "i0_native_host": {
+      "source": "/home/mimi/Documents/Codex/ui26/I0/.local/backend/deploy/mimi_cli/ui26_host.py",
+      "snapshot": "tests/features/asr/evidence/attempt5/frozen/i0_native_host.py",
+      "sha256": "38c6af4fe36461280b40a06a5355ed76ce81730c9b95816ca7b8f4447861ee98",
+      "producer": "I0",
+      "path": ".local/backend/deploy/mimi_cli/ui26_host.py"
+    },
+    "i0_fake_candidate_reference": {
+      "source": "/home/mimi/Documents/Codex/ui26/I0/tests/integration/ui26/asr_candidate.py",
+      "snapshot": "tests/features/asr/evidence/attempt5/frozen/i0_fake_candidate_reference.py",
+      "sha256": "d35e892df8e0b4ea38eb07bd3bc96564be3f9afddd769f646c5cf1b3418263df",
+      "producer": "I0",
+      "path": "tests/integration/ui26/asr_candidate.py"
+    },
+    "u09_materials_backend": {
+      "source": "/home/mimi/Documents/Codex/ui26/U09/.local/backend/adapters/multimodal/ui26_materials.py",
+      "snapshot": "tests/features/asr/evidence/attempt5/frozen/u09_materials_backend.py",
+      "sha256": "e8289f455e5be456720846149f5172b80083a50cec0ec3071389ff048ce79d19",
+      "producer": "U09",
+      "path": ".local/backend/adapters/multimodal/ui26_materials.py"
+    },
+    "u09_materials_shared": {
+      "source": "/home/mimi/Documents/Codex/ui26/U09/server/shared/materials.py",
+      "snapshot": "tests/features/asr/evidence/attempt5/frozen/u09_materials_shared.py",
+      "sha256": "5fbaccef7e48d68f1d58d6d731f17536ba68f381056d15542916c26aae45e8af",
+      "producer": "U09",
+      "path": "server/shared/materials.py"
+    },
+    "u09_feature": {
+      "source": "/home/mimi/Documents/Codex/ui26/U09/server/features/attachments/feature.py",
+      "snapshot": "tests/features/asr/evidence/attempt5/frozen/u09_feature.py",
+      "sha256": "0ee35614ab59726db14ea92e2b01b4bd38752716d59a581a5fc43100e7664e4e",
+      "producer": "U09",
+      "path": "server/features/attachments/feature.py"
+    },
+    "server/features/asr/feature.py": {
+      "source": "/home/mimi/Documents/Codex/ui26/U10/server/features/asr/feature.py",
+      "sha256": "f01cbea334637f27d5f46d4f7c5de7afece2af0f925afbd7ffdb582d669aa28d",
+      "producer": "U10",
+      "path": "server/features/asr/feature.py"
+    },
+    "/home/mimi/Documents/Codex/ui26/I0/server/app.py": {
+      "source": "/home/mimi/Documents/Codex/ui26/I0/server/app.py",
+      "sha256": "35dbf9c35b405da855099d008a0c12c270b3fbe8930e1d273f97aef9e7f58689",
+      "producer": "I0",
+      "path": "server/app.py"
+    },
+    "/home/mimi/Documents/Codex/ui26/I0/server/shared/transport.py": {
+      "source": "/home/mimi/Documents/Codex/ui26/I0/server/shared/transport.py",
+      "sha256": "74e9e33f519ee45eba9c977222d5787b87a9227c2ac247e50979f4effde21da4",
+      "producer": "I0",
+      "path": "server/shared/transport.py"
+    },
+    ".local/backend/adapters/multimodal/production.py": {
+      "source": "/home/mimi/Documents/Codex/ui26/U10/.local/backend/adapters/multimodal/production.py",
+      "sha256": "fd818476d7570063dbc92039f8e0337127bd2899cdf1922cd98537e2c60ae1b3",
+      "producer": "U10",
+      "path": ".local/backend/adapters/multimodal/production.py"
+    },
+    ".local/backend/adapters/multimodal/host.py": {
+      "source": "/home/mimi/Documents/Codex/ui26/U10/.local/backend/adapters/multimodal/host.py",
+      "sha256": "256e609e655020c813296cad21bcd698e5600f28aa42d9ccb597269d0dbff92f",
+      "producer": "U10",
+      "path": ".local/backend/adapters/multimodal/host.py"
+    },
+    ".local/backend/adapters/multimodal/providers/bailian.py": {
+      "source": "/home/mimi/Documents/Codex/ui26/U10/.local/backend/adapters/multimodal/providers/bailian.py",
+      "sha256": "83899304c947367c31d235ade04c97c83f990d6426710cea9970f163b988fefc",
+      "producer": "U10",
+      "path": ".local/backend/adapters/multimodal/providers/bailian.py"
+    },
+    ".local/backend/adapters/multimodal/asr.py": {
+      "source": "/home/mimi/Documents/Codex/ui26/U10/.local/backend/adapters/multimodal/asr.py",
+      "sha256": "46f5f695794375b90e503f61de7088c577c981df10e334b6576fa110ae2f6d92",
+      "producer": "U10",
+      "path": ".local/backend/adapters/multimodal/asr.py"
+    },
+    ".local/backend/adapters/multimodal/jobs.py": {
+      "source": "/home/mimi/Documents/Codex/ui26/U10/.local/backend/adapters/multimodal/jobs.py",
+      "sha256": "ad6871e6b437f04243d0c1c14ba73a87bdb680f193df54651ea0bf03f4a4251d",
+      "producer": "U10",
+      "path": ".local/backend/adapters/multimodal/jobs.py"
+    },
+    ".local/backend/adapters/multimodal/ui26_asr.py": {
+      "source": "/home/mimi/Documents/Codex/ui26/U10/.local/backend/adapters/multimodal/ui26_asr.py",
+      "sha256": "b4000f5084ef54b7f95d1c0040d6ccc4d94b4d7aadc342532af4132367f836a9",
+      "producer": "U10",
+      "path": ".local/backend/adapters/multimodal/ui26_asr.py"
+    },
+    ".local/backend/deploy/mimi_cli/ui26_asr_authority.py": {
+      "source": "/home/mimi/Documents/Codex/ui26/U10/.local/backend/deploy/mimi_cli/ui26_asr_authority.py",
+      "sha256": "29a6ae12ef9f9ed9aa7153728fbaede3660f5efcc090ed266f1633367aa47b8b",
+      "producer": "U10",
+      "path": ".local/backend/deploy/mimi_cli/ui26_asr_authority.py"
+    },
+    ".local/backend/core/assisthub_core/ui26_material_authority.py": {
+      "source": "/home/mimi/Documents/Codex/ui26/U10/.local/backend/core/assisthub_core/ui26_material_authority.py",
+      "sha256": "91dcae3a5eb1b36539382e0eb480f76048dd1a60fb0d078bdc6f890192b50dfe",
+      "producer": "U10",
+      "path": ".local/backend/core/assisthub_core/ui26_material_authority.py"
+    },
+    ".local/backend/core/assisthub_core/material_authority.py": {
+      "source": "/home/mimi/Documents/Codex/ui26/U10/.local/backend/core/assisthub_core/material_authority.py",
+      "sha256": "a895fe7bd5cdffad28ed538b76c63af6e63d2c12489eec2fbba1342cee0b7b3e",
+      "producer": "U10",
+      "path": ".local/backend/core/assisthub_core/material_authority.py"
+    },
+    "u09_schema": {
+      "source": "/home/mimi/Documents/Codex/ui26/U09/.local/backend/core/assisthub_core/ui26_schema_attachments.sql",
+      "snapshot": "tests/features/asr/evidence/attempt5/frozen/u09_schema.sql",
+      "sha256": "995b98572f6ad694b140ab413d71cd5bc69d0160b147ff7ec8628ca70ea10996",
+      "producer": "U09",
+      "path": ".local/backend/core/assisthub_core/ui26_schema_attachments.sql"
+    }
+  }
+}

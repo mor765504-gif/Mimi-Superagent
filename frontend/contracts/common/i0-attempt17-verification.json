@@ -1,0 +1,207 @@
+{
+  "package": "I0-attempt17-original-owner-author-evidence-repair",
+  "scope_result": "IMPLEMENTED_LOCAL_DECLARED_PORT_VERIFIED",
+  "status": "PASS",
+  "tests": 6,
+  "RC_ACCEPTED": false,
+  "baseline": {
+    "ui": "572ca83444e34f283a7fd04857d81ac4fec7fab7",
+    "backend": "24b760a78f7d2d598f68f43a7be86d9573f0f6a6",
+    "working_files": {
+      "deploy/mimi_cli/ui26_bili_scoring_host.py": {
+        "sha256": "23ef3dbf2a72a9f8a981f924a6cc20d804f7dd52fc0196751996b1e299a01c46",
+        "before_sha256": "7c59c4323044ddcd2e155f438f77401307aeb38ecf2d7a1058470b111e715c68"
+      },
+      "tests/ui26/scoring_host/check.py": {
+        "sha256": "033aff57cc0915f047ed281ec1732ffc74673c45c5c46a14af860ed18620e98e",
+        "before_sha256": "8f76e8d536638abfc1078d5eef43068a95fe8cb69ed980a98bfab86022bcac2d"
+      },
+      "tests/ui26/scoring_host/fake_mcp.py": {
+        "sha256": "ae25c49f915db5cfc59ed0f3f7a6aebe31aed5877909f3134b18af7da6d75d6c",
+        "before_sha256": "6953bf6dc52b27f464c78afb9ba871b6e58fe1d9f021f37e64a4f3dbb760eaf2"
+      },
+      "tests/ui26/scoring_host/fake_watch.py": {
+        "sha256": "34a3361e6ec807da81c7462e5416fdf293734631fa02469f0d83d169113200bd",
+        "before_sha256": "6b052409d98f2e84047bea19c95f361e9495144b5dc7af6f793f6bae4b0a5ee4"
+      },
+      "tests/ui26/scoring_host/README.md": {
+        "sha256": "cf9c14c44b984cd5ce374261fc1a5f3b1dd34616b3d22d1c4a55fb8e7b8f1c5e"
+      }
+    }
+  },
+  "U08_announced_producer": {
+    "ui": "95047f908cc439f26033eff02e380d1c0234ddf3",
+    "backend": "9634885ea10e88a28e7ec41dc2fe0cf8408d25b3",
+    "C0_accepted_manifest": false,
+    "integrated_here": false,
+    "concurrent_denial_repair_owner": "U08a5"
+  },
+  "runs": [
+    {
+      "stage": "RED",
+      "command": "PYTHONDONTWRITEBYTECODE=1 /private/tmp/ui26-i0-a5-runtime/bin/python .local/backend/tests/ui26/scoring_host/check.py --private-source .local/capture-producer-ref --case author-batch --output .local/i0-attempt17/red > .local/i0-attempt17/red.log 2>&1",
+      "exit_code": 1,
+      "status": "FAIL",
+      "tests": 6,
+      "failures": 3,
+      "errors": 0,
+      "evidence": ".local/i0-attempt17/red/checks.json"
+    },
+    {
+      "stage": "GREEN",
+      "command": "PYTHONDONTWRITEBYTECODE=1 /private/tmp/ui26-i0-a5-runtime/bin/python .local/backend/tests/ui26/scoring_host/check.py --private-source .local/capture-producer-ref --case author-batch --output .local/i0-attempt17/green > .local/i0-attempt17/green.log 2>&1",
+      "exit_code": 0,
+      "status": "PASS",
+      "tests": 6,
+      "failures": 0,
+      "errors": 0,
+      "evidence": ".local/i0-attempt17/green/checks.json"
+    }
+  ],
+  "author_evidence_contract": {
+    "canonical_event": "minimum canonical BVID per authenticated native MID within this validated current batch",
+    "evidence": "other distinct native-aid/BVID captured works in same MID, BVID sorted, full untruncated text",
+    "author_ref": "<other-source-event-id>:author-work:transcript",
+    "content_ref": "<own-source-event-id>:transcript",
+    "provenance": "other record in same unchanged capture artifact; original watch SHA256/bytes and text SHA256",
+    "noncanonical_or_single_video_author": [],
+    "no_grade_or_follow_forced": true,
+    "raw_capture_schema_unchanged": true,
+    "no_historical_coverage_claim": true,
+    "existing_old_payload_reservation": "retain existing conflict/completed/unknown fence; do not rekey or redispatch"
+  },
+  "checks": [
+    {
+      "name": "same_batch_verified_MID_distinct_other_work_evidence",
+      "status": "PASS"
+    },
+    {
+      "name": "one_canonical_author_input_with_all_own_video_inputs",
+      "status": "PASS"
+    },
+    {
+      "name": "exact_untruncated_text_refs_provenance",
+      "status": "PASS"
+    },
+    {
+      "name": "immutable_retry_and_record_order_independent_selection",
+      "status": "PASS"
+    },
+    {
+      "name": "unchanged_human_digest_body_seen_source_and_capture_IDs",
+      "status": "PASS"
+    },
+    {
+      "name": "whole_batch_missing_mismatched_revoked_oversize_refusal",
+      "status": "PASS"
+    },
+    {
+      "name": "native_aid_alias_refusal",
+      "status": "PASS"
+    },
+    {
+      "name": "single_video_and_cross_MID_empty_author_input",
+      "status": "PASS"
+    },
+    {
+      "name": "shared_factory_declared_scorer_delivery",
+      "status": "PASS"
+    },
+    {
+      "name": "existing_Core_U07_native_scope_and_session_fences",
+      "status": "PASS"
+    }
+  ],
+  "boundaries": {
+    "producer": "exact installed private producer COPY -> hook -> full capture; authored MCP/watch process ports",
+    "metadata": "actual BiliAPI response parser; authored in-memory HTTP GET opener",
+    "Core": "actual current Store/PreferencesClient/CorePreferencesHost",
+    "U07": "actual ConnectionService/BilibiliSource/bind_connection_sources/U07BiliGrant; authored nav HTTP",
+    "U08_analysis_scorer_job": "DECLARED_PORT_FAKES_ONLY",
+    "native_api_host_session_home": "DECLARED_PORT_FAKES_ONLY",
+    "real_model": "NOT_RUN",
+    "actual_U08_native_integration": "NOT_RUN",
+    "effects": "NOT_RUN"
+  },
+  "static_verification": {
+    "syntax": "PASS",
+    "whitespace": [
+      {
+        "command": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "exit_code": 0,
+        "stdout": "",
+        "stderr": "",
+        "cwd": "/home/mimi/Documents/Codex/ui26/I0"
+      },
+      {
+        "command": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "exit_code": 0,
+        "stdout": "",
+        "stderr": "",
+        "cwd": "/home/mimi/Documents/Codex/ui26/I0/.local/backend"
+      }
+    ],
+    "scoped_full_diff_review": "completed once; implementation and direct tests only"
+  },
+  "evidence": {
+    "contract": "contracts/common/i0-attempt17-contract.md",
+    "report": "contracts/common/i0-attempt17-results.md",
+    "source_audit": ".local/i0-attempt17/source-audit.json",
+    "scoped_diff": ".local/i0-attempt17/scoped.diff",
+    "synthetic_batch_capture": ".local/i0-attempt17/green/synthetic-author-batch/",
+    "prior_attempt16": "preserved unchanged"
+  },
+  "remaining": [
+    {
+      "name": "joint_accepted_U08_native_job_integration",
+      "status": "NOT_RUN",
+      "owner": "C0"
+    },
+    {
+      "name": "actual_selected_Mimi_automatic_analysis_with_fake_effect_transport",
+      "status": "NOT_RUN",
+      "owner": "C0"
+    },
+    {
+      "name": "normal_U07_denial_repair",
+      "status": "NOT_RUN",
+      "owner": "U08a5/C0"
+    },
+    {
+      "name": "independent_Luna_High_review",
+      "status": "NOT_RUN",
+      "owner": "C0; no recursive agents from this worker"
+    },
+    {
+      "name": "real_effects",
+      "status": "NOT_RUN"
+    }
+  ],
+  "actions": {
+    "git_mutations": false,
+    "STATE_edits": false,
+    "U08_source_edits_or_merge": false,
+    "Core_schema_or_registration_changes": false,
+    "new_scoring_platform_database_scheduler_or_retry_owner": false,
+    "native_or_recursive_agents": false,
+    "SSH_or_provider_access": false,
+    "credential_access": false,
+    "real_Bili_or_notification_actions": false,
+    "production_model_or_permission_changes": false
+  },
+  "stop_requested": false,
+  "evidence_sha256": {
+    ".local/i0-attempt17/red.log": "625288fb06861d058fbde06b4dbcbf06495c745a8003874ca8766fa30b928958",
+    ".local/i0-attempt17/green.log": "76deadf3ecf85d38778063448ccdf0f5b3e220b58a040976ad1bbc0c46214056",
+    ".local/i0-attempt17/source-audit.json": "3d8e9724f016deef216280f1819fdcd56dc15ed6d79a22f9ee3f2666747c740e",
+    ".local/i0-attempt17/scoped.diff": "8b19ba16f683be0b05ae3a784cc15f9a383384315896b21a9c7512f7b3a6b660"
+  }
+}

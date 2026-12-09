@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "profile": "synthetic",
+  "timezone": "Asia/Kuala_Lumpur",
+  "model": {
+    "provider": "deepseek",
+    "model": "deepseek-flash",
+    "credential_ref": {"file": "/configure/secrets/provider.json", "key": "api_key"}
+  },
+  "lark": {"enabled": false},
+  "google_accounts": [],
+  "memory": {
+    "owner_ref": "synthetic-owner",
+    "owner_user_id": "synthetic-user",
+    "bindings": {
+      "synthetic-work-selector": {"scope": "work:synthetic", "read": true, "write": true},
+      "synthetic-preferences-selector": {"scope": "shared:preferences", "read": true, "write": false}
+    }
+  },
+  "search_backend": "disabled",
+  "packs": []
+}

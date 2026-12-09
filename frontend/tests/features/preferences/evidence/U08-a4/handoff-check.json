@@ -1,0 +1,9 @@
+{
+  "status": "PASS",
+  "stop_requested": false,
+  "artifact_hashes_match_final_tested_sources": true,
+  "report_links_resolve": true,
+  "independent_acceptance": "NOT_RUN",
+  "git_mutations": false,
+  "state_edits": false
+}

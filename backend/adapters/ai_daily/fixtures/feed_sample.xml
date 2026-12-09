@@ -1,0 +1,24 @@
+<?xml version='1.0' encoding='utf-8'?>
+<!-- Synthetic: the structure of https://daily.juya.uk/rss.xml as of 2026-09-23, invented text. -->
+<rss xmlns:content="http://purl.org/rss/1.0/modules/content/" version="2.0"><channel><title>橘鸦AI早报</title>
+<item><title>2026-09-23</title><link>https://daily.juya.uk/issues/2026-09-23/</link>
+<content:encoded>&lt;h1&gt;AI 早报 2026-09-23&lt;/h1&gt;
+&lt;h2 id="s1"&gt;概览&lt;/h2&gt;
+&lt;h3 id="s2"&gt;要闻&lt;/h3&gt;
+&lt;ul&gt;&lt;li&gt;示例公司发布 Model-X [预览版] &lt;a href="https://example.com/x"&gt;↗&lt;/a&gt; &lt;code&gt;#1&lt;/code&gt;&lt;/li&gt;&lt;li&gt;另一家公司下调 API 价格 &lt;a href="https://example.com/price"&gt;↗&lt;/a&gt; &lt;code&gt;#2&lt;/code&gt;&lt;/li&gt;&lt;/ul&gt;
+&lt;h3 id="s3"&gt;开发生态&lt;/h3&gt;
+&lt;ul&gt;&lt;li&gt;某编程工具开源 v0.1 &lt;a href="https://example.com/tool"&gt;↗&lt;/a&gt; &lt;code&gt;#3&lt;/code&gt;&lt;/li&gt;&lt;/ul&gt;
+&lt;hr&gt;
+&lt;h2 id="s4"&gt;要闻&lt;/h2&gt;
+&lt;h3 id="s5"&gt;&lt;a href="https://example.com/x"&gt;示例公司发布 Model-X&lt;/a&gt; &lt;code&gt;#1&lt;/code&gt;&lt;/h3&gt;
+&lt;blockquote&gt;&lt;strong&gt;示例公司&lt;/strong&gt; 发布 &lt;code&gt;Model-X&lt;/code&gt;，编程能力提升。&lt;/blockquote&gt;
+&lt;h3 id="s6"&gt;&lt;a href="https://example.com/price"&gt;另一家公司下调 API 价格&lt;/a&gt; &lt;code&gt;#2&lt;/code&gt;&lt;/h3&gt;
+&lt;blockquote&gt;输入价格降低一半，缓存命中更便宜。&lt;/blockquote&gt;
+&lt;h2 id="s7"&gt;开发生态&lt;/h2&gt;
+&lt;h3 id="s8"&gt;&lt;a href="https://example.com/tool"&gt;某编程工具开源 v0.1&lt;/a&gt; &lt;code&gt;#3&lt;/code&gt;&lt;/h3&gt;
+&lt;blockquote&gt;命令行编程 agent，支持 Model-X。&lt;/blockquote&gt;
+</content:encoded></item>
+<item><title>2026-09-22</title><link>https://daily.juya.uk/issues/2026-09-22/</link>
+<content:encoded>&lt;h2&gt;概览&lt;/h2&gt;&lt;h3&gt;模型发布&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;昨天的模型 &lt;a href="https://example.com/y"&gt;↗&lt;/a&gt; &lt;code&gt;#1&lt;/code&gt;&lt;/li&gt;&lt;/ul&gt;&lt;hr&gt;&lt;h2&gt;模型发布&lt;/h2&gt;&lt;h3&gt;&lt;a href="https://example.com/y"&gt;昨天的模型&lt;/a&gt; &lt;code&gt;#1&lt;/code&gt;&lt;/h3&gt;&lt;blockquote&gt;一个旧消息。&lt;/blockquote&gt;</content:encoded></item>
+<item><title>公告</title><link>https://daily.juya.uk/</link><content:encoded>not an issue</content:encoded></item>
+</channel></rss>

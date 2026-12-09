@@ -1,0 +1,9 @@
+{
+  "root": "/private/tmp/ui26-u05-ci-40315115754-7gc7y0s_",
+  "input_manifest": {
+    "backend": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146",
+    "ui": "1e9e47f43be13a103df52e544c2fa810c91683f7",
+    "scope": "C0 immutable Git archives for isolated CI failure reproduction; never write these inputs"
+  },
+  "copy_method": "shutil.copytree(symlinks=True); exact file hashes and link targets checked before overlays"
+}

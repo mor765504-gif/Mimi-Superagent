@@ -1,0 +1,137 @@
+{
+  "line": 1,
+  "feature_id": "target_role",
+  "name": "岗位 @ 与定向发言",
+  "original_group": "必须补代码逻辑",
+  "owner": "U01 负责人",
+  "branch": "feat/ui26-u01-target_role",
+  "worktree": "../ui26-worktrees/u01-target_role",
+  "bounded_deliverable": "把现有 @菜单、岗位跳转、输入框与说话者头像接到稳定 seat_id/role_id；复用原生会话发送和 run 状态，补可信岗位定向派发。负责直接复用的公共聊天适配，最小页面拆分由I0处理。",
+  "proposed_owned_paths": [
+    "web/features/target_role/",
+    "server/features/target_role/",
+    "tests/features/target_role/",
+    "web/shared/chat/session.js",
+    "web/shared/chat/stream.js",
+    "web/shared/chat/send.js"
+  ],
+  "minimum_acceptance": "选岗位后提交一次消息，服务端确认实际目标与 run_id；同名岗位不会误路由；不可用或无权岗位返回明确原因，消息不伪装成已派出。",
+  "implementation_start_condition": "先固定 session/seat/dispatch 的入参、事件和拒绝结果；可用 fixture 独立实现菜单和发送桥。",
+  "live_acceptance_condition": "正式岗位 registry、可信身份/profile 与 ControlClient 宿主绑定可用；岗位调度入口完成。",
+  "parallel_start": true,
+  "original_index": 3,
+  "reused_ui": {
+    "objects": [
+      "BOTS",
+      "SEATS",
+      "THREADS"
+    ],
+    "functions": [
+      "send",
+      "renderHead"
+    ],
+    "actions": [
+      "mention-menu",
+      "mention",
+      "oseat-go"
+    ],
+    "source": "https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html"
+  },
+  "existing_gap": "未定位浏览器岗位 @、群内轮次 ownership 与多 agent 发言的完整协议，显示名不能充当权限。",
+  "backend_evidence": [
+    {
+      "repo": "mor765504-gif/Mimi-Superagent",
+      "path": "adapters/capability_contracts/models.py",
+      "symbol": "EngineeringRole / resolve_role",
+      "api": "Python 角色契约：role、model_id、effort、available、verified_at",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "branch": "main",
+      "note": "岗位唯一性、可用性与验证状态已有；不是浏览器 @ 派发接口。"
+    },
+    {
+      "repo": "mor765504-gif/Mimi-Superagent",
+      "path": "engineering/parallel_control/service.py",
+      "symbol": "ControlClient",
+      "api": "宿主绑定后的 AF_UNIX 命名读写请求",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "branch": "main",
+      "note": "真实工程任务须经过已有调度和控制链。"
+    }
+  ],
+  "reuse_interpretation": "按以下路径和符号复用既有能力；不表示浏览器接口已存在、宿主已绑定或已部署。",
+  "line_id": "U01",
+  "cross_feature_final_acceptance": [
+    "org_formal",
+    "groups"
+  ],
+  "dependency_note": "上列是共享契约/最终联调交点，不要求先等另一条前端完成或ACCEPTED；本线可直接调用既有后端原语，并以冻结契约fixture同期开工。",
+  "lab_adapter_scope": "server/features仅写浏览器到既有/同线新增后端的适配、身份绑定和状态投影；不在lab成为新的领域状态权威。",
+  "backend_reuse_rule": "backend_evidence中“不是/不等于”条目是排除误配的邻近证据，不能当成可直接复用实现；生产复用只取其实际存在的子能力。",
+  "same_line_backend_work": {
+    "repo": "mor765504-gif/Mimi-Superagent",
+    "proposed_paths": [
+      "adapters/capability_contracts/",
+      "engineering/parallel_control/（定向派发接点）"
+    ],
+    "scope_note": "路径含“拟/接点”者是设计落点，需实施时按现有结构确定；仅补缺口，复用现成实现。UI源/官方Hermes不在此设计阶段改写。"
+  },
+  "required_contracts": [
+    "session/message/run identity",
+    "seat_id与允许派发角色",
+    "可信dispatch请求/回执",
+    "本轮优先采用 Session chat 具名 SSE；该 POST 不宣称 Idempotency-Key。未知结果先回读，不自动重发；如另选 Runs 才使用其既有幂等语义且不混用事件格式。"
+  ],
+  "document_kind": "construction_guidance",
+  "implementation_status_at_preparation": "NOT_IMPLEMENTED_NOT_ACCEPTED",
+  "guide": "docs/worklines/U01/IMPLEMENTATION.md",
+  "start_requires": "固定 session/seat/dispatch 契约、拒绝结果与独占写集即可；U15/U02 页面完成不是启动条件。",
+  "integration_requires": "U07/I0 可信身份和流式同源挂载、U15 正式 seat 提供者、同线定向派发接点可用。",
+  "acceptance_requires": "隔离真实 Hermes + ControlClient 宿主、可派发岗位与必要模型可用；群联合行为再组合 U02，U13 只消费事件。",
+  "direct_reuse_owned": [
+    {
+      "feature_id": "mimi_chat",
+      "name": "主聊会话与消息流",
+      "owner_line": 1,
+      "owner_feature_id": "target_role",
+      "owned_path": "web/shared/chat/{session,stream,send}.js",
+      "scope": "原生会话/消息/run/SSE接线与重连回读",
+      "backend_evidence": [
+        {
+          "repo": "NousResearch/hermes-agent",
+          "path": "gateway/platforms/api_server.py",
+          "symbol": "APIServerAdapter._handle_list_sessions / _handle_session_messages / _handle_session_chat_stream",
+          "api": "GET/POST /api/sessions；GET /api/sessions/{session_id}/messages；POST /api/sessions/{session_id}/chat[/stream]",
+          "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+          "url": "https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/platforms/api_server.py#L2829",
+          "branch": "上游固定版本",
+          "note": ""
+        },
+        {
+          "repo": "NousResearch/hermes-agent",
+          "path": "gateway/platforms/api_server_runs.py",
+          "symbol": "_handle_runs / _handle_get_run / _handle_run_events",
+          "api": "POST /v1/runs；GET /v1/runs/{run_id}；GET /v1/runs/{run_id}/events",
+          "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+          "url": "https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/platforms/api_server_runs.py#L188",
+          "branch": "上游固定版本",
+          "note": ""
+        },
+        {
+          "repo": "mor765504-gif/Mimi-Superagent",
+          "path": "deploy/hermes/patch_hermes_session_profile.py",
+          "symbol": "patched_source",
+          "api": "可信 runtime_profile / SessionIdentity 注入；非浏览器登录 API",
+          "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+          "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+          "branch": "main",
+          "note": "default/school 已有可信入口，浏览器须绑定已认证身份。"
+        }
+      ],
+      "minimum_acceptance": "读取原生会话、消息历史和 run 状态；SSE 读当次进程内事件，重连使用 run status 与 session history。 通过原生 chat 或 runs 创建一次真实回合，保留 session_id、message_id、run_id 和幂等语义。 本轮采用 Session chat stream：assistant.delta 增量，assistant.completed.content 权威全文，run terminal 决定结果；done 不等于成功。Session POST 不宣称 Idempotency-Key，未知结果先回读不自动重发；Runs 事件与幂等另列，不混用。",
+      "count_as_feature_line": false
+    }
+  ],
+  "source_precision_note": "已同步施工指导中的源符号补正；拟新增接口不是现有端点，历史分支引用不代表已合入。"
+}

@@ -1,0 +1,38 @@
+# Merge delegation into the default profile's config.yaml; no credentials here.
+delegation:
+  provider: deepseek
+  model: deepseek-flash
+  reasoning_effort: "none"
+  fallback_providers: []
+  max_iterations: 6
+  max_concurrent_children: 1
+  max_spawn_depth: 1
+  max_summary_chars: 1000
+
+# STRICT fallback: replace ONLY the feishu list, preserving other platforms.
+# This also restricts the PARENT. It removes its existing secretary tools.
+# This Hermes version cannot configure a separate child toolset allowlist.
+# Adding delegation to the existing broad list would NOT isolate child tools.
+# The existing read-only MCP servers must be registered in mcp_servers.
+# Core is unnecessary for mail lookup and is deliberately omitted.
+platform_toolsets:
+  feishu:
+    - delegation
+    - mcp-google-workspace-ro
+    - mcp-google-workspace-University-ro
+    # Bare names are aliases for the two toolsets above AND the names used by
+    # this version's platform MCP allowlist matcher. Both must be registered.
+    - google-workspace-ro
+    - google-workspace-University-ro
+
+# Merge into the existing agent block; preserve system_prompt and existing denies.
+# Hermes restores native Feishu tools and active context-engine tools even when
+# omitted from the platform list. Suppress them explicitly for the strict fallback.
+# This deny list applies to ALL platforms in this profile, including cron.
+# Inventory any enabled tool plugins and merge their names here too before use.
+agent:
+  disabled_toolsets:
+    - feishu_doc
+    - feishu_drive
+    - context_engine
+    - connections

@@ -1,0 +1,8 @@
+{
+  ".local/backend/adapters/secretary_school/turn_auth.py": "871c474a6e0784481399963d8edb014995914bb26da593e9a11401c12cb1eb65",
+  ".local/backend/deploy/mimi_cli/ui26_asr_authority.py": "aefa7c73441114a3f58f17266367dd58c39599051d70b6f81079231d5243a363",
+  ".local/backend/core/assisthub_core/ui26_material_authority.py": "91dcae3a5eb1b36539382e0eb480f76048dd1a60fb0d078bdc6f890192b50dfe",
+  ".local/backend/core/assisthub_core/material_authority.py": "a895fe7bd5cdffad28ed538b76c63af6e63d2c12489eec2fbba1342cee0b7b3e",
+  ".local/backend/core/assisthub_core/processing_authority.py": "a78ab54093775d6bead2f7c5260cd377665c70a6bfbc9eabf7b9189cf9e43f8a",
+  ".local/backend/tests/ui26/asr/test_native_authority.py": "b3c3f11125a1b8c0044096b1699ca4eace122c862954bf7fbd645ad316e9343b"
+}

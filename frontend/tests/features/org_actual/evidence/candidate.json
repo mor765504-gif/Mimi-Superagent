@@ -1,0 +1,18 @@
+{
+  "base_feature_head": "1eb30df113b71fed9813f75b9e5d3c063b3d916c",
+  "uncommitted_source": true,
+  "u15_patch_applied_only_to_disposable_copy": true,
+  "source_sha256": {
+    "/home/mimi/Documents/Codex/ui26/U16/web/features/org_actual/feature.js": "1db45de931d01dc72fca10d37a16249465b77856f737f26c0a53ce353f992588",
+    "/home/mimi/Documents/Codex/ui26/U16/server/features/org_actual/feature.py": "8e0d71086f86034c993737d3cc97770586ff312b13c12a872c3c078832d2688b",
+    "/home/mimi/Documents/Codex/ui26/U16/.local/backend/engineering/parallel_control/ui26_org_actual.py": "0d931dce1b253850c582bdef024eaa21bf13e8c01cc039689b9c861e47ed9e27",
+    "/home/mimi/Documents/Codex/ui26/U16/.local/backend/core/assisthub_core/ui26_schema_org_actual.sql": "edcaaf1071bc285e6a1261cb8bd1ac7862938ebcb6a3d712414581087713455d",
+    "/home/mimi/Documents/Codex/ui26/U16/tests/features/org_actual/U15-request.patch": "fdabf815d1c9ba770f10a3b9b0cd0d95283f2840d9d9118f39cb079a3b4cf455",
+    "/home/mimi/Documents/Codex/ui26/I0/server/app.py": "38d774c8fbdc80fff2ea25e6ca05faf19c87caeb740c4cfdfa4f0bf50aeb7573",
+    "/home/mimi/Documents/Codex/ui26/I0/web/shell/runtime.js": "ebafc1548138be5c7f2a86b623e59b5dce80edc80fdaaad606abe4bd94d20760",
+    "/home/mimi/Documents/Codex/ui26/I0/web/shell/prototype.js": "9bc625f37ff983153ec7c2756a07a2e075904c258c158297f99bc5bc8b87741d",
+    "/home/mimi/Documents/Codex/ui26/U15/server/features/org_formal/feature.py": "0745b7eed5eab199b8c978ab07b16dd84b50325713aa8f36a2058770ef179efd",
+    "/home/mimi/Documents/Codex/ui26/U15/server/features/org_formal/registry.py": "8731029feb6def743cbfac4da8fb0e10259a6d165de589dbb22d6d39d74462da",
+    "/home/mimi/Documents/Codex/ui26/U15/web/features/org_formal/feature.js": "bbb040c5fea0b4530fac5dc89bf3d68e465cd0f2751a58827f0169e79b224552"
+  }
+}

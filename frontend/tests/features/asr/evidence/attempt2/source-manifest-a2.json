@@ -1,0 +1,34 @@
+{
+  "supplied_fixed_lab": "93a16527119064c40e5dd081eb027bc172677986",
+  "supplied_fixed_backend": "7ced75dbc25584c3d41663b783f2e7f5fd28d03c",
+  "git_verification": "NOT_RUN; no Git commands authorized",
+  "files": {
+    "web/features/asr/feature.js": "24bad0e633145e277226cc714a5ea8765ccc2ed1af3381de7fa74d2910e2a1d3",
+    "web/features/asr/recovery.js": "39c23249ac5f5714cb800ad294340dbdc0ea38bae50f3366a13713a5b63ae6aa",
+    "web/features/asr/style.css": "025e28873e1ddaa51d3b6cfa12ad3d31ed90d7ed735167911ace0d2cf95824aa",
+    "web/features/asr/README.md": "f9ecaaf1c67d870e198e49f42371b3a750c6cd4b295bae7b2b5f964c4f6c904f",
+    "tests/features/asr/asr.test.mjs": "5f0b6180f7949301a2614a704ed50f23ca9bf6da384caf40cee751de06876103",
+    "tests/features/asr/recovery.test.mjs": "d6b70bb17b2d4da64c5b9789cc0ef3239cfbbf502cf2c772d95b548917e6ca77",
+    "tests/features/asr/test_recovery_mount.py": "6341df23ac5642c682d4d240f2c6a060cf034602b98218085ebe626b0b5612df",
+    "tests/features/asr/recovery_host.py": "0708f8ff2b5a0c612415d97b9b0c4671dfeac56689ff778cfa16bb31b2ab27de",
+    "tests/features/asr/recovery_browser.mjs": "5028bff6f82e219adf76b382bdb7811f3f73bfd504d8f2bde97d8360eb38bc24",
+    "tests/features/asr/INTEGRATION.md": "842293ddda959c1e3bdb87978c3d037e1ffe33fbf04950e25c402f3ef228004b",
+    "tests/features/asr/action_recovery.test.mjs": "e2c3ee11a7969adb477cc133bbea52bf9bd9164dfca6e07dab312af722f5d5a6",
+    "tests/features/asr/U10-a2.md": "3ff21182b963222773be7cca916790c4da5f84ddb8f41e93b7361b0fffb3fe67"
+  },
+  "backend_unchanged": {
+    ".local/backend/adapters/multimodal/ui26_asr.py": "24f13f6aafb75e900a9a41a7468fb86c3725658a715ffcd06b2bf550601c698d",
+    ".local/backend/core/assisthub_core/ui26_schema_asr.sql": "675adca660f0e19cb99ca513d9a13b72c50d76d941478a380811dd0242730bdc",
+    ".local/backend/tests/ui26/asr/test_asr.py": "f16d770e8c97527c8d076b49387c7e6e04c7601db7e7703244dc8c27cc4c505f"
+  },
+  "node": "v26.10.0",
+  "chrome": "155.0.8059.85",
+  "browser_dependencies": {
+    "/home/mimi/Documents/Codex/ui26/U10/web/features/asr/feature.js": "24bad0e633145e277226cc714a5ea8765ccc2ed1af3381de7fa74d2910e2a1d3",
+    "/home/mimi/Documents/Codex/ui26/U10/web/features/asr/recovery.js": "39c23249ac5f5714cb800ad294340dbdc0ea38bae50f3366a13713a5b63ae6aa",
+    "/home/mimi/Documents/Codex/ui26/I0/server/app.py": "38d774c8fbdc80fff2ea25e6ca05faf19c87caeb740c4cfdfa4f0bf50aeb7573",
+    "/home/mimi/Documents/Codex/ui26/I0/web/shell/runtime.js": "ebafc1548138be5c7f2a86b623e59b5dce80edc80fdaaad606abe4bd94d20760",
+    "/home/mimi/Documents/Codex/ui26/U09/server/features/attachments/feature.py": "0ee35614ab59726db14ea92e2b01b4bd38752716d59a581a5fc43100e7664e4e",
+    "/home/mimi/Documents/Codex/ui26/U09/.local/backend/adapters/multimodal/ui26_materials.py": "e8289f455e5be456720846149f5172b80083a50cec0ec3071389ff048ce79d19"
+  }
+}

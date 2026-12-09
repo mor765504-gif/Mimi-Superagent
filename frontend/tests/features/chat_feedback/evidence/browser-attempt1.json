@@ -1,0 +1,6 @@
+{
+  "status": "FAIL",
+  "checks": [],
+  "exceptions": [],
+  "error": "Error: host: Traceback (most recent call last):\n  File \"/home/mimi/Documents/Codex/ui26/U25/tests/features/chat_feedback/serve_fixture.py\", line 73, in <module>\n    if __name__ == '__main__': main()\n  File \"/home/mimi/Documents/Codex/ui26/U25/tests/features/chat_feedback/serve_fixture.py\", line 56, in main\n    server.__path__.insert(0,str(assembled / 'server'))\nAttributeError: '_NamespacePath' object has no attribute 'insert'\n\n    at waitFor (file:///home/mimi/Documents/Codex/ui26/U25/tests/features/chat_feedback/journey.spec.mjs:21:53)\n    at async file:///home/mimi/Documents/Codex/ui26/U25/tests/features/chat_feedback/journey.spec.mjs:30:3"
+}

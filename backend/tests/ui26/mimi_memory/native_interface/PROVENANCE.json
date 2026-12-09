@@ -1,0 +1,16 @@
+{
+  "repository": "https://github.com/NousResearch/hermes-agent",
+  "commit": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+  "path": "agent/memory_provider.py",
+  "url": "https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/memory_provider.py",
+  "sha256": "578ee5a3a03ad5b71538f9256b2bc28582d5d5570cb6edf7847fc4340de40a06",
+  "license": "MIT",
+  "license_path": "LICENSE",
+  "license_sha256": "821556e6336796450ab852d375117b48a4887e71d255794fd6318d99982a5ab6",
+  "local_readonly_source": "/home/mimi/Documents/Codex/ui26/I0/.local/i0-attempt6/native-original/agent/memory_provider.py",
+  "archive": "/home/mimi/Documents/Codex/ui26/I0/.local/i0-attempt6/hermes-c07501.tar.gz",
+  "archive_member": "hermes-agent-c07501ec411b5364e5b12b7258c25a6a4c758545/agent/memory_provider.py",
+  "archive_license_member": "hermes-agent-c07501ec411b5364e5b12b7258c25a6a4c758545/LICENSE",
+  "modifications": "none; byte-identical to pinned archive and provided native-original file",
+  "boundary": "Only the actual public abstract interface and its stdlib helpers. Production MimiMemoryProvider, Core MemoryService, Store, context and migrations are not fixtures. No native loader, MemoryManager or full-agent proof."
+}

@@ -1,0 +1,6 @@
+{
+  "status": "FAIL",
+  "checks": [],
+  "exceptions": [],
+  "error": "Error: Timed out: actual app\n    at waitFor (file:///home/mimi/Documents/Codex/ui26/U17/tests/features/workshop_hold_stop/browser-check.mjs:21:9)\n    at async file:///home/mimi/Documents/Codex/ui26/U17/tests/features/workshop_hold_stop/browser-check.mjs:27:3"
+}

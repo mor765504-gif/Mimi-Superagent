@@ -1,0 +1,98 @@
+{
+  "backend": {
+    "differing_paths": [
+      "core/tests/test_ui26_routines_guard.py"
+    ],
+    "source_entries": 2772,
+    "copy_entries": 2772,
+    "symlinks_preserved": true,
+    "source_tree_sha256": "edb62ec2c784589d8a612a268dadc4752157968345acfcf60541d9bc821201c8",
+    "copy_tree_sha256": "e83f605b307e1f660de0edae0cc6fa79317fa5307290a07be236b4cd9bd85f92"
+  },
+  "ui": {
+    "differing_paths": [],
+    "source_entries": 1760,
+    "copy_entries": 1760,
+    "symlinks_preserved": true,
+    "source_tree_sha256": "4b3b7daa36ba0e43910092e6699a6b6511795468ed24981fc21a98d4d1777d16",
+    "copy_tree_sha256": "4b3b7daa36ba0e43910092e6699a6b6511795468ed24981fc21a98d4d1777d16"
+  },
+  "unchanged_business_tests": [
+    "test_pause_readback_restart_undo",
+    "test_undo_never_resumes_prepaused",
+    "test_undo_conflicts_with_current_provider_configuration",
+    "test_manual_switch_invalidates_old_decision",
+    "test_30_days_exact_boundary_restart",
+    "test_20th_terminal_reprompts_duplicates_and_failures_count",
+    "test_default_initial_trigger_keeps_count_and_inactivity_requirements",
+    "test_default_keep_20th_unique_terminal_recent_view_and_restart",
+    "test_default_snooze_exact_30x24h_recent_view_and_restart",
+    "test_timeout_consumer_pauses_after_one_day_and_restart",
+    "test_result_read_success_only_updates_viewed_time",
+    "test_lost_provider_reply_recovered_with_same_request_after_restart",
+    "test_pending_guard_recovery_preserves_independent_result_view",
+    "test_provider_readback_mismatch_never_succeeds",
+    "test_auth_version_and_unknown_count",
+    "test_timezone_naive_terminal_and_conflicting_replay_rejected",
+    "test_auto_pause_lost_reply_resumes_pending_journal",
+    "test_timer_binding_and_commands_preserve_source"
+  ],
+  "saved_input_hashes_unchanged": true,
+  "migration_probes": {
+    "owner_pending": {
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-c",
+        "\nimport importlib.util, json, tempfile\nfrom pathlib import Path\nfrom assisthub_core.store import Store, MIGRATIONS\nfrom assisthub_core.contracts import SCHEMA_VERSION\nspec=importlib.util.spec_from_file_location('owner_test',Path('core/tests/test_ui26_routines_guard.py'))\nmodule=importlib.util.module_from_spec(spec)\nspec.loader.exec_module(module)\nschema=Path('core/assisthub_core/ui26_schema_routines_guard.sql').read_text()\nversions=[v for v,p in MIGRATIONS if p.read_text()==schema]\ncase=module.RoutineTests('test_pause_readback_restart_undo')\ncase.setUp()\ntry:\n    before=int(case.store.conn.execute(\"SELECT value FROM schema_meta WHERE key='schema_version'\").fetchone()[0])\n    tables=sorted(r[0] for r in case.store.conn.execute(\"SELECT name FROM sqlite_master WHERE name LIKE 'ui26_routine%' AND type='table'\"))\n    assert tables==['ui26_routine_requests','ui26_routine_runs','ui26_routines'],tables\n    case.run_event('scope-probe')\n    case.restart()\n    assert case.get()['run_count']==1\n    after=int(case.store.conn.execute(\"SELECT value FROM schema_meta WHERE key='schema_version'\").fetchone()[0])\n    assert before==after==SCHEMA_VERSION\n    assert case.store.conn.execute('PRAGMA foreign_key_check').fetchall()==[]\n    print(json.dumps({'registered_fragment_versions':versions,'real_schema_version':before,'schema_version_after_restart':after,'tables':tables,'real_terminal_persisted_after_restart':True,'foreign_key_check':[]}))\nfinally:\n    case.tearDown()\n"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U22/.local/backend",
+      "env_overrides": {
+        "PYTHONPATH": "/home/mimi/Documents/Codex/ui26/U22/.local/backend/core",
+        "PYTHONDONTWRITEBYTECODE": "1"
+      },
+      "exit": 0,
+      "actual": {
+        "registered_fragment_versions": [],
+        "real_schema_version": 19,
+        "schema_version_after_restart": 19,
+        "tables": [
+          "ui26_routine_requests",
+          "ui26_routine_runs",
+          "ui26_routines"
+        ],
+        "real_terminal_persisted_after_restart": true,
+        "foreign_key_check": []
+      }
+    },
+    "combined_registered": {
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-c",
+        "\nimport importlib.util, json, tempfile\nfrom pathlib import Path\nfrom assisthub_core.store import Store, MIGRATIONS\nfrom assisthub_core.contracts import SCHEMA_VERSION\nspec=importlib.util.spec_from_file_location('owner_test',Path('core/tests/test_ui26_routines_guard.py'))\nmodule=importlib.util.module_from_spec(spec)\nspec.loader.exec_module(module)\nschema=Path('core/assisthub_core/ui26_schema_routines_guard.sql').read_text()\nversions=[v for v,p in MIGRATIONS if p.read_text()==schema]\ncase=module.RoutineTests('test_pause_readback_restart_undo')\ncase.setUp()\ntry:\n    before=int(case.store.conn.execute(\"SELECT value FROM schema_meta WHERE key='schema_version'\").fetchone()[0])\n    tables=sorted(r[0] for r in case.store.conn.execute(\"SELECT name FROM sqlite_master WHERE name LIKE 'ui26_routine%' AND type='table'\"))\n    assert tables==['ui26_routine_requests','ui26_routine_runs','ui26_routines'],tables\n    case.run_event('scope-probe')\n    case.restart()\n    assert case.get()['run_count']==1\n    after=int(case.store.conn.execute(\"SELECT value FROM schema_meta WHERE key='schema_version'\").fetchone()[0])\n    assert before==after==SCHEMA_VERSION\n    assert case.store.conn.execute('PRAGMA foreign_key_check').fetchall()==[]\n    print(json.dumps({'registered_fragment_versions':versions,'real_schema_version':before,'schema_version_after_restart':after,'tables':tables,'real_terminal_persisted_after_restart':True,'foreign_key_check':[]}))\nfinally:\n    case.tearDown()\n"
+      ],
+      "cwd": "/private/tmp/ui26-u22-ci-40315115754-a5/backend",
+      "env_overrides": {
+        "PYTHONPATH": "/private/tmp/ui26-u22-ci-40315115754-a5/backend/core",
+        "PYTHONDONTWRITEBYTECODE": "1"
+      },
+      "exit": 0,
+      "actual": {
+        "registered_fragment_versions": [
+          32
+        ],
+        "real_schema_version": 35,
+        "schema_version_after_restart": 35,
+        "tables": [
+          "ui26_routine_requests",
+          "ui26_routine_runs",
+          "ui26_routines"
+        ],
+        "real_terminal_persisted_after_restart": true,
+        "foreign_key_check": []
+      }
+    }
+  },
+  "candidate_sha256": "392491457e1b9b53a13c86824bdf4f7730d6a490a486e5935a9921042a3c1e87",
+  "patch_sha256": "3977c6cb43cb8b7726d183acdd4be887c4a2fb5c8004db2b7534bed3db3582f3",
+  "stop_requested_after": false
+}

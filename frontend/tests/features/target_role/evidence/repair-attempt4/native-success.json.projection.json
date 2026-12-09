@@ -1,0 +1,767 @@
+{
+  "displayed": {
+    "message_id": "8",
+    "native_identity": "verified",
+    "stream_message_id": "msg_8d49304d1b24429b99319ee42e1954c4",
+    "local_key": "run_1135aaacd9aa496da889f75f1dbf6361:msg_8d49304d1b24429b99319ee42e1954c4",
+    "presentation_key": "run_1135aaacd9aa496da889f75f1dbf6361:msg_8d49304d1b24429b99319ee42e1954c4",
+    "id": 8,
+    "origin_session_id": "original",
+    "session_id": "original",
+    "run_id": "run_1135aaacd9aa496da889f75f1dbf6361",
+    "role": "assistant",
+    "content": "same",
+    "status": "completed",
+    "target": null,
+    "complete": true,
+    "native_message_id": "8",
+    "tool_call_id": null,
+    "tool_calls": null,
+    "tool_name": null,
+    "timestamp": 1792971795.701933,
+    "token_count": null,
+    "finish_reason": null,
+    "reasoning": null,
+    "reasoning_content": null,
+    "display_kind": null,
+    "native_message_identity": {
+      "origin_session_id": "original",
+      "run_id": "run_1135aaacd9aa496da889f75f1dbf6361",
+      "stream_message_id": "msg_8d49304d1b24429b99319ee42e1954c4",
+      "session_id": "original",
+      "message_id": 8,
+      "native_identity": "verified",
+      "role": "assistant",
+      "run_status": "completed"
+    }
+  },
+  "notifications": [
+    {
+      "name": "chat:accepted",
+      "p": {
+        "origin_session_id": "original",
+        "session_id": "original",
+        "run_id": "run_1135aaacd9aa496da889f75f1dbf6361",
+        "target": null,
+        "text": "same"
+      }
+    },
+    {
+      "name": "chat:event",
+      "p": {
+        "name": "run.started",
+        "data": {
+          "user_message": {
+            "role": "user",
+            "content": "same"
+          },
+          "runtime": {},
+          "session_id": "original",
+          "run_id": "run_1135aaacd9aa496da889f75f1dbf6361",
+          "seq": 1,
+          "ts": 1792971795.701247,
+          "native_message_id": null,
+          "native_identity": "pending",
+          "stream_message_id": null,
+          "presentation_key": null
+        },
+        "payload": {
+          "user_message": {
+            "role": "user",
+            "content": "same"
+          },
+          "runtime": {},
+          "session_id": "original",
+          "run_id": "run_1135aaacd9aa496da889f75f1dbf6361",
+          "seq": 1,
+          "ts": 1792971795.701247,
+          "native_message_id": null,
+          "native_identity": "pending",
+          "stream_message_id": null,
+          "presentation_key": null
+        },
+        "origin_session_id": "original"
+      }
+    },
+    {
+      "name": "chat:event",
+      "p": {
+        "name": "message.started",
+        "data": {
+          "message": {
+            "id": "msg_8d49304d1b24429b99319ee42e1954c4",
+            "role": "assistant"
+          },
+          "session_id": "original",
+          "run_id": "run_1135aaacd9aa496da889f75f1dbf6361",
+          "seq": 2,
+          "ts": 1792971795.701257,
+          "native_message_id": null,
+          "native_identity": "pending",
+          "stream_message_id": "msg_8d49304d1b24429b99319ee42e1954c4",
+          "presentation_key": "run_1135aaacd9aa496da889f75f1dbf6361:msg_8d49304d1b24429b99319ee42e1954c4"
+        },
+        "payload": {
+          "message": {
+            "id": "msg_8d49304d1b24429b99319ee42e1954c4",
+            "role": "assistant"
+          },
+          "session_id": "original",
+          "run_id": "run_1135aaacd9aa496da889f75f1dbf6361",
+          "seq": 2,
+          "ts": 1792971795.701257,
+          "native_message_id": null,
+          "native_identity": "pending",
+          "stream_message_id": "msg_8d49304d1b24429b99319ee42e1954c4",
+          "presentation_key": "run_1135aaacd9aa496da889f75f1dbf6361:msg_8d49304d1b24429b99319ee42e1954c4"
+        },
+        "origin_session_id": "original"
+      }
+    },
+    {
+      "name": "chat:event",
+      "p": {
+        "name": "assistant.delta",
+        "data": {
+          "message_id": "msg_8d49304d1b24429b99319ee42e1954c4",
+          "delta": "same",
+          "session_id": "original",
+          "run_id": "run_1135aaacd9aa496da889f75f1dbf6361",
+          "seq": 3,
+          "ts": 1792971795.7017732,
+          "native_message_id": null,
+          "native_identity": "pending",
+          "stream_message_id": "msg_8d49304d1b24429b99319ee42e1954c4",
+          "presentation_key": "run_1135aaacd9aa496da889f75f1dbf6361:msg_8d49304d1b24429b99319ee42e1954c4"
+        },
+        "payload": {
+          "message_id": "msg_8d49304d1b24429b99319ee42e1954c4",
+          "delta": "same",
+          "session_id": "original",
+          "run_id": "run_1135aaacd9aa496da889f75f1dbf6361",
+          "seq": 3,
+          "ts": 1792971795.7017732,
+          "native_message_id": null,
+          "native_identity": "pending",
+          "stream_message_id": "msg_8d49304d1b24429b99319ee42e1954c4",
+          "presentation_key": "run_1135aaacd9aa496da889f75f1dbf6361:msg_8d49304d1b24429b99319ee42e1954c4"
+        },
+        "origin_session_id": "original"
+      }
+    },
+    {
+      "name": "chat:identity",
+      "p": {
+        "origin_session_id": "original",
+        "run_id": "run_1135aaacd9aa496da889f75f1dbf6361",
+        "stream_message_id": "msg_8d49304d1b24429b99319ee42e1954c4",
+        "session_id": "original",
+        "message_id": "8",
+        "native_identity": "verified",
+        "role": "assistant",
+        "run_status": "completed"
+      }
+    },
+    {
+      "name": "chat:event",
+      "p": {
+        "name": "assistant.completed",
+        "data": {
+          "session_id": "original",
+          "message_id": "msg_8d49304d1b24429b99319ee42e1954c4",
+          "content": "same",
+          "native_message_identity": {
+            "origin_session_id": "original",
+            "run_id": "run_1135aaacd9aa496da889f75f1dbf6361",
+            "stream_message_id": "msg_8d49304d1b24429b99319ee42e1954c4",
+            "session_id": "original",
+            "message_id": 8,
+            "native_identity": "verified",
+            "role": "assistant",
+            "run_status": "completed"
+          },
+          "native_user_message_identity": {
+            "origin_session_id": "original",
+            "run_id": "run_1135aaacd9aa496da889f75f1dbf6361",
+            "stream_message_id": "msg_8d49304d1b24429b99319ee42e1954c4",
+            "session_id": "original",
+            "message_id": 5,
+            "native_identity": "verified",
+            "role": "user",
+            "run_status": "completed"
+          },
+          "completed": true,
+          "partial": false,
+          "interrupted": false,
+          "runtime": {},
+          "run_id": "run_1135aaacd9aa496da889f75f1dbf6361",
+          "seq": 4,
+          "ts": 1792971795.703043,
+          "native_message_id": "8",
+          "native_identity": "verified",
+          "stream_message_id": "msg_8d49304d1b24429b99319ee42e1954c4",
+          "presentation_key": "run_1135aaacd9aa496da889f75f1dbf6361:msg_8d49304d1b24429b99319ee42e1954c4"
+        },
+        "payload": {
+          "session_id": "original",
+          "message_id": "msg_8d49304d1b24429b99319ee42e1954c4",
+          "content": "same",
+          "native_message_identity": {
+            "origin_session_id": "original",
+            "run_id": "run_1135aaacd9aa496da889f75f1dbf6361",
+            "stream_message_id": "msg_8d49304d1b24429b99319ee42e1954c4",
+            "session_id": "original",
+            "message_id": 8,
+            "native_identity": "verified",
+            "role": "assistant",
+            "run_status": "completed"
+          },
+          "native_user_message_identity": {
+            "origin_session_id": "original",
+            "run_id": "run_1135aaacd9aa496da889f75f1dbf6361",
+            "stream_message_id": "msg_8d49304d1b24429b99319ee42e1954c4",
+            "session_id": "original",
+            "message_id": 5,
+            "native_identity": "verified",
+            "role": "user",
+            "run_status": "completed"
+          },
+          "completed": true,
+          "partial": false,
+          "interrupted": false,
+          "runtime": {},
+          "run_id": "run_1135aaacd9aa496da889f75f1dbf6361",
+          "seq": 4,
+          "ts": 1792971795.703043,
+          "native_message_id": "8",
+          "native_identity": "verified",
+          "stream_message_id": "msg_8d49304d1b24429b99319ee42e1954c4",
+          "presentation_key": "run_1135aaacd9aa496da889f75f1dbf6361:msg_8d49304d1b24429b99319ee42e1954c4"
+        },
+        "origin_session_id": "original"
+      }
+    },
+    {
+      "name": "chat:event",
+      "p": {
+        "name": "run.completed",
+        "data": {
+          "session_id": "original",
+          "message_id": "msg_8d49304d1b24429b99319ee42e1954c4",
+          "native_message_identity": {
+            "origin_session_id": "original",
+            "run_id": "run_1135aaacd9aa496da889f75f1dbf6361",
+            "stream_message_id": "msg_8d49304d1b24429b99319ee42e1954c4",
+            "session_id": "original",
+            "message_id": 8,
+            "native_identity": "verified",
+            "role": "assistant",
+            "run_status": "completed"
+          },
+          "native_user_message_identity": {
+            "origin_session_id": "original",
+            "run_id": "run_1135aaacd9aa496da889f75f1dbf6361",
+            "stream_message_id": "msg_8d49304d1b24429b99319ee42e1954c4",
+            "session_id": "original",
+            "message_id": 5,
+            "native_identity": "verified",
+            "role": "user",
+            "run_status": "completed"
+          },
+          "completed": true,
+          "partial": false,
+          "interrupted": false,
+          "messages": [
+            {
+              "role": "user",
+              "content": "same",
+              "_db_persisted": true,
+              "timestamp": 1792971795.657148
+            },
+            {
+              "role": "assistant",
+              "content": "same",
+              "_db_persisted": true,
+              "timestamp": 1792971795.65739,
+              "tool_calls": [
+                {
+                  "id": "t",
+                  "type": "function",
+                  "function": {
+                    "name": "fixture",
+                    "arguments": "{}"
+                  }
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "same",
+              "_db_persisted": true,
+              "timestamp": 1792971795.657391,
+              "tool_call_id": "t"
+            },
+            {
+              "role": "assistant",
+              "content": "same",
+              "_db_persisted": true,
+              "timestamp": 1792971795.657392
+            },
+            {
+              "role": "user",
+              "content": "same",
+              "timestamp": 1792971795.70181,
+              "_db_persisted": true,
+              "_row_id": 5
+            },
+            {
+              "role": "assistant",
+              "content": "same",
+              "tool_calls": [
+                {
+                  "id": "t",
+                  "type": "function",
+                  "function": {
+                    "name": "fixture",
+                    "arguments": "{}"
+                  }
+                }
+              ],
+              "_db_persisted": true,
+              "_row_id": 6,
+              "timestamp": 1792971795.701931
+            },
+            {
+              "role": "tool",
+              "tool_call_id": "t",
+              "content": "same",
+              "_db_persisted": true,
+              "_row_id": 7,
+              "timestamp": 1792971795.701932
+            },
+            {
+              "role": "assistant",
+              "content": "same",
+              "_db_persisted": true,
+              "_row_id": 8,
+              "timestamp": 1792971795.701933
+            }
+          ],
+          "usage": {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "total_tokens": 0
+          },
+          "runtime": {},
+          "run_id": "run_1135aaacd9aa496da889f75f1dbf6361",
+          "seq": 5,
+          "ts": 1792971795.70305,
+          "native_message_id": "8",
+          "native_identity": "verified",
+          "stream_message_id": "msg_8d49304d1b24429b99319ee42e1954c4",
+          "presentation_key": "run_1135aaacd9aa496da889f75f1dbf6361:msg_8d49304d1b24429b99319ee42e1954c4"
+        },
+        "payload": {
+          "session_id": "original",
+          "message_id": "msg_8d49304d1b24429b99319ee42e1954c4",
+          "native_message_identity": {
+            "origin_session_id": "original",
+            "run_id": "run_1135aaacd9aa496da889f75f1dbf6361",
+            "stream_message_id": "msg_8d49304d1b24429b99319ee42e1954c4",
+            "session_id": "original",
+            "message_id": 8,
+            "native_identity": "verified",
+            "role": "assistant",
+            "run_status": "completed"
+          },
+          "native_user_message_identity": {
+            "origin_session_id": "original",
+            "run_id": "run_1135aaacd9aa496da889f75f1dbf6361",
+            "stream_message_id": "msg_8d49304d1b24429b99319ee42e1954c4",
+            "session_id": "original",
+            "message_id": 5,
+            "native_identity": "verified",
+            "role": "user",
+            "run_status": "completed"
+          },
+          "completed": true,
+          "partial": false,
+          "interrupted": false,
+          "messages": [
+            {
+              "role": "user",
+              "content": "same",
+              "_db_persisted": true,
+              "timestamp": 1792971795.657148
+            },
+            {
+              "role": "assistant",
+              "content": "same",
+              "_db_persisted": true,
+              "timestamp": 1792971795.65739,
+              "tool_calls": [
+                {
+                  "id": "t",
+                  "type": "function",
+                  "function": {
+                    "name": "fixture",
+                    "arguments": "{}"
+                  }
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "same",
+              "_db_persisted": true,
+              "timestamp": 1792971795.657391,
+              "tool_call_id": "t"
+            },
+            {
+              "role": "assistant",
+              "content": "same",
+              "_db_persisted": true,
+              "timestamp": 1792971795.657392
+            },
+            {
+              "role": "user",
+              "content": "same",
+              "timestamp": 1792971795.70181,
+              "_db_persisted": true,
+              "_row_id": 5
+            },
+            {
+              "role": "assistant",
+              "content": "same",
+              "tool_calls": [
+                {
+                  "id": "t",
+                  "type": "function",
+                  "function": {
+                    "name": "fixture",
+                    "arguments": "{}"
+                  }
+                }
+              ],
+              "_db_persisted": true,
+              "_row_id": 6,
+              "timestamp": 1792971795.701931
+            },
+            {
+              "role": "tool",
+              "tool_call_id": "t",
+              "content": "same",
+              "_db_persisted": true,
+              "_row_id": 7,
+              "timestamp": 1792971795.701932
+            },
+            {
+              "role": "assistant",
+              "content": "same",
+              "_db_persisted": true,
+              "_row_id": 8,
+              "timestamp": 1792971795.701933
+            }
+          ],
+          "usage": {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "total_tokens": 0
+          },
+          "runtime": {},
+          "run_id": "run_1135aaacd9aa496da889f75f1dbf6361",
+          "seq": 5,
+          "ts": 1792971795.70305,
+          "native_message_id": "8",
+          "native_identity": "verified",
+          "stream_message_id": "msg_8d49304d1b24429b99319ee42e1954c4",
+          "presentation_key": "run_1135aaacd9aa496da889f75f1dbf6361:msg_8d49304d1b24429b99319ee42e1954c4"
+        },
+        "origin_session_id": "original"
+      }
+    },
+    {
+      "name": "chat:event",
+      "p": {
+        "name": "done",
+        "data": {
+          "session_id": "original",
+          "run_id": "run_1135aaacd9aa496da889f75f1dbf6361",
+          "seq": 6,
+          "ts": 1792971795.703062,
+          "native_message_id": null,
+          "native_identity": "pending",
+          "stream_message_id": null,
+          "presentation_key": null
+        },
+        "payload": {
+          "session_id": "original",
+          "run_id": "run_1135aaacd9aa496da889f75f1dbf6361",
+          "seq": 6,
+          "ts": 1792971795.703062,
+          "native_message_id": null,
+          "native_identity": "pending",
+          "stream_message_id": null,
+          "presentation_key": null
+        },
+        "origin_session_id": "original"
+      }
+    },
+    {
+      "name": "chat:history",
+      "p": {
+        "session_id": "original",
+        "origin_session_id": "original",
+        "messages": [
+          {
+            "id": 1,
+            "session_id": "original",
+            "role": "user",
+            "content": "same",
+            "tool_call_id": null,
+            "tool_calls": null,
+            "tool_name": null,
+            "timestamp": 1792971795.657148,
+            "token_count": null,
+            "finish_reason": null,
+            "reasoning": null,
+            "reasoning_content": null,
+            "display_kind": null,
+            "message_id": "1",
+            "native_message_id": "1",
+            "native_identity": "verified",
+            "local_key": "history:original:1",
+            "presentation_key": "history:original:1",
+            "stream_message_id": null,
+            "origin_session_id": "original",
+            "status": "unknown"
+          },
+          {
+            "id": 2,
+            "session_id": "original",
+            "role": "assistant",
+            "content": "same",
+            "tool_call_id": null,
+            "tool_calls": [
+              {
+                "id": "t",
+                "type": "function",
+                "function": {
+                  "name": "fixture",
+                  "arguments": "{}"
+                }
+              }
+            ],
+            "tool_name": null,
+            "timestamp": 1792971795.65739,
+            "token_count": null,
+            "finish_reason": null,
+            "reasoning": null,
+            "reasoning_content": null,
+            "display_kind": null,
+            "message_id": "2",
+            "native_message_id": "2",
+            "native_identity": "verified",
+            "local_key": "history:original:2",
+            "presentation_key": "history:original:2",
+            "stream_message_id": null,
+            "origin_session_id": "original",
+            "status": "unknown"
+          },
+          {
+            "id": 3,
+            "session_id": "original",
+            "role": "tool",
+            "content": "same",
+            "tool_call_id": "t",
+            "tool_calls": null,
+            "tool_name": null,
+            "timestamp": 1792971795.657391,
+            "token_count": null,
+            "finish_reason": null,
+            "reasoning": null,
+            "reasoning_content": null,
+            "display_kind": null,
+            "message_id": "3",
+            "native_message_id": "3",
+            "native_identity": "verified",
+            "local_key": "history:original:3",
+            "presentation_key": "history:original:3",
+            "stream_message_id": null,
+            "origin_session_id": "original",
+            "status": "unknown"
+          },
+          {
+            "id": 4,
+            "session_id": "original",
+            "role": "assistant",
+            "content": "same",
+            "tool_call_id": null,
+            "tool_calls": null,
+            "tool_name": null,
+            "timestamp": 1792971795.657392,
+            "token_count": null,
+            "finish_reason": null,
+            "reasoning": null,
+            "reasoning_content": null,
+            "display_kind": null,
+            "message_id": "4",
+            "native_message_id": "4",
+            "native_identity": "verified",
+            "local_key": "history:original:4",
+            "presentation_key": "history:original:4",
+            "stream_message_id": null,
+            "origin_session_id": "original",
+            "status": "unknown"
+          },
+          {
+            "role": "user",
+            "content": "same",
+            "message_id": "5",
+            "native_identity": "verified",
+            "stream_message_id": null,
+            "presentation_key": "run_1135aaacd9aa496da889f75f1dbf6361:user",
+            "local_key": "run_1135aaacd9aa496da889f75f1dbf6361:user",
+            "origin_session_id": "original",
+            "session_id": "original",
+            "run_id": "run_1135aaacd9aa496da889f75f1dbf6361",
+            "target": null,
+            "native_message_id": "5",
+            "status": "completed",
+            "id": 5,
+            "tool_call_id": null,
+            "tool_calls": null,
+            "tool_name": null,
+            "timestamp": 1792971795.70181,
+            "token_count": null,
+            "finish_reason": null,
+            "reasoning": null,
+            "reasoning_content": null,
+            "display_kind": null,
+            "native_message_identity": {
+              "origin_session_id": "original",
+              "run_id": "run_1135aaacd9aa496da889f75f1dbf6361",
+              "stream_message_id": "msg_8d49304d1b24429b99319ee42e1954c4",
+              "session_id": "original",
+              "message_id": 5,
+              "native_identity": "verified",
+              "role": "user",
+              "run_status": "completed"
+            }
+          },
+          {
+            "id": 6,
+            "session_id": "original",
+            "role": "assistant",
+            "content": "same",
+            "tool_call_id": null,
+            "tool_calls": [
+              {
+                "id": "t",
+                "type": "function",
+                "function": {
+                  "name": "fixture",
+                  "arguments": "{}"
+                }
+              }
+            ],
+            "tool_name": null,
+            "timestamp": 1792971795.701931,
+            "token_count": null,
+            "finish_reason": null,
+            "reasoning": null,
+            "reasoning_content": null,
+            "display_kind": null,
+            "message_id": "6",
+            "native_message_id": "6",
+            "native_identity": "verified",
+            "local_key": "history:original:6",
+            "presentation_key": "history:original:6",
+            "stream_message_id": null,
+            "origin_session_id": "original",
+            "status": "unknown"
+          },
+          {
+            "id": 7,
+            "session_id": "original",
+            "role": "tool",
+            "content": "same",
+            "tool_call_id": "t",
+            "tool_calls": null,
+            "tool_name": null,
+            "timestamp": 1792971795.701932,
+            "token_count": null,
+            "finish_reason": null,
+            "reasoning": null,
+            "reasoning_content": null,
+            "display_kind": null,
+            "message_id": "7",
+            "native_message_id": "7",
+            "native_identity": "verified",
+            "local_key": "history:original:7",
+            "presentation_key": "history:original:7",
+            "stream_message_id": null,
+            "origin_session_id": "original",
+            "status": "unknown"
+          },
+          {
+            "message_id": "8",
+            "native_identity": "verified",
+            "stream_message_id": "msg_8d49304d1b24429b99319ee42e1954c4",
+            "local_key": "run_1135aaacd9aa496da889f75f1dbf6361:msg_8d49304d1b24429b99319ee42e1954c4",
+            "presentation_key": "run_1135aaacd9aa496da889f75f1dbf6361:msg_8d49304d1b24429b99319ee42e1954c4",
+            "id": 8,
+            "origin_session_id": "original",
+            "session_id": "original",
+            "run_id": "run_1135aaacd9aa496da889f75f1dbf6361",
+            "role": "assistant",
+            "content": "same",
+            "status": "completed",
+            "target": null,
+            "complete": true,
+            "native_message_id": "8",
+            "tool_call_id": null,
+            "tool_calls": null,
+            "tool_name": null,
+            "timestamp": 1792971795.701933,
+            "token_count": null,
+            "finish_reason": null,
+            "reasoning": null,
+            "reasoning_content": null,
+            "display_kind": null,
+            "native_message_identity": {
+              "origin_session_id": "original",
+              "run_id": "run_1135aaacd9aa496da889f75f1dbf6361",
+              "stream_message_id": "msg_8d49304d1b24429b99319ee42e1954c4",
+              "session_id": "original",
+              "message_id": 8,
+              "native_identity": "verified",
+              "role": "assistant",
+              "run_status": "completed"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "chat:recovered",
+      "p": {
+        "session_id": "original",
+        "origin_session_id": "original",
+        "run_id": "run_1135aaacd9aa496da889f75f1dbf6361",
+        "status": "completed",
+        "error": null
+      }
+    }
+  ],
+  "checks": [
+    "canonical stream ID",
+    "identity before completed event",
+    "same object until history merge",
+    "stable presentation key",
+    "explicit history recovery",
+    "rotation/session binding",
+    "U25 pending gate",
+    "one POST"
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "status": "FAIL",
+  "checks": [
+    {
+      "name": "actual default feature mounts in native shell",
+      "status": "PASS"
+    },
+    {
+      "name": "native history uses authoritative message IDs",
+      "status": "PASS"
+    }
+  ],
+  "exceptions": [],
+  "error": "AssertionError [ERR_ASSERTION]: same-name menu retains two distinct stable IDs\n+ actual - expected\n\n+ undefined\n- true\n\n    at check (file:///home/mimi/Documents/Codex/ui26/U01/tests/features/target_role/browser-check.mjs:21:46)\n    at async file:///home/mimi/Documents/Codex/ui26/U01/tests/features/target_role/browser-check.mjs:30:2"
+}

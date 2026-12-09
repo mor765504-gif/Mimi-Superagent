@@ -1,0 +1,13 @@
+--- a/engineering/parallel_control/store.py
++++ b/engineering/parallel_control/store.py
+@@ -286,6 +286,10 @@
+                 return tuple(from_wire(kind,json.loads(r['body'])) for r in self._db.execute(f'SELECT body FROM {table} WHERE repo_id=? ORDER BY rowid',(repo_id,)))
+             tasks=rows('tasks',TaskRecord)
+             refs=tuple(sorted({r for t in tasks for r in t.spec.decision_refs}))
++            # U21 fragment is optional until the host migration is installed.
++            if self._db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ui26_flag_decisions'").fetchone():
++                ui_refs={r[0] for r in self._db.execute('SELECT decision_ref FROM ui26_flag_decisions WHERE repo_id=?',(repo_id,))}
++                refs=tuple(sorted(set(refs)|ui_refs))
+             return StateView(repo_id=repo_id,revision=meta['revision'],controller_epoch=meta['controller_epoch'],
+                              tasks=tasks,attempts=rows('attempts',Attempt),operations=rows('operations',Operation),
+                              claims=rows('claims',ClaimRecord),evidence=rows('evidence',EvidenceRecord),

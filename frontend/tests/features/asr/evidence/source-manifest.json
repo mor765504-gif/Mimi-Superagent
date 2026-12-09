@@ -1,0 +1,19 @@
+{
+  "supplied_feature_head": "1370ead9fb05509fa435fa26bffb171b42b9bba9",
+  "supplied_main_base": "9ae1cf96d2100e85f8e58ef78d535088d339df36",
+  "backend_snapshot": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+  "git_verification": "NOT_RUN per execution contract",
+  "files": {
+    "web/features/asr/capture.js": "615f7e986985f72fc94f7a6238c78a994aa1e46f698829f9ff833cfefd3227c8",
+    "web/features/asr/client.js": "ab4eae1e8b4c707c39c26b954a3a820735eb0f1b3470714ad96d40d26a84fde0",
+    "web/features/asr/feature.js": "bf46290726ac3392c60f9c9958a33ebc7a50bb2a5a000aa9fd01aa07584000f4",
+    "server/features/asr/feature.py": "f01cbea334637f27d5f46d4f7c5de7afece2af0f925afbd7ffdb582d669aa28d",
+    ".local/backend/adapters/multimodal/ui26_asr.py": "24f13f6aafb75e900a9a41a7468fb86c3725658a715ffcd06b2bf550601c698d",
+    ".local/backend/core/assisthub_core/ui26_schema_asr.sql": "675adca660f0e19cb99ca513d9a13b72c50d76d941478a380811dd0242730bdc",
+    ".local/backend/tests/ui26/asr/test_asr.py": "f16d770e8c97527c8d076b49387c7e6e04c7601db7e7703244dc8c27cc4c505f",
+    "tests/features/asr/asr.test.mjs": "485aa984c220ca02c16836a278dbb905e51834bfbcb7c120bebde59660a03edb",
+    "tests/features/asr/test_mount.py": "d040166abfe5845932385893862c6f1b082be0547d1460cefc034d5bd62c1840",
+    "tests/features/asr/isolated_host.py": "bee4722a0b146e7584115cd11528a784da13b0b5e1186299ea1b198228cbef28",
+    "tests/features/asr/http_smoke.py": "0d63b2070f81c140f17796c9b8e02e0950e84b50e373000feedfcc8899598051"
+  }
+}

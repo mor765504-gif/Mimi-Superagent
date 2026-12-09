@@ -1,0 +1,47 @@
+{
+  "fixed_lab_candidate": "3017054b0b0005392f07c216aff93b254b16d9ef",
+  "fixed_backend_candidate": "e9bf04b63a41e25ca1aa8db2e31f91873e01df41",
+  "tested_candidate": "uncommitted bounded attempt2 source bytes; C0 owns Git publication",
+  "i0_shell_ref_read_without_git_command": "86ba4fc0ad3d0dda5fa85462c60ab925caf45962",
+  "observed_at": "2026-10-25T20:09:47.191129+00:00",
+  "environment": {
+    "platform": "macOS-15.3.1-arm64-arm-64bit",
+    "python": "3.11.16",
+    "node": "v26.10.0"
+  },
+  "modified_paths": [
+    ".local/backend/engineering/parallel_control/ui26_workshop_deliver.py",
+    ".local/backend/tests/ui26/workshop_deliver/isolated_git_acceptance.py",
+    "web/features/workshop_deliver/feature.js",
+    "tests/features/workshop_deliver/actions.test.mjs"
+  ],
+  "files": {
+    ".local/backend/engineering/parallel_control/ui26_workshop_deliver.py": "0ce7ebd7c8b076075b26f6c5355cef1ae5e93ada2c22658034d76541a8a7fed3",
+    ".local/backend/tests/ui26/workshop_deliver/isolated_git_acceptance.py": "ca1375bfe44091bf13d4872eee6ead4504e881fa588e6e550a5d36a7028d8426",
+    "web/features/workshop_deliver/feature.js": "b1f8b2d5469132329be32b7cbfcaa03f4023756c0baa94055f4afbfdf0fa8956",
+    "tests/features/workshop_deliver/actions.test.mjs": "4f376093399ec9439e1847a1b2dde22f4ec32432935bc5f73985a3b065d59b9d",
+    ".local/backend/engineering/parallel_control/effects.py": "4297a115e169a551341e049d465a9faeeab28d9a0a2c26d3e47a2df82de91036",
+    ".local/backend/engineering/parallel_control/integration.py": "38a8d558b95f07bde8dedda194ed1d2f08ba8a11605b88fcbe5a264258bb719e",
+    ".local/backend/engineering/parallel_control/authority.py": "75f32e49e9d104a343d208b32f652f04a6fde46dfa803c049d6bf432db4a29e9",
+    ".local/backend/engineering/parallel_control/service.py": "5dae7143c14cdd076d49dc16b9958e30091f6d47ecfc1c6e1de8c40ef4160c88",
+    ".local/backend/engineering/parallel_control/store.py": "9743e6fdb906616ebf74cef9fde90418c9b99b0cf0b4f10d723eef32f407f462",
+    ".local/backend/engineering/parallel_control/target_guard.py": "42970ef40f25897902eb1fe619d8eeae0e927ad253fb77ec25ba6cd4ec7fa8f5",
+    "server/features/workshop_deliver/feature.py": "5898de0fe439d84952e2508e24730c2725d49e41412fd0693921ee6354c85af1",
+    "web/shared/workshop/artifacts.js": "e02bdd503402d49139a8890f1b089fb364003b2bc1aeec3982503d99498b094f",
+    "tests/features/workshop_deliver/test_contract.py": "ffe5bc613168701c0d6dba75f2dd48b0e2ff2060d5029b132bdd339650b2203e",
+    ".local/backend/tests/ui26/workshop_deliver/test_delivery.py": "932c7ae5f0e3ec75d5363a482062759ded655972525dec1c4489f575d064e645",
+    "tests/features/workshop_deliver/attempt2/browser_git_host.py": "370814eff6a9ff78236ba8bcd22c99da3589e4dfac4120982fba8afb8be6dac4",
+    "tests/features/workshop_deliver/attempt2/browser_git_check.mjs": "7147e40e7d87dedd7468bb14b521238f57ee84142ac88e580709c225718a777f"
+  },
+  "i0_dependencies": {
+    "/home/mimi/Documents/Codex/ui26/I0/index.html": "8a4c4d8310c7eea75835213524fc9cc09f5b89969b66a0351efd06b82814b828",
+    "/home/mimi/Documents/Codex/ui26/I0/web/shared/http.js": "d651386ddc7b8324fcda10c3d1ed1ebf68de7c4e5f32cdcf9c964798dd72bcc2",
+    "/home/mimi/Documents/Codex/ui26/I0/web/shell/main.js": "d534e9424f22c0b206a6109846ac1e6db58d878d5e3e056e61ffff09ab9b0959",
+    "/home/mimi/Documents/Codex/ui26/I0/web/shell/runtime.js": "ebafc1548138be5c7f2a86b623e59b5dce80edc80fdaaad606abe4bd94d20760",
+    "/home/mimi/Documents/Codex/ui26/I0/web/shell/prototype.js": "f0e7cdf08e3155b377e5c9043ee702b0068a935ab19ba71c4009e3ddcf9cdcf7",
+    "/home/mimi/Documents/Codex/ui26/I0/web/shell/action-map.js": "63aa19623197161f0c36657b4a9f399dca9b971f81ead680350abaaa1e7a6be3",
+    "/home/mimi/Documents/Codex/ui26/I0/web/shared/ui/events.js": "977d7d3304447aefd678e3b5a173b5ebcfd99fc206a25f946b5439da900984a2",
+    "/home/mimi/Documents/Codex/ui26/I0/web/styles/base.css": "aa8bfbc3e3f296a65122227eb6e64253d01108b027d98f473a0a4fde81e3d279",
+    "/home/mimi/Documents/Codex/ui26/I0/server/app.py": "38d774c8fbdc80fff2ea25e6ca05faf19c87caeb740c4cfdfa4f0bf50aeb7573"
+  }
+}

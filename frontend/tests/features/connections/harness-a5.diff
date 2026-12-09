@@ -1,0 +1,346 @@
+--- a/tests/features/connections/stage_cross_uid_linux_a4.sh
++++ b/tests/features/connections/stage_cross_uid_linux_a4.sh
+@@ -1,5 +1,7 @@
+ #!/usr/bin/env bash
+ # C0 ONLY, on an isolated Linux host, using existing service accounts/groups.
++# Optional HERMES_UNIT + CORE_UNIT copy verified current runtime groups, including
++# systemd SupplementaryGroups; expected User/Group must match /proc credentials.
+ # This script never modifies accounts, groups, services or production paths.
+ set -euo pipefail
+ : "${HERMES_USER:?set existing native Hermes service user}"
+@@ -7,23 +9,28 @@
+ : "${STOP_FILE:?set C0 absolute STOP_REQUESTED path}"
+ SHARED_GROUP=assisthub-notify
+ PYTHON=${PYTHON:-/usr/bin/python3}
++HERMES_GROUP=${HERMES_GROUP:-$(id -gn "$HERMES_USER")}
++CORE_GROUP=${CORE_GROUP:-$(id -gn "$CORE_USER")}
+ [[ $(uname -s) == Linux && $(id -u) == 0 ]]
+ [[ $STOP_FILE = /* && ! -e $STOP_FILE ]]
+ script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+ bridge_path="$script_dir/../../../.local/backend/deploy/hermes/ui26_connections_bridge.py"
+-"$PYTHON" - "$HERMES_USER" "$CORE_USER" "$SHARED_GROUP" <<'PY'
+-import grp, os, pwd, sys
+-assert sys.version_info >= (3, 11)
+-a, b = [pwd.getpwnam(x) for x in sys.argv[1:3]]
+-gid = grp.getgrnam(sys.argv[3]).gr_gid
+-assert a.pw_uid > 0 and b.pw_uid > 0 and a.pw_uid != b.pw_uid and gid > 0
+-for user in (a, b):
+-    assert gid in os.getgrouplist(user.pw_name, user.pw_gid), 'existing shared membership required'
+-PY
++"$PYTHON" -c 'import sys; assert sys.version_info >= (3, 11)'
++identity_args=(--hermes-user "$HERMES_USER" --core-user "$CORE_USER"
++  --hermes-group "$HERMES_GROUP" --core-group "$CORE_GROUP" --group "$SHARED_GROUP")
++if [[ -n ${HERMES_UNIT:-} || -n ${CORE_UNIT:-} ]]; then
++  : "${HERMES_UNIT:?select both existing units}"
++  : "${CORE_UNIT:?select both existing units}"
++  identity_args+=(--hermes-unit "$HERMES_UNIT" --core-unit "$CORE_UNIT")
++fi
++# Read-only preflight before even allocating a fresh isolated staging directory.
++PYTHONDONTWRITEBYTECODE=1 "$PYTHON" "$script_dir/verify_cross_uid_linux_a4.py" \
++  --stage /tmp/u07-a5-preflight-not-created --bridge "$bridge_path" \
++  "${identity_args[@]}" --stop-file "$STOP_FILE" --check-identities
+ stage=$(mktemp -d /tmp/u07-a4.XXXXXX)
+ # Only fresh, explicitly named isolated paths are chmod/chown'd by these installs.
+ chmod 0711 "$stage"
+-install -d -o "$HERMES_USER" -g "$(id -gn "$HERMES_USER")" -m 0700 "$stage/config"
++install -d -o "$HERMES_USER" -g "$HERMES_GROUP" -m 0700 "$stage/config"
+ install -d -o "$HERMES_USER" -g "$SHARED_GROUP" -m 2710 "$stage/ipc"
+ install -d -o root -g root -m 0555 "$stage/tools"
+ install -o root -g root -m 0444 "$bridge_path" "$stage/tools/bridge.py"
+@@ -40,10 +47,9 @@
+ with os.fdopen(fd, 'w') as stream:
+     json.dump(config, stream)
+ PY
+-install -o "$HERMES_USER" -g "$(id -gn "$HERMES_USER")" -m 0600 "$stage/bridge.pending.json" "$stage/config/bridge.json"
++install -o "$HERMES_USER" -g "$HERMES_GROUP" -m 0600 "$stage/bridge.pending.json" "$stage/config/bridge.json"
+ rm -- "$stage/bridge.pending.json"
+ printf 'Isolated staging path (preserved): %s\n' "$stage"
+ [[ ! -e $STOP_FILE ]]
+ PYTHONDONTWRITEBYTECODE=1 "$PYTHON" "$stage/tools/proof.py" --stage "$stage" \
+-  --bridge "$stage/tools/bridge.py" --hermes-user "$HERMES_USER" \
+-  --core-user "$CORE_USER" --group "$SHARED_GROUP" --stop-file "$STOP_FILE"
++  --bridge "$stage/tools/bridge.py" "${identity_args[@]}" --stop-file "$STOP_FILE"
+--- a/tests/features/connections/verify_cross_uid_linux_a4.py
++++ b/tests/features/connections/verify_cross_uid_linux_a4.py
+@@ -15,12 +15,131 @@
+ import os
+ from pathlib import Path
+ import pwd
++import re
+ import socket
+ import stat
+ import subprocess
+ import sys
+ import time
+ from types import ModuleType, SimpleNamespace
++
++
++class IdentityError(RuntimeError):
++    """Fail closed on invalid, changing or mismatched runtime metadata."""
++
++
++def require(condition, message):
++    if not condition:
++        raise IdentityError(message)
++
++
++UNIT_FIELDS = ('Id', 'LoadState', 'ActiveState', 'MainPID', 'User', 'Group',
++               'SupplementaryGroups')
++
++
++def unit_metadata(unit):
++    # A single explicitly named service, never a pattern or a systemctl verb.
++    require(isinstance(unit, str) and re.fullmatch(r'[A-Za-z0-9_:@.\\-]+\.service', unit)
++            and not unit.startswith(('-', '.')), 'explicit .service unit name required')
++    result = subprocess.run(['systemctl', 'show', '--no-pager', '--all',
++        '--property=' + ','.join(UNIT_FIELDS), '--', unit],
++        check=True, capture_output=True, text=True, timeout=10)
++    values = {}
++    for line in result.stdout.splitlines():
++        key, sep, value = line.partition('=')
++        require(sep and key in UNIT_FIELDS and key not in values,
++                'malformed/duplicate systemctl identity property')
++        values[key] = value
++    require(set(values) == set(UNIT_FIELDS), 'incomplete systemctl identity properties')
++    return values
++
++
++def proc_starttime(pid):
++    text = (Path('/proc') / str(pid) / 'stat').read_text()
++    prefix, sep, tail = text.rpartition(') ')
++    require(sep and prefix.partition(' (')[0] == str(pid), 'invalid /proc stat PID')
++    fields = tail.split()
++    require(len(fields) >= 20 and fields[19].isdecimal() and int(fields[19]) > 0,
++            'invalid /proc starttime')
++    return int(fields[19])  # Field 22; comm can itself contain spaces/parentheses.
++
++
++def proc_identity(pid):
++    wanted, values = {'Pid', 'Uid', 'Gid', 'Groups'}, {}
++    for line in (Path('/proc') / str(pid) / 'status').read_text().splitlines():
++        key, sep, value = line.partition(':')
++        if key in wanted:
++            require(sep and key not in values, 'duplicate /proc identity field')
++            parts = value.split()
++            require(all(p.isdecimal() for p in parts), 'invalid /proc identity number')
++            values[key] = [int(p) for p in parts]
++    require(set(values) == wanted and values['Pid'] == [pid], 'incomplete/mismatched /proc PID')
++    return dict(uids=values['Uid'], gids=values['Gid'], groups=values['Groups'])
++
++
++def service_identity(unit, user, gid, shared_gid):
++    before = unit_metadata(unit)
++    require(before['Id'] == unit and before['LoadState'] == 'loaded'
++            and before['ActiveState'] == 'active', 'selected service is not loaded/active or exact Id')
++    require(before['User'] in (user.pw_name, str(user.pw_uid)), 'service User differs from expected User')
++    configured_group = before['Group']
++    actual_gid = (int(configured_group) if configured_group.isdecimal() else
++                  grp.getgrnam(configured_group).gr_gid) if configured_group else user.pw_gid
++    require(actual_gid == gid, 'service Group differs from expected Group')
++    require(before['MainPID'].isdecimal() and int(before['MainPID']) > 1,
++            'selected service has no valid MainPID')
++    pid = int(before['MainPID'])
++    start = proc_starttime(pid)
++    identity = proc_identity(pid)
++    after = unit_metadata(unit)
++    final_identity = proc_identity(pid)
++    end = proc_starttime(pid)
++    require(start == end and before == after and identity == final_identity,
++            'service process identity changed during snapshot')
++    require(identity['uids'] == [user.pw_uid]*4, '/proc Uid differs from expected service User')
++    require(identity['gids'] == [gid]*4, '/proc Gid differs from expected service Group')
++    groups = identity['groups']
++    require(all(type(g) is int and g >= 0 for g in groups) and len(groups) == len(set(groups)),
++            'invalid /proc supplementary Groups')
++    require(shared_gid in {*groups, gid}, 'shared group missing from actual runtime process')
++    return dict(unit=unit, main_pid=pid, starttime_ticks=start, uid=user.pw_uid, gid=gid,
++                groups=sorted(groups), metadata=before)
++
++
++def identity_plan(args):
++    require(bool(args.hermes_unit) == bool(args.core_unit), 'select BOTH HERMES_UNIT and CORE_UNIT')
++    hermes, core = pwd.getpwnam(args.hermes_user), pwd.getpwnam(args.core_user)
++    shared_gid = grp.getgrnam(args.group).gr_gid
++    require(hermes.pw_uid > 0 and core.pw_uid > 0 and hermes.pw_uid != core.pw_uid
++            and shared_gid > 0, 'distinct existing non-root UIDs and existing shared GID required')
++    plan = dict(source='systemd-runtime' if args.hermes_unit else 'account', shared_gid=shared_gid,
++                selection={key: getattr(args, key) for key in
++                    ('hermes_user', 'core_user', 'group', 'hermes_group', 'core_group',
++                     'hermes_unit', 'core_unit')})
++    for role, user in [('hermes', hermes), ('core', core)]:
++        group = getattr(args, role + '_group')
++        gid = (int(group) if group.isdecimal() else grp.getgrnam(group).gr_gid) if group else user.pw_gid
++        require(gid > 0, 'expected service Group must be non-root')
++        unit = getattr(args, role + '_unit')
++        if unit:
++            plan[role] = service_identity(unit, user, gid, shared_gid)
++        else:
++            require(gid == user.pw_gid, 'account mode requires account primary Group')
++            groups = sorted(set(os.getgrouplist(user.pw_name, gid)))
++            require(shared_gid in groups, 'existing account shared group membership required')
++            plan[role] = dict(uid=user.pw_uid, gid=gid, groups=groups)
++    return plan
++
++
++def check_identities(plan):
++    current = identity_plan(SimpleNamespace(**plan['selection']))
++    require(current == plan, 'selected service/account identity changed since initial verification')
++    return current
++
++
++def child_credentials(identity):
++    # Only called with a freshly verified identity_plan; no caller privilege list.
++    return dict(user=identity['uid'], group=identity['gid'], extra_groups=identity['groups'])
+ 
+ 
+ def load_bridge(path):
+@@ -58,7 +177,7 @@
+     sys.modules['gateway.config'] = config_module
+     os.environ['UI26_CONNECTIONS_BRIDGE_CONFIG'] = str(args.stage / 'config/bridge.json')
+     await bridge.start_from_config(runner)
+-    print(json.dumps(dict(ready=True, uid=os.getuid(), groups=os.getgroups(),
++    print(json.dumps(dict(ready=True, uid=os.getuid(), gid=os.getgid(), groups=os.getgroups(),
+         allowed_peer_uids=sorted(runner._ui26_connections_bridge.allowed_peer_uids))), flush=True)
+     try:
+         # Root coordinator's stdin pipe controls shutdown; no public stop endpoint.
+@@ -86,7 +205,7 @@
+             assert response['observation']['healthy'] is False
+         assert client.call('connect')['healthy'] is True
+         assert client.call('disconnect')['healthy'] is False
+-        print(json.dumps(dict(status='PASS', uid=os.getuid(), peer_uid=actual,
++        print(json.dumps(dict(status='PASS', uid=os.getuid(), gid=os.getgid(), peer_uid=actual,
+                              kernel='SO_PEERCRED', groups=os.getgroups())))
+     else:
+         # Hermes' own UID can reach its socket and shares the group, yet it is
+@@ -103,7 +222,7 @@
+                 selector='isolated', profile='isolated', bot_id='isolated-bot')).encode()+b'\n')
+             response = json.loads(sock.recv(4096))
+             assert response['error']['code'] == 'wecom_bridge_peer_denied'
+-        print(json.dumps(dict(status='PASS', uid=os.getuid(), groups=os.getgroups(),
++        print(json.dumps(dict(status='PASS', uid=os.getuid(), gid=os.getgid(), groups=os.getgroups(),
+                              rejected='wecom_bridge_peer_denied', forged_uid=args.core_uid)))
+ 
+ 
+@@ -114,6 +233,11 @@
+     p.add_argument('--hermes-user', required=True)
+     p.add_argument('--core-user', required=True)
+     p.add_argument('--group', default='assisthub-notify')
++    p.add_argument('--hermes-unit')
++    p.add_argument('--core-unit')
++    p.add_argument('--hermes-group', help='expected primary Group; default account primary GID')
++    p.add_argument('--core-group', help='expected primary Group; default account primary GID')
++    p.add_argument('--check-identities', action='store_true', help='read-only preflight, no staging/children')
+     p.add_argument('--role', choices=['server', 'allowed', 'denied'])
+     p.add_argument('--stop-file', type=Path, default=Path.home() / '.control-plane/failover/STOP_REQUESTED')
+     args = p.parse_args()
+@@ -122,16 +246,28 @@
+     hermes, core = pwd.getpwnam(args.hermes_user), pwd.getpwnam(args.core_user)
+     args.hermes_uid, args.core_uid = hermes.pw_uid, core.pw_uid
+     args.group_gid = grp.getgrnam(args.group).gr_gid
+-    assert hermes.pw_uid > 0 and core.pw_uid > 0 and hermes.pw_uid != core.pw_uid
+-    assert args.group_gid > 0
+-    for user in (hermes, core):
+-        assert args.group_gid in os.getgrouplist(user.pw_name, user.pw_gid), 'existing group membership required'
++    require(hermes.pw_uid > 0 and core.pw_uid > 0 and hermes.pw_uid != core.pw_uid,
++            'distinct non-root service UIDs required')
+     if args.role:
++        # A demoted child uses its actual inherited groups, never NSS initgroups.
++        require(not args.hermes_unit and not args.core_unit and not args.check_identities,
++                'runtime metadata is read only by the root coordinator')
++        user = core if args.role == 'allowed' else hermes
++        group = args.core_group if args.role == 'allowed' else args.hermes_group
++        gid = int(group) if group else user.pw_gid
++        require(os.getresuid() == (user.pw_uid,)*3 and os.getresgid() == (gid,)*3,
++                'isolated child did not drop to expected non-root identity')
++        require(args.group_gid in {*os.getgroups(), os.getgid()}, 'child missing shared group')
+         child(args)
+         return 0
+     if args.stop_file.exists():
+         raise SystemExit('STOP_REQUESTED')
+     assert os.getuid() == 0, 'C0 must run coordinator as root solely for existing-UID subprocesses'
++    identities = identity_plan(args)
++    check_identities(identities)
++    if args.check_identities:
++        print(json.dumps(identities, sort_keys=True))
++        return 0
+     assert args.stage.is_absolute() and args.stage.resolve() == args.stage
+     assert args.bridge.is_absolute() and args.bridge.resolve() == args.bridge
+     policy(args.stage, 0, 0o711)
+@@ -147,21 +283,24 @@
+     assert json.loads((args.stage / 'config/bridge.json').read_text()) == expected
+     base = [sys.executable, str(Path(__file__).resolve()), '--stage', str(args.stage),
+         '--bridge', str(args.bridge), '--hermes-user', args.hermes_user,
+-        '--core-user', args.core_user, '--group', args.group]
+-    def demote(user):
+-        def apply():
+-            os.initgroups(user.pw_name, user.pw_gid)
+-            os.setgid(user.pw_gid)
+-            os.setuid(user.pw_uid)
+-        return apply
++        '--core-user', args.core_user, '--group', args.group,
++        '--hermes-group', str(identities['hermes']['gid']),
++        '--core-group', str(identities['core']['gid'])]
+     processes, runs = [], []
++    identity_checks = []
++    def identity_check(label):
++        if args.stop_file.exists():
++            raise RuntimeError('STOP_REQUESTED')
++        check_identities(identities)
++        identity_checks.append(label)
+     server = None
+     inputs = {str(p): hashlib.sha256(p.read_bytes()).hexdigest()
+               for p in (Path(__file__).resolve(), args.bridge, args.stage / 'config/bridge.json')}
+     try:
+         with (evidence / 'server.log').open('w') as log:
++            identity_check('before-server')
+             server_cmd = base + ['--role', 'server']
+-            server = subprocess.Popen(server_cmd, preexec_fn=demote(hermes), stdin=subprocess.PIPE,
++            server = subprocess.Popen(server_cmd, **child_credentials(identities['hermes']), stdin=subprocess.PIPE,
+                 stdout=log, stderr=subprocess.STDOUT, env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'})
+             processes.append(server)
+             for _ in range(200):
+@@ -172,19 +311,32 @@
+             else:
+                 raise AssertionError('server startup timed out')
+             policy(args.stage / 'ipc/bridge.sock', hermes.pw_uid, 0o660, args.group_gid)
+-            for role, user in [('allowed', core), ('denied', hermes)]:
+-                if args.stop_file.exists(): raise RuntimeError('STOP_REQUESTED')
++            identity_check('after-server-start')
++            for role, user, source in [('allowed', core, 'core'), ('denied', hermes, 'hermes')]:
++                identity_check('before-' + role)
+                 cmd = base + ['--role', role]
+-                result = subprocess.run(cmd, preexec_fn=demote(user), capture_output=True, text=True,
++                result = subprocess.run(cmd, **child_credentials(identities[source]), capture_output=True, text=True,
+                     timeout=20, env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'})
+                 (evidence / (role + '.log')).write_text(result.stdout + result.stderr)
+                 runs.append(dict(command=cmd, uid=user.pw_uid, exit=result.returncode))
+                 assert result.returncode == 0, role + ' failed; inspect log'
++                observed = json.loads(result.stdout)
++                require(observed['uid'] == identities[source]['uid']
++                        and observed['gid'] == identities[source]['gid']
++                        and sorted(observed['groups']) == identities[source]['groups'],
++                        'child actual credentials differ from verified identity')
++                identity_check('after-' + role)
+             server.stdin.write(b'x'); server.stdin.flush(); server.stdin.close()
+             server.wait(timeout=10)
+             runs.append(dict(command=server_cmd, uid=hermes.pw_uid, exit=server.returncode))
+             assert server.returncode == 0
++            observed = json.loads((evidence / 'server.log').read_text().splitlines()[0])
++            require(observed['uid'] == identities['hermes']['uid']
++                    and observed['gid'] == identities['hermes']['gid']
++                    and sorted(observed['groups']) == identities['hermes']['groups'],
++                    'server actual credentials differ from verified identity')
+             assert not (args.stage / 'ipc/bridge.sock').exists(), 'shutdown did not unlink own endpoint'
++        identity_check('after-server-stop')
+         assert inputs == {p: hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in inputs}
+         status = 'PASS'
+     except BaseException:
+@@ -201,6 +353,8 @@
+             evidence_level='actual Linux cross-UID protocol/config; fixture native adapter; no provider effects',
+             kernel='SO_PEERCRED', hermes_uid=hermes.pw_uid, core_uid=core.pw_uid,
+             shared_gid=args.group_gid, input_sha256=inputs, runs=runs,
++            identity_source=identities['source'], verified_identities=identities,
++            identity_checks=identity_checks,
+             not_run=['full native lifecycle on selected host', 'I0 full candidate', 'production', 'real external sends']), indent=2)+'\n')
+     print(str(evidence / 'receipt.json'))
+     return 0

@@ -1,0 +1,795 @@
+{
+  "providers": [
+    {
+      "provider_id": "ctrip",
+      "source_group": "ctrip",
+      "kind": "ota",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "blocked",
+      "last_live_probe_at": "2026-09-27T12:58:45.920440+00:00",
+      "last_success_at": null,
+      "known_limitations": [
+        "HTTP432 whaleguard",
+        "search_adapter_not_implemented"
+      ],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T12:58:45.920440+00:00",
+        "http_status": 432,
+        "title": ""
+      },
+      "implementation_status": "not_implemented"
+    },
+    {
+      "provider_id": "fliggy",
+      "source_group": "fliggy",
+      "kind": "ota",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "blocked",
+      "last_live_probe_at": "2026-09-27T12:59:21.052683+00:00",
+      "last_success_at": null,
+      "known_limitations": [
+        "normal search redirected to login",
+        "search_adapter_not_implemented"
+      ],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T12:59:21.052683+00:00",
+        "http_status": 200,
+        "title": "登录"
+      },
+      "implementation_status": "not_implemented"
+    },
+    {
+      "provider_id": "qunar",
+      "source_group": "qunar",
+      "kind": "ota",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "blocked",
+      "last_live_probe_at": "2026-09-27T12:59:06.934241+00:00",
+      "last_success_at": null,
+      "known_limitations": [
+        "ret=false code=-1 bstatus=1999, not no_inventory",
+        "search_adapter_not_implemented"
+      ],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T12:59:06.934241+00:00",
+        "http_status": 200,
+        "title": "去哪儿网机票服务"
+      },
+      "implementation_status": "not_implemented"
+    },
+    {
+      "provider_id": "tongcheng",
+      "source_group": "tongcheng",
+      "kind": "ota",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "live_validated",
+      "last_live_probe_at": "2026-09-27T13:29:01.032037+00:00",
+      "last_success_at": "2026-09-27T13:29:01.032037+00:00",
+      "known_limitations": [
+        "search_only_seller_taxes_baggage_unknown",
+        "single_adult_domestic_one_way_only",
+        "fare_details_require_login"
+      ],
+      "supports_search": true,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T12:58:55.680611+00:00",
+        "http_status": 200,
+        "title": "深圳 - 北京"
+      },
+      "validated_scope": {
+        "stage": "search",
+        "route": [
+          "SZX",
+          "PEK"
+        ],
+        "date": "2026-10-16",
+        "adults": 1,
+        "market": "CN",
+        "currency": "CNY",
+        "socket_probe_at": "2026-09-27T13:29:01.032037+00:00",
+        "taxes_seller_unknown": true
+      },
+      "implementation_status": "implemented"
+    },
+    {
+      "provider_id": "tuniu",
+      "source_group": "tuniu",
+      "kind": "ota",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "blocked",
+      "last_live_probe_at": "2026-09-27T13:01:32.949857+00:00",
+      "last_success_at": null,
+      "known_limitations": [
+        "dated route search HTTP500",
+        "search_adapter_not_implemented"
+      ],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T13:01:32.949857+00:00",
+        "http_status": 500,
+        "title": ""
+      },
+      "implementation_status": "not_implemented"
+    },
+    {
+      "provider_id": "trip_com",
+      "source_group": "trip_com",
+      "kind": "ota",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "blocked",
+      "last_live_probe_at": "2026-09-27T14:15:42.591522+00:00",
+      "last_success_at": null,
+      "known_limitations": [
+        "dated_search_http_432_whaleguard",
+        "search_adapter_not_implemented"
+      ],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T14:15:42.591522+00:00",
+        "stage": "dated_search",
+        "route": [
+          "HKG",
+          "ICN"
+        ],
+        "departure_date": "2026-10-16",
+        "adults": 1,
+        "cabin": "economy",
+        "status": "challenge_required",
+        "reason": "dated_search_http_432_whaleguard",
+        "result_path": "/flights/showfarefirst",
+        "http_status": 432
+      },
+      "implementation_status": "not_implemented"
+    },
+    {
+      "provider_id": "expedia",
+      "source_group": "expedia",
+      "kind": "ota",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "blocked",
+      "last_live_probe_at": "2026-09-27T13:01:47.767620+00:00",
+      "last_success_at": null,
+      "known_limitations": [
+        "HTTP429 Bot or Not challenge",
+        "search_adapter_not_implemented"
+      ],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T13:01:47.767620+00:00",
+        "http_status": 429,
+        "title": "Bot or Not?"
+      },
+      "implementation_status": "not_implemented"
+    },
+    {
+      "provider_id": "booking",
+      "source_group": "booking",
+      "kind": "ota",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "blocked",
+      "last_live_probe_at": "2026-09-27T14:16:19.422834+00:00",
+      "last_success_at": null,
+      "known_limitations": [
+        "dated_search_api_http_403_not_no_inventory",
+        "search_adapter_not_implemented"
+      ],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T14:16:19.422834+00:00",
+        "stage": "dated_search",
+        "route": [
+          "HKG",
+          "ICN"
+        ],
+        "departure_date": "2026-10-16",
+        "adults": 1,
+        "cabin": "economy",
+        "status": "access_unavailable",
+        "reason": "dated_search_api_http_403_not_no_inventory",
+        "result_path": "/flights/HKG.AIRPORT-ICN.AIRPORT/",
+        "search_endpoint_statuses": [
+          {
+            "path": "/api/flights/",
+            "status": 403
+          },
+          {
+            "path": "/api/search/min-price/",
+            "status": 403
+          }
+        ]
+      },
+      "implementation_status": "not_implemented"
+    },
+    {
+      "provider_id": "agoda",
+      "source_group": "agoda",
+      "kind": "ota",
+      "markets": [
+        "unknown"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "live_validated",
+      "last_live_probe_at": "2026-09-27T14:56:26.848323+00:00",
+      "last_success_at": "2026-09-27T14:56:26.848323+00:00",
+      "known_limitations": [
+        "search_single_adult_one_way_economy_web_only",
+        "supplier_quote_single_adult_direct_economy_requires_bound_fare_basis",
+        "observed_currency_preserved_market_unverified",
+        "display_discount_and_mandatory_payment_fees_unconfirmed",
+        "first_response_page_only_more_inventory_unqueried",
+        "exact_airport_filter_required",
+        "search_terms_partial_supplier_details_read_only",
+        "passenger_details_required_before_payment_no_checkout_or_order",
+        "session_booking_url_not_exported_search_fallback_only"
+      ],
+      "supports_search": true,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": true,
+      "supports_fare_rules": true,
+      "supports_seller_quote": true,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T14:20:47.619542+00:00",
+        "stage": "dated_search",
+        "http_status": 200,
+        "route": "HKG-ICN",
+        "departure_date": "2026-10-16",
+        "adults": 1,
+        "cabin": "economy",
+        "raw_first_page_rows": 20,
+        "product_adapter_live_validation": "passed"
+      },
+      "implementation_status": "implemented",
+      "validated_scope": {
+        "stage": "search",
+        "route": [
+          "HKG",
+          "ICN"
+        ],
+        "date": "2026-10-16",
+        "adults": 1,
+        "cabin": "economy",
+        "channel": "web",
+        "market": "unknown",
+        "currency": "HKD",
+        "max_stops": 2,
+        "offers": 11,
+        "partial_amounts_only": true,
+        "first_response_page_only": true,
+        "seller_quote_validated": false
+      },
+      "validated_quote_scope": {
+        "stage": "supplier_quote",
+        "observed_at": "2026-09-27T14:56:26.848323+00:00",
+        "route": [
+          "HKG",
+          "ICN"
+        ],
+        "date": "2026-10-16",
+        "flight": "CX426",
+        "fare_basis": [
+          "LR21WKAO"
+        ],
+        "fare_brand": "Economy Light",
+        "adults": 1,
+        "currency": "HKD",
+        "market": "unknown",
+        "eligibility": "unknown",
+        "core_versions": [
+          1,
+          2
+        ],
+        "checkout_validated": false,
+        "order_created": false
+      }
+    },
+    {
+      "provider_id": "traveloka",
+      "source_group": "traveloka",
+      "kind": "ota",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "blocked",
+      "last_live_probe_at": "2026-09-27T13:02:09.362792+00:00",
+      "last_success_at": null,
+      "known_limitations": [
+        "HTTP403",
+        "search_adapter_not_implemented"
+      ],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T13:02:09.362792+00:00",
+        "http_status": 403,
+        "title": "traveloka.com"
+      },
+      "implementation_status": "not_implemented"
+    },
+    {
+      "provider_id": "kiwi",
+      "source_group": "kiwi",
+      "kind": "ota",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "blocked",
+      "last_live_probe_at": "2026-09-27T13:02:15.022920+00:00",
+      "last_success_at": null,
+      "known_limitations": [
+        "navigation Error",
+        "search_adapter_not_implemented"
+      ],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T13:02:15.022920+00:00",
+        "error_type": "Error"
+      },
+      "implementation_status": "not_implemented"
+    },
+    {
+      "provider_id": "edreams",
+      "source_group": "edreams",
+      "kind": "ota",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "access_check",
+      "last_live_probe_at": "2026-09-27T14:31:51.724529+00:00",
+      "last_success_at": null,
+      "known_limitations": [
+        "dated_search_submitted_result_page_blank_no_structured_quotes",
+        "search_adapter_not_implemented"
+      ],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T14:31:51.724529+00:00",
+        "stage": "dated_search",
+        "route": [
+          "HKG",
+          "ICN"
+        ],
+        "departure_date": "2026-10-16",
+        "adults": 1,
+        "cabin": "economy",
+        "status": "parser_unknown",
+        "reason": "dated_search_submitted_result_page_blank_no_structured_quotes",
+        "result_path": "/travel/"
+      },
+      "implementation_status": "not_implemented"
+    },
+    {
+      "provider_id": "opodo",
+      "source_group": "opodo",
+      "kind": "ota",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "access_check",
+      "last_live_probe_at": "2026-09-27T14:37:37.198526+00:00",
+      "last_success_at": null,
+      "known_limitations": [
+        "dated_search_submitted_result_page_blank_no_structured_quotes",
+        "search_adapter_not_implemented"
+      ],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T14:37:37.198526+00:00",
+        "stage": "dated_search",
+        "route": [
+          "HKG",
+          "ICN"
+        ],
+        "departure_date": "2026-10-16",
+        "adults": 1,
+        "cabin": "economy",
+        "status": "parser_unknown",
+        "reason": "dated_search_submitted_result_page_blank_no_structured_quotes",
+        "result_path": "/travel/"
+      },
+      "implementation_status": "not_implemented"
+    },
+    {
+      "provider_id": "google_flights",
+      "source_group": "google_flights",
+      "kind": "aggregator",
+      "markets": [
+        "CN",
+        "US"
+      ],
+      "access_mode": "public_http",
+      "dependency": "flights @ git+https://github.com/punitarani/fli.git@881aee5ff4321e81ea2157cb44be94ce6a21dc1b",
+      "access_requirements": [],
+      "lifecycle": "live_validated",
+      "last_live_probe_at": "2026-09-27T13:28:54.550493+00:00",
+      "last_success_at": "2026-09-27T13:28:54.550493+00:00",
+      "known_limitations": [
+        "search_only_seller_taxes_baggage_unknown",
+        "inconsistent_bundle_total_conditional",
+        "children_may_be_omitted",
+        "booking_options_unavailable"
+      ],
+      "supports_search": true,
+      "supports_flexible_dates": false,
+      "supports_round_trip": true,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T12:58:42.082696+00:00",
+        "status": "search_returned"
+      },
+      "validated_scope": {
+        "stage": "search",
+        "route": [
+          "SZX",
+          "PEK"
+        ],
+        "date": "2026-10-16",
+        "adults": 1,
+        "market": "CN",
+        "currency": "CNY",
+        "socket_probe_at": "2026-09-27T13:28:54.550493+00:00",
+        "taxes_seller_unknown": true,
+        "additional_adapter_queries": [
+          "HKG-ICN roundtrip 2026-10-16/23 2 adults",
+          "JFK-LHR 2026-10-16 1 adult"
+        ]
+      },
+      "implementation_status": "implemented"
+    },
+    {
+      "provider_id": "skyscanner",
+      "source_group": "skyscanner",
+      "kind": "aggregator",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "blocked",
+      "last_live_probe_at": "2026-09-27T13:02:41.591887+00:00",
+      "last_success_at": null,
+      "known_limitations": [
+        "Are you a person or a robot challenge",
+        "search_adapter_not_implemented"
+      ],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T13:02:41.591887+00:00",
+        "http_status": 200,
+        "title": "Skyscanner"
+      },
+      "implementation_status": "not_implemented"
+    },
+    {
+      "provider_id": "kayak",
+      "source_group": "kayak",
+      "kind": "aggregator",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "blocked",
+      "last_live_probe_at": "2026-09-27T14:38:01.737839+00:00",
+      "last_success_at": null,
+      "known_limitations": [
+        "dated_search_redirected_to_explicit_bot_rejection",
+        "search_adapter_not_implemented"
+      ],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T14:38:01.737839+00:00",
+        "stage": "dated_search",
+        "route": [
+          "HKG",
+          "ICN"
+        ],
+        "departure_date": "2026-10-16",
+        "adults": 1,
+        "cabin": "economy",
+        "status": "challenge_required",
+        "reason": "dated_search_redirected_to_explicit_bot_rejection",
+        "result_path": "/help/bots.html"
+      },
+      "implementation_status": "not_implemented"
+    },
+    {
+      "provider_id": "airline_direct",
+      "source_group": "airline_direct",
+      "kind": "airline",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [
+        "per_airline_host_template_parser_registration"
+      ],
+      "lifecycle": "access_check",
+      "last_live_probe_at": null,
+      "last_success_at": null,
+      "known_limitations": [
+        "CX_TG_entry_access_failed_no_dated_search",
+        "no_usable_direct_parser_or_search_template_observed",
+        "other_airlines_not_investigated_not_claimed_blocked"
+      ],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "implementation_status": "not_implemented",
+      "registered_airlines": [
+        {
+          "airline": "CX",
+          "host": "www.cathaypacific.com",
+          "entry_url": "https://www.cathaypacific.com/cx/en_HK.html",
+          "search_template": null,
+          "parser": null,
+          "implementation_status": "not_implemented",
+          "candidate_source": "agoda_HKG_ICN_2026-10-16_actual_results",
+          "public_probe": {
+            "observed_at": "2026-09-27T14:47:52.177547+00:00",
+            "stage": "entry_access",
+            "status": "access_unavailable",
+            "reason": "ERR_HTTP2_PROTOCOL_ERROR",
+            "http_status": null,
+            "dated_search_submitted": false
+          },
+          "candidate_flights": [
+            "CX426"
+          ]
+        },
+        {
+          "airline": "TG",
+          "host": "www.thaiairways.com",
+          "entry_url": "https://www.thaiairways.com/",
+          "search_template": null,
+          "parser": null,
+          "implementation_status": "not_implemented",
+          "candidate_source": "agoda_HKG_ICN_2026-10-16_actual_results",
+          "public_probe": {
+            "observed_at": "2026-09-27T14:48:23.075136+00:00",
+            "stage": "entry_access",
+            "status": "access_unavailable",
+            "reason": "HTTP_403_under_maintenance",
+            "http_status": 403,
+            "dated_search_submitted": false
+          },
+          "candidate_flights": [
+            "TG639",
+            "TG658"
+          ]
+        }
+      ]
+    },
+    {
+      "provider_id": "duffel",
+      "source_group": "duffel",
+      "kind": "supplier",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "commercial_api",
+      "dependency": null,
+      "access_requirements": [
+        "production_credentials",
+        "fee_authorization"
+      ],
+      "lifecycle": "planned",
+      "last_live_probe_at": null,
+      "last_success_at": null,
+      "known_limitations": [],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "implementation_status": "not_implemented"
+    }
+  ]
+}

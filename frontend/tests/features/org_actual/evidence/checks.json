@@ -1,0 +1,71 @@
+[
+  {
+    "status": "PASS",
+    "stage": "local_fixture_and_isolated_application",
+    "command": [
+      "python3.11",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      ".local/backend/core/tests",
+      "-p",
+      "test_ui26_org_actual.py",
+      "-v"
+    ],
+    "exit_status": 0,
+    "expected": "Original scoped assertions hold",
+    "actual": "undo_do_not_mutate) ... ok\ntest_request_key_replay_and_payload_binding (test_ui26_org_actual.OrgActualTests.test_request_key_replay_and_payload_binding) ... ok\ntest_run_total_and_atomic_details_never_double_count (test_ui26_org_actual.OrgActualTests.test_run_total_and_atomic_details_never_double_count) ... ok\ntest_running_snapshot_not_history_and_scalar_counter_not_fabricated (test_ui26_org_actual.OrgActualTests.test_running_snapshot_not_history_and_scalar_counter_not_fabricated) ... ok\ntest_stale_and_external_edit_never_overwritten (test_ui26_org_actual.OrgActualTests.test_stale_and_external_edit_never_overwritten) ... ok\ntest_window_dedupe_partial_coverage_and_temporary_attribution (test_ui26_org_actual.OrgActualTests.test_window_dedupe_partial_coverage_and_temporary_attribution) ... ok\n\n----------------------------------------------------------------------\nRan 17 tests in 18.612s\n\nOK\n",
+    "evidence": "tests/features/org_actual/evidence/check-1.log",
+    "suspected_class": null,
+    "reproducibility": "repeat exact command from U16",
+    "downstream_impact": [
+      "U15",
+      "I0"
+    ]
+  },
+  {
+    "status": "PASS",
+    "stage": "local_fixture_and_isolated_application",
+    "command": [
+      "python3.11",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests/features/org_actual",
+      "-p",
+      "test_*.py",
+      "-v"
+    ],
+    "exit_status": 0,
+    "expected": "Original scoped assertions hold",
+    "actual": "test_anonymous_fixture_and_missing_binding_fail_truthfully (test_adapter.AdapterTests.test_anonymous_fixture_and_missing_binding_fail_truthfully) ... ok\ntest_route_accept_refresh_undo_and_new_service_readback (test_adapter.AdapterTests.test_route_accept_refresh_undo_and_new_service_readback) ... ok\ntest_route_does_not_trust_body_identity (test_adapter.AdapterTests.test_route_does_not_trust_body_identity) ... ok\ntest_real_service_exports (test_backend.MinimumBehavior.test_real_service_exports) ... ok\n\n----------------------------------------------------------------------\nRan 4 tests in 13.159s\n\nOK\n",
+    "evidence": "tests/features/org_actual/evidence/check-2.log",
+    "suspected_class": null,
+    "reproducibility": "repeat exact command from U16",
+    "downstream_impact": [
+      "U15",
+      "I0"
+    ]
+  },
+  {
+    "status": "PASS",
+    "stage": "local_fixture_and_isolated_application",
+    "command": [
+      "node",
+      "--test",
+      "tests/features/org_actual/feature.test.mjs"
+    ],
+    "exit_status": 0,
+    "expected": "Original scoped assertions hold",
+    "actual": "✔ mount-v1 actions submit actual adapter versions and retain state until receipt (19.153083ms)\n✔ transport retry reuses key and preserves rejected local state (1.271334ms)\n✔ undo uses current server revision; conflict refreshes and never invents success (0.560584ms)\n✔ fixture sources fail closed in normal mode and remain labelled in fixture mode (1.605792ms)\n✔ current collaboration and historical overlay have separate edges and coverage labels (1.383417ms)\n✔ late read after dispose cannot restore an obsolete projection (0.412583ms)\nℹ tests 6\nℹ suites 0\nℹ pass 6\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 1003.541709\n",
+    "evidence": "tests/features/org_actual/evidence/check-3.log",
+    "suspected_class": null,
+    "reproducibility": "repeat exact command from U16",
+    "downstream_impact": [
+      "U15",
+      "I0"
+    ]
+  }
+]

@@ -1,0 +1,95 @@
+{
+  "line": 14,
+  "feature_id": "gu_actions",
+  "name": "生成式 UI 按钮、应用块与纯文降级",
+  "original_group": "必须补代码逻辑",
+  "owner": "U14 负责人",
+  "branch": "feat/ui26-u14-gu_actions",
+  "worktree": "../ui26-worktrees/u14-gu_actions",
+  "bounded_deliverable": "提取现有 Button.turn/copy、App iframe 与纯文本输出；接可信会话动作 envelope/去重；保持本地控件与 App 隔离，补真实渠道降级语义。",
+  "proposed_owned_paths": [
+    "web/features/gu_actions/",
+    "server/features/gu_actions/",
+    "tests/features/gu_actions/",
+    "contracts/genui/actions.json"
+  ],
+  "minimum_acceptance": "turn 将当前状态绑定到原 session/message/block 并只发一次普通用户回合；copy 不发消息；App 无宿主工具权限；纯文包含可理解的真实动作含义，不能用标题冒充命令。",
+  "implementation_start_condition": "以 catalog、action envelope 和 stub send 先实现；不需要等待模型稳定生成才能开发。",
+  "live_acceptance_condition": "普通会话回发及渠道适配可用；最终 gate 通过的 block 才启用动作；实际外发仍遵守既有权限/审批链。",
+  "parallel_start": true,
+  "original_index": 22,
+  "reused_ui": {
+    "objects": [
+      "THREADS",
+      "GU_H"
+    ],
+    "functions": [
+      "guDoc",
+      "guHTML",
+      "guPlain",
+      "guPlainText",
+      "guSrcHTML",
+      "send"
+    ],
+    "actions": [
+      "gu-btn",
+      "m-src",
+      "m-copy"
+    ],
+    "source": "https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html"
+  },
+  "existing_gap": "需绑定真实消息通道及保存原 markup，App 中本地事件和按钮显示不能自动获得宿主执行权限。",
+  "backend_evidence": [
+    {
+      "repo": "mor765504-gif/research-agent-v2",
+      "path": "docs/ui/workshop-panel.html",
+      "symbol": "guDoc / guPlainText / gu-btn",
+      "api": "Button.turn 普通用户消息回发；Button.copy；App sandbox allow-scripts；纯文本降级",
+      "ref": "6f53951dc4fe13293dab06bc362a692050f548e8",
+      "url": "https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html#L1667",
+      "branch": "main；workshop-panel.html 与已核验源相同",
+      "note": ""
+    },
+    {
+      "repo": "NousResearch/hermes-agent",
+      "path": "gateway/platforms/api_server.py",
+      "symbol": "_handle_session_chat / _handle_session_chat_stream",
+      "api": "POST /api/sessions/{session_id}/chat[/stream]；供 Button.turn 复用",
+      "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+      "url": "https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/platforms/api_server.py#L3311",
+      "branch": "上游固定版本",
+      "note": ""
+    }
+  ],
+  "reuse_interpretation": "按以下路径和符号复用既有能力；不表示浏览器接口已存在、宿主已绑定或已部署。",
+  "line_id": "U14",
+  "cross_feature_final_acceptance": [
+    "gu_renderer",
+    "target_role",
+    "notifications"
+  ],
+  "dependency_note": "上列是共享契约/最终联调交点，不要求先等另一条前端完成或ACCEPTED；本线可直接调用既有后端原语，并以冻结契约fixture同期开工。",
+  "lab_adapter_scope": "server/features仅写浏览器到既有/同线新增后端的适配、身份绑定和状态投影；不在lab成为新的领域状态权威。",
+  "backend_reuse_rule": "backend_evidence中“不是/不等于”条目是排除误配的邻近证据，不能当成可直接复用实现；生产复用只取其实际存在的子能力。",
+  "same_line_backend_work": {
+    "repo": "mor765504-gif/Mimi-Superagent",
+    "proposed_paths": [
+      "deploy/hermes/（动作envelope与渠道纯文适配）"
+    ],
+    "scope_note": "路径含“拟/接点”者是设计落点，需实施时按现有结构确定；仅补缺口，复用现成实现。UI源/官方Hermes不在此设计阶段改写。"
+  },
+  "required_contracts": [
+    "action envelope",
+    "state revision",
+    "普通turn/copy",
+    "App与渠道降级"
+  ],
+  "document_kind": "construction_guidance",
+  "implementation_status_at_preparation": "NOT_IMPLEMENTED_NOT_ACCEPTED",
+  "guide": "docs/worklines/U14/IMPLEMENTATION.md",
+  "start_requires": "catalog、blocks、action envelope 和 stub send 冻结后可独立开发；不等待模型 live。",
+  "integration_requires": "U13 renderer/state/gate、U01 普通发送和历史、渠道适配及本线 companion 接点可用。",
+  "acceptance_requires": "同一候选真实生成后改状态并回发下一轮；必要渠道项有真实接收证据，App 隔离和稳定性在浏览器证明。",
+  "direct_reuse_owned": [],
+  "source_precision_note": "已同步施工指导中的源符号补正；拟新增接口不是现有端点，历史分支引用不代表已合入。"
+}

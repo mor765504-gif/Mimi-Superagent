@@ -1,0 +1,99 @@
+[
+  {
+    "stage": "frontend",
+    "status": "PASS",
+    "command": [
+      "node",
+      "--test",
+      "tests/features/approval/approval.test.mjs"
+    ],
+    "cwd": "/home/mimi/Documents/Codex/ui26/U11",
+    "exit_status": 0,
+    "output": "tests/features/approval/node.txt",
+    "evidence_level": "fixture controller/renderer"
+  },
+  {
+    "stage": "adapter",
+    "status": "PASS",
+    "command": [
+      "/Library/Developer/CommandLineTools/usr/bin/python3",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests/features/approval",
+      "-p",
+      "test_*.py"
+    ],
+    "cwd": "/home/mimi/Documents/Codex/ui26/U11",
+    "exit_status": 0,
+    "output": "tests/features/approval/adapter.txt",
+    "evidence_level": "actual I0 App + U11 + protocol fixture"
+  },
+  {
+    "stage": "lifecycle",
+    "status": "PASS",
+    "command": [
+      "/Library/Developer/CommandLineTools/usr/bin/python3",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      ".local/backend/tests/ui26/approval",
+      "-p",
+      "test_*.py"
+    ],
+    "cwd": "/home/mimi/Documents/Codex/ui26/U11",
+    "exit_status": 0,
+    "output": "tests/features/approval/backend.txt",
+    "evidence_level": "isolated approval persistence + callbacks"
+  },
+  {
+    "stage": "core",
+    "status": "PASS",
+    "command": [
+      "/Library/Developer/CommandLineTools/usr/bin/python3",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      ".local/backend/core/tests",
+      "-p",
+      "test_ui26_approval.py"
+    ],
+    "cwd": "/home/mimi/Documents/Codex/ui26/U11",
+    "exit_status": 0,
+    "output": "tests/features/approval/core.txt",
+    "evidence_level": "real Core Store temporary DB"
+  },
+  {
+    "stage": "localization",
+    "status": "PASS",
+    "command": [
+      "/Library/Developer/CommandLineTools/usr/bin/python3",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "adapters/tests",
+      "-p",
+      "test_hermes_approval_patch.py"
+    ],
+    "cwd": "/home/mimi/Documents/Codex/ui26/U11/.local/backend",
+    "exit_status": 0,
+    "output": "tests/features/approval/localization.txt",
+    "evidence_level": "existing patch anchor fixtures"
+  },
+  {
+    "stage": "http",
+    "status": "PASS",
+    "command": [
+      "/Library/Developer/CommandLineTools/usr/bin/python3",
+      "tests/features/approval/http_smoke.py"
+    ],
+    "cwd": "/home/mimi/Documents/Codex/ui26/U11",
+    "exit_status": 0,
+    "output": "tests/features/approval/http.txt",
+    "evidence_level": "isolated real Core/file effect + Hermes protocol fixture"
+  }
+]

@@ -1,0 +1,264 @@
+{
+  "wire": "event: run.started\ndata: {\"user_message\": {\"role\": \"user\", \"content\": \"same\"}, \"runtime\": {}, \"session_id\": \"original\", \"run_id\": \"run_631b2ad4bb234bd8844468ba3c13f1a3\", \"seq\": 1, \"ts\": 1792971794.376566}\n\nevent: message.started\ndata: {\"message\": {\"id\": \"msg_232c7fc0becf4574943bd0b6289b5517\", \"role\": \"assistant\"}, \"session_id\": \"original\", \"run_id\": \"run_631b2ad4bb234bd8844468ba3c13f1a3\", \"seq\": 2, \"ts\": 1792971794.376574}\n\nevent: assistant.delta\ndata: {\"message_id\": \"msg_232c7fc0becf4574943bd0b6289b5517\", \"delta\": \"same\", \"session_id\": \"original\", \"run_id\": \"run_631b2ad4bb234bd8844468ba3c13f1a3\", \"seq\": 3, \"ts\": 1792971794.404212}\n\nevent: assistant.completed\ndata: {\"session_id\": \"original\", \"message_id\": \"msg_232c7fc0becf4574943bd0b6289b5517\", \"content\": \"before\\n```mimi-ui\\n<Card><Slider name=\\\"h\\\" value=\\\"2\\\"/><Actions><Button turn=\\\"Read {h} hours\\\">Continue</Button></Actions><App><p>saved native App</p><script>parent.postMessage({u01identity:\\\"started\\\"},\\\"*\\\")</script></App></Card>\\n```\\nafter\", \"native_message_identity\": {\"origin_session_id\": \"original\", \"run_id\": \"run_631b2ad4bb234bd8844468ba3c13f1a3\", \"stream_message_id\": \"msg_232c7fc0becf4574943bd0b6289b5517\", \"session_id\": \"original\", \"message_id\": 2, \"native_identity\": \"verified\", \"role\": \"assistant\", \"run_status\": \"completed\"}, \"native_user_message_identity\": {\"origin_session_id\": \"original\", \"run_id\": \"run_631b2ad4bb234bd8844468ba3c13f1a3\", \"stream_message_id\": \"msg_232c7fc0becf4574943bd0b6289b5517\", \"session_id\": \"original\", \"message_id\": 1, \"native_identity\": \"verified\", \"role\": \"user\", \"run_status\": \"completed\"}, \"completed\": true, \"partial\": false, \"interrupted\": false, \"runtime\": {}, \"run_id\": \"run_631b2ad4bb234bd8844468ba3c13f1a3\", \"seq\": 4, \"ts\": 1792971794.40533}\n\nevent: run.completed\ndata: {\"session_id\": \"original\", \"message_id\": \"msg_232c7fc0becf4574943bd0b6289b5517\", \"native_message_identity\": {\"origin_session_id\": \"original\", \"run_id\": \"run_631b2ad4bb234bd8844468ba3c13f1a3\", \"stream_message_id\": \"msg_232c7fc0becf4574943bd0b6289b5517\", \"session_id\": \"original\", \"message_id\": 2, \"native_identity\": \"verified\", \"role\": \"assistant\", \"run_status\": \"completed\"}, \"native_user_message_identity\": {\"origin_session_id\": \"original\", \"run_id\": \"run_631b2ad4bb234bd8844468ba3c13f1a3\", \"stream_message_id\": \"msg_232c7fc0becf4574943bd0b6289b5517\", \"session_id\": \"original\", \"message_id\": 1, \"native_identity\": \"verified\", \"role\": \"user\", \"run_status\": \"completed\"}, \"completed\": true, \"partial\": false, \"interrupted\": false, \"messages\": [{\"role\": \"user\", \"content\": \"same\", \"timestamp\": 1792971794.404253, \"_db_persisted\": true, \"_row_id\": 1}, {\"role\": \"assistant\", \"content\": \"before\\n```mimi-ui\\n<Card><Slider name=\\\"h\\\" value=\\\"2\\\"/><Actions><Button turn=\\\"Read {h} hours\\\">Continue</Button></Actions><App><p>saved native App</p><script>parent.postMessage({u01identity:\\\"started\\\"},\\\"*\\\")</script></App></Card>\\n```\\nafter\", \"_db_persisted\": true, \"_row_id\": 2, \"timestamp\": 1792971794.4044652}], \"usage\": {\"input_tokens\": 0, \"output_tokens\": 0, \"total_tokens\": 0}, \"runtime\": {}, \"run_id\": \"run_631b2ad4bb234bd8844468ba3c13f1a3\", \"seq\": 5, \"ts\": 1792971794.405354}\n\nevent: done\ndata: {\"session_id\": \"original\", \"run_id\": \"run_631b2ad4bb234bd8844468ba3c13f1a3\", \"seq\": 6, \"ts\": 1792971794.405365}\n\n",
+  "events": [
+    {
+      "name": "run.started",
+      "payload": {
+        "user_message": {
+          "role": "user",
+          "content": "same"
+        },
+        "runtime": {},
+        "session_id": "original",
+        "run_id": "run_631b2ad4bb234bd8844468ba3c13f1a3",
+        "seq": 1,
+        "ts": 1792971794.376566
+      }
+    },
+    {
+      "name": "message.started",
+      "payload": {
+        "message": {
+          "id": "msg_232c7fc0becf4574943bd0b6289b5517",
+          "role": "assistant"
+        },
+        "session_id": "original",
+        "run_id": "run_631b2ad4bb234bd8844468ba3c13f1a3",
+        "seq": 2,
+        "ts": 1792971794.376574
+      }
+    },
+    {
+      "name": "assistant.delta",
+      "payload": {
+        "message_id": "msg_232c7fc0becf4574943bd0b6289b5517",
+        "delta": "same",
+        "session_id": "original",
+        "run_id": "run_631b2ad4bb234bd8844468ba3c13f1a3",
+        "seq": 3,
+        "ts": 1792971794.404212
+      }
+    },
+    {
+      "name": "assistant.completed",
+      "payload": {
+        "session_id": "original",
+        "message_id": "msg_232c7fc0becf4574943bd0b6289b5517",
+        "content": "before\n```mimi-ui\n<Card><Slider name=\"h\" value=\"2\"/><Actions><Button turn=\"Read {h} hours\">Continue</Button></Actions><App><p>saved native App</p><script>parent.postMessage({u01identity:\"started\"},\"*\")</script></App></Card>\n```\nafter",
+        "native_message_identity": {
+          "origin_session_id": "original",
+          "run_id": "run_631b2ad4bb234bd8844468ba3c13f1a3",
+          "stream_message_id": "msg_232c7fc0becf4574943bd0b6289b5517",
+          "session_id": "original",
+          "message_id": 2,
+          "native_identity": "verified",
+          "role": "assistant",
+          "run_status": "completed"
+        },
+        "native_user_message_identity": {
+          "origin_session_id": "original",
+          "run_id": "run_631b2ad4bb234bd8844468ba3c13f1a3",
+          "stream_message_id": "msg_232c7fc0becf4574943bd0b6289b5517",
+          "session_id": "original",
+          "message_id": 1,
+          "native_identity": "verified",
+          "role": "user",
+          "run_status": "completed"
+        },
+        "completed": true,
+        "partial": false,
+        "interrupted": false,
+        "runtime": {},
+        "run_id": "run_631b2ad4bb234bd8844468ba3c13f1a3",
+        "seq": 4,
+        "ts": 1792971794.40533
+      }
+    },
+    {
+      "name": "run.completed",
+      "payload": {
+        "session_id": "original",
+        "message_id": "msg_232c7fc0becf4574943bd0b6289b5517",
+        "native_message_identity": {
+          "origin_session_id": "original",
+          "run_id": "run_631b2ad4bb234bd8844468ba3c13f1a3",
+          "stream_message_id": "msg_232c7fc0becf4574943bd0b6289b5517",
+          "session_id": "original",
+          "message_id": 2,
+          "native_identity": "verified",
+          "role": "assistant",
+          "run_status": "completed"
+        },
+        "native_user_message_identity": {
+          "origin_session_id": "original",
+          "run_id": "run_631b2ad4bb234bd8844468ba3c13f1a3",
+          "stream_message_id": "msg_232c7fc0becf4574943bd0b6289b5517",
+          "session_id": "original",
+          "message_id": 1,
+          "native_identity": "verified",
+          "role": "user",
+          "run_status": "completed"
+        },
+        "completed": true,
+        "partial": false,
+        "interrupted": false,
+        "messages": [
+          {
+            "role": "user",
+            "content": "same",
+            "timestamp": 1792971794.404253,
+            "_db_persisted": true,
+            "_row_id": 1
+          },
+          {
+            "role": "assistant",
+            "content": "before\n```mimi-ui\n<Card><Slider name=\"h\" value=\"2\"/><Actions><Button turn=\"Read {h} hours\">Continue</Button></Actions><App><p>saved native App</p><script>parent.postMessage({u01identity:\"started\"},\"*\")</script></App></Card>\n```\nafter",
+            "_db_persisted": true,
+            "_row_id": 2,
+            "timestamp": 1792971794.4044652
+          }
+        ],
+        "usage": {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0
+        },
+        "runtime": {},
+        "run_id": "run_631b2ad4bb234bd8844468ba3c13f1a3",
+        "seq": 5,
+        "ts": 1792971794.405354
+      }
+    },
+    {
+      "name": "done",
+      "payload": {
+        "session_id": "original",
+        "run_id": "run_631b2ad4bb234bd8844468ba3c13f1a3",
+        "seq": 6,
+        "ts": 1792971794.405365
+      }
+    }
+  ],
+  "history": {
+    "object": "list",
+    "session_id": "original",
+    "data": [
+      {
+        "id": 1,
+        "session_id": "original",
+        "role": "user",
+        "content": "same",
+        "tool_call_id": null,
+        "tool_calls": null,
+        "tool_name": null,
+        "timestamp": 1792971794.404253,
+        "token_count": null,
+        "finish_reason": null,
+        "reasoning": null,
+        "reasoning_content": null,
+        "display_kind": null,
+        "native_message_identity": {
+          "origin_session_id": "original",
+          "run_id": "run_631b2ad4bb234bd8844468ba3c13f1a3",
+          "stream_message_id": "msg_232c7fc0becf4574943bd0b6289b5517",
+          "session_id": "original",
+          "message_id": 1,
+          "native_identity": "verified",
+          "role": "user",
+          "run_status": "completed"
+        }
+      },
+      {
+        "id": 2,
+        "session_id": "original",
+        "role": "assistant",
+        "content": "before\n```mimi-ui\n<Card><Slider name=\"h\" value=\"2\"/><Actions><Button turn=\"Read {h} hours\">Continue</Button></Actions><App><p>saved native App</p><script>parent.postMessage({u01identity:\"started\"},\"*\")</script></App></Card>\n```\nafter",
+        "tool_call_id": null,
+        "tool_calls": null,
+        "tool_name": null,
+        "timestamp": 1792971794.4044652,
+        "token_count": null,
+        "finish_reason": null,
+        "reasoning": null,
+        "reasoning_content": null,
+        "display_kind": null,
+        "native_message_identity": {
+          "origin_session_id": "original",
+          "run_id": "run_631b2ad4bb234bd8844468ba3c13f1a3",
+          "stream_message_id": "msg_232c7fc0becf4574943bd0b6289b5517",
+          "session_id": "original",
+          "message_id": 2,
+          "native_identity": "verified",
+          "role": "assistant",
+          "run_status": "completed"
+        }
+      }
+    ],
+    "pagination": {
+      "limit": 500,
+      "offset": 0,
+      "order": "latest",
+      "returned": 2
+    }
+  },
+  "before_history": {
+    "object": "list",
+    "session_id": "original",
+    "data": [],
+    "pagination": {
+      "limit": 500,
+      "offset": 0,
+      "order": "latest",
+      "returned": 0
+    }
+  },
+  "run": {
+    "object": "hermes.run",
+    "run_id": "run_631b2ad4bb234bd8844468ba3c13f1a3",
+    "status": "completed",
+    "updated_at": 1792971794.405361,
+    "created_at": 1792971794.3759449,
+    "session_id": "original",
+    "model": "external-model-fixture",
+    "last_event": "run.completed",
+    "output": "before\n```mimi-ui\n<Card><Slider name=\"h\" value=\"2\"/><Actions><Button turn=\"Read {h} hours\">Continue</Button></Actions><App><p>saved native App</p><script>parent.postMessage({u01identity:\"started\"},\"*\")</script></App></Card>\n```\nafter",
+    "usage": {
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "total_tokens": 0
+    },
+    "native_message_identity": {
+      "origin_session_id": "original",
+      "run_id": "run_631b2ad4bb234bd8844468ba3c13f1a3",
+      "stream_message_id": "msg_232c7fc0becf4574943bd0b6289b5517",
+      "session_id": "original",
+      "message_id": 2,
+      "native_identity": "verified",
+      "role": "assistant",
+      "run_status": "completed"
+    },
+    "native_user_message_identity": {
+      "origin_session_id": "original",
+      "run_id": "run_631b2ad4bb234bd8844468ba3c13f1a3",
+      "stream_message_id": "msg_232c7fc0becf4574943bd0b6289b5517",
+      "session_id": "original",
+      "message_id": 1,
+      "native_identity": "verified",
+      "role": "user",
+      "run_status": "completed"
+    },
+    "completed": true,
+    "partial": false,
+    "interrupted": false
+  },
+  "link": {
+    "origin_session_id": "original",
+    "run_id": "run_631b2ad4bb234bd8844468ba3c13f1a3",
+    "stream_message_id": "msg_232c7fc0becf4574943bd0b6289b5517",
+    "session_id": "original",
+    "message_id": 2,
+    "native_identity": "verified",
+    "role": "assistant",
+    "run_status": "completed"
+  }
+}

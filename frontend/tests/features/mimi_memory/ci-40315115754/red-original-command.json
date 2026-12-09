@@ -1,0 +1,18 @@
+{
+  "argv": [
+    "/private/tmp/ui26-i0-a5-runtime/bin/python",
+    "-I",
+    "-c",
+    "import importlib.abc, sys, unittest\nfrom pathlib import Path\nroot=Path.cwd()\nsys.path[:0]=[str(root),str(root/'core')]\nclass NativeAbsent(importlib.abc.MetaPathFinder):\n def find_spec(self, fullname, path=None, target=None):\n  if fullname=='agent' or fullname.startswith('agent.'):\n   raise ModuleNotFoundError(\"No module named 'agent' (native repo deliberately unavailable, matching Linux CI)\")\nsys.meta_path.insert(0,NativeAbsent())\nunittest.main(module=None,argv=['unittest','-v','core.tests.test_ui26_mimi_memory'])\n"
+  ],
+  "cwd": "/private/tmp/ui26-u05-ci-40315115754-7gc7y0s_/backend",
+  "env": {
+    "PATH": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path:/home/mimi/.local/bin:/home/mimi/.local/node/bin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/home/mimi/.codex/tmp/arg0-macos/codex-arg0gxndf4:/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path:/home/mimi/.control-plane/lanes/ui26/bin:/home/mimi/.local/bin:/home/mimi/.local/node/bin:/home/mimi/.codex/tmp/arg0-macos/codex-arg03ZGzbQ:/home/mimi/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override:/home/mimi/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback:/Applications/ChatGPT.app/Contents/Resources:/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS",
+    "HOME": "/private/tmp/ui26-u05-ci-40315115754-7gc7y0s_/home",
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "LC_ALL": "C",
+    "UI26_LAB_ROOT": "/private/tmp/ui26-u05-ci-40315115754-7gc7y0s_/ui"
+  },
+  "exit": 1,
+  "boundary": "macOS missing-native import simulation; original actual Linux CI log remains authoritative"
+}

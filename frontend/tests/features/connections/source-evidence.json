@@ -1,0 +1,12 @@
+{
+  "web/features/connections/feature.js": "f59db95b3e0c559ae2d930643bb248c627d3087b6c699825d1c3c9901d5d105a",
+  "server/features/connections/core_client.py": "29c48611fd11c1ee6fca7fa49face702b03b875679b3972183b467e2a8269305",
+  "server/features/connections/feature.py": "6cf48f3f5450f951dc0da6f9569136372dd0d72c1ddc5a53814a393ae072d40d",
+  ".local/backend/adapters/ui26_connections.py": "56868039b95b424bcf3820e146eda0dbba4749b56d9db0b6b164a2435a5bec85",
+  ".local/backend/deploy/mimi_cli/ui26_connections.py": "7054d6bd0b50a9436fc5c747387d99365e69637420d9e4c340883ac4a4881152",
+  ".local/backend/core/assisthub_core/ui26_schema_connections.sql": "b7935779b028569ede173802e7e4a4fb96ce8b66f1af59faea8d9f98359f30e5",
+  "/home/mimi/Documents/Codex/ui26/I0/server/app.py": "38d774c8fbdc80fff2ea25e6ca05faf19c87caeb740c4cfdfa4f0bf50aeb7573",
+  "/home/mimi/Documents/Codex/ui26/I0/server/shared/transport.py": "74e9e33f519ee45eba9c977222d5787b87a9227c2ac247e50979f4effde21da4",
+  "/home/mimi/Documents/Codex/ui26/I0/web/shell/prototype.js": "9bc625f37ff983153ec7c2756a07a2e075904c258c158297f99bc5bc8b87741d",
+  "tests/features/connections/browser-root-td0dw6d_/web/features/connections/feature.js": "0d53ccbb9252856201da00f9482d51455af6bc7f8a95b58096a766d96f533493"
+}

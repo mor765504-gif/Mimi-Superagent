@@ -1,0 +1,5 @@
+# Install in the Core runtime that hosts SchoolBroker, not as model tools.
+pypdf==6.14.2
+markitdown[pdf]==0.1.8
+# Shared OpenRouter/Azure provider transport requires cancellable async HTTP.
+httpx==0.28.1

@@ -1,0 +1,64 @@
+{
+  "stage": "TEST_HARNESS_repair_local_verification_only",
+  "supplied_fixed_lab": "6faf7d9361d9ff0663373a2be5fecdb0aed4ae8a",
+  "supplied_fixed_backend": "6852f5a4035e33a3f0886fdafe72211198d3a0e1",
+  "candidate_identity_note": "C0-supplied fixed refs plus scoped uncommitted test repair; no Git commands performed.",
+  "platform": "macOS-15.3.1-arm64-arm-64bit",
+  "python": "3.9.6 (default, Apr 30 2025, 02:07:17) \n[Clang 17.0.0 (clang-1700.0.13.5)]",
+  "review_path_counterevidence": {
+    "parents_3": "/home/mimi/Documents/Codex/ui26/U12/.local",
+    "in_lab_original_assertion_exit": 0,
+    "standalone_original_assertion_exit": 1,
+    "standalone_repaired_assertion_exit": 0,
+    "supplied_lab_sha_length": 40
+  },
+  "original_assertions_preserved": true,
+  "unchanged_product_hashes": {
+    "web/features/notifications/feature.js": "2a5a4e2b5f07193d4424fe162f731f1f8e4a4f8cbfacf35bad18fd5c25cc586d",
+    "server/features/notifications/feature.py": "291195a65ffcdb965a9cc52df1b34315b60aef520fc4ca6260018496eee44f6d",
+    "server/features/notifications/core_client.py": "e12c5dd295aa12f71ea71bafbb45f3d35e2b1ea4760117af1c2335fe332fc2f8",
+    ".local/backend/adapters/notify/ui26_notifications.py": "7976e98b6fb92ec8f1984bbeedb464a1badd884353362301680d31833915e728",
+    ".local/backend/deploy/hermes/plugins/wecom_outbox/ui26_read_model.py": "ee08675b0ba240391a17ba411172e3b440e212c4307797bec92dfd4cbedf7e35",
+    ".local/backend/core/assisthub_core/ui26_schema_notifications.sql": "3faf34c02993bdd86f872ce029b87f17036660eed5d68d46bd70f7e2dc8b9330"
+  },
+  "repair_and_provenance_hashes": {
+    ".local/backend/core/tests/test_ui26_notifications.py": "0a490bc97541908b0fbc26705c6c629788e57c9ea3cbcb5b4e04aaad90e6eeae",
+    ".local/backend/tests/ui26/notifications/fixtures/pr369-receipts.patch": "4795f07c55fbec581a0c620a84afcb15db42bfd01a6ad814fab731e08b0aee59",
+    ".local/backend/tests/ui26/notifications/fixtures/README.md": "2f5f51e1f484c4c44406a352bcf37fddddb0deeaaf89f5a7510d17d69641dfb9",
+    ".local/upstream-evidence/upstream-369.patch": "f6cb852c121ed32eb8764c00b82273a01c82286cb21ba24feac85ab1ed5da117",
+    ".local/upstream-evidence/upstream-369.json": "a32fa840286886933b591e915d842a075b7f8d7265678f3668138eef76704a0c"
+  },
+  "direct_application_consumer_dependencies": {
+    "/home/mimi/Documents/Codex/ui26/I0/server/app.py": "38d774c8fbdc80fff2ea25e6ca05faf19c87caeb740c4cfdfa4f0bf50aeb7573",
+    "/home/mimi/Documents/Codex/ui26/I0/server/shared/transport.py": "74e9e33f519ee45eba9c977222d5787b87a9227c2ac247e50979f4effde21da4",
+    "/home/mimi/Documents/Codex/ui26/U07/.local/backend/adapters/ui26_connections.py": "f3ea3accc61c33b26ea1c4c0bf493bec1f78b5628a91b95b5947e7209a8af7e6"
+  },
+  "checks": {
+    "original_in_lab": {
+      "exit": 0,
+      "tests": 1
+    },
+    "standalone_before": {
+      "exit": 1,
+      "tests": 1
+    },
+    "original_after": {
+      "exit": 0,
+      "tests": 1
+    },
+    "standalone_after": {
+      "exit": 0,
+      "tests": 1
+    },
+    "backend_after": {
+      "exit": 0,
+      "tests": 11
+    },
+    "application_after": {
+      "exit": 0,
+      "tests": 5
+    }
+  },
+  "independent_luna_high_recheck": "NOT_RUN: C0-owned; recursive/native delegation prohibited",
+  "product_integration_live_acceptance": "NOT_RUN: not established by synthetic ACK/helper fixture tests"
+}

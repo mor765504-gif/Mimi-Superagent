@@ -1,0 +1,9 @@
+{
+  "command": [
+    "node",
+    "tests/features/gu_actions/run-await-control.mjs",
+    "probe"
+  ],
+  "cwd": "/home/mimi/Documents/Codex/ui26/U14",
+  "exit": 0
+}

@@ -1,0 +1,1394 @@
+{
+  "status": "confirmed",
+  "regions": [
+    {
+      "region_id": "UK",
+      "name": "United Kingdom",
+      "status": "confirmed",
+      "empty_reason": null
+    },
+    {
+      "region_id": "US",
+      "name": "United States",
+      "status": "confirmed",
+      "empty_reason": null
+    },
+    {
+      "region_id": "AU",
+      "name": "Australia",
+      "status": "confirmed",
+      "empty_reason": null
+    },
+    {
+      "region_id": "CA",
+      "name": "Canada",
+      "status": "confirmed",
+      "empty_reason": null
+    },
+    {
+      "region_id": "HK",
+      "name": "Hong Kong SAR",
+      "status": "confirmed",
+      "empty_reason": null
+    },
+    {
+      "region_id": "SG",
+      "name": "Singapore",
+      "status": "confirmed",
+      "empty_reason": null
+    },
+    {
+      "region_id": "DE",
+      "name": "Germany",
+      "status": "confirmed",
+      "empty_reason": null
+    },
+    {
+      "region_id": "FR",
+      "name": "France",
+      "status": "confirmed",
+      "empty_reason": null
+    },
+    {
+      "region_id": "MY",
+      "name": "Malaysia",
+      "status": "confirmed",
+      "empty_reason": null
+    }
+  ],
+  "note": "用户于 2026-10-03 确认九地区清单。C0 同日核实 36 个官方入口；入口不等于已取回全部政策。University 校区条目仍待核验。",
+  "entries": [
+    {
+      "profile": {
+        "source_id": "official_uk_portal",
+        "authority": "UK Government",
+        "jurisdiction": "UK",
+        "campus": null,
+        "topic": "portal",
+        "official_urls": [
+          "https://www.gov.uk/"
+        ],
+        "language": "en",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "UK",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "portal"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_uk_immigration",
+        "authority": "UK Government visas and immigration",
+        "jurisdiction": "UK",
+        "campus": null,
+        "topic": "immigration",
+        "official_urls": [
+          "https://www.gov.uk/browse/visas-immigration"
+        ],
+        "language": "en",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "UK",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "immigration"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_uk_tax",
+        "authority": "HM Revenue & Customs",
+        "jurisdiction": "UK",
+        "campus": null,
+        "topic": "tax",
+        "official_urls": [
+          "https://www.gov.uk/government/organisations/hm-revenue-customs"
+        ],
+        "language": "en",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "UK",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "tax"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_uk_education",
+        "authority": "Department for Education",
+        "jurisdiction": "UK",
+        "campus": null,
+        "topic": "education",
+        "official_urls": [
+          "https://www.gov.uk/government/organisations/department-for-education"
+        ],
+        "language": "en",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "UK",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "education"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_us_portal",
+        "authority": "USA.gov",
+        "jurisdiction": "US",
+        "campus": null,
+        "topic": "portal",
+        "official_urls": [
+          "https://www.usa.gov/"
+        ],
+        "language": "en",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "US",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "portal"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_us_immigration",
+        "authority": "U.S. Citizenship and Immigration Services",
+        "jurisdiction": "US",
+        "campus": null,
+        "topic": "immigration",
+        "official_urls": [
+          "https://www.uscis.gov/"
+        ],
+        "language": "en",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "US",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "immigration"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_us_tax",
+        "authority": "Internal Revenue Service",
+        "jurisdiction": "US",
+        "campus": null,
+        "topic": "tax",
+        "official_urls": [
+          "https://www.irs.gov/"
+        ],
+        "language": "en",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "US",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "tax"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_us_education",
+        "authority": "U.S. Department of Education",
+        "jurisdiction": "US",
+        "campus": null,
+        "topic": "education",
+        "official_urls": [
+          "https://www.ed.gov/"
+        ],
+        "language": "en",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "US",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "education"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_au_portal",
+        "authority": "Australian Government myGov",
+        "jurisdiction": "AU",
+        "campus": null,
+        "topic": "portal",
+        "official_urls": [
+          "https://my.gov.au/en/services?redirectFrom=australia.gov.au"
+        ],
+        "language": "en",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "AU",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "portal"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_au_immigration",
+        "authority": "Department of Home Affairs",
+        "jurisdiction": "AU",
+        "campus": null,
+        "topic": "immigration",
+        "official_urls": [
+          "https://immi.homeaffairs.gov.au/"
+        ],
+        "language": "en",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "AU",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "immigration"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_au_tax",
+        "authority": "Australian Taxation Office",
+        "jurisdiction": "AU",
+        "campus": null,
+        "topic": "tax",
+        "official_urls": [
+          "https://www.ato.gov.au/"
+        ],
+        "language": "en",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "AU",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "tax"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:browser_title_checked",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（browser_title_checked）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_au_education",
+        "authority": "Australian Government Department of Education",
+        "jurisdiction": "AU",
+        "campus": null,
+        "topic": "education",
+        "official_urls": [
+          "https://www.education.gov.au/"
+        ],
+        "language": "en",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "AU",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "education"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:browser_title_checked",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（browser_title_checked）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_ca_portal",
+        "authority": "Government of Canada",
+        "jurisdiction": "CA",
+        "campus": null,
+        "topic": "portal",
+        "official_urls": [
+          "https://www.canada.ca/en.html"
+        ],
+        "language": "en",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "CA",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "portal"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:browser_title_checked",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（browser_title_checked）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_ca_immigration",
+        "authority": "Immigration, Refugees and Citizenship Canada",
+        "jurisdiction": "CA",
+        "campus": null,
+        "topic": "immigration",
+        "official_urls": [
+          "https://www.canada.ca/en/immigration-refugees-citizenship.html"
+        ],
+        "language": "en",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "CA",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "immigration"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:browser_title_checked",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（browser_title_checked）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_ca_tax",
+        "authority": "Canada Revenue Agency",
+        "jurisdiction": "CA",
+        "campus": null,
+        "topic": "tax",
+        "official_urls": [
+          "https://www.canada.ca/en/revenue-agency.html"
+        ],
+        "language": "en",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "CA",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "tax"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:browser_title_checked",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（browser_title_checked）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_ca_education",
+        "authority": "Council of Ministers of Education, Canada",
+        "jurisdiction": "CA",
+        "campus": null,
+        "topic": "education",
+        "official_urls": [
+          "https://www.cmec.ca/en/"
+        ],
+        "language": "en",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "CA",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "education"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_hk_portal",
+        "authority": "GovHK",
+        "jurisdiction": "HK",
+        "campus": null,
+        "topic": "portal",
+        "official_urls": [
+          "https://www.gov.hk/en/residents/"
+        ],
+        "language": "en",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "HK",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "portal"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_hk_immigration",
+        "authority": "Hong Kong Immigration Department",
+        "jurisdiction": "HK",
+        "campus": null,
+        "topic": "immigration",
+        "official_urls": [
+          "https://www.immd.gov.hk/eng/"
+        ],
+        "language": "en",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "HK",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "immigration"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_hk_tax",
+        "authority": "Hong Kong Inland Revenue Department",
+        "jurisdiction": "HK",
+        "campus": null,
+        "topic": "tax",
+        "official_urls": [
+          "https://www.ird.gov.hk/eng/"
+        ],
+        "language": "en",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "HK",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "tax"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_hk_education",
+        "authority": "Hong Kong Education Bureau",
+        "jurisdiction": "HK",
+        "campus": null,
+        "topic": "education",
+        "official_urls": [
+          "https://www.edb.gov.hk/en/"
+        ],
+        "language": "en",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "HK",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "education"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_sg_portal",
+        "authority": "Singapore Government",
+        "jurisdiction": "SG",
+        "campus": null,
+        "topic": "portal",
+        "official_urls": [
+          "https://www.gov.sg/"
+        ],
+        "language": "en",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "SG",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "portal"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_sg_immigration",
+        "authority": "Immigration & Checkpoints Authority",
+        "jurisdiction": "SG",
+        "campus": null,
+        "topic": "immigration",
+        "official_urls": [
+          "https://www.ica.gov.sg/"
+        ],
+        "language": "en",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "SG",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "immigration"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_sg_tax",
+        "authority": "Inland Revenue Authority of Singapore",
+        "jurisdiction": "SG",
+        "campus": null,
+        "topic": "tax",
+        "official_urls": [
+          "https://www.iras.gov.sg/"
+        ],
+        "language": "en",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "SG",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "tax"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_sg_education",
+        "authority": "Ministry of Education Singapore",
+        "jurisdiction": "SG",
+        "campus": null,
+        "topic": "education",
+        "official_urls": [
+          "https://www.moe.gov.sg/"
+        ],
+        "language": "en",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "SG",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "education"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_de_portal",
+        "authority": "Federal Administrative Portal Germany",
+        "jurisdiction": "DE",
+        "campus": null,
+        "topic": "portal",
+        "official_urls": [
+          "https://verwaltung.bund.de/portal/"
+        ],
+        "language": "de",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "DE",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "portal"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_de_immigration",
+        "authority": "Make it in Germany",
+        "jurisdiction": "DE",
+        "campus": null,
+        "topic": "immigration",
+        "official_urls": [
+          "https://www.make-it-in-germany.com/en/"
+        ],
+        "language": "en",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "DE",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "immigration"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_de_tax",
+        "authority": "Federal Ministry of Finance Germany",
+        "jurisdiction": "DE",
+        "campus": null,
+        "topic": "tax",
+        "official_urls": [
+          "https://www.bundesfinanzministerium.de/Web/DE/Home/home.html"
+        ],
+        "language": "de",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "DE",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "tax"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_de_education",
+        "authority": "Federal Ministry of Research, Technology and Space Germany",
+        "jurisdiction": "DE",
+        "campus": null,
+        "topic": "education",
+        "official_urls": [
+          "https://www.bmftr.bund.de/DE/Home/home_node.html"
+        ],
+        "language": "de",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "DE",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "education"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_fr_portal",
+        "authority": "Service Public France",
+        "jurisdiction": "FR",
+        "campus": null,
+        "topic": "portal",
+        "official_urls": [
+          "https://www.service-public.gouv.fr/"
+        ],
+        "language": "fr",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "FR",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "portal"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_fr_immigration",
+        "authority": "France Visas",
+        "jurisdiction": "FR",
+        "campus": null,
+        "topic": "immigration",
+        "official_urls": [
+          "https://france-visas.gouv.fr/"
+        ],
+        "language": "fr",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "FR",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "immigration"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_fr_tax",
+        "authority": "Direction generale des Finances publiques",
+        "jurisdiction": "FR",
+        "campus": null,
+        "topic": "tax",
+        "official_urls": [
+          "https://www.impots.gouv.fr/accueil"
+        ],
+        "language": "fr",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "FR",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "tax"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_fr_education",
+        "authority": "Ministere de l Enseignement superieur et de la Recherche",
+        "jurisdiction": "FR",
+        "campus": null,
+        "topic": "education",
+        "official_urls": [
+          "https://www.enseignementsup-recherche.gouv.fr/fr"
+        ],
+        "language": "fr",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "FR",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "education"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_my_portal",
+        "authority": "Government of Malaysia",
+        "jurisdiction": "MY",
+        "campus": null,
+        "topic": "portal",
+        "official_urls": [
+          "https://www.malaysia.gov.my/my"
+        ],
+        "language": "ms",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "MY",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "portal"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_my_immigration",
+        "authority": "Immigration Department of Malaysia",
+        "jurisdiction": "MY",
+        "campus": null,
+        "topic": "immigration",
+        "official_urls": [
+          "https://www.imi.gov.my/"
+        ],
+        "language": "ms",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "MY",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "immigration"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_my_tax",
+        "authority": "Inland Revenue Board of Malaysia",
+        "jurisdiction": "MY",
+        "campus": null,
+        "topic": "tax",
+        "official_urls": [
+          "https://www.hasil.gov.my/"
+        ],
+        "language": "ms",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "MY",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "tax"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    },
+    {
+      "profile": {
+        "source_id": "official_my_education",
+        "authority": "Ministry of Higher Education Malaysia",
+        "jurisdiction": "MY",
+        "campus": null,
+        "topic": "education",
+        "official_urls": [
+          "https://www.mohe.gov.my/"
+        ],
+        "language": "ms",
+        "valid_from": "2026-10-03T00:00:00Z",
+        "valid_to": null,
+        "reviewed_at": "2026-10-03T00:00:00Z",
+        "access_mode": "public"
+      },
+      "scope": {
+        "region": "MY",
+        "institution": null,
+        "campus": null,
+        "course": null,
+        "academic_year": null,
+        "topic": "education"
+      },
+      "status": "verified",
+      "empty_reason": null,
+      "verification": {
+        "checked_by": "C0:http_200_curl",
+        "checked_at": "2026-10-03T00:00:00Z",
+        "evidence_note": "C0 2026-10-03 提供的官方入口核验（http_200_curl）；入口不等于已取回全部政策。时间戳编码核验日期，实际检查时刻未知。"
+      },
+      "update_mechanism": {
+        "method": "page_diff",
+        "notes": "宿主定向对比已核验入口；未取回完整政策，更新检查需另行接线。"
+      },
+      "coverage_class": "public_school"
+    }
+  ]
+}

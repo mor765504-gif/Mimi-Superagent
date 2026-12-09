@@ -1,0 +1,63 @@
+[
+  {
+    "name": "lab-tests",
+    "command": [
+      "/private/tmp/ui26-u09-runtime/bin/python",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests/features/attachments",
+      "-p",
+      "test_*.py"
+    ],
+    "environment": {},
+    "exit_code": 0,
+    "output": "tests/features/attachments/evidence/lab-tests.txt",
+    "note": "Final rerun after media original readback fix: 14 checks, exit 0."
+  },
+  {
+    "name": "backend-tests",
+    "command": [
+      "/private/tmp/ui26-u09-runtime/bin/python",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      ".local/backend/core/tests",
+      "-p",
+      "test_ui26_attachments.py"
+    ],
+    "environment": {
+      "PYTHONPATH": ".local/backend/core:.local/backend"
+    },
+    "exit_code": 0,
+    "output": "tests/features/attachments/evidence/backend-tests.txt"
+  },
+  {
+    "name": "browser-controller",
+    "command": [
+      "node",
+      "--test",
+      "tests/features/attachments/controller.test.mjs"
+    ],
+    "environment": {},
+    "exit_code": 0,
+    "output": "tests/features/attachments/evidence/browser-controller.txt",
+    "note": "Final Node rerun after history-chip projection; 8 tests."
+  },
+  {
+    "name": "audio-fixture",
+    "command": [
+      "/private/tmp/ui26-u09-runtime/bin/python",
+      ".local/backend/tests/ui26/attachments/export_fixture.py",
+      "tests/features/attachments/fixtures/audio-material.json"
+    ],
+    "environment": {
+      "PYTHONPATH": ".local/backend/core:.local/backend"
+    },
+    "exit_code": 0,
+    "output": "tests/features/attachments/evidence/audio-fixture.txt",
+    "note": "Regenerated/read back after final original reader fix, exit 0."
+  }
+]

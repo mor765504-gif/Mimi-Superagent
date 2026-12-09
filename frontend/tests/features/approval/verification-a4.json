@@ -1,0 +1,101 @@
+{
+  "python": "3.11.16 (main, Sep  1 2026, 14:08:22) [Clang 22.1.3 ]",
+  "executable": "/home/mimi/.local/bin/python3.11",
+  "platform": "macOS-15.3.1-arm64-arm-64bit",
+  "fixed_inputs": {
+    "lab": "bdbe31aa51aa6e85c21fa7a623e6ee061118d5a3",
+    "backend": "4e9f90bcbc68c2ef3c8fcbf00a5318547e63ce91",
+    "native": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "origin": "C0 supplied; no Git revalidation or new commit; tested working content hashes below"
+  },
+  "source_sha256": {
+    "web/features/approval/feature.js": "9b165f2914853c4846f5e283538e2dc1c5b85bf3fd22bdeedf3a85a6b54bb5d6",
+    ".local/backend/deploy/hermes/patch_hermes_approval.py": "18ff4731fc6cf336445f06ca38b365ebb9cb4ed8860930fbf2fd972409cf471b",
+    ".local/backend/tests/ui26/approval/test_native_session.py": "ef7f72020a012111097891ab6d8ab86f5e7c8dc37c114310303fc393cc1c279e",
+    ".local/backend/tests/ui26/approval/test_native_call_path.py": "2169588a57e5b61a7dde9214c4f28f38c3e3ae6ff47548f840c4dc966616a281",
+    "tests/features/approval/session_browser_a4.js": "b2f354cdc8fb03d76a54fa870c0094be8fe467bf5e87d1b344fa410408945c62",
+    "tests/features/approval/session_app_a4.py": "583b83088830b7bc574c184d5abb7190e4f9b181759421f097a9cab44ea9e186",
+    "tests/features/approval/browser-a4.mjs": "13c28d1280866c4a994ffc7349abb6c5c72cd5cf2b5f05d321681680d0ca0c20",
+    "/home/mimi/Documents/Codex/ui26/sources/hermes-api_server.py": "34c7ceacd2d3029ca70b6c9bd42246457ff7ab408d996831dc5f05ca03851948",
+    "/home/mimi/Documents/Codex/ui26/sources/hermes-api_server_runs.py": "7cf6520157f5bdb4a7c6fc845f487c2500bf9c3a4f1c4423a466750a3e9e7c6d",
+    "/home/mimi/Documents/Codex/ui26/sources/hermes-agent-tool_executor.py": "9ecf2596e08a0bf067d596f7f93b8842b72a1c2d159e9b32af99c4d10ee3d997",
+    "/home/mimi/Documents/Codex/ui26/sources/hermes-tools-approval_gateway_wait.py": "14ccd0417f895d2055c9abdad081c62d76e94bab0aad1ee52fe0ad84be63d8bf",
+    ".local/native-source/tools-terminal_tool.py": "750bfed30a0bf5f0886295423a683c28dce13b9aea6ee237fd4471a79ba8f19f",
+    "/home/mimi/Documents/Codex/ui26/U01/.local/backend/deploy/hermes/ui26_message_identity.py": "a6759ec403ef6b85b033d9c98d18470b62ef9ac8a396c11b422847e5c4082077",
+    "/home/mimi/Documents/Codex/ui26/U05/.local/backend/deploy/hermes/patch_hermes_memory_prompt.py": "0a7d6cd311cf2145bb9b2946b40d5961feffb345c772ea602da160aa6693f8ad",
+    "/home/mimi/Documents/Codex/ui26/U01/web/features/target_role/feature.js": "c135410a18c5e6242ec799fed6598fdf656e575b1115e4fe175c7c0170a0dd86",
+    "/home/mimi/Documents/Codex/ui26/U01/web/shared/chat/send.js": "365de5ee532422da2bcfea609b3ca3edaf4f316acd2bcea23829414b0e770f8d",
+    "/home/mimi/Documents/Codex/ui26/U01/web/shared/chat/session.js": "573f352d1b2542e2eca635a8cf40750dffa904840935774bd564b5664ff6245a",
+    "/home/mimi/Documents/Codex/ui26/U01/web/shared/chat/stream.js": "635f33c9075f2d778ea2c9f23c0471352164881a0839de39ad2a16a8bbae74a1"
+  },
+  "source_unchanged_during_checks": true,
+  "results": [
+    {
+      "stage": "native_session",
+      "status": "PASS",
+      "command": [
+        "/home/mimi/.local/bin/python3.11",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".local/backend/tests/ui26/approval",
+        "-p",
+        "test_native_session.py",
+        "-v"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U11",
+      "exit_status": 0,
+      "evidence_level": "actual Session SSE/worker/queue/stop/approval + real Core/file + six patch orders",
+      "output": "tests/features/approval/a4-native_session.txt"
+    },
+    {
+      "stage": "native_terminal_compatibility",
+      "status": "PASS",
+      "command": [
+        "/home/mimi/.local/bin/python3.11",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".local/backend/tests/ui26/approval",
+        "-p",
+        "test_native_call_path.py",
+        "-v"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U11",
+      "exit_status": 0,
+      "evidence_level": "existing a3 concrete terminal/native assertions, not an arbitrary tool matrix",
+      "output": "tests/features/approval/a4-native_terminal_compatibility.txt"
+    },
+    {
+      "stage": "frontend",
+      "status": "PASS",
+      "command": [
+        "node",
+        "--test",
+        "tests/features/approval/approval.test.mjs"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U11",
+      "exit_status": 0,
+      "evidence_level": "existing frontend assertions",
+      "output": "tests/features/approval/a4-frontend.txt"
+    },
+    {
+      "stage": "mounted_browser",
+      "status": "PASS",
+      "command": [
+        "node",
+        "tests/features/approval/browser-a4.mjs"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U11",
+      "exit_status": 0,
+      "evidence_level": "actual U01 normalmode + native Session method source + Core + CDP; fake external conversation and explicit ancillary leaves",
+      "output": "tests/features/approval/a4-mounted_browser.txt"
+    }
+  ],
+  "browser_artifact": "tests/features/approval/a4-browser-verify1.json",
+  "stop_requested": false,
+  "independent_luna": "NOT_RUN: original worker does not recursively dispatch; C0 must schedule subsequent gpt-6-luna high against collected exact new heads",
+  "final_candidate": "NOT_RUN: I0/C0 integration and cross-machine responsibility"
+}

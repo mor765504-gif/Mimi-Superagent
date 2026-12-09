@@ -1,0 +1,12 @@
+{
+  "command": [
+    "node",
+    "tests/integration/ui26/native-browser-check.mjs"
+  ],
+  "cwd": "/tmp/u14-a2-native-8uuvshu8",
+  "exit": 1,
+  "evidence": "/home/mimi/Documents/Codex/ui26/U14/tests/features/gu_actions/evidence/attempt2/native-original-isolated",
+  "harness_sha256": "3cb6a660ec002bf59ac829c2c873c95d834f3cd44b1b056b5fb2e41f2fab2a37",
+  "inputs_manifest_sha256": "3d36baca6c21ac8666552265f2f4d852eee527a82b054dd04fcf6f06caf90055",
+  "network_confinement": "Chrome closed loopback proxy for non-loopback, DNS deny, QUIC off; unchanged loopback native fake-model host"
+}

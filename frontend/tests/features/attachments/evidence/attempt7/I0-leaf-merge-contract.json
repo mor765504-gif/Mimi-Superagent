@@ -1,0 +1,39 @@
+{
+  "scope": "I0 minimal U09 a7 leaf merge; C0/I0 performs normal Git integration, worker made no Git mutations",
+  "own_lab_head": "33acd6c0fd57715a50c07fd30c883d5d94bec279",
+  "own_backend_historical_head": "d77f3da6a0187a3f7c14cc515b23e3587f74f4ca",
+  "frozen_runtime_ui": "51203c1b0297bcd879ade280e9bfef9931dd5758",
+  "frozen_runtime_backend": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146",
+  "product_paths": [
+    "web/features/attachments/feature.js"
+  ],
+  "leaf_before_sha256": "d971a9c11fdf02d73c24ba22b541e064b120079fa8cb88082211aec5d4a2381b",
+  "leaf_after_sha256": "77c1e952ade2bc4b9aa7eb4a61d8fa7ba1afde595dfc9408bb5a6f018370bc95",
+  "patch": "tests/features/attachments/evidence/attempt7/u09-leaf.patch",
+  "patch_sha256": "e4a5c652f387530a00ada8d4d9c1a719ab187882012b430a61b70d8f38eae44e",
+  "precondition": "Original leaf hash matches before; if I0 leaf changed, reconcile scoped delta rather than overwrite.",
+  "unchanged_interfaces": {
+    "consumer": "existing chat:projection {session_id,messages,status} after U01 canonical nodes",
+    "identity": "canonical message_id + session_id + native_identity verified; actual DOM dataset equality",
+    "render_action": "attachments:history-render and existing original actions",
+    "shared_host": "a6 test-owned DI only, no host modification in this leaf"
+  },
+  "migration_or_backend_delta": null,
+  "new_event": null,
+  "u01_u13_u14_notifications_delta": null,
+  "integration_order": [
+    "C0 records/commits U09 scoped leaf and a7 artifacts using normal authorized workflow",
+    "C0/I0 normal-merges committed U09 head into its collected candidate",
+    "C0 verifies actual collected leaf hash, reruns native reload/buttons and affected checks",
+    "Independent LunaHigh reviews own delta; C0 decides acceptance"
+  ],
+  "working_candidate": "/home/mimi/Documents/Codex/ui26/U09/.local/u09-a7-working-candidate-v3",
+  "working_manifest": "tests/features/attachments/evidence/attempt7/working-candidate.json",
+  "rollback": "Revert only this leaf delta; preserve original failures and isolated DB/state; no reset.",
+  "presentation_followup": {
+    "owner": "U01 fallback native message text; U13 if ui.record markup participates",
+    "source": "web/features/target_role/feature.js:66-72 at frozen UI 51203",
+    "minimal_request": "Present only the exact system-generated trailing mimi-materials envelope as metadata/chips when canonical bound receipt verifies those same refs. Preserve native stored content, arbitrary user text, ordinary fenced code, malformed or unverified envelopes. Preserve U09 chip span and notification/U14 ownership."
+  },
+  "acceptance": "NOT_RUN: independent review and actual collected candidate; local working-candidate checks PASS only"
+}

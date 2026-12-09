@@ -1,0 +1,20 @@
+{
+  "fixed_lab": "b965876ec1f94f3e1bcf5385ad27542c7b94495b",
+  "fixed_backend": "a792bf0c858619a47d514c377f22da65977dc0b2",
+  "commit_verification": "NOT_RUN; no Git commands authorized",
+  "files": {
+    "/home/mimi/Documents/Codex/ui26/U17/server/shared/workshop_control.py": "4fa5fcce662a3a1e927aa90de16ce70550c0c0b4ea4e81b599c48695993d380c",
+    "/home/mimi/Documents/Codex/ui26/U17/server/features/workshop_hold_stop/CONTRACT.md": "1fb93a48ff142694d8b494add5137ccbf217c7974b5c22a8033183d3df128f5c",
+    "/home/mimi/Documents/Codex/ui26/U17/.local/backend/engineering/parallel_control/ui26_workshop_hold.py": "e2b52a2cae54799f29470b53c6c0a2d5bc2ef7c81dd25316a14dc739c4343154",
+    "/home/mimi/Documents/Codex/ui26/U18/.local/backend/engineering/parallel_control/ui26_workshop_redo.py": "8286d9d73ec95130178ee1f16dd28c5c115d4c90f7db099f49333b06c2392327",
+    "/home/mimi/Documents/Codex/ui26/U18/server/features/workshop_redo/feature.py": "b25a3baaf860d6104ca461dc0d4b91f0af912911a1f6b3ad894dab4a337967fe",
+    "/home/mimi/Documents/Codex/ui26/U19/.local/backend/engineering/parallel_control/ui26_workshop_accept.py": "b50971aa417cb45d1357c2559b2c5bd16f257a466dcb1f9ccf40be37f24308b8",
+    "/home/mimi/Documents/Codex/ui26/U19/server/features/workshop_accept/feature.py": "1d2f1158b7726fefe28deecc7fdb8863987807dfecdfea96ee02b8586311e0ac",
+    "/home/mimi/Documents/Codex/ui26/U20/.local/backend/engineering/parallel_control/ui26_workshop_deliver.py": "0ce7ebd7c8b076075b26f6c5355cef1ae5e93ada2c22658034d76541a8a7fed3",
+    "/home/mimi/Documents/Codex/ui26/U20/server/features/workshop_deliver/feature.py": "5898de0fe439d84952e2508e24730c2725d49e41412fd0693921ee6354c85af1",
+    "/home/mimi/Documents/Codex/ui26/U21/.local/backend/engineering/parallel_control/ui26_workshop_flags.py": "1bf72d8ef0a0ae0d63762411f98ca44b0ef0598333f88051f98462c28f7872d6",
+    "/home/mimi/Documents/Codex/ui26/U21/server/features/workshop_flags/feature.py": "fc798e9017229e23948aa58d0432a326699072d27de0c9e55156001dc0ee0131",
+    "/home/mimi/Documents/Codex/ui26/I0/.local/backend/engineering/parallel_control/ui26_host.py": "faaa7b8357e1d3ca31cc40f65820f0687af8f8b485eb2d4819b2e7cc31d20b46",
+    "/home/mimi/Documents/Codex/ui26/I0/server/app.py": "35dbf9c35b405da855099d008a0c12c270b3fbe8930e1d273f97aef9e7f58689"
+  }
+}

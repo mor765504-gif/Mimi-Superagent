@@ -1,0 +1,11 @@
+{
+  "protocol": "parallel-control/v1",
+  "state_root": null,
+  "enforcement_mode": "OBSERVE_ONLY",
+  "features": {
+    "auto_dispatch": false,
+    "auto_succession": false,
+    "auto_integration": false,
+    "controlled_effects": false
+  }
+}

@@ -1,0 +1,10 @@
+name: mimi_orchestration
+version: "1.0.0"
+description: "Durable managed tasks inside the existing Hermes gateway. Disabled by default."
+provides_tools:
+  - mimi_submit_plan
+  - mimi_amend_task
+  - mimi_append_context
+  - mimi_stop_task
+  - mimi_resume_task
+  - mimi_status

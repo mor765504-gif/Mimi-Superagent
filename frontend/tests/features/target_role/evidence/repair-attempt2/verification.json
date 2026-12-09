@@ -1,0 +1,94 @@
+[
+  {
+    "command": [
+      "/home/mimi/.local/bin/python3.11",
+      "tests/features/target_role/run_u02_checks.py",
+      "binding"
+    ],
+    "cwd": "/home/mimi/Documents/Codex/ui26/U01",
+    "env": {
+      "NET": "1",
+      "PYTHONDONTWRITEBYTECODE": "1",
+      "PYTHONPATH": "/home/mimi/Documents/Codex/ui26/U01/.local/backend"
+    },
+    "exit": 0,
+    "status": "PASS",
+    "evidence": "/home/mimi/Documents/Codex/ui26/U01/tests/features/target_role/evidence/repair-attempt2/u02-binding.log"
+  },
+  {
+    "command": [
+      "/home/mimi/.local/bin/python3.11",
+      "tests/features/target_role/run_u02_checks.py",
+      "consumer"
+    ],
+    "cwd": "/home/mimi/Documents/Codex/ui26/U01",
+    "env": {
+      "NET": "1",
+      "PYTHONDONTWRITEBYTECODE": "1",
+      "PYTHONPATH": "/home/mimi/Documents/Codex/ui26/U01/.local/backend"
+    },
+    "exit": 0,
+    "status": "PASS",
+    "evidence": "/home/mimi/Documents/Codex/ui26/U01/tests/features/target_role/evidence/repair-attempt2/u02-consumer.log"
+  },
+  {
+    "command": [
+      "/home/mimi/.local/bin/python3.11",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests/features/target_role",
+      "-p",
+      "test_adapter.py",
+      "-v"
+    ],
+    "cwd": "/home/mimi/Documents/Codex/ui26/U01",
+    "env": {
+      "NET": "1",
+      "PYTHONDONTWRITEBYTECODE": "1",
+      "PYTHONPATH": "/home/mimi/Documents/Codex/ui26/U01/.local/backend"
+    },
+    "exit": 0,
+    "status": "PASS",
+    "evidence": "/home/mimi/Documents/Codex/ui26/U01/tests/features/target_role/evidence/repair-attempt2/u01-adapter.log"
+  },
+  {
+    "command": [
+      "node",
+      "--test",
+      "tests/features/target_role/chat.test.mjs"
+    ],
+    "cwd": "/home/mimi/Documents/Codex/ui26/U01",
+    "env": {
+      "NET": "1",
+      "PYTHONDONTWRITEBYTECODE": "1",
+      "PYTHONPATH": "/home/mimi/Documents/Codex/ui26/U01/.local/backend"
+    },
+    "exit": 0,
+    "status": "PASS",
+    "evidence": "/home/mimi/Documents/Codex/ui26/U01/tests/features/target_role/evidence/repair-attempt2/u01-chat-session.log"
+  },
+  {
+    "command": [
+      "/home/mimi/.local/bin/python3.11",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      ".local/backend/tests/ui26/target_role",
+      "-p",
+      "test_*.py",
+      "-v"
+    ],
+    "cwd": "/home/mimi/Documents/Codex/ui26/U01",
+    "env": {
+      "NET": "1",
+      "PYTHONDONTWRITEBYTECODE": "1",
+      "PYTHONPATH": "/home/mimi/Documents/Codex/ui26/U01/.local/backend"
+    },
+    "exit": 0,
+    "status": "PASS",
+    "evidence": "/home/mimi/Documents/Codex/ui26/U01/tests/features/target_role/evidence/repair-attempt2/u01-dispatch-contract.log"
+  }
+]

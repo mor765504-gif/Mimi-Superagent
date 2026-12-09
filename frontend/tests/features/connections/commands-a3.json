@@ -1,0 +1,53 @@
+{
+  "cwd": "/home/mimi/Documents/Codex/ui26/U07",
+  "runs": [
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 /home/mimi/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/bin/python3.11 tests/features/connections/test_native_bridge.py -v",
+      "exit": 1,
+      "log": "native-a3-first.log",
+      "observation": "TEST_HARNESS: AST missing lineno; 8/12 fail"
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 /home/mimi/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/bin/python3.11 tests/features/connections/test_native_bridge.py NativeBridgeTests.test_native_lifecycle_cross_process_core_revoke_replay_stop -v",
+      "exit": 1,
+      "log": "native-a3-debug1.log",
+      "observation": "TEST_HARNESS: confirms missing AST lineno"
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 /home/mimi/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/bin/python3.11 tests/features/connections/test_native_bridge.py NativeBridgeTests.test_native_lifecycle_cross_process_core_revoke_replay_stop -v",
+      "exit": 1,
+      "log": "native-a3-debug2.log",
+      "observation": "PRODUCT_DEFECT: remote source incorrectly blocked before native authentication"
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 /home/mimi/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/bin/python3.11 tests/features/connections/test_native_bridge.py -v",
+      "exit": 0,
+      "log": "native-a3-second.log",
+      "observation": "12 passed after Core source classification repair"
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 /home/mimi/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/bin/python3.11 -m unittest discover -s tests/features/connections -p 'test_*.py' -v",
+      "exit": 0,
+      "log": "python-a3.log",
+      "observation": "30 passed including all 16 original regressions"
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 /home/mimi/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/bin/python3.11 tests/features/connections/test_native_bridge.py NativeBridgeTests.test_invalid_native_error_response_is_sanitized -v",
+      "exit": 1,
+      "log": "native-a3-review-red.log",
+      "observation": "PRODUCT_DEFECT: malformed native error code list raised TypeError"
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 /home/mimi/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/bin/python3.11 tests/features/connections/test_native_bridge.py -v",
+      "exit": 0,
+      "log": "native-a3-final.log",
+      "observation": "15 passed after malformed error guard and handler cleanup repair"
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 /home/mimi/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/bin/python3.11 tests/features/connections/verify_native_candidate.py --output tests/features/connections/a3-isolated-macos --lab-head f61f64e56d17b0ec7d0b153d02f8a6e036a33297 --backend-head f08dbcf135cb2499e67c1ae6529ffa50f51e1457",
+      "exit": 0,
+      "log": "a3-isolated-macos/receipt.json",
+      "observation": "final fixed candidate: 31 passed; hashes unchanged"
+    }
+  ]
+}

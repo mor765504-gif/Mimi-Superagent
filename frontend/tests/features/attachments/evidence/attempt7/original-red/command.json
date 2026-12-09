@@ -1,0 +1,56 @@
+{
+  "state_parent": "/private/tmp/u09-a6-7_hnuyx1",
+  "command": [
+    "/private/tmp/ui26-i0-a5-runtime/bin/python",
+    "-s",
+    "/home/mimi/Documents/Codex/ui26/U09/tests/features/attachments/a6_host.py",
+    "--candidate",
+    "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a13-source",
+    "--backend",
+    "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a13-source/.local/backend",
+    "--native",
+    "/private/tmp/u09-a6-7_hnuyx1/native-source",
+    "--state-root",
+    "/private/tmp/u09-a6-7_hnuyx1/state",
+    "--token-output-fd",
+    "4",
+    "--fake-model",
+    "--dependency-root",
+    "/private/tmp/u09-a6-offline-deps"
+  ],
+  "fixture_sha256": {
+    "synthetic.txt": "04ae7ec5b45978192b8aead6a1536a219c6d1701850188419fa5472cb50a5f99",
+    "synthetic.png": "e6d66889131220f931fddfb05730d647a0992456c63ae0a8154b4ae32ff219ef"
+  },
+  "runner_command": [
+    "/private/tmp/ui26-i0-a5-runtime/bin/python",
+    "tests/features/attachments/a6_run.py",
+    "--candidate",
+    ".local/rc-a13-source",
+    "--backend",
+    ".local/rc-a13-source/.local/backend",
+    "--native-original",
+    "../I0/.local/i0-attempt6/native-original",
+    "--fake-model",
+    "--dependency-root",
+    "/private/tmp/u09-a6-offline-deps",
+    "--output",
+    "tests/features/attachments/evidence/attempt7/original-red"
+  ],
+  "candidate": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a13-source",
+  "backend": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a13-source/.local/backend",
+  "native_original": "/home/mimi/Documents/Codex/ui26/I0/.local/i0-attempt6/native-original",
+  "model_boundary": "EXPLICIT_FAKE_MODEL_HTTP",
+  "source_boundary": "CONTROLLED_PUBLIC_FETCH_TRANSPORT_FIXTURE",
+  "delivery": "NOT_RUN/needs_authorization",
+  "browser_command": [
+    "node",
+    "/home/mimi/Documents/Codex/ui26/U09/tests/features/attachments/a6_browser.mjs",
+    "/home/mimi/Documents/Codex/ui26/U09/tests/features/attachments/evidence/attempt7/original-red",
+    "3",
+    "/private/tmp/u09-a6-7_hnuyx1/synthetic.txt",
+    "/private/tmp/u09-a6-7_hnuyx1/synthetic.png"
+  ],
+  "browser_exit": 1,
+  "host_exit": 0
+}

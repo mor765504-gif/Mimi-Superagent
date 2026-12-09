@@ -1,0 +1,152 @@
+{
+  "package": "U07",
+  "attempt": 6,
+  "status": "PASS",
+  "stage": "bounded_local_source_repair",
+  "final_acceptance": false,
+  "evidence_level": "macOS kernel IPC + isolated pinned native methods/loopback provider + focused fixture/bounds/effects; not Linux cross-UID or provider acceptance",
+  "fixed_inputs": {
+    "lab": "94a5bc0820f7755f24b69a5869df8371726086c0",
+    "backend": "9696186e806775b7ca03746ff00e36e13dcccbb6",
+    "source": "C0 supplied labels; no Git verification",
+    "pr": "https://github.com/mor765504-gif/Mimi-Superagent/pull/6"
+  },
+  "environment": {
+    "python": "3.11.16 (main, Sep  1 2026, 14:08:22) [Clang 22.1.3 ]",
+    "system": "Darwin",
+    "release": "24.3.0",
+    "machine": "arm64"
+  },
+  "modified_existing_paths": [
+    ".local/backend/deploy/hermes/ui26_connections_bridge.py"
+  ],
+  "backend_repository_path": "deploy/hermes/ui26_connections_bridge.py",
+  "product_patch": "tests/features/connections/product-a6.patch",
+  "report": "tests/features/connections/U07-a6.md",
+  "i0_contract": "tests/features/connections/I0-peer-error-a6.md",
+  "command_evidence": "tests/features/connections/commands-a6.json",
+  "tests": [
+    {
+      "status": "FAIL",
+      "stage": "prepatch_regression",
+      "exit": 1,
+      "methods": 5,
+      "assertion_failures": 4,
+      "log": "tests/features/connections/peer-error-a6-red.log"
+    },
+    {
+      "status": "PASS",
+      "stage": "final_peer_error_closure",
+      "exit": 0,
+      "count": 6,
+      "log": "tests/features/connections/peer-error-a6-final.log"
+    },
+    {
+      "status": "PASS",
+      "stage": "direct_native_ipc_scope",
+      "exit": 0,
+      "count": 4,
+      "log": "tests/features/connections/native-error-a6.log"
+    },
+    {
+      "status": "PASS",
+      "stage": "proof_effects_and_a5_identity_preservation",
+      "exit": 0,
+      "count": 3,
+      "log": "tests/features/connections/linux-evidence-a6.log"
+    }
+  ],
+  "checks": [
+    {
+      "status": "PASS",
+      "stage": "shell_syntax",
+      "exit": 0,
+      "log": "tests/features/connections/syntax-a6-shell.log"
+    },
+    {
+      "status": "PASS",
+      "stage": "python_syntax",
+      "exit": 0,
+      "log": "tests/features/connections/syntax-a6-python.log"
+    },
+    {
+      "status": "PASS",
+      "stage": "patch_roundtrip",
+      "exit": 0,
+      "log": "tests/features/connections/patch-a6.log"
+    },
+    {
+      "status": "PASS",
+      "stage": "preexisting_preservation",
+      "exit": 0,
+      "unchanged": 86,
+      "log": "tests/features/connections/preservation-a6.log"
+    },
+    {
+      "status": "NOT_RUN",
+      "stage": "linux_cross_uid",
+      "observed_guard_exit": 1,
+      "log": "tests/features/connections/linux-a6-not-run.log"
+    }
+  ],
+  "original_failure_evidence": {
+    "details": "~/.control-plane/lanes/ui26/results/private/U07-a5-linux-failure-details.log",
+    "full_run": "~/.control-plane/lanes/ui26/results/private/U07-a5-linux-cross-uid.log",
+    "handling": "details read only; neither log copied or changed; original failure retained"
+  },
+  "historical_tests": "42 prior checks retain historical baseline; only 4 directly affected native/IPC selectors rerun",
+  "source_diagnosis": "Old pre-read refusal/close demonstrated by RED ordering/delayed-frame checks. Consistent with suspected Linux unread-request reset; Linux cause/resolution not independently confirmed here.",
+  "implementation_routing": "Requested gpt-6.1-sol high; parent scheduler setting not independently attested by worker",
+  "remaining_gates": [
+    {
+      "gate": "patched Linux genuine SO_PEERCRED cross-UID",
+      "status": "NOT_RUN",
+      "owner": "C0",
+      "command_contract": "tests/features/connections/I0-peer-error-a6.md"
+    },
+    {
+      "gate": "subsequent focused independent gpt-6-luna high",
+      "status": "NOT_RUN",
+      "owner": "C0",
+      "brief": "tests/features/connections/U07-a6-luna-brief.md"
+    },
+    {
+      "gate": "final real composed candidate/current grants/native readback",
+      "status": "NOT_RUN",
+      "owner": "I0/C0"
+    }
+  ],
+  "start_requires": "satisfied by fixed current producer contracts",
+  "integration_requires": "I0 wiring",
+  "acceptance_requires": "focused independent Luna plus final real candidate, including C0 Linux rerun",
+  "rollback": "Scoped inverse product-a6.patch or restore only a6-baseline/bridge.py into owned bridge; preserve data and prior evidence; no service install/change",
+  "stop_requested_at_handoff": false,
+  "input_sha256": {
+    ".local/backend/deploy/hermes/ui26_connections_bridge.py": "294ed8e6b799858d1e60d9c7c7459abd18582ee0a5f569c4e92e1b70841382ba",
+    "tests/features/connections/I0-peer-error-a6.md": "e73dfaccfeb52524a08c1a3b2b08fbf558c1b91e118fbbd9880937ea7df7a960",
+    "tests/features/connections/U07-a6-luna-brief.md": "909a542a412fc8e2e194940c74e59df9f68dd81c948a85aec436a08fa72a053b",
+    "tests/features/connections/U07-a6.md": "a6265da0f9f2d405c5016a05de55d765d4cf888b766c29a56951877e2df3248b",
+    "tests/features/connections/commands-a6.json": "03a2ca46b913240a191f7b5464400e7e2384d3ac33b1b0979844acd38adc83de",
+    "tests/features/connections/harness-a6.diff": "97a169c91c5b2dfc73855cb6f8b66a89cc445dfc7db525f0935e804da5b6c50b",
+    "tests/features/connections/linux-a6-not-run.log": "1692c233b400cbb0786af94e79f2be3413ceb7f188d087140356caafee35e993",
+    "tests/features/connections/linux-evidence-a6.log": "e32aba94162fd4b477045485b81243c538dca19246c2bb4aa56e1168f6934ecb",
+    "tests/features/connections/native-error-a6.log": "afefed6f40a958a8b7b9a3c73634bc11cd1015e5775319b2d792e2537a541f82",
+    "tests/features/connections/patch-a6.log": "148ce0bf27e23838707efe94eb2563dd942338dee41a5072ccd23adbebdd5c18",
+    "tests/features/connections/peer-error-a6-final.log": "8e05820da8c598f6c580d144787179bd33343edd8778e253ded20ae25bfe7458",
+    "tests/features/connections/peer-error-a6-green.log": "4fb26e7b81a01ba36e5478ac78adcb708be4ac6fc2fa91a6211ee436106d8d2b",
+    "tests/features/connections/peer-error-a6-red.log": "05765020782f710bcfc243c3642931fe3ca845b1cecaba1d7e61e4c03f66a817",
+    "tests/features/connections/preservation-a6.log": "929f988e09a721caa5d0e9ff899febcac582065317d96c053da2babc5fb9cc1c",
+    "tests/features/connections/product-a6.patch": "38b15467b55128b5eb163c10eb0f3a5767ac2a6e5e0230fd96edd2a04e413b6c",
+    "tests/features/connections/stage_cross_uid_linux_a6.sh": "ff516c55a381393371408188ddf36665beb14079cd4f132e6486cb880d54a45b",
+    "tests/features/connections/syntax-a6-python.log": "9440c412855459d332b6bd30e315887bf74a49fcf6c9ba5bc2454b947aed0ed2",
+    "tests/features/connections/syntax-a6-shell.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "tests/features/connections/test_linux_evidence_a6.py": "5c2ba63d50d40b36f4486043750e9e77c87936b73cc393dc342e0015c9dd90a9",
+    "tests/features/connections/test_peer_error_a6.py": "1d4c57a46d6cce8720db8c7b31e4b8810d70f1df963ba05f59b070e8e7e339e1",
+    "tests/features/connections/verify_cross_uid_linux_a6.py": "f351723d3c0b5ee4249697ae67686509dd087821e29b2fb2f6af307fb459c658",
+    "tests/features/connections/verify_preservation_a6.py": "1d00186119d41456977913b9aaae70450804b477cf09d739ff89b4e26d7be21c",
+    "tests/features/connections/a6-baseline/bridge.py": "b06741b1e02b5c94aaa6d7e0e91748b777eeac64dc3af3badf865fd4fb1d6d1d",
+    "tests/features/connections/a6-baseline/input-sha256.json": "a8693b09e85abddd52499229c44be7ecec4f5e58ec11b4adc335e077b6d03db0",
+    "tests/features/connections/a6-baseline/stage_cross_uid_linux_a4.sh": "8981627f2d87d20a9eea632a47b7b97ea375a5aa023a48a5f1f005903b605549",
+    "tests/features/connections/a6-baseline/verify_cross_uid_linux_a4.py": "b3bde6fa67fc0d21419e30f854c2035e4968f0efb281c30b434ccc2624966bbc"
+  }
+}

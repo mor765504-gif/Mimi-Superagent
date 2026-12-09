@@ -1,0 +1,1192 @@
+{
+  "checks": [
+    {
+      "name": "normal bootstrap preserves complete candidate registry",
+      "status": "PASS"
+    },
+    {
+      "name": "actual file inputs privately upload two complete MaterialRefs in A",
+      "status": "PASS"
+    },
+    {
+      "name": "one actual native user message carries exact refs and A identity",
+      "status": "PASS"
+    },
+    {
+      "name": "actual U01 completion commits every upload to original native message",
+      "status": "PASS"
+    },
+    {
+      "name": "reload actual native and attachment history retain exact message/session/refs",
+      "status": "PASS"
+    },
+    {
+      "name": "after reload authenticated actual U09 originals match selected byte hashes",
+      "status": "PASS"
+    },
+    {
+      "name": "original route rejects unauthenticated read",
+      "status": "PASS"
+    },
+    {
+      "name": "reload renders original attachment controls without test invoking renderer",
+      "status": "FAIL",
+      "error": "Expected values to be strictly equal:\n\n0 !== 2\n"
+    },
+    {
+      "name": "actual LinkHost adopts public source original and never claims delivery",
+      "status": "PASS"
+    },
+    {
+      "name": "current signed preview + authenticated existing HTTP original download",
+      "status": "PASS"
+    },
+    {
+      "name": "actual U09 receipt renders a valid signed original link",
+      "status": "PASS"
+    }
+  ],
+  "served": {
+    "web/features/attachments/feature.js": "d971a9c11fdf02d73c24ba22b541e064b120079fa8cb88082211aec5d4a2381b",
+    "web/shared/materials/client.js": "76b050fb50ff5aae347bdf5350283e7e228de3884cc5b9b0ad53f6eb250314b7",
+    "web/shared/materials/links.js": "03589da05d8e2bf2ed52c6f4407c30cf965185c21c2fbb202708d778bd7b84f5",
+    "web/features/target_role/feature.js": "c135410a18c5e6242ec799fed6598fdf656e575b1115e4fe175c7c0170a0dd86",
+    "web/shared/chat/send.js": "365de5ee532422da2bcfea609b3ca3edaf4f316acd2bcea23829414b0e770f8d",
+    "web/shared/chat/session.js": "573f352d1b2542e2eca635a8cf40750dffa904840935774bd564b5664ff6245a",
+    "web/shared/chat/stream.js": "635f33c9075f2d778ea2c9f23c0471352164881a0839de39ad2a16a8bbae74a1",
+    "web/shell/runtime.js": "65fe0f5336498e8ca9a1adf679ffb2e4c1d81f702c7739c235abfdf3e313e8fe",
+    "web/shell/feature-registry.generated.js": "7ed8019242cab3b3dc21ed66cbf73d45092b76e3daef4d65425faf1733581bc8"
+  },
+  "boundary": "ACTUAL_CANDIDATE_NATIVE_WITH_EXPLICIT_HOST_DI_MODEL_AND_SOURCE_FIXTURES",
+  "exceptions": [],
+  "requests": [
+    {
+      "url": "http://127.0.0.1:18265/api/features/target_role/sessions",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/target_role/sessions/session-b/messages",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/target_role/targets",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/org_formal/registry",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/groups/items",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/mimi_today_brief/today",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/mimi_tasks/items",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/mimi_feed_source/items",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/connections/sources",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/preferences",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/approval/items?session_id=session-b",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/approval/items?session_id=session-a",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/notifications/items",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/org_formal/registry",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/org_actual/snapshot",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/workshop_redo/tasks",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/workshop_flags/incidents",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/routines_guard/items",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/routines_guard/quota",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/routines_guard/usage",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/mimi_goals/items?include_deleted=1",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/mimi_today_brief/today",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/asr/jobs?session_id=session-b",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/approval/items?session_id=session-b",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/target_role/sessions/session-a/messages",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/gu_renderer/blocks?session_id=session-a",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/asr/jobs?session_id=session-a",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/approval/items?session_id=session-a",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/asr/jobs?session_id=session-a",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/approval/items?session_id=session-a",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/workshop_redo/tasks",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/workshop_flags/incidents",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/attachments/policy?session_id=session-a",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/attachments/upload",
+      "method": "POST",
+      "body": "{\"session_id\":\"session-a\",\"request_key\":\"2d68cfad-b9b3-4cda-9909-65a0d95d153e\",\"original_name\":\"synthetic.txt\",\"declared_mime\":\"text/plain\",\"content_base64\":\"VTA5IGE2IGF1dGhvcmVkIHN5bnRoZXRpYyB0ZXh0IGZpeHR1cmUuCg==\"}"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/attachments/policy?session_id=session-a",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/attachments/upload",
+      "method": "POST",
+      "body": "{\"session_id\":\"session-a\",\"request_key\":\"9bebf43d-9811-4407-ade8-0e736991592f\",\"original_name\":\"synthetic.png\",\"declared_mime\":\"image/png\",\"content_base64\":\"iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGP4z8DAAMIM/4EAAB/uBfsL2WiLAAAAAElFTkSuQmCC\"}"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/target_role/sessions/session-a/chat/stream",
+      "method": "POST",
+      "body": "{\"message\":\"U09 a6 synthetic attachment history check. Do not call tools.\",\"attachments\":[{\"request_key\":\"2d68cfad-b9b3-4cda-9909-65a0d95d153e\",\"material_ref\":{\"blob_ref\":\"blob:ui26-attachments/14479b3cf73ff2ee12067d2143d9ba704aa51dbccb712f718262efffcd853a96\",\"fetched_at\":\"2026-10-26T07:34:01.419378+00:00\",\"kind\":\"original\",\"locators\":[],\"mime\":\"text/plain\",\"original_name\":\"synthetic.txt\",\"revision\":\"2d68cfad-b9b3-4cda-9909-65a0d95d153e\",\"sha256\":\"04ae7ec5b45978192b8aead6a1536a219c6d1701850188419fa5472cb50a5f99\",\"source_ref\":{\"request_key\":\"2d68cfad-b9b3-4cda-9909-65a0d95d153e\",\"session_id\":\"session-a\",\"surface\":\"ui26-attachments\"}}},{\"request_key\":\"9bebf43d-9811-4407-ade8-0e736991592f\",\"material_ref\":{\"blob_ref\":\"blob:ui26-attachments/cbebc90993f1221e83d38c8f94d5a3c00e527f516b7e2635a74e79ee4f3d8c10\",\"fetched_at\":\"2026-10-26T07:34:01.525428+00:00\",\"kind\":\"original\",\"locators\":[],\"mime\":\"image/png\",\"original_name\":\"synthetic.png\",\"revision\":\"9bebf43d-9811-4407-ade8-0e736991592f\",\"sha256\":\"e6d66889131220f931fddfb05730d647a0992456c63ae0a8154b4ae32ff219ef\",\"source_ref\":{\"request_key\":\"9bebf43d-9811-4407-ade8-0e736991592f\",\"session_id\":\"session-a\",\"surface\":\"ui26-attachments\"}}}]}"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/target_role/sessions/session-b/messages",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/gu_renderer/blocks?session_id=session-b",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/asr/jobs?session_id=session-b",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/approval/items?session_id=session-b",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/workshop_redo/tasks",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/workshop_flags/incidents",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/approval/items?session_id=session-a&run_id=run_ef91fa3682e9432aa55c7727c207990a",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/approval/items?session_id=session-a&run_id=run_ef91fa3682e9432aa55c7727c207990a",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/target_role/sessions/session-a/runs/run_ef91fa3682e9432aa55c7727c207990a",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/target_role/sessions/session-a/messages",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/gu_renderer/blocks?session_id=session-a",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/attachments/bind",
+      "method": "POST",
+      "body": "{\"session_id\":\"session-a\",\"request_keys\":[\"2d68cfad-b9b3-4cda-9909-65a0d95d153e\",\"9bebf43d-9811-4407-ade8-0e736991592f\"],\"message_id\":\"1\"}"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/target_role/sessions",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/target_role/sessions/session-b/messages",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/target_role/targets",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/org_formal/registry",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/groups/items",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/mimi_today_brief/today",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/mimi_tasks/items",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/mimi_feed_source/items",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/connections/sources",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/preferences",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/approval/items?session_id=session-b",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/approval/items?session_id=session-a",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/notifications/items",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/org_formal/registry",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/org_actual/snapshot",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/workshop_redo/tasks",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/workshop_flags/incidents",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/routines_guard/items",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/routines_guard/quota",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/routines_guard/usage",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/mimi_goals/items?include_deleted=1",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/mimi_today_brief/today",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/asr/jobs?session_id=session-b",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/approval/items?session_id=session-b",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/target_role/sessions/session-a/messages",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/gu_renderer/blocks?session_id=session-a",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/asr/jobs?session_id=session-a",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/approval/items?session_id=session-a",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/chat_feedback/ratings?session_id=session-a&message_id=2",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/asr/jobs?session_id=session-a",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/approval/items?session_id=session-a",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/workshop_redo/tasks",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/workshop_flags/incidents",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/target_role/sessions/session-a/messages",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/gu_renderer/blocks?session_id=session-a",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/asr/jobs?session_id=session-a",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/approval/items?session_id=session-a",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/asr/jobs?session_id=session-a",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/approval/items?session_id=session-a",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/workshop_redo/tasks",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/workshop_flags/incidents",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/chat_feedback/ratings?session_id=session-a&message_id=2",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/attachments/links/create",
+      "method": "POST",
+      "body": "{\"session_id\":\"session-a\",\"text\":\"https://claude.ai/public/artifacts/11111111-2222-4333-8444-555555555555\",\"requested_outputs\":[]}"
+    }
+  ],
+  "boot": {
+    "mounted": [
+      "target_role",
+      "groups",
+      "mimi_today_brief",
+      "mimi_tasks",
+      "mimi_memory",
+      "mimi_feed_source",
+      "connections",
+      "preferences",
+      "attachments",
+      "asr",
+      "approval",
+      "notifications",
+      "gu_renderer",
+      "gu_actions",
+      "org_formal",
+      "org_actual",
+      "workshop_hold_stop",
+      "workshop_redo",
+      "workshop_accept",
+      "workshop_deliver",
+      "workshop_flags",
+      "routines_guard",
+      "mimi_goals",
+      "mimi_feed_state",
+      "chat_feedback"
+    ],
+    "failed": [],
+    "fixture": false
+  },
+  "uploads": [
+    {
+      "request_key": "2d68cfad-b9b3-4cda-9909-65a0d95d153e",
+      "status": "registered",
+      "session_id": "session-a",
+      "material_ref": {
+        "blob_ref": "blob:ui26-attachments/14479b3cf73ff2ee12067d2143d9ba704aa51dbccb712f718262efffcd853a96",
+        "fetched_at": "2026-10-26T07:34:01.419378+00:00",
+        "kind": "original",
+        "locators": [],
+        "mime": "text/plain",
+        "original_name": "synthetic.txt",
+        "revision": "2d68cfad-b9b3-4cda-9909-65a0d95d153e",
+        "sha256": "04ae7ec5b45978192b8aead6a1536a219c6d1701850188419fa5472cb50a5f99",
+        "source_ref": {
+          "request_key": "2d68cfad-b9b3-4cda-9909-65a0d95d153e",
+          "session_id": "session-a",
+          "surface": "ui26-attachments"
+        }
+      },
+      "error": null
+    },
+    {
+      "request_key": "9bebf43d-9811-4407-ade8-0e736991592f",
+      "status": "registered",
+      "session_id": "session-a",
+      "material_ref": {
+        "blob_ref": "blob:ui26-attachments/cbebc90993f1221e83d38c8f94d5a3c00e527f516b7e2635a74e79ee4f3d8c10",
+        "fetched_at": "2026-10-26T07:34:01.525428+00:00",
+        "kind": "original",
+        "locators": [],
+        "mime": "image/png",
+        "original_name": "synthetic.png",
+        "revision": "9bebf43d-9811-4407-ade8-0e736991592f",
+        "sha256": "e6d66889131220f931fddfb05730d647a0992456c63ae0a8154b4ae32ff219ef",
+        "source_ref": {
+          "request_key": "9bebf43d-9811-4407-ade8-0e736991592f",
+          "session_id": "session-a",
+          "surface": "ui26-attachments"
+        }
+      },
+      "error": null
+    }
+  ],
+  "send": {
+    "status": "completed",
+    "run_id": "run_ef91fa3682e9432aa55c7727c207990a",
+    "messages": [
+      {
+        "role": "user",
+        "content": "U09 a6 synthetic attachment history check. Do not call tools.\n\n```mimi-materials\n[{\"blob_ref\": \"blob:ui26-attachments/14479b3cf73ff2ee12067d2143d9ba704aa51dbccb712f718262efffcd853a96\", \"fetched_at\": \"2026-10-26T07:34:01.419378+00:00\", \"kind\": \"original\", \"locators\": [], \"mime\": \"text/plain\", \"original_name\": \"synthetic.txt\", \"revision\": \"2d68cfad-b9b3-4cda-9909-65a0d95d153e\", \"sha256\": \"04ae7ec5b45978192b8aead6a1536a219c6d1701850188419fa5472cb50a5f99\", \"source_ref\": {\"request_key\": \"2d68cfad-b9b3-4cda-9909-65a0d95d153e\", \"session_id\": \"session-a\", \"surface\": \"ui26-attachments\"}}, {\"blob_ref\": \"blob:ui26-attachments/cbebc90993f1221e83d38c8f94d5a3c00e527f516b7e2635a74e79ee4f3d8c10\", \"fetched_at\": \"2026-10-26T07:34:01.525428+00:00\", \"kind\": \"original\", \"locators\": [], \"mime\": \"image/png\", \"original_name\": \"synthetic.png\", \"revision\": \"9bebf43d-9811-4407-ade8-0e736991592f\", \"sha256\": \"e6d66889131220f931fddfb05730d647a0992456c63ae0a8154b4ae32ff219ef\", \"source_ref\": {\"request_key\": \"9bebf43d-9811-4407-ade8-0e736991592f\", \"session_id\": \"session-a\", \"surface\": \"ui26-attachments\"}}]\n```",
+        "message_id": "1",
+        "native_identity": "verified",
+        "stream_message_id": null,
+        "presentation_key": "run_ef91fa3682e9432aa55c7727c207990a:user",
+        "local_key": "run_ef91fa3682e9432aa55c7727c207990a:user",
+        "origin_session_id": "session-a",
+        "session_id": "session-a",
+        "run_id": "run_ef91fa3682e9432aa55c7727c207990a",
+        "target": null,
+        "native_message_id": "1",
+        "status": "completed",
+        "id": 1,
+        "tool_call_id": null,
+        "tool_calls": null,
+        "tool_name": null,
+        "timestamp": 1793000042.749172,
+        "token_count": null,
+        "finish_reason": null,
+        "reasoning": null,
+        "reasoning_content": null,
+        "display_kind": null,
+        "native_message_identity": {
+          "origin_session_id": "session-a",
+          "run_id": "run_ef91fa3682e9432aa55c7727c207990a",
+          "stream_message_id": "msg_ed58f846c23b417f84c23e49abbfb6ec",
+          "session_id": "session-a",
+          "message_id": 1,
+          "native_identity": "verified",
+          "role": "user",
+          "run_status": "completed"
+        }
+      },
+      {
+        "message_id": "2",
+        "native_identity": "verified",
+        "stream_message_id": "msg_ed58f846c23b417f84c23e49abbfb6ec",
+        "local_key": "run_ef91fa3682e9432aa55c7727c207990a:msg_ed58f846c23b417f84c23e49abbfb6ec",
+        "presentation_key": "run_ef91fa3682e9432aa55c7727c207990a:msg_ed58f846c23b417f84c23e49abbfb6ec",
+        "id": 2,
+        "origin_session_id": "session-a",
+        "session_id": "session-a",
+        "run_id": "run_ef91fa3682e9432aa55c7727c207990a",
+        "role": "assistant",
+        "content": "```mimi-ui\n<Card title=\"Native isolated generation\"><Slider name=\"hours\" label=\"Hours\" min=\"1\" max=\"8\" value=\"2\"/><Actions><Button turn=\"Use {hours} hours\">Continue</Button></Actions><App height=\"90\"><button onclick=\"this.textContent=Number(this.textContent)+1\">0</button><script>window.ticks=0;const boot=Math.random().toString(36);setInterval(()=>parent.postMessage({ui26_native_app:boot,tick:++window.ticks},'*'),50)</script></App></Card>\n```",
+        "status": "completed",
+        "target": null,
+        "complete": true,
+        "native_message_id": "2",
+        "tool_call_id": null,
+        "tool_calls": null,
+        "tool_name": null,
+        "timestamp": 1793000043.92089,
+        "token_count": null,
+        "finish_reason": "stop",
+        "reasoning": null,
+        "reasoning_content": null,
+        "display_kind": null,
+        "native_message_identity": {
+          "origin_session_id": "session-a",
+          "run_id": "run_ef91fa3682e9432aa55c7727c207990a",
+          "stream_message_id": "msg_ed58f846c23b417f84c23e49abbfb6ec",
+          "session_id": "session-a",
+          "message_id": 2,
+          "native_identity": "verified",
+          "role": "assistant",
+          "run_status": "completed"
+        }
+      }
+    ]
+  },
+  "postSendItems": [],
+  "shellErrors": [],
+  "nativeHistory": {
+    "object": "list",
+    "session_id": "session-a",
+    "data": [
+      {
+        "id": 1,
+        "session_id": "session-a",
+        "role": "user",
+        "content": "U09 a6 synthetic attachment history check. Do not call tools.\n\n```mimi-materials\n[{\"blob_ref\": \"blob:ui26-attachments/14479b3cf73ff2ee12067d2143d9ba704aa51dbccb712f718262efffcd853a96\", \"fetched_at\": \"2026-10-26T07:34:01.419378+00:00\", \"kind\": \"original\", \"locators\": [], \"mime\": \"text/plain\", \"original_name\": \"synthetic.txt\", \"revision\": \"2d68cfad-b9b3-4cda-9909-65a0d95d153e\", \"sha256\": \"04ae7ec5b45978192b8aead6a1536a219c6d1701850188419fa5472cb50a5f99\", \"source_ref\": {\"request_key\": \"2d68cfad-b9b3-4cda-9909-65a0d95d153e\", \"session_id\": \"session-a\", \"surface\": \"ui26-attachments\"}}, {\"blob_ref\": \"blob:ui26-attachments/cbebc90993f1221e83d38c8f94d5a3c00e527f516b7e2635a74e79ee4f3d8c10\", \"fetched_at\": \"2026-10-26T07:34:01.525428+00:00\", \"kind\": \"original\", \"locators\": [], \"mime\": \"image/png\", \"original_name\": \"synthetic.png\", \"revision\": \"9bebf43d-9811-4407-ade8-0e736991592f\", \"sha256\": \"e6d66889131220f931fddfb05730d647a0992456c63ae0a8154b4ae32ff219ef\", \"source_ref\": {\"request_key\": \"9bebf43d-9811-4407-ade8-0e736991592f\", \"session_id\": \"session-a\", \"surface\": \"ui26-attachments\"}}]\n```",
+        "tool_call_id": null,
+        "tool_calls": null,
+        "tool_name": null,
+        "timestamp": 1793000042.749172,
+        "token_count": null,
+        "finish_reason": null,
+        "reasoning": null,
+        "reasoning_content": null,
+        "display_kind": null,
+        "native_message_identity": {
+          "origin_session_id": "session-a",
+          "run_id": "run_ef91fa3682e9432aa55c7727c207990a",
+          "stream_message_id": "msg_ed58f846c23b417f84c23e49abbfb6ec",
+          "session_id": "session-a",
+          "message_id": 1,
+          "native_identity": "verified",
+          "role": "user",
+          "run_status": "completed"
+        }
+      },
+      {
+        "id": 2,
+        "session_id": "session-a",
+        "role": "assistant",
+        "content": "```mimi-ui\n<Card title=\"Native isolated generation\"><Slider name=\"hours\" label=\"Hours\" min=\"1\" max=\"8\" value=\"2\"/><Actions><Button turn=\"Use {hours} hours\">Continue</Button></Actions><App height=\"90\"><button onclick=\"this.textContent=Number(this.textContent)+1\">0</button><script>window.ticks=0;const boot=Math.random().toString(36);setInterval(()=>parent.postMessage({ui26_native_app:boot,tick:++window.ticks},'*'),50)</script></App></Card>\n```",
+        "tool_call_id": null,
+        "tool_calls": null,
+        "tool_name": null,
+        "timestamp": 1793000043.92089,
+        "token_count": null,
+        "finish_reason": "stop",
+        "reasoning": null,
+        "reasoning_content": null,
+        "display_kind": null,
+        "native_message_identity": {
+          "origin_session_id": "session-a",
+          "run_id": "run_ef91fa3682e9432aa55c7727c207990a",
+          "stream_message_id": "msg_ed58f846c23b417f84c23e49abbfb6ec",
+          "session_id": "session-a",
+          "message_id": 2,
+          "native_identity": "verified",
+          "role": "assistant",
+          "run_status": "completed"
+        }
+      }
+    ],
+    "pagination": {
+      "limit": 500,
+      "offset": 0,
+      "order": "latest",
+      "returned": 2
+    }
+  },
+  "message_id": "1",
+  "bound": {
+    "session_id": "session-a",
+    "message_id": "1",
+    "attachments": [
+      {
+        "session_id": "session-a",
+        "request_key": "2d68cfad-b9b3-4cda-9909-65a0d95d153e",
+        "status": "bound",
+        "bytes": 40,
+        "error": null,
+        "message_id": "1",
+        "material_ref": {
+          "blob_ref": "blob:ui26-attachments/14479b3cf73ff2ee12067d2143d9ba704aa51dbccb712f718262efffcd853a96",
+          "fetched_at": "2026-10-26T07:34:01.419378+00:00",
+          "kind": "original",
+          "locators": [],
+          "mime": "text/plain",
+          "original_name": "synthetic.txt",
+          "revision": "2d68cfad-b9b3-4cda-9909-65a0d95d153e",
+          "sha256": "04ae7ec5b45978192b8aead6a1536a219c6d1701850188419fa5472cb50a5f99",
+          "source_ref": {
+            "request_key": "2d68cfad-b9b3-4cda-9909-65a0d95d153e",
+            "session_id": "session-a",
+            "surface": "ui26-attachments"
+          }
+        }
+      },
+      {
+        "session_id": "session-a",
+        "request_key": "9bebf43d-9811-4407-ade8-0e736991592f",
+        "status": "bound",
+        "bytes": 75,
+        "error": null,
+        "message_id": "1",
+        "material_ref": {
+          "blob_ref": "blob:ui26-attachments/cbebc90993f1221e83d38c8f94d5a3c00e527f516b7e2635a74e79ee4f3d8c10",
+          "fetched_at": "2026-10-26T07:34:01.525428+00:00",
+          "kind": "original",
+          "locators": [],
+          "mime": "image/png",
+          "original_name": "synthetic.png",
+          "revision": "9bebf43d-9811-4407-ade8-0e736991592f",
+          "sha256": "e6d66889131220f931fddfb05730d647a0992456c63ae0a8154b4ae32ff219ef",
+          "source_ref": {
+            "request_key": "9bebf43d-9811-4407-ade8-0e736991592f",
+            "session_id": "session-a",
+            "surface": "ui26-attachments"
+          }
+        }
+      }
+    ]
+  },
+  "reloadHistory": {
+    "object": "list",
+    "session_id": "session-a",
+    "data": [
+      {
+        "id": 1,
+        "session_id": "session-a",
+        "role": "user",
+        "content": "U09 a6 synthetic attachment history check. Do not call tools.\n\n```mimi-materials\n[{\"blob_ref\": \"blob:ui26-attachments/14479b3cf73ff2ee12067d2143d9ba704aa51dbccb712f718262efffcd853a96\", \"fetched_at\": \"2026-10-26T07:34:01.419378+00:00\", \"kind\": \"original\", \"locators\": [], \"mime\": \"text/plain\", \"original_name\": \"synthetic.txt\", \"revision\": \"2d68cfad-b9b3-4cda-9909-65a0d95d153e\", \"sha256\": \"04ae7ec5b45978192b8aead6a1536a219c6d1701850188419fa5472cb50a5f99\", \"source_ref\": {\"request_key\": \"2d68cfad-b9b3-4cda-9909-65a0d95d153e\", \"session_id\": \"session-a\", \"surface\": \"ui26-attachments\"}}, {\"blob_ref\": \"blob:ui26-attachments/cbebc90993f1221e83d38c8f94d5a3c00e527f516b7e2635a74e79ee4f3d8c10\", \"fetched_at\": \"2026-10-26T07:34:01.525428+00:00\", \"kind\": \"original\", \"locators\": [], \"mime\": \"image/png\", \"original_name\": \"synthetic.png\", \"revision\": \"9bebf43d-9811-4407-ade8-0e736991592f\", \"sha256\": \"e6d66889131220f931fddfb05730d647a0992456c63ae0a8154b4ae32ff219ef\", \"source_ref\": {\"request_key\": \"9bebf43d-9811-4407-ade8-0e736991592f\", \"session_id\": \"session-a\", \"surface\": \"ui26-attachments\"}}]\n```",
+        "tool_call_id": null,
+        "tool_calls": null,
+        "tool_name": null,
+        "timestamp": 1793000042.749172,
+        "token_count": null,
+        "finish_reason": null,
+        "reasoning": null,
+        "reasoning_content": null,
+        "display_kind": null,
+        "native_message_identity": {
+          "origin_session_id": "session-a",
+          "run_id": "run_ef91fa3682e9432aa55c7727c207990a",
+          "stream_message_id": "msg_ed58f846c23b417f84c23e49abbfb6ec",
+          "session_id": "session-a",
+          "message_id": 1,
+          "native_identity": "verified",
+          "role": "user",
+          "run_status": "completed"
+        }
+      },
+      {
+        "id": 2,
+        "session_id": "session-a",
+        "role": "assistant",
+        "content": "```mimi-ui\n<Card title=\"Native isolated generation\"><Slider name=\"hours\" label=\"Hours\" min=\"1\" max=\"8\" value=\"2\"/><Actions><Button turn=\"Use {hours} hours\">Continue</Button></Actions><App height=\"90\"><button onclick=\"this.textContent=Number(this.textContent)+1\">0</button><script>window.ticks=0;const boot=Math.random().toString(36);setInterval(()=>parent.postMessage({ui26_native_app:boot,tick:++window.ticks},'*'),50)</script></App></Card>\n```",
+        "tool_call_id": null,
+        "tool_calls": null,
+        "tool_name": null,
+        "timestamp": 1793000043.92089,
+        "token_count": null,
+        "finish_reason": "stop",
+        "reasoning": null,
+        "reasoning_content": null,
+        "display_kind": null,
+        "native_message_identity": {
+          "origin_session_id": "session-a",
+          "run_id": "run_ef91fa3682e9432aa55c7727c207990a",
+          "stream_message_id": "msg_ed58f846c23b417f84c23e49abbfb6ec",
+          "session_id": "session-a",
+          "message_id": 2,
+          "native_identity": "verified",
+          "role": "assistant",
+          "run_status": "completed"
+        }
+      }
+    ],
+    "pagination": {
+      "limit": 500,
+      "offset": 0,
+      "order": "latest",
+      "returned": 2
+    }
+  },
+  "reloadBindings": {
+    "session_id": "session-a",
+    "message_id": "1",
+    "attachments": [
+      {
+        "session_id": "session-a",
+        "request_key": "2d68cfad-b9b3-4cda-9909-65a0d95d153e",
+        "status": "bound",
+        "bytes": 40,
+        "error": null,
+        "message_id": "1",
+        "material_ref": {
+          "blob_ref": "blob:ui26-attachments/14479b3cf73ff2ee12067d2143d9ba704aa51dbccb712f718262efffcd853a96",
+          "fetched_at": "2026-10-26T07:34:01.419378+00:00",
+          "kind": "original",
+          "locators": [],
+          "mime": "text/plain",
+          "original_name": "synthetic.txt",
+          "revision": "2d68cfad-b9b3-4cda-9909-65a0d95d153e",
+          "sha256": "04ae7ec5b45978192b8aead6a1536a219c6d1701850188419fa5472cb50a5f99",
+          "source_ref": {
+            "request_key": "2d68cfad-b9b3-4cda-9909-65a0d95d153e",
+            "session_id": "session-a",
+            "surface": "ui26-attachments"
+          }
+        }
+      },
+      {
+        "session_id": "session-a",
+        "request_key": "9bebf43d-9811-4407-ade8-0e736991592f",
+        "status": "bound",
+        "bytes": 75,
+        "error": null,
+        "message_id": "1",
+        "material_ref": {
+          "blob_ref": "blob:ui26-attachments/cbebc90993f1221e83d38c8f94d5a3c00e527f516b7e2635a74e79ee4f3d8c10",
+          "fetched_at": "2026-10-26T07:34:01.525428+00:00",
+          "kind": "original",
+          "locators": [],
+          "mime": "image/png",
+          "original_name": "synthetic.png",
+          "revision": "9bebf43d-9811-4407-ade8-0e736991592f",
+          "sha256": "e6d66889131220f931fddfb05730d647a0992456c63ae0a8154b4ae32ff219ef",
+          "source_ref": {
+            "request_key": "9bebf43d-9811-4407-ade8-0e736991592f",
+            "session_id": "session-a",
+            "surface": "ui26-attachments"
+          }
+        }
+      }
+    ]
+  },
+  "readback": [
+    {
+      "request_key": "2d68cfad-b9b3-4cda-9909-65a0d95d153e",
+      "sha256": "04ae7ec5b45978192b8aead6a1536a219c6d1701850188419fa5472cb50a5f99",
+      "bytes": 40,
+      "ref": {
+        "source_ref": {
+          "request_key": "2d68cfad-b9b3-4cda-9909-65a0d95d153e",
+          "session_id": "session-a",
+          "surface": "ui26-attachments"
+        },
+        "revision": "2d68cfad-b9b3-4cda-9909-65a0d95d153e",
+        "sha256": "04ae7ec5b45978192b8aead6a1536a219c6d1701850188419fa5472cb50a5f99",
+        "mime": "text/plain",
+        "original_name": "synthetic.txt",
+        "blob_ref": "blob:ui26-attachments/14479b3cf73ff2ee12067d2143d9ba704aa51dbccb712f718262efffcd853a96",
+        "fetched_at": "2026-10-26T07:34:01.419378+00:00",
+        "locators": [],
+        "kind": "original"
+      }
+    },
+    {
+      "request_key": "9bebf43d-9811-4407-ade8-0e736991592f",
+      "sha256": "e6d66889131220f931fddfb05730d647a0992456c63ae0a8154b4ae32ff219ef",
+      "bytes": 75,
+      "ref": {
+        "source_ref": {
+          "request_key": "9bebf43d-9811-4407-ade8-0e736991592f",
+          "session_id": "session-a",
+          "surface": "ui26-attachments"
+        },
+        "revision": "9bebf43d-9811-4407-ade8-0e736991592f",
+        "sha256": "e6d66889131220f931fddfb05730d647a0992456c63ae0a8154b4ae32ff219ef",
+        "mime": "image/png",
+        "original_name": "synthetic.png",
+        "blob_ref": "blob:ui26-attachments/cbebc90993f1221e83d38c8f94d5a3c00e527f516b7e2635a74e79ee4f3d8c10",
+        "fetched_at": "2026-10-26T07:34:01.525428+00:00",
+        "locators": [],
+        "kind": "original"
+      }
+    }
+  ],
+  "anonymous_status": 401,
+  "historyDOM": {
+    "buttons": [],
+    "canonicalNodes": [
+      {
+        "message": "1",
+        "session": "session-a"
+      },
+      {
+        "message": "2",
+        "session": "session-a"
+      },
+      {
+        "message": "2",
+        "session": "session-a"
+      },
+      {
+        "message": "2",
+        "session": "session-a"
+      }
+    ]
+  },
+  "source": {
+    "url": "https://claude.ai/public/artifacts/11111111-2222-4333-8444-555555555555",
+    "boundary": "CONTROLLED_PUBLIC_FETCH_TRANSPORT_FIXTURE"
+  },
+  "link": {
+    "status": "partial",
+    "source": "claude_artifact",
+    "message": "已取得1个内容文件。 另生成2个派生文本文件。 公开 Artifact 仅保存原始来源与惰性源码；未渲染，外部资源未核实。 所请求的转换未全部完成，请查看转换回执。",
+    "reason": "current_release_authority_required",
+    "representation": "originals_and_derivations",
+    "phases": [
+      {
+        "phase": "resolve",
+        "status": "ok",
+        "result": {
+          "source": "claude_artifact",
+          "source_id": "11111111-2222-4333-8444-555555555555",
+          "canonical_url": "https://claude.ai/public/artifacts/11111111-2222-4333-8444-555555555555",
+          "kind": "document",
+          "title": "Example",
+          "author": null,
+          "published_at": null,
+          "access": "public",
+          "resolved_at": "2026-10-26T07:34:04.535999+00:00",
+          "expires_at": "2026-10-27T07:34:04.535999+00:00",
+          "candidates": [
+            {
+              "candidate_id": "original_html",
+              "kind": "document",
+              "mime": "text/html",
+              "original_name": "claude-artifact-11111111-2222-4333-8444-555555555555.html",
+              "locator": "locator:fe163899cd2a4843a29f7854d6a090eb",
+              "expires_at": "2026-10-26T08:34:04.535999+00:00"
+            }
+          ]
+        },
+        "original": null,
+        "reason": null
+      },
+      {
+        "phase": "fetch",
+        "status": "ok",
+        "result": "stage:d8f1f809f6794e06b0191c78fda723c0",
+        "original": null,
+        "reason": null
+      },
+      {
+        "phase": "adopt",
+        "status": "ok",
+        "result": "ref:e126cfc16c727bfb070a9c0a0d05ad47ce9a2be266f09bc477abfaf8337519f5",
+        "original": {
+          "source_ref": {
+            "source": "claude_artifact",
+            "source_id": "11111111-2222-4333-8444-555555555555",
+            "url": "https://claude.ai/public/artifacts/11111111-2222-4333-8444-555555555555",
+            "access": "public"
+          },
+          "revision": null,
+          "sha256": "9402e525beae09cfe2021d2edf2549cb49bced9b06c3628f110f7824bfe4ed8f",
+          "mime": "text/html",
+          "original_name": "claude-artifact-11111111-2222-4333-8444-555555555555.html",
+          "blob_ref": "9402e525beae09cfe2021d2edf2549cb49bced9b06c3628f110f7824bfe4ed8f",
+          "fetched_at": "2026-10-26T07:34:04.536653+00:00",
+          "locators": [],
+          "kind": "original"
+        },
+        "reason": null
+      },
+      {
+        "phase": "deliver",
+        "status": "unavailable",
+        "snapshot_id": "si_2f8c87453e1fa086",
+        "action": "refused",
+        "reason": "current_release_authority_required",
+        "dispatched": false,
+        "receipt": null
+      },
+      {
+        "phase": "derive",
+        "status": "partial",
+        "result": {
+          "status": "partial",
+          "data": {
+            "parser": "claude_published_artifact",
+            "text_characters": 143
+          },
+          "evidence_refs": [],
+          "gaps": [
+            "artifact_not_rendered",
+            "artifact_external_resources_unverified"
+          ],
+          "usage_refs": [],
+          "job_ref": null
+        },
+        "original": {
+          "source_ref": {
+            "access": "public",
+            "source": "claude_artifact",
+            "source_id": "11111111-2222-4333-8444-555555555555",
+            "url": "https://claude.ai/public/artifacts/11111111-2222-4333-8444-555555555555"
+          },
+          "revision": null,
+          "sha256": "9402e525beae09cfe2021d2edf2549cb49bced9b06c3628f110f7824bfe4ed8f",
+          "mime": "text/html",
+          "original_name": "claude-artifact-11111111-2222-4333-8444-555555555555.html",
+          "blob_ref": "9402e525beae09cfe2021d2edf2549cb49bced9b06c3628f110f7824bfe4ed8f",
+          "fetched_at": "2026-10-26T07:34:04.536653+00:00",
+          "locators": [],
+          "kind": "original"
+        },
+        "reason": null
+      },
+      {
+        "phase": "deliver",
+        "status": "unavailable",
+        "snapshot_id": "si_828f105e48643064",
+        "action": "refused",
+        "reason": "current_release_authority_required",
+        "dispatched": false,
+        "receipt": null
+      },
+      {
+        "phase": "deliver",
+        "status": "unavailable",
+        "snapshot_id": "si_b066630a6839f014",
+        "action": "refused",
+        "reason": "current_release_authority_required",
+        "dispatched": false,
+        "receipt": null
+      }
+    ],
+    "files": [
+      {
+        "snapshot_id": "si_2f8c87453e1fa086",
+        "filename": "claude-artifact-11111111-2222-4333-8444-555555555555.html",
+        "mime": "text/html",
+        "size_bytes": 420,
+        "download_url": "http://127.0.0.1:18266/share-intake/download/si_2f8c87453e1fa086?exp=1793003644&sig=8631597bf675812ed24b586137d4490a76f26707c7fec3c1614b68fc9a3963c0",
+        "download_expires_at": "2026-10-26T08:34:04+00:00",
+        "material_ref": {
+          "source_ref": {
+            "access": "public",
+            "source": "claude_artifact",
+            "source_id": "11111111-2222-4333-8444-555555555555",
+            "url": "https://claude.ai/public/artifacts/11111111-2222-4333-8444-555555555555"
+          },
+          "revision": null,
+          "sha256": "9402e525beae09cfe2021d2edf2549cb49bced9b06c3628f110f7824bfe4ed8f",
+          "mime": "text/html",
+          "original_name": "claude-artifact-11111111-2222-4333-8444-555555555555.html",
+          "blob_ref": "9402e525beae09cfe2021d2edf2549cb49bced9b06c3628f110f7824bfe4ed8f",
+          "fetched_at": "2026-10-26T07:34:04.536653+00:00",
+          "locators": [],
+          "kind": "original"
+        },
+        "delivery_message_id": null,
+        "sha256": "9402e525beae09cfe2021d2edf2549cb49bced9b06c3628f110f7824bfe4ed8f",
+        "representation": "original_source",
+        "rendered": false,
+        "asset_role": "evidence"
+      },
+      {
+        "snapshot_id": "si_828f105e48643064",
+        "filename": "claude-artifact-11111111-2222-4333-8444-555555555555.md",
+        "mime": "text/markdown",
+        "size_bytes": 147,
+        "download_url": "http://127.0.0.1:18266/share-intake/download/si_828f105e48643064?exp=1793003644&sig=2067de593b1aa1a40676ba4a59faa3082be002cc59ef3b7012664501a5162874",
+        "sha256": "187ce59e2026bb7704013fd7adf20a626c21acbc1302dc70340742f70a7eb06f",
+        "download_expires_at": "2026-10-26T08:34:04+00:00",
+        "representation": "derived_document",
+        "derived_from": {
+          "source_ref": {
+            "access": "public",
+            "source": "claude_artifact",
+            "source_id": "11111111-2222-4333-8444-555555555555",
+            "url": "https://claude.ai/public/artifacts/11111111-2222-4333-8444-555555555555"
+          },
+          "revision": null,
+          "sha256": "9402e525beae09cfe2021d2edf2549cb49bced9b06c3628f110f7824bfe4ed8f",
+          "mime": "text/html",
+          "original_name": "claude-artifact-11111111-2222-4333-8444-555555555555.html",
+          "blob_ref": "9402e525beae09cfe2021d2edf2549cb49bced9b06c3628f110f7824bfe4ed8f",
+          "fetched_at": "2026-10-26T07:34:04.536653+00:00",
+          "locators": [],
+          "kind": "original"
+        },
+        "delivery_message_id": null
+      },
+      {
+        "snapshot_id": "si_b066630a6839f014",
+        "filename": "claude-artifact-11111111-2222-4333-8444-555555555555-canonical.json",
+        "mime": "application/json",
+        "size_bytes": 501,
+        "sha256": "983f82a9527293c633527dbdf38092c366c051f8025d336b8090468d534010c1",
+        "download_url": "http://127.0.0.1:18266/share-intake/download/si_b066630a6839f014?exp=1793003644&sig=2016a444dec2ddba19bcfb175b82b3d873edb75cb7dbe2560798c62feceb87bf",
+        "download_expires_at": "2026-10-26T08:34:04+00:00",
+        "representation": "derived_canonical",
+        "derived_from": {
+          "source_ref": {
+            "access": "public",
+            "source": "claude_artifact",
+            "source_id": "11111111-2222-4333-8444-555555555555",
+            "url": "https://claude.ai/public/artifacts/11111111-2222-4333-8444-555555555555"
+          },
+          "revision": null,
+          "sha256": "9402e525beae09cfe2021d2edf2549cb49bced9b06c3628f110f7824bfe4ed8f",
+          "mime": "text/html",
+          "original_name": "claude-artifact-11111111-2222-4333-8444-555555555555.html",
+          "blob_ref": "9402e525beae09cfe2021d2edf2549cb49bced9b06c3628f110f7824bfe4ed8f",
+          "fetched_at": "2026-10-26T07:34:04.536653+00:00",
+          "locators": [],
+          "kind": "original"
+        },
+        "delivery_message_id": null
+      }
+    ],
+    "cards_delivered": false,
+    "completeness": {
+      "requested_scope": "public_published_artifact",
+      "required": [
+        "text",
+        "media",
+        "attachments"
+      ],
+      "text": {
+        "status": "complete",
+        "expected": 1,
+        "observed": 1
+      },
+      "media": {
+        "status": "unknown",
+        "expected": null,
+        "observed": 0
+      },
+      "attachments": {
+        "status": "unknown",
+        "expected": null,
+        "observed": 0
+      },
+      "source_snapshot_sha256": "9402e525beae09cfe2021d2edf2549cb49bced9b06c3628f110f7824bfe4ed8f",
+      "missing_reasons": [
+        "artifact_not_rendered",
+        "artifact_external_resources_unverified"
+      ],
+      "asset_positions": {
+        "original_html": "original_html"
+      },
+      "omitted_candidates": [],
+      "candidate_budget": {
+        "expected": {
+          "content": 0,
+          "evidence": 1,
+          "cover": 0
+        },
+        "selected": {
+          "content": 0,
+          "evidence": 1,
+          "cover": 0
+        }
+      },
+      "artifacts": [
+        {
+          "filename": "claude-artifact-11111111-2222-4333-8444-555555555555.html",
+          "mime": "text/html",
+          "sha256": "9402e525beae09cfe2021d2edf2549cb49bced9b06c3628f110f7824bfe4ed8f",
+          "size_bytes": 420,
+          "representation": "original_source"
+        },
+        {
+          "filename": "claude-artifact-11111111-2222-4333-8444-555555555555.md",
+          "mime": "text/markdown",
+          "sha256": "187ce59e2026bb7704013fd7adf20a626c21acbc1302dc70340742f70a7eb06f",
+          "size_bytes": 147,
+          "representation": "derived_document"
+        },
+        {
+          "filename": "claude-artifact-11111111-2222-4333-8444-555555555555-canonical.json",
+          "mime": "application/json",
+          "sha256": "983f82a9527293c633527dbdf38092c366c051f8025d336b8090468d534010c1",
+          "size_bytes": 501,
+          "representation": "derived_canonical"
+        }
+      ]
+    },
+    "session_id": "session-a"
+  },
+  "signed": {
+    "status": 200,
+    "sha256": "9402e525beae09cfe2021d2edf2549cb49bced9b06c3628f110f7824bfe4ed8f",
+    "bytes": 420,
+    "expires": "2026-10-26T08:34:04+00:00",
+    "anonymous_status": 403
+  },
+  "previewDOM": [
+    {
+      "href": "http://127.0.0.1:18266/share-intake/download/si_2f8c87453e1fa086?exp=1793003644&sig=8631597bf675812ed24b586137d4490a76f26707c7fec3c1614b68fc9a3963c0",
+      "text": "claude-artifact-11111111-2222-4333-8444-555555555555.html"
+    },
+    {
+      "href": "http://127.0.0.1:18266/share-intake/download/si_828f105e48643064?exp=1793003644&sig=2067de593b1aa1a40676ba4a59faa3082be002cc59ef3b7012664501a5162874",
+      "text": "claude-artifact-11111111-2222-4333-8444-555555555555.md"
+    },
+    {
+      "href": "http://127.0.0.1:18266/share-intake/download/si_b066630a6839f014?exp=1793003644&sig=2016a444dec2ddba19bcfb175b82b3d873edb75cb7dbe2560798c62feceb87bf",
+      "text": "claude-artifact-11111111-2222-4333-8444-555555555555-canonical.json"
+    }
+  ],
+  "status": "FAIL"
+}

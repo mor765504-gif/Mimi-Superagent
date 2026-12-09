@@ -1,0 +1,14 @@
+# Public LINK12 host baseline. Install in an isolated runtime, never system Python.
+-r ../link_intake/requirements-content.txt
+# Existing native document host imports the shared HTTP client.
+httpx==0.28.1
+httpcore==1.0.9
+anyio==4.15.1
+h11==0.16.0
+typing_extensions==4.16.0
+certifi==2026.7.22
+idna==3.20
+# Host-only native document and image validators.
+pypdf==6.14.2
+pillow==12.0.0
+# Optional yt-dlp backend: also install ../link_intake/requirements-media.txt.

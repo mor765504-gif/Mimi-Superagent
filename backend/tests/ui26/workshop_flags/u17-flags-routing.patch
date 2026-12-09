@@ -1,0 +1,23 @@
+--- a/server/shared/workshop_control.py
++++ b/server/shared/workshop_control.py
+@@ -20,6 +20,7 @@
+     supervisor: object = None
+     cancel_grant: str = None
+     confirm_exit: object = None
++    flags: object = None  # U21 WorkshopFlagsClient; trusted host binding only
+ 
+ 
+ class WorkshopControl:
+@@ -48,6 +49,12 @@
+             raise WorkshopError(400, 'HOST_FIELDS_FORBIDDEN', '进程与权限必须来自可信宿主')
+         client = binding.client
+         try:
++            if operation in ('read_ui_incidents', 'read_ui_decisions',
++                             'record_ui_decision', 'correct_ui_decision', 'resume_ui_redo'):
++                if binding.flags is None:
++                    raise WorkshopError(503, 'FLAGS_COMPANION_UNAVAILABLE', 'U21 decision writer is not bound')
++                return binding.flags.call(operation,
++                    {k: v for k, v in payload.items() if k != 'repo_id'}, identity)
+             if operation == 'snapshot':
+                 view = client.snapshot(repo_id)
+                 holds = client.holds(repo_id) if hasattr(client, 'holds') else None

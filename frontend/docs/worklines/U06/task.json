@@ -1,0 +1,108 @@
+{
+  "line": 6,
+  "feature_id": "mimi_feed_source",
+  "name": "Feed 来源与内容详情",
+  "original_group": "必须补代码逻辑",
+  "owner": "U06 负责人",
+  "branch": "feat/ui26-u06-mimi_feed_source",
+  "worktree": "../ui26-worktrees/u06-mimi_feed_source",
+  "bounded_deliverable": "统一 AI 日报与 B站来源到 content_id、标题、原链接、作者/时间、摘要和要点；保留详情及“发到对话”，不把内容评价当 B站动作。",
+  "proposed_owned_paths": [
+    "web/features/mimi_feed_source/",
+    "server/features/mimi_feed_source/",
+    "tests/features/mimi_feed_source/",
+    "web/shared/feed/content.js"
+  ],
+  "minimum_acceptance": "同一来源条目重复同步得到同一个 content_id；详情能回到原来源；发到对话生成真实会话引用并带来源，抓取不可用时不显示新鲜内容。",
+  "implementation_start_condition": "先冻结 content_id 规则、Feed item 与 source provenance 契约；RSS/B站分别使用缓存 fixture 接线。",
+  "live_acceptance_condition": "启用来源的实际抓取配置和授权就绪；B站能力来自独立分支，需显式选择可运行版本与宿主配置。",
+  "parallel_start": true,
+  "original_index": 11,
+  "reused_ui": {
+    "objects": [
+      "FEED"
+    ],
+    "functions": [
+      "todayHTML",
+      "mimiPanel",
+      "renderPanel"
+    ],
+    "actions": [
+      "feed",
+      "share"
+    ],
+    "source": "https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html"
+  },
+  "existing_gap": "需统一稳定内容 ID 与详情读模型，B 站分支依赖外置应用和机器配置且尚未证明接入当前面板。",
+  "backend_evidence": [
+    {
+      "repo": "mor765504-gif/Mimi-Superagent",
+      "path": "deploy/mimi-bili/bili_job.py",
+      "symbol": "load_keywords / next_slice / sections / quote_from / main",
+      "api": "digest Markdown、reports.md、comments.jsonl；无统一 Feed HTTP",
+      "ref": "e49f38bce1d83c54bb26716f95f362b343be631a",
+      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "branch": "独立 bili 分支；不在 main",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/Mimi-Superagent",
+      "path": "deploy/mimi-bili/bili_api.py",
+      "symbol": "client / aid_of / top_comments / post",
+      "api": "登录客户端、视频 aid 与评论读写；不是完整 Feed、收藏或关注接口。",
+      "ref": "e49f38bce1d83c54bb26716f95f362b343be631a",
+      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "branch": "独立 bili 分支；不在 main",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/Mimi-Superagent",
+      "path": "adapters/ai_daily/feed.py",
+      "symbol": "parse_issue / parse_feed",
+      "api": "main RSS issue → date/link/sections/items",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "branch": "main",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/Mimi-Superagent",
+      "path": "adapters/ai_daily/mcp_server.py",
+      "symbol": "Source.issues / get_ai_daily / search_ai_daily / handle_message",
+      "api": "main AI 日报读取工具",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "branch": "main",
+      "note": ""
+    }
+  ],
+  "reuse_interpretation": "按以下路径和符号复用既有能力；不表示浏览器接口已存在、宿主已绑定或已部署。",
+  "line_id": "U06",
+  "cross_feature_final_acceptance": [
+    "target_role"
+  ],
+  "dependency_note": "上列是共享契约/最终联调交点，不要求先等另一条前端完成或ACCEPTED；本线可直接调用既有后端原语，并以冻结契约fixture同期开工。",
+  "lab_adapter_scope": "server/features仅写浏览器到既有/同线新增后端的适配、身份绑定和状态投影；不在lab成为新的领域状态权威。",
+  "backend_reuse_rule": "backend_evidence中“不是/不等于”条目是排除误配的邻近证据，不能当成可直接复用实现；生产复用只取其实际存在的子能力。",
+  "same_line_backend_work": {
+    "repo": "mor765504-gif/Mimi-Superagent",
+    "proposed_paths": [
+      "adapters/ai_daily/",
+      "deploy/mimi-bili/（稳定内容投影）"
+    ],
+    "scope_note": "路径含“拟/接点”者是设计落点，需实施时按现有结构确定；仅补缺口，复用现成实现。UI源/官方Hermes不在此设计阶段改写。"
+  },
+  "required_contracts": [
+    "content_id规则",
+    "FeedItem与来源",
+    "bili_job.main 含评论外发；Feed 读取复用只读入口或内容产物，不启动整 job 作为查询。"
+  ],
+  "document_kind": "construction_guidance",
+  "implementation_status_at_preparation": "NOT_IMPLEMENTED_NOT_ACCEPTED",
+  "guide": "docs/worklines/U06/IMPLEMENTATION.md",
+  "start_requires": "content_id、FeedItem、provenance 契约固定后即可用缓存 fixture 开工，不等外部来源登录。",
+  "integration_requires": "启用的 ai_daily/B站实际读取提供者、同线稳定投影、U01 发送与 U07 来源绑定可用；U24 只需共同 ID 契约。",
+  "acceptance_requires": "受控真实来源产物与 Hermes 测试会话；外部最新抓取需实际来源配置/授权，B站必须显式选定运行版本。",
+  "direct_reuse_owned": [],
+  "source_precision_note": "已同步施工指导中的源符号补正；拟新增接口不是现有端点，历史分支引用不代表已合入。"
+}

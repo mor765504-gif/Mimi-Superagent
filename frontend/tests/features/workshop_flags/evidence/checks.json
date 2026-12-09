@@ -1,0 +1,60 @@
+[
+  {
+    "check": "core",
+    "command": [
+      "/home/mimi/.local/bin/python3.11",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      ".local/backend/core/tests",
+      "-p",
+      "test_ui26_workshop_flags.py",
+      "-v"
+    ],
+    "exit": 0,
+    "log": "/home/mimi/Documents/Codex/ui26/U21/tests/features/workshop_flags/evidence/core.log"
+  },
+  {
+    "check": "adapter",
+    "command": [
+      "/home/mimi/.local/bin/python3.11",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests/features/workshop_flags",
+      "-p",
+      "test_*.py",
+      "-v"
+    ],
+    "exit": 0,
+    "log": "/home/mimi/Documents/Codex/ui26/U21/tests/features/workshop_flags/evidence/adapter.log"
+  },
+  {
+    "check": "composition",
+    "command": [
+      "/home/mimi/.local/bin/python3.11",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      ".local/backend/tests/ui26/workshop_flags",
+      "-p",
+      "test_*.py",
+      "-v"
+    ],
+    "exit": 0,
+    "log": "/home/mimi/Documents/Codex/ui26/U21/tests/features/workshop_flags/evidence/composition.log"
+  },
+  {
+    "check": "actions",
+    "command": [
+      "/home/mimi/.local/node/bin/node",
+      "--test",
+      "tests/features/workshop_flags/actions.test.mjs"
+    ],
+    "exit": 0,
+    "log": "/home/mimi/Documents/Codex/ui26/U21/tests/features/workshop_flags/evidence/actions.log"
+  }
+]

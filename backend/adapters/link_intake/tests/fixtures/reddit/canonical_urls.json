@@ -1,0 +1,23 @@
+{
+  "supported": [
+    "https://www.reddit.com/r/synthetic/comments/abc123/a_title/?utm_source=share",
+    "http://old.reddit.com/comments/abc123/a_title/",
+    "https://redd.it/abc123",
+    "https://www.reddit.com/gallery/abc123",
+    "https://np.reddit.com/r/synthetic/comments/abc123.json",
+    "https://www.reddit.com/r/synthetic/comments/abc123/a_title/def456/",
+    "https://www.reddit.com/comments/abc123/comment/def456/"
+  ],
+  "unsupported": [
+    "https://reddit.com.evil.test/comments/abc123",
+    "https://i.redd.it/a.png",
+    "https://www.reddit.com/r/synthetic/s/sharecode",
+    "https://www.reddit.com/r/synthetic/",
+    "https://u:p@reddit.com/comments/abc123",
+    "https://www.reddit.com/comments/abc123/?token=secret",
+    "https://www.reddit.com/comments/abc123/#fragment",
+    "https://www.reddit.com:444/comments/abc123",
+    "https://www.reddit.com/comments/abc123/a/def456/extra",
+    "https://www.reddit.com/%63omments/abc123/"
+  ]
+}

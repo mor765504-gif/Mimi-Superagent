@@ -1,0 +1,63 @@
+# Sample snippet for ~/.hermes/config.yaml -- placeholders only, no secrets.
+# Registers AssistHub Lean Core's read-only tools as an MCP stdio server. This process is a
+# thin proxy: every tools/call goes over ASSISTHUB_CORE_SOCKET to the single Core process,
+# which hosts the named-tool registry (tools/registry.py) and is the only reader/writer of
+# Core state. The legacy attendance API vars (ASSISTHUB_LEGACY_API_BASE/_TOKEN) are Core's
+# concern now -- set them in Core's own env file, not here.
+# Merge into the existing mcp_servers: block; do not overwrite it.
+
+mcp_servers:
+  assisthub-core:
+    command: /absolute/path/to/work/test-runtime/bin/python  # or any Python >= 3.9
+    args: ["-m", "assisthub_core.tools.mcp_server"]
+    env:
+      PYTHONPATH: /absolute/path/to/assisthub-lean-hermes-tools/core
+      # Private per-process host-issued bearer reference; never a role/model claim.
+      ASSISTHUB_MCP_BINDING_REF: HOST_ISSUED_OPAQUE_REFERENCE
+      ASSISTHUB_CORE_SOCKET: "/absolute/path/to/core.sock"
+
+# Feishu / Lark gateway (native Hermes platform adapter -- see
+# ~/.hermes/hermes-agent/website/docs/user-guide/messaging/feishu.md).
+# Credentials go in ~/.hermes/.env, never here:
+#   FEISHU_APP_ID=cli_xxx
+#   FEISHU_APP_SECRET=secret_xxx
+#   FEISHU_CONNECTION_MODE=websocket
+#   FEISHU_ALLOWED_USERS=ou_xxx,ou_yyy        # Hermes's own gateway allowlist
+#   FEISHU_GROUP_POLICY=allowlist             # default; AssistHub tools also deny groups
+#                                              # outright via tools/feishu.py:is_allowed
+#
+# A configured MCP server contributes a runtime toolset named mcp-<server> (Hermes docs,
+# "MCP > Toolsets") -- here mcp-assisthub-core. No terminal/file/code/browser toolsets.
+# `web` = web_search + web_extract (the narrower `search` toolset has web_search only).
+# Production list as of 2026-09-23 (edit the server's list in place; do not paste over it):
+platform_toolsets:
+  feishu: [todo, memory, clarify, session_search, web, mcp-assisthub-core, mcp-share-intake]
+
+# Web backend: Hermes's native Parallel provider. With no PARALLEL_API_KEY in ~/.hermes/.env,
+# Hermes (v0.21.4) uses Parallel's anonymous free tier (search.parallel.ai/mcp) -- no key needed.
+# Pinning both keys keeps auto-detection from switching to another provider. Check the gateway
+# log for "Web search via parallel" / "Parallel keyless search".
+web:
+  search_backend: parallel
+  extract_backend: parallel
+
+# Cron output (the morning brief) is delivered as written, without Hermes's English
+# "Cronjob Response" header and "To stop or manage this job" footer.
+cron:
+  wrap_response: false
+
+# Short search and brief-correction rules, injected as the main profile's ephemeral system
+# prompt (not in SOUL.md).
+agent:
+  system_prompt: |-
+    涉及当前、近期变化或用户明确要求查询的信息时使用 web_search。
+    搜索结果不足、冲突或需要核对原文时使用 web_extract。
+    简单问题通常一次搜索即可；有足够可靠证据后停止搜索。
+    私人 Gmail、Drive、Calendar 数据使用对应私人数据工具，不发送到公共搜索。
+    引用实际查到的来源；工具失败时明确说明无法确认。
+    早报是每天 07:45 单独跑的定时任务，读不到这里的对话。用户纠正早报时（哪里写错了、以后怎么写、哪类不要列、这周是第几周），用 upsert_context 记下来：domain 填 brief，subject_key 用 brief_ 开头的英文短名，summary 写成一句以后照做的规则，lifecycle 填 stable。只在短期内有效的，lifecycle 填 temporary，并写上 valid_until。
+    写入成功后告诉用户“明早的早报起按这条来”；写入失败就照实说。纠正涉及的数据本身也错了的（比如 Core 的周次），还要告诉他那一处得 CC 改数据。
+    需要读取或搜索邮件的问题交给 delegate_task 子代理，交代查什么、哪个邮箱、要返回什么。
+    子代理仅用对应只读邮箱工具；返回不超过 8 行，含邮件 ID、日期和结论，不返回邮件正文。
+    只有必须引用措辞时，秘秘才自行打开一封相关邮件。
+    发信、回复、改标签绝不委派；子代理失败或证据不足时如实说明。

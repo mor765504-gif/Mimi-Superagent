@@ -1,0 +1,41 @@
+[
+  {
+    "command": [
+      "python3",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      ".local/backend/core/tests",
+      "-p",
+      "test_ui26_mimi_feed_state.py",
+      "-v"
+    ],
+    "exit_status": 0,
+    "output": "tests/features/mimi_feed_state/evidence/core.txt"
+  },
+  {
+    "command": [
+      "python3",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests/features/mimi_feed_state",
+      "-p",
+      "test_*.py",
+      "-v"
+    ],
+    "exit_status": 0,
+    "output": "tests/features/mimi_feed_state/evidence/adapter.txt"
+  },
+  {
+    "command": [
+      "node",
+      "--test",
+      "tests/features/mimi_feed_state/actions.test.mjs"
+    ],
+    "exit_status": 0,
+    "output": "tests/features/mimi_feed_state/evidence/actions.txt"
+  }
+]

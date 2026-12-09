@@ -1,0 +1,67 @@
+{
+  "status": "PASS",
+  "scope": "Static local design preview only; no product backend, provider, native Mac shell or production acceptance",
+  "checks": [
+    {
+      "name": "Chinese overview and six capability groups",
+      "result": true
+    },
+    {
+      "name": "Desktop has no horizontal overflow",
+      "result": true
+    },
+    {
+      "name": "Workspace explicitly disconnected",
+      "result": true
+    },
+    {
+      "name": "Draft displayed as text, no injected element",
+      "result": true
+    },
+    {
+      "name": "Seat change preserves its draft",
+      "result": true
+    },
+    {
+      "name": "Locale switch preserves draft",
+      "result": true
+    },
+    {
+      "name": "Narrow English dark workspace does not overflow",
+      "result": true
+    },
+    {
+      "name": "Narrow English overview does not overflow",
+      "result": true
+    },
+    {
+      "name": "320px overview fits",
+      "result": true
+    },
+    {
+      "name": "320px workspace fits",
+      "result": true
+    },
+    {
+      "name": "Reduced motion has no running animation",
+      "result": true
+    },
+    {
+      "name": "Every image loads",
+      "result": true
+    },
+    {
+      "name": "No external resource requests",
+      "result": true
+    }
+  ],
+  "exceptions": [],
+  "review_date": "2026-11-04 Asia/Shanghai",
+  "html_sha256": "708be5c584b7e45823351da120c012efee647d524691001ce33ad8a8e53c5de1",
+  "asset_manifest_sha256": "af719e527d499aa6f32e706440a5d80c8dea99ea685333ba7daab9338e50dc33",
+  "retained_findings": [
+    "Initial reduced-motion transition finding fixed and verified.",
+    "Narrow role-list layout corrected after visual inspection.",
+    "Independent static review: final export now precedes full regression; scope wording corrected; navigation uses button aria-pressed semantics."
+  ]
+}

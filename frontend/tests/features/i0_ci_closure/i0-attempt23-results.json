@@ -1,0 +1,706 @@
+{
+  "status": "FAIL",
+  "candidate": {
+    "ui": "997b4cf3b7f51618b0c9e9682ac5a4ec582ee4d6",
+    "backend": "901d2f0117e153fa518125e0681a825e4b1a3d34"
+  },
+  "required_invocations": 1,
+  "exit": 1,
+  "seconds": 778.998,
+  "totals": {
+    "collected": 3835,
+    "passed": 3756,
+    "skipped": 30,
+    "failed": 49
+  },
+  "suite_results": [
+    {
+      "suite": "core/tests",
+      "collected": 1299,
+      "passed": 1296,
+      "skipped": 0,
+      "failed": 3
+    },
+    {
+      "suite": "adapters/tests",
+      "collected": 835,
+      "passed": 835,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "suite": "adapters/intelligence/tests",
+      "collected": 131,
+      "passed": 131,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "suite": "adapters/agy_gateway/tests",
+      "collected": 12,
+      "passed": 12,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "suite": "adapters/public_research/tests",
+      "collected": 26,
+      "passed": 26,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "suite": "adapters/p34_host/tests",
+      "collected": 132,
+      "passed": 125,
+      "skipped": 7,
+      "failed": 0
+    },
+    {
+      "suite": "adapters/google_sources/tests",
+      "collected": 120,
+      "passed": 120,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "suite": "adapters/ebook_acquire/tests",
+      "collected": 25,
+      "passed": 25,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "suite": "adapters/resources/tests",
+      "collected": 66,
+      "passed": 66,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "suite": "adapters/subscriptions/tests",
+      "collected": 15,
+      "passed": 15,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "suite": "adapters/web_search/tests",
+      "collected": 18,
+      "passed": 18,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "suite": "adapters/flight_compare/tests",
+      "collected": 126,
+      "passed": 111,
+      "skipped": 15,
+      "failed": 0
+    },
+    {
+      "suite": "adapters/secretary_school/tests",
+      "collected": 498,
+      "passed": 490,
+      "skipped": 8,
+      "failed": 0
+    },
+    {
+      "suite": "sre/tests",
+      "collected": 130,
+      "passed": 130,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "suite": "engineering/parallel_control/tests",
+      "collected": 208,
+      "passed": 162,
+      "skipped": 0,
+      "failed": 46
+    },
+    {
+      "suite": "adapters/link_intake/tests/test_provider_claude_artifact.py",
+      "collected": 27,
+      "passed": 27,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "suite": "adapters/link_intake/tests/test_provider_gemini_canvas.py",
+      "collected": 7,
+      "passed": 7,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "suite": "adapters/link_intake/tests/test_x_acquisition.py",
+      "collected": 36,
+      "passed": 36,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "suite": "adapters/link_intake/tests/test_x_content.py",
+      "collected": 25,
+      "passed": 25,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "suite": "adapters/link_intake/tests/test_auxiliary_capture.py",
+      "collected": 12,
+      "passed": 12,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "suite": "adapters/link_intake/tests/test_av_review_regressions.py",
+      "collected": 25,
+      "passed": 25,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "suite": "adapters/link_intake/tests/test_av_auxiliary.py",
+      "collected": 11,
+      "passed": 11,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "suite": "deploy/gha/tests/test_wecom_finalize.py",
+      "collected": 25,
+      "passed": 25,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "suite": "adapters/lark_status/tests/test_wecom_brief_render.py",
+      "collected": 12,
+      "passed": 12,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "suite": "deploy/mimi_cli/tests/test_public_extract.py",
+      "collected": 11,
+      "passed": 11,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "suite": "deploy/mimi_cli/tests/test_wecom_brief_payload.py",
+      "collected": 3,
+      "passed": 3,
+      "skipped": 0,
+      "failed": 0
+    }
+  ],
+  "allowed_skips": [
+    {
+      "test_id": "test_actual_socket.ActualHostSocketTests.test_configured_factory_and_actual_hermes_session_to_core",
+      "reason": "HERMES_SOURCE_ROOT not provided; needs the real Hermes gateway source",
+      "allowed": true
+    },
+    {
+      "test_id": "test_gateway_session_snapshot.GatewaySessionSnapshotTests.test_desk_accepts_bound_gateway_key_when_durable_id_is_empty",
+      "reason": "HERMES_SOURCE_ROOT not provided; needs the real Hermes gateway source",
+      "allowed": true
+    },
+    {
+      "test_id": "test_gateway_session_snapshot.GatewaySessionSnapshotTests.test_feishu_owner_only_gateway_also_survives_new_wecom_configuration",
+      "reason": "HERMES_SOURCE_ROOT not provided; needs the real Hermes gateway source",
+      "allowed": true
+    },
+    {
+      "test_id": "test_gateway_session_snapshot.GatewaySessionSnapshotTests.test_feishu_uses_same_session_binder_and_p34_passes",
+      "reason": "HERMES_SOURCE_ROOT not provided; needs the real Hermes gateway source",
+      "allowed": true
+    },
+    {
+      "test_id": "test_gateway_session_snapshot.GatewaySessionSnapshotTests.test_group_and_nonowner_never_gain_tools",
+      "reason": "HERMES_SOURCE_ROOT not provided; needs the real Hermes gateway source",
+      "allowed": true
+    },
+    {
+      "test_id": "test_gateway_session_snapshot.GatewaySessionSnapshotTests.test_real_req_id_without_msgid_has_same_authenticated_path",
+      "reason": "HERMES_SOURCE_ROOT not provided; needs the real Hermes gateway source",
+      "allowed": true
+    },
+    {
+      "test_id": "test_gateway_session_snapshot.GatewaySessionSnapshotTests.test_wecom_owner_only_gateway_registers_and_issues_real_core_capsule",
+      "reason": "HERMES_SOURCE_ROOT not provided; needs the real Hermes gateway source",
+      "allowed": true
+    },
+    {
+      "test_id": "adapters.flight_compare.tests.test_hermes_boundary.HermesBoundary.test_bound_user_id_and_card_open_id_share_owner_across_dispatcher",
+      "reason": "run with installed Hermes PYTHONPATH for native boundary acceptance",
+      "allowed": true
+    },
+    {
+      "test_id": "adapters.flight_compare.tests.test_hermes_boundary.HermesBoundary.test_native_feishu_event_context_hook_core",
+      "reason": "run with installed Hermes PYTHONPATH for native boundary acceptance",
+      "allowed": true
+    },
+    {
+      "test_id": "adapters.flight_compare.tests.test_hermes_boundary.HermesBoundary.test_native_forwarded_import_preserves_material_kind",
+      "reason": "run with installed Hermes PYTHONPATH for native boundary acceptance",
+      "allowed": true
+    },
+    {
+      "test_id": "adapters.flight_compare.tests.test_hermes_boundary.HermesBoundary.test_sample_discovers_ingress_and_native_consumers_apply_modified_args",
+      "reason": "run with installed Hermes PYTHONPATH for native boundary acceptance",
+      "allowed": true
+    },
+    {
+      "test_id": "adapters.flight_compare.tests.test_native_local.NativeLocal.test_card_command_registered_and_trusted_event_id_bound",
+      "reason": "requires installed Hermes interpreter and PYTHONPATH",
+      "allowed": true
+    },
+    {
+      "test_id": "adapters.flight_compare.tests.test_native_local.NativeLocal.test_card_reply_override_is_scoped_and_preserves_normal_message_replies",
+      "reason": "requires installed Hermes interpreter and PYTHONPATH",
+      "allowed": true
+    },
+    {
+      "test_id": "adapters.flight_compare.tests.test_native_local.NativeLocal.test_fixture_compare_persists_and_fake_delivery_is_idempotent",
+      "reason": "requires installed Hermes interpreter and PYTHONPATH",
+      "allowed": true
+    },
+    {
+      "test_id": "adapters.flight_compare.tests.test_native_local.NativeLocal.test_followup_same_session_uses_current_message",
+      "reason": "requires installed Hermes interpreter and PYTHONPATH",
+      "allowed": true
+    },
+    {
+      "test_id": "adapters.flight_compare.tests.test_native_local.NativeLocal.test_mcp_subprocess_lists_five_tools_without_socket_or_sends",
+      "reason": "requires installed Hermes interpreter and PYTHONPATH",
+      "allowed": true
+    },
+    {
+      "test_id": "adapters.flight_compare.tests.test_native_local.NativeLocal.test_missing_scoped_binding_cannot_borrow_process_environment",
+      "reason": "requires installed Hermes interpreter and PYTHONPATH",
+      "allowed": true
+    },
+    {
+      "test_id": "adapters.flight_compare.tests.test_native_local.NativeLocal.test_native_gateway_routes_card_before_unknown_command",
+      "reason": "requires installed Hermes interpreter and PYTHONPATH",
+      "allowed": true
+    },
+    {
+      "test_id": "adapters.flight_compare.tests.test_native_local.NativeLocal.test_promotions_card_dispatches_read_tool_and_watch_prompt_never_creates_watch",
+      "reason": "requires installed Hermes interpreter and PYTHONPATH",
+      "allowed": true
+    },
+    {
+      "test_id": "adapters.flight_compare.tests.test_native_local.NativeLocal.test_sample_profile_enables_native_plugin_and_card_command",
+      "reason": "requires installed Hermes interpreter and PYTHONPATH",
+      "allowed": true
+    },
+    {
+      "test_id": "adapters.flight_compare.tests.test_native_local.NativeLocal.test_synthetic_card_reply_uses_chat_in_native_inline_and_normal_send_paths",
+      "reason": "requires installed Hermes interpreter and PYTHONPATH",
+      "allowed": true
+    },
+    {
+      "test_id": "adapters.flight_compare.tests.test_native_local.NativeLocal.test_wrong_user_chat_and_missing_identity_rejected",
+      "reason": "requires installed Hermes interpreter and PYTHONPATH",
+      "allowed": true
+    },
+    {
+      "test_id": "adapters.secretary_school.tests.test_native_discovery.NativeDiscoveryTests.test_actual_hermes_list_view_current_only_same_content_shadow_revoke",
+      "reason": "P56_NATIVE_PYTHON/HERMES_SOURCE_ROOT not provided; needs a real Hermes install",
+      "allowed": true
+    },
+    {
+      "test_id": "adapters.secretary_school.tests.test_profile.ProfileTests.test_native_slash_policy_from_final_sample",
+      "reason": "HERMES_SOURCE_ROOT not provided; native slash policy not checked",
+      "allowed": true
+    },
+    {
+      "test_id": "adapters.secretary_school.tests.test_runtime.AdmissionOrderingTests.test_duplicate_dispatch_and_lost_response_never_retry",
+      "reason": "HERMES_SOURCE_ROOT not provided; needs the real Hermes gateway source",
+      "allowed": true
+    },
+    {
+      "test_id": "adapters.secretary_school.tests.test_runtime.AdmissionOrderingTests.test_release_command_is_deferred_until_authenticated_llm_hook",
+      "reason": "HERMES_SOURCE_ROOT not provided; needs the real Hermes gateway source",
+      "allowed": true
+    },
+    {
+      "test_id": "adapters.secretary_school.tests.test_runtime.LayoutTests.test_native_register_owner_chat_and_current_message_upload",
+      "reason": "HERMES_SOURCE_ROOT not provided; needs the real Hermes gateway source",
+      "allowed": true
+    },
+    {
+      "test_id": "adapters.secretary_school.tests.test_runtime.NativeSessionTests.test_actual_secret_scope_and_mcp_helper_prefix",
+      "reason": "HERMES_SOURCE_ROOT not provided; needs the real Hermes gateway source",
+      "allowed": true
+    },
+    {
+      "test_id": "adapters.secretary_school.tests.test_runtime.NativeSessionTests.test_real_hermes_session_uses_school_profile_and_rejects_ambient",
+      "reason": "HERMES_SOURCE_ROOT not provided; needs the real Hermes gateway source",
+      "allowed": true
+    },
+    {
+      "test_id": "adapters.secretary_school.tests.test_runtime.RuntimeTests.test_official_four_page_pdf_cache_text_only_acceptance",
+      "reason": "private official material supplied only for explicit acceptance",
+      "allowed": true
+    }
+  ],
+  "unexpected_skips": [],
+  "failures": [
+    {
+      "test": "test_native_nonhold_block_and_ready_still_work (core.tests.test_ui26_workshop_hold_stop.HoldTransactionTests.test_native_nonhold_block_and_ready_still_work)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "U17 fixture",
+      "classification": "ENVIRONMENT",
+      "line": 517
+    },
+    {
+      "test": "test_stale_request_cannot_save_reason_or_mutate_state (core.tests.test_ui26_workshop_hold_stop.HoldTransactionTests.test_stale_request_cannot_save_reason_or_mutate_state)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "U17 fixture",
+      "classification": "ENVIRONMENT",
+      "line": 551
+    },
+    {
+      "test": "test_transaction_failure_rolls_back_block_and_metadata_together (core.tests.test_ui26_workshop_hold_stop.HoldTransactionTests.test_transaction_failure_rolls_back_block_and_metadata_together)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "U17 fixture",
+      "classification": "ENVIRONMENT",
+      "line": 585
+    },
+    {
+      "test": "test_F02_different_entrypoints_same_target (test_effects.EffectTests.test_F02_different_entrypoints_same_target)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 1424
+    },
+    {
+      "test": "test_F04_partial_old_epoch_rejected_at_acceptance (test_effects.EffectTests.test_F04_partial_old_epoch_rejected_at_acceptance)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 1456
+    },
+    {
+      "test": "test_F04_partial_sink_rejects_retired_issuer (test_effects.EffectTests.test_F04_partial_sink_rejects_retired_issuer)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 1488
+    },
+    {
+      "test": "test_F06_control_socket_loss_after_effect_replays_receipt_only (test_effects.EffectTests.test_F06_control_socket_loss_after_effect_replays_receipt_only)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 1520
+    },
+    {
+      "test": "test_F06_same_operation_deduplicates_and_unknown_does_not_relaunch (test_effects.EffectTests.test_F06_same_operation_deduplicates_and_unknown_does_not_relaunch)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 1552
+    },
+    {
+      "test": "test_F06_unknown_driver_outcome_retains_claim_and_rejects_new_id (test_effects.EffectTests.test_F06_unknown_driver_outcome_retains_claim_and_rejects_new_id)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 1584
+    },
+    {
+      "test": "test_F07_executor_SIGKILL_child_lock_and_same_op_recovery (test_effects.EffectTests.test_F07_executor_SIGKILL_child_lock_and_same_op_recovery)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 1616
+    },
+    {
+      "test": "test_F07_live_process_lock_outlives_controller_ttl (test_effects.EffectTests.test_F07_live_process_lock_outlives_controller_ttl)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 1648
+    },
+    {
+      "test": "test_F15_F16_real_permission_preflight_before_synthetic_stop (test_effects.EffectTests.test_F15_F16_real_permission_preflight_before_synthetic_stop)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 1680
+    },
+    {
+      "test": "test_accepted_claim_survives_executor_and_control_store_restart (test_effects.EffectTests.test_accepted_claim_survives_executor_and_control_store_restart)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 1712
+    },
+    {
+      "test": "test_changed_host_action_binding_rejected_at_sink (test_effects.EffectTests.test_changed_host_action_binding_rejected_at_sink)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 1744
+    },
+    {
+      "test": "test_fence_payload_target_version_and_grant_before_acceptance (test_effects.EffectTests.test_fence_payload_target_version_and_grant_before_acceptance)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 1776
+    },
+    {
+      "test": "test_grant_revocation_between_acceptance_and_sink (test_effects.EffectTests.test_grant_revocation_between_acceptance_and_sink)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 1808
+    },
+    {
+      "test": "test_host_only_argv_and_advisory_mode (test_effects.EffectTests.test_host_only_argv_and_advisory_mode)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 1840
+    },
+    {
+      "test": "test_named_restart_and_deploy_share_target_exclusion (test_effects.EffectTests.test_named_restart_and_deploy_share_target_exclusion)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 1872
+    },
+    {
+      "test": "test_physical_lock_covers_preflight_and_readback (test_effects.EffectTests.test_physical_lock_covers_preflight_and_readback)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 1904
+    },
+    {
+      "test": "test_preflight_failure_occurs_before_stop_action (test_effects.EffectTests.test_preflight_failure_occurs_before_stop_action)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 1936
+    },
+    {
+      "test": "test_target_version_change_between_acceptance_and_sink (test_effects.EffectTests.test_target_version_change_between_acceptance_and_sink)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 1968
+    },
+    {
+      "test": "test_authenticated_receipt_from_database_and_real_command_output (test_evaluator.P1ReceiptSocketTests.test_authenticated_receipt_from_database_and_real_command_output)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 2000
+    },
+    {
+      "test": "test_spoofed_producer_denied_and_missing_record_not_accepted (test_evaluator.P1ReceiptSocketTests.test_spoofed_producer_denied_and_missing_record_not_accepted)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 2032
+    },
+    {
+      "test": "test_p3_unique_effect_smoke (test_integration.IntegrationTests.test_p3_unique_effect_smoke)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 2064
+    },
+    {
+      "test": "test_host_acquires_atomic_resource_and_competitor_is_blocked (test_monitor.P1MonitorSocketTests.test_host_acquires_atomic_resource_and_competitor_is_blocked)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 2096
+    },
+    {
+      "test": "test_luna_cannot_claim_reserve_or_build_even_with_grant (test_monitor.P1MonitorSocketTests.test_luna_cannot_claim_reserve_or_build_even_with_grant)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 2128
+    },
+    {
+      "test": "test_payload_resolution_replay_and_new_evidence (test_monitor.P1MonitorSocketTests.test_payload_resolution_replay_and_new_evidence)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 2160
+    },
+    {
+      "test": "test_real_store_restart_rebuilds_only_from_canonical_events (test_monitor.P1MonitorSocketTests.test_real_store_restart_rebuilds_only_from_canonical_events)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 2192
+    },
+    {
+      "test": "test_separate_process_clients_contend_for_one_consumer (test_monitor.P1MonitorSocketTests.test_separate_process_clients_contend_for_one_consumer)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 2224
+    },
+    {
+      "test": "test_unknown_attempt_keeps_claim_but_cannot_consume (test_monitor.P1MonitorSocketTests.test_unknown_attempt_keeps_claim_but_cannot_consume)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 2256
+    },
+    {
+      "test": "test_unresolved_payload_does_not_advance_cursor (test_monitor.P1MonitorSocketTests.test_unresolved_payload_does_not_advance_cursor)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 2288
+    },
+    {
+      "test": "test_stdin_closed_env_scrubbed_literal_argv_private_output (test_runners.RunnerTests.test_stdin_closed_env_scrubbed_literal_argv_private_output)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 2320
+    },
+    {
+      "test": "test_store_snapshot_cross_boundary (test_scheduler.SchedulerTests.test_store_snapshot_cross_boundary)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 2340
+    },
+    {
+      "test": "test_handoff_preserves_worker_old_cancel_denied_new_executor_can_settle (test_supervisor.P1ConnectionTests.test_handoff_preserves_worker_old_cancel_denied_new_executor_can_settle)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 2372
+    },
+    {
+      "test": "test_lost_control_ack_keeps_starting_unknown_does_not_spawn (test_supervisor.P1ConnectionTests.test_lost_control_ack_keeps_starting_unknown_does_not_spawn)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 2404
+    },
+    {
+      "test": "test_running_socket_ack_lost_restarts_without_second_spawn (test_supervisor.P1ConnectionTests.test_running_socket_ack_lost_restarts_without_second_spawn)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 2436
+    },
+    {
+      "test": "test_socket_claim_spawn_receipt_release_and_event_payload (test_supervisor.P1ConnectionTests.test_socket_claim_spawn_receipt_release_and_event_payload)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 2468
+    },
+    {
+      "test": "test_actual_contract_identity_and_idempotent_restart (test_supervisor.SupervisorTests.test_actual_contract_identity_and_idempotent_restart)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 2500
+    },
+    {
+      "test": "test_cancel_escalates_only_verified_stubborn_process (test_supervisor.SupervisorTests.test_cancel_escalates_only_verified_stubborn_process)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 2526
+    },
+    {
+      "test": "test_cancel_tree_confirm_before_release_and_unrelated_survives (test_supervisor.SupervisorTests.test_cancel_tree_confirm_before_release_and_unrelated_survives)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 2549
+    },
+    {
+      "test": "test_guardian_crash_remains_unknown_never_respawns (test_supervisor.SupervisorTests.test_guardian_crash_remains_unknown_never_respawns)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 2572
+    },
+    {
+      "test": "test_host_binding_rejected_when_changed (test_supervisor.SupervisorTests.test_host_binding_rejected_when_changed)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 2595
+    },
+    {
+      "test": "test_incomplete_start_journal_never_respawns (test_supervisor.SupervisorTests.test_incomplete_start_journal_never_respawns)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 2618
+    },
+    {
+      "test": "test_interrupted_creator_keeps_starting_unknown_never_respawns (test_supervisor.SupervisorTests.test_interrupted_creator_keeps_starting_unknown_never_respawns)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 2641
+    },
+    {
+      "test": "test_parent_exit_and_lost_ack_recover_one_terminal_receipt (test_supervisor.SupervisorTests.test_parent_exit_and_lost_ack_recover_one_terminal_receipt)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 2664
+    },
+    {
+      "test": "test_pid_start_boot_and_runner_mismatch_never_kill (test_supervisor.SupervisorTests.test_pid_start_boot_and_runner_mismatch_never_kill)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 2687
+    },
+    {
+      "test": "test_root_exit_does_not_release_live_detached_descendant (test_supervisor.SupervisorTests.test_root_exit_does_not_release_live_detached_descendant)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 2713
+    },
+    {
+      "test": "test_starting_without_identity_never_respawns (test_supervisor.SupervisorTests.test_starting_without_identity_never_respawns)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 2736
+    },
+    {
+      "test": "test_two_callers_start_only_one_process (test_supervisor.SupervisorTests.test_two_callers_start_only_one_process)",
+      "root": "Darwin boot_identity sysctl exits 1 / Operation not permitted",
+      "owner": "C0 / engineering parallel_control host-test execution",
+      "classification": "ENVIRONMENT",
+      "line": 2759
+    }
+  ],
+  "log": "tests/features/i0_ci_closure/i0-attempt23-logs/required.log",
+  "log_sha256": "1f5431407637ca3480d1d39c89c997f63e8c48b1d7bb939c0cf737d0f0638f95",
+  "gates": {
+    "local_required": "FAIL",
+    "Linux_CI": "NOT_RUN",
+    "RC_ACCEPTED": "NOT_ESTABLISHED",
+    "PRODUCTION_ACCEPTED": "NOT_ESTABLISHED"
+  }
+}

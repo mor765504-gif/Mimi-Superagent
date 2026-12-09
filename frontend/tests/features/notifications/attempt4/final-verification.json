@@ -1,0 +1,137 @@
+{
+  "worker": "ui26-u12-a4",
+  "fixed_u12_lab": "438fedc0f84931cd812143aadb43311b500d2479",
+  "fixed_u12_backend": "30feeb7a471fc83171d628ca0198facc8cd2ff38",
+  "readonly_i0_lab": "4ad8b04c944545f835eb7ce53178258bdbbc9eb2",
+  "readonly_i0_backend": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146",
+  "baseline_verification": "Read-only git rev-parse HEAD matched all four refs; no Git mutation.",
+  "relevant_producers_unchanged": true,
+  "stop_requested": false,
+  "real_send": "NOT_RUN_PENDING_USER_AUTHORIZATION_AND_EXISTING_GATEWAY_INVOCATION_PORT",
+  "frontend_and_strict_ack_review": "NOT_REPEATED",
+  "commands": [
+    {
+      "name": "final-local-tests",
+      "argv": [
+        "/Library/Developer/CommandLineTools/usr/bin/python3",
+        "-B",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests/features/notifications/attempt4",
+        "-p",
+        "test_ack_entry.py",
+        "-v"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U12",
+      "environment": {
+        "PATH": "/usr/bin:/bin",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": "/home/mimi/Documents/Codex/ui26/I0/.local/backend:/home/mimi/Documents/Codex/ui26/I0/.local/backend/core:/home/mimi/Documents/Codex/ui26/U12/tests/features/notifications/attempt4"
+      },
+      "exit": 0,
+      "log": "final-local-tests.log"
+    },
+    {
+      "name": "final-plan",
+      "argv": [
+        "/Library/Developer/CommandLineTools/usr/bin/python3",
+        "-B",
+        "/home/mimi/Documents/Codex/ui26/U12/tests/features/notifications/attempt4/ack_entry.py"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U12",
+      "environment": {
+        "PATH": "/usr/bin:/bin",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": "/home/mimi/Documents/Codex/ui26/I0/.local/backend:/home/mimi/Documents/Codex/ui26/I0/.local/backend/core:/home/mimi/Documents/Codex/ui26/U12/tests/features/notifications/attempt4"
+      },
+      "exit": 0,
+      "log": "final-plan.log"
+    },
+    {
+      "name": "final-inspect-ack",
+      "argv": [
+        "/Library/Developer/CommandLineTools/usr/bin/python3",
+        "-B",
+        "/home/mimi/Documents/Codex/ui26/U12/tests/features/notifications/attempt4/ack_entry.py",
+        "--inspect",
+        "--root",
+        "/private/tmp/u12-a4-fixtures-3wnq70ce/test_actual_chain_ack_replay_and_read_reopen/attempt"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U12",
+      "environment": {
+        "PATH": "/usr/bin:/bin",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": "/home/mimi/Documents/Codex/ui26/I0/.local/backend:/home/mimi/Documents/Codex/ui26/I0/.local/backend/core:/home/mimi/Documents/Codex/ui26/U12/tests/features/notifications/attempt4"
+      },
+      "exit": 0,
+      "log": "final-inspect-ack.log"
+    },
+    {
+      "name": "final-inspect-unknown",
+      "argv": [
+        "/Library/Developer/CommandLineTools/usr/bin/python3",
+        "-B",
+        "/home/mimi/Documents/Codex/ui26/U12/tests/features/notifications/attempt4/ack_entry.py",
+        "--inspect",
+        "--root",
+        "/private/tmp/u12-a4-fixtures-3wnq70ce/test_unknown_retains_original_and_never_retries/attempt"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U12",
+      "environment": {
+        "PATH": "/usr/bin:/bin",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": "/home/mimi/Documents/Codex/ui26/I0/.local/backend:/home/mimi/Documents/Codex/ui26/I0/.local/backend/core:/home/mimi/Documents/Codex/ui26/U12/tests/features/notifications/attempt4"
+      },
+      "exit": 0,
+      "log": "final-inspect-unknown.log"
+    }
+  ],
+  "retained_synthetic_state": "/private/tmp/u12-a4-fixtures-3wnq70ce",
+  "source_sha256_before": {
+    "u12:web/features/notifications/feature.js": "c2c12bba4b325f568934b9b2cf8d79a2d1eeae4f40350697f7ca662bf057a13e",
+    "u12:server/features/notifications/feature.py": "291195a65ffcdb965a9cc52df1b34315b60aef520fc4ca6260018496eee44f6d",
+    "u12:server/features/notifications/core_client.py": "e12c5dd295aa12f71ea71bafbb45f3d35e2b1ea4760117af1c2335fe332fc2f8",
+    "u12:tests/features/notifications/I0-registration.md": "1daabe574908ade66b05044ae379572cc7eb940931198359713f89d3870a8be0",
+    "i0:server/shared/ui26_host.py": "139a93c5dca846fb1da82f38a154f200504f71ebdf6e9aa649352f1b4f3fe062",
+    "i0-backend:adapters/notify/ui26_notifications.py": "7976e98b6fb92ec8f1984bbeedb464a1badd884353362301680d31833915e728",
+    "i0-backend:adapters/notify/outbox.py": "89c83f13075f45641ac0d7e8df5f35b8c78d5511dd2aa470dbd2b208e33f1cb8",
+    "i0-backend:adapters/notify/receipts.py": "435c72b5777ca76aa5a5460f74b36dc89c4eeb5b6dfd9725367aea499912affe",
+    "i0-backend:adapters/notify/factory.py": "260712dcd859f711a86cd845828bddff16d0d72353f74278c504b06fcc4191a4",
+    "i0-backend:adapters/ui26_connections.py": "0fb1aefd16b55ad2950b80f840f381a5130a432a05228c175844dde9be05a9e3",
+    "i0-backend:deploy/hermes/plugins/wecom_outbox/consumer.py": "232704e64c24a3e43defcb28e7f046bfc0f7129a3969b8c7e5396d135e98f6e6",
+    "i0-backend:deploy/hermes/plugins/wecom_outbox/__init__.py": "8b49c6f667cd4ae045d05b3cb92ac5743d96b1c644155d3178958b278c733889",
+    "i0-backend:deploy/hermes/plugins/wecom_outbox/ui26_read_model.py": "ee08675b0ba240391a17ba411172e3b440e212c4307797bec92dfd4cbedf7e35",
+    "i0-backend:deploy/mimi_cli/ui26_host.py": "38c6af4fe36461280b40a06a5355ed76ce81730c9b95816ca7b8f4447861ee98",
+    "i0-backend:core/assisthub_core/store.py": "bb2e8aba57ee6602cff5293e7363303eb31869809000424bd52da70d06a1da0a",
+    "i0-backend:core/assisthub_core/contracts.py": "f28f294a3954df60425684e55bd6156a21699fa5c562444caf3d767436a97202",
+    "adapter-snapshot:plugins/platforms/wecom/adapter.py": "ca4acac840d6cb730488b73135a3ff4027707075422b5fc39b1bc475a5b8961d",
+    "adapter-snapshot:gateway/authz_mixin.py": "26fdf79908658e740ff5d8c07614a16e6e2bc58fefc73b3752f2118e673ca8e8"
+  },
+  "source_sha256_after": {
+    "u12:web/features/notifications/feature.js": "c2c12bba4b325f568934b9b2cf8d79a2d1eeae4f40350697f7ca662bf057a13e",
+    "u12:server/features/notifications/feature.py": "291195a65ffcdb965a9cc52df1b34315b60aef520fc4ca6260018496eee44f6d",
+    "u12:server/features/notifications/core_client.py": "e12c5dd295aa12f71ea71bafbb45f3d35e2b1ea4760117af1c2335fe332fc2f8",
+    "u12:tests/features/notifications/I0-registration.md": "1daabe574908ade66b05044ae379572cc7eb940931198359713f89d3870a8be0",
+    "i0:server/shared/ui26_host.py": "139a93c5dca846fb1da82f38a154f200504f71ebdf6e9aa649352f1b4f3fe062",
+    "i0-backend:adapters/notify/ui26_notifications.py": "7976e98b6fb92ec8f1984bbeedb464a1badd884353362301680d31833915e728",
+    "i0-backend:adapters/notify/outbox.py": "89c83f13075f45641ac0d7e8df5f35b8c78d5511dd2aa470dbd2b208e33f1cb8",
+    "i0-backend:adapters/notify/receipts.py": "435c72b5777ca76aa5a5460f74b36dc89c4eeb5b6dfd9725367aea499912affe",
+    "i0-backend:adapters/notify/factory.py": "260712dcd859f711a86cd845828bddff16d0d72353f74278c504b06fcc4191a4",
+    "i0-backend:adapters/ui26_connections.py": "0fb1aefd16b55ad2950b80f840f381a5130a432a05228c175844dde9be05a9e3",
+    "i0-backend:deploy/hermes/plugins/wecom_outbox/consumer.py": "232704e64c24a3e43defcb28e7f046bfc0f7129a3969b8c7e5396d135e98f6e6",
+    "i0-backend:deploy/hermes/plugins/wecom_outbox/__init__.py": "8b49c6f667cd4ae045d05b3cb92ac5743d96b1c644155d3178958b278c733889",
+    "i0-backend:deploy/hermes/plugins/wecom_outbox/ui26_read_model.py": "ee08675b0ba240391a17ba411172e3b440e212c4307797bec92dfd4cbedf7e35",
+    "i0-backend:deploy/mimi_cli/ui26_host.py": "38c6af4fe36461280b40a06a5355ed76ce81730c9b95816ca7b8f4447861ee98",
+    "i0-backend:core/assisthub_core/store.py": "bb2e8aba57ee6602cff5293e7363303eb31869809000424bd52da70d06a1da0a",
+    "i0-backend:core/assisthub_core/contracts.py": "f28f294a3954df60425684e55bd6156a21699fa5c562444caf3d767436a97202",
+    "adapter-snapshot:plugins/platforms/wecom/adapter.py": "ca4acac840d6cb730488b73135a3ff4027707075422b5fc39b1bc475a5b8961d",
+    "adapter-snapshot:gateway/authz_mixin.py": "26fdf79908658e740ff5d8c07614a16e6e2bc58fefc73b3752f2118e673ca8e8"
+  },
+  "tested_entry_sha256": {
+    "ack_entry.py": "5ed9e3b38df676007573c5d388f9b43983d6e1afe92dba233026f4481da347ff",
+    "test_ack_entry.py": "d298f241434bb80e82a8e0efe38760ea792aa3a3e006cbd8dedab7555e38fe89"
+  },
+  "scoped_review": "One bounded review of new entry/tests and directly consumed producer contracts. Added exact adapter/U07 bot-match rejection; related 4-test suite rerun. No frontend or completed strict-ACK review repeated."
+}

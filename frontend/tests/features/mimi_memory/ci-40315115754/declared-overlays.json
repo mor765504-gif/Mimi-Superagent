@@ -1,0 +1,7 @@
+[
+  "core/tests/test_ui26_mimi_memory.py",
+  "tests/ui26/mimi_memory/test_native_interface.py",
+  "tests/ui26/mimi_memory/native_interface/memory_provider.py",
+  "tests/ui26/mimi_memory/native_interface/LICENSE",
+  "tests/ui26/mimi_memory/native_interface/PROVENANCE.json"
+]

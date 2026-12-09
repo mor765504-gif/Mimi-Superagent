@@ -1,0 +1,37 @@
+{
+  "backend": {
+    "immutable_unchanged": true,
+    "input_entries": 2772,
+    "input_manifest_sha256": "2d96ecfc51170d90f1e8dd282b88580a64f4b158d6045fac99fb34e61b6b9661",
+    "input_symlinks": {
+      "vps/opt-assisthub/intelligence-production/current": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "vps/opt-assisthub/intelligence-v2/current": "/opt/assisthub/intelligence-v2/releases/72ee25fc03747995"
+    },
+    "working_source_changed": [
+      "core/tests/test_ui26_mimi_memory.py"
+    ],
+    "working_source_added": [
+      "tests/ui26/mimi_memory/native_interface/LICENSE",
+      "tests/ui26/mimi_memory/native_interface/PROVENANCE.json",
+      "tests/ui26/mimi_memory/native_interface/memory_provider.py",
+      "tests/ui26/mimi_memory/test_native_interface.py"
+    ],
+    "generated_bytecode_count": 83,
+    "generated_bytecode_boundary": "Generated only in disposable working copy by -I runs (which ignore PYTHONDONTWRITEBYTECODE); final standalone checks additionally use -B. Not included in patch."
+  },
+  "ui": {
+    "immutable_unchanged": true,
+    "input_entries": 1760,
+    "input_manifest_sha256": "8d3daf4f658911a32fbec3c64126f3e726d11eaeb6f876eb4211450e8e777064",
+    "input_symlinks": {
+      ".local/backend": "/home/mimi/Documents/Codex/ui26/.ci-fixed/backend-9f32"
+    },
+    "working_source_changed": [],
+    "working_source_added": [],
+    "generated_bytecode_count": 0,
+    "generated_bytecode_boundary": "Generated only in disposable working copy by -I runs (which ignore PYTHONDONTWRITEBYTECODE); final standalone checks additionally use -B. Not included in patch."
+  },
+  "original_test_bodies_byte_identical": true,
+  "all_production_sources_equal_frozen_inputs": true,
+  "stop_requested": false
+}

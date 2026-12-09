@@ -1,0 +1,99 @@
+{
+  "line": 13,
+  "feature_id": "gu_renderer",
+  "name": "生成式 UI 目录与流式渲染",
+  "original_group": "必须补代码逻辑",
+  "owner": "U13 负责人",
+  "branch": "feat/ui26-u13-gu_renderer",
+  "worktree": "../ui26-worktrees/u13-gu_renderer",
+  "bounded_deliverable": "复用现有 GU_CAT、解析、表达式与DOM patch；从U01统一消息事件提取真实UI块并更新同一消息；唯一维护手写目录，保存原始标记并支持历史重放。",
+  "proposed_owned_paths": [
+    "web/features/gu_renderer/",
+    "server/features/gu_renderer/",
+    "tests/features/gu_renderer/",
+    "contracts/genui/blocks.json",
+    "web/shared/genui-state.js",
+    "web/shared/genui/"
+  ],
+  "minimum_acceptance": "完整与分段内容得到一致最终卡片；半成品不误激活动作；流中失败不报完成；刷新重放同一标记；非法内容按既有诊断和明确纯文降级处理。",
+  "implementation_start_condition": "先固定 block envelope、catalog 与状态身份，再从旧 HTML 提取函数；可与注入/动作线用同一 fixture 并行。",
+  "live_acceptance_condition": "真实模型输出通过会话通道到达；服务端和前端按同版本契约验证，history 保存原 markup/block 身份。",
+  "parallel_start": true,
+  "original_index": 21,
+  "reused_ui": {
+    "objects": [
+      "GU_CAT",
+      "THREADS"
+    ],
+    "functions": [
+      "guParse",
+      "guCheck",
+      "guInit",
+      "guEval",
+      "guBuild",
+      "guMorph",
+      "guPaint",
+      "guStream"
+    ],
+    "actions": [
+      "gu-tab",
+      "gu-pick",
+      "gu-tick"
+    ],
+    "source": "https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html"
+  },
+  "existing_gap": "需把真实模型输出和流式消息块接入 message.ui.src，现有 renderer 本身无需重做。",
+  "backend_evidence": [
+    {
+      "repo": "mor765504-gif/research-agent-v2",
+      "path": "docs/ui/workshop-panel.html",
+      "symbol": "GU_CAT / guParse / guCheck / guEval / guMorph / guPaint",
+      "api": "16 标签受限目录、流式 DOM 更新与 message.ui.S 本地状态",
+      "ref": "6f53951dc4fe13293dab06bc362a692050f548e8",
+      "url": "https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html#L1539",
+      "branch": "main；workshop-panel.html 与已核验源相同",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/research-agent-v2",
+      "path": "docs/ui/workshop-panel.md",
+      "symbol": "All data is sample data; no backend calls",
+      "api": "现有原型边界说明",
+      "ref": "4a92006e515147d994491a19c196cc3ad76f47e6",
+      "url": "https://github.com/mor765504-gif/research-agent-v2/blob/4a92006e515147d994491a19c196cc3ad76f47e6/docs/ui/workshop-panel.md",
+      "branch": "main（已核验固定源）",
+      "note": ""
+    }
+  ],
+  "reuse_interpretation": "按以下路径和符号复用既有能力；不表示浏览器接口已存在、宿主已绑定或已部署。",
+  "line_id": "U13",
+  "cross_feature_final_acceptance": [
+    "target_role",
+    "gu_injection"
+  ],
+  "dependency_note": "上列是共享契约/最终联调交点，不要求先等另一条前端完成或ACCEPTED；本线可直接调用既有后端原语，并以冻结契约fixture同期开工。",
+  "lab_adapter_scope": "server/features仅写浏览器到既有/同线新增后端的适配、身份绑定和状态投影；不在lab成为新的领域状态权威。",
+  "backend_reuse_rule": "backend_evidence中“不是/不等于”条目是排除误配的邻近证据，不能当成可直接复用实现；生产复用只取其实际存在的子能力。",
+  "same_line_backend_work": {
+    "repo": "mor765504-gif/Mimi-Superagent",
+    "proposed_paths": [
+      "deploy/hermes/（拟UI块提取/校验适配，具体落点跟随gateway接线）"
+    ],
+    "scope_note": "路径含“拟/接点”者是设计落点，需实施时按现有结构确定；仅补缺口，复用现成实现。UI源/官方Hermes不在此设计阶段改写。"
+  },
+  "required_contracts": [
+    "UI block envelope",
+    "canonical catalog",
+    "message stream/history",
+    "唯一手写目录 web/shared/genui/catalog.js；U26 直接导出",
+    "只消费 U01 统一 Session SSE，不建第二传输；U26 不是 renderer 入 main 的前置。"
+  ],
+  "document_kind": "construction_guidance",
+  "implementation_status_at_preparation": "NOT_IMPLEMENTED_NOT_ACCEPTED",
+  "guide": "docs/worklines/U13/IMPLEMENTATION.md",
+  "start_requires": "固定 U01 事件、blocks、catalog 和 state 身份即可并行；不等待真实模型稳定生成。",
+  "integration_requires": "U01 真实流/history、已冻结 U14 动作契约与必要服务端历史接点；U14 契约 fixture 即可消费，不等 U14/U26 全功能完成。",
+  "acceptance_requires": "同一候选/目录版本下与 U26 提示导出、U14 动作组合完成真实生成—展示—回传—刷新恢复；不以 GU_EX 冒充模型接入。",
+  "direct_reuse_owned": [],
+  "source_precision_note": "已同步施工指导中的源符号补正；拟新增接口不是现有端点，历史分支引用不代表已合入。"
+}

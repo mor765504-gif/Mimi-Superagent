@@ -1,0 +1,866 @@
+[
+  {
+    "path": "agent/auxiliary_client.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/auxiliary_client.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "a9f52e30fb8e30efe82c8e9b8f07a5cfa1660e3a0cee853c7c18b9ce8b059c2b"
+  },
+  {
+    "path": "agent/auxiliary_health.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/auxiliary_health.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "2aea19b93fce61812e75f07cddf7fd161640cb8279896d46be3ed5a79039a864"
+  },
+  {
+    "path": "agent/auxiliary_reasoning_floor.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/auxiliary_reasoning_floor.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "46595ca1856bb72d7dcd2cae7f923679eb91a8b63f621a44a7f8d90d43ad6cc5"
+  },
+  {
+    "path": "agent/auxiliary_structured_output.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/auxiliary_structured_output.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "78df064498598df0fb71c0d8742793e688df852a72b318a111c9c279d5252282"
+  },
+  {
+    "path": "agent/auxiliary_unavailable.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/auxiliary_unavailable.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "ae33ba5c2fb6ddc94dba61fde656e0111b565fbc4c8b3b7a7dfd9fe7d901b2a0"
+  },
+  {
+    "path": "agent/codex_headers.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/codex_headers.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "f294215fef55f229704cd3fc596ccb6840af126459f15a7ffd38f2c51ae62f6a"
+  },
+  {
+    "path": "agent/codex_responses_adapter.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/codex_responses_adapter.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "9982be03f11389480153b1b99665ecaa931a35e4b45d20769c240b7a29d3cd67"
+  },
+  {
+    "path": "agent/codex_runtime.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/codex_runtime.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "c0f8253c5b3a1473b465037d49df7f9709c18b0e91dc8d310eeb6a047d44fb5f"
+  },
+  {
+    "path": "agent/compaction_display.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/compaction_display.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "c5fa589e5db58c877e1cfa8429c592fe91c862dea78f918fe2118cd62cbc7fb8"
+  },
+  {
+    "path": "agent/context_compressor.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/context_compressor.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "45ae1c8ffd72d0115551e2a9bc3b7f6221ec0cf52e078cb373342a53c4ecf050"
+  },
+  {
+    "path": "agent/context_compressor_summary.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/context_compressor_summary.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "3eeebd4d584a02147a675bdc8b446f40bef139c018783d942812dcc01407a7fe"
+  },
+  {
+    "path": "agent/context_engine.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/context_engine.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "e7419747060ea64426c8620a93304944593301fced78c543cfa11aed1b9106b3"
+  },
+  {
+    "path": "agent/conversation_compression.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/conversation_compression.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "04461a37d2742d305d2bb6efa1a61d9043208de1014aef37e44bb6a6c1fb1535"
+  },
+  {
+    "path": "agent/conversation_loop.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/conversation_loop.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "fb2fddda46a148f80e6384f138e27ecc4b71e05c26465859dd2824a757016eb6"
+  },
+  {
+    "path": "agent/credential_persistence.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/credential_persistence.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "86826da2caa1152fd5b96c18f465e72130a155fa8ef5dc883c336dc5b5ebe60f"
+  },
+  {
+    "path": "agent/credential_pool.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/credential_pool.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "398897e95f6addce5826cd63956c7f9c1ef5957c886d67c0fc0a643d03fc556c"
+  },
+  {
+    "path": "agent/credential_pool_admin.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/credential_pool_admin.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "e8618c83ba85501fc4d0613625b5209f93f0dc55bf9642546aee5c7fa990bdfe"
+  },
+  {
+    "path": "agent/credential_pool_model_cooldowns.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/credential_pool_model_cooldowns.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "309f0aa56f0e43912c76dc030bbfb64d2d0df82505bd5d5114b87317c14fca9c"
+  },
+  {
+    "path": "agent/credential_pool_plugin.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/credential_pool_plugin.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "0daa307228ff1a463f8a9afc9130adfc8be4d901b92460c4b8b132bf97e38340"
+  },
+  {
+    "path": "agent/delegation_context.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/delegation_context.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "456d2f7815ba5d81c992810f6d8b4305394cc41056ffa79f71974c63ab89d1fc"
+  },
+  {
+    "path": "agent/error_classifier.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/error_classifier.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "ed2026de14c5ccd42db7d29387461fef0f213985fd7e2a7f836846225288bf77"
+  },
+  {
+    "path": "agent/file_safety.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/file_safety.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "401fa4fd4a71ae841058ce8b0ab80ae9a1afd03ebf1b5bbff995f311db479fcf"
+  },
+  {
+    "path": "agent/image_eviction_policy.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/image_eviction_policy.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "1bcde1e83fe3222e805a92f8e62ba719ee8df12b5294ea112df4e40fff0e2b82"
+  },
+  {
+    "path": "agent/image_token_cost.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/image_token_cost.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "10aa227b21efc459b5a7ddbadf8d99f089418daade277046d7bc5c5627573b03"
+  },
+  {
+    "path": "agent/iteration_budget.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/iteration_budget.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "c6ac199bf3d53ae6eb840fa1e72fa191e8c00af535f0621896a98196fe880f72"
+  },
+  {
+    "path": "agent/lazy_forward.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/lazy_forward.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "c5dcd627dd7cb4490128208a1220fb1edeac3d0ccbe4b91d8406ed20d3f3cdf7"
+  },
+  {
+    "path": "agent/memory_manager.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/memory_manager.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "04b509cf7aeb09227529c2a8defc0f9b66e0f7954f78dba07a88ea7a11cf0fd7"
+  },
+  {
+    "path": "agent/memory_provider.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/memory_provider.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "578ee5a3a03ad5b71538f9256b2bc28582d5d5570cb6edf7847fc4340de40a06"
+  },
+  {
+    "path": "agent/message_content.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/message_content.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "65d45e23dba4d05eab9a7c61de3037f26e4effebf39121e85fd6e084b785123b"
+  },
+  {
+    "path": "agent/message_metadata.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/message_metadata.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "8bf0fef355e263c74bfa20cd9270eadb9615e033cf9e450f89e329b432315d52"
+  },
+  {
+    "path": "agent/message_sanitization.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/message_sanitization.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "d633b228709496be86126420ee7cf83b8c92a3fbb0929040cc343a405c615370"
+  },
+  {
+    "path": "agent/micro_compaction.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/micro_compaction.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "8bcaf994e04cddeff564c8936dfa5d9c840885e5e9db68d175ac075274a59d70"
+  },
+  {
+    "path": "agent/model_metadata.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/model_metadata.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "bc41d81ee2e73b223a3104d38fb699e84b46c8713b1d92571a1a203e71a940b5"
+  },
+  {
+    "path": "agent/notification_presentation.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/notification_presentation.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "eb5a2412e303392dd3a9b1d042727f58321821734952107652d2ab9024be271e"
+  },
+  {
+    "path": "agent/portal_tags.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/portal_tags.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "c2d753dc38a290d69225df9bbb1134f1b83418050e35688faa79cd865ad68f13"
+  },
+  {
+    "path": "agent/prompt_builder.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/prompt_builder.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "a14a71dc2d4687dac6405136f841cb421d818d9115c84341e8d178de3f34df67"
+  },
+  {
+    "path": "agent/prompt_cache_boundary.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/prompt_cache_boundary.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "40f2d659dd29793115895dac26984ce983a00fedcbebc3d99ac24e1a213bf975"
+  },
+  {
+    "path": "agent/redact.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/redact.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "307422cfeefaea71ad53c399832bd93f614ee6f4e279d88e34de006d44c765d8"
+  },
+  {
+    "path": "agent/retry_utils.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/retry_utils.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "c51c7fca5d9ce2bfd4cc5722a0f1a371a645d3839cd56646f372f9070c0f62f0"
+  },
+  {
+    "path": "agent/runtime_cwd.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/runtime_cwd.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "d69a4e34a54f0a905dfee6d6ee70148282df6f1fec79e6b2f69fee71c89f669e"
+  },
+  {
+    "path": "agent/sdk_transform_bypass.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/sdk_transform_bypass.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "6887046105bd5e666631aa9a0d0a81488392ba8978ede650ae4e31abc36ccbd6"
+  },
+  {
+    "path": "agent/secret_scope.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/secret_scope.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "04b68de1d35619dbe98263eb76a8fd5eb605a4a49e69741c72bda1d4b56d472e"
+  },
+  {
+    "path": "agent/served_model.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/served_model.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "2e20c4630108b1b5b9bd7dd6f266334bd0994d1498d6b7a3dc99d72c1223ebd7"
+  },
+  {
+    "path": "agent/session_activity.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/session_activity.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "2b0ca10f27e52760ec02ae45214d00d45e9b81cd53d9e3bba5b8dcef46ebbc28"
+  },
+  {
+    "path": "agent/session_persistence.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/session_persistence.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "94defb56b339081e200bfbff6907e894596aa371839c5c8848dadecf1cc74e40"
+  },
+  {
+    "path": "agent/skill_commands.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/skill_commands.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "7f88baded64f84ab8f08ba7f90a3637b322122b2f3dbb98d67c55a64931a8d80"
+  },
+  {
+    "path": "agent/skill_preprocessing.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/skill_preprocessing.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "e3a984da1a65bbeaf1e0f4a0aec487239c2b05dba939788d43ee64136f5d67cb"
+  },
+  {
+    "path": "agent/skill_utils.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/skill_utils.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "be192879ed2df6ef165c26e51293dddab131f24dc52bf85ce98714fea704c6ce"
+  },
+  {
+    "path": "agent/stream_diag.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/stream_diag.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "7461cc1b89ccc1bafd7374376507cae435ee583786eaea56c07403e4385ee42f"
+  },
+  {
+    "path": "agent/stream_single_writer.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/stream_single_writer.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "3a2dcb1da2a70e6822b33210265c5c3ff39ccd15c2feb61fc4de7e43d9cf4062"
+  },
+  {
+    "path": "agent/tool_dispatch_helpers.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/tool_dispatch_helpers.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "21a067da35986a1a0fe8f71d553c66d9a344f25b7fcac7f0a016a7ccbceff7a0"
+  },
+  {
+    "path": "agent/tool_result_classification.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/tool_result_classification.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "a33dce35c7cd89098dbafd50d23097bf6d1e7dc7a34ecb00b5cbc6ea6dfe68fd"
+  },
+  {
+    "path": "agent/trajectory.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/trajectory.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "209d8e5c723f19f425c7daf5fa10ba828a5b84fd17b2f577746f4a720b867c91"
+  },
+  {
+    "path": "agent/transcript_repair.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/transcript_repair.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "2f66bd8b605bae65394e512c778d71ae6a1a158923101e7644283dca4c3b6d9a"
+  },
+  {
+    "path": "agent/transports/hermes_tools_mcp_server.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/transports/hermes_tools_mcp_server.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "42a233c6853c0ed6c6049e0968b3dfcc04da82eb0b913cfbb75d2d35cfaeddca"
+  },
+  {
+    "path": "agent/turn_author.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/turn_author.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "0612cb2d4f64ca4ed65f86af85f7e112f02627229e2ae604057b1a089b4c6d93"
+  },
+  {
+    "path": "agent/turn_context.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/turn_context.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "2298b5475fb872100c8ce3213955b06842144b122e9a75f70b4fcf2cf0a34923"
+  },
+  {
+    "path": "agent/turn_failure_copy.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/turn_failure_copy.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "edb0cd8185944ad01ad97852fd8101548a0f5dc22fc5f2d7bd7a868950b05d7c"
+  },
+  {
+    "path": "agent/turn_finalizer.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/turn_finalizer.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "74867e1003473dd61376e6828f54e9d93d124bd9b557321326063ac762d37809"
+  },
+  {
+    "path": "agent/usage_anchor.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/usage_anchor.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "86c43bc33cd3d46006b46183c9786cd52c0b87ea8e5e2c4a08ebd3e931482773"
+  },
+  {
+    "path": "agent/vision_message_prep.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/vision_message_prep.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "a14230171df9da583c70ba5ee4d83a6b2adbe9f8d91d44c3bb950027a0f65328"
+  },
+  {
+    "path": "gateway/display_config.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/display_config.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "fce65ab1a596b4a03557d8ef48dd1053fee39112dcbedf58738aaa0dfd7977cd"
+  },
+  {
+    "path": "gateway/session_context.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/session_context.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "76cb6383168db1c6fd8f70f963e1436b101a9f810f13724cd812bf57a777dbe2"
+  },
+  {
+    "path": "gateway/warning_notifications.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/warning_notifications.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "8e835a2f316c85be623aca2b2b80ca1b2255ded9017869b3e259723275e1ee2c"
+  },
+  {
+    "path": "hermes_cli/__init__.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/__init__.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "401221c84bca43ca48a51484b761c7aafa67fad6f6549f8df6d2444babcdaeb7"
+  },
+  {
+    "path": "hermes_cli/_subprocess_compat.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/_subprocess_compat.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "141e54e8593df4b10176a126c4acdbe072647206338af2e1e17ba5c708e77945"
+  },
+  {
+    "path": "hermes_cli/auth.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/auth.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "9f00af0aa1ee3b21a26824081561986799c67fac0502386c6472716766f8b55d"
+  },
+  {
+    "path": "hermes_cli/auth_codex.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/auth_codex.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "1580e163e4f29eb76303f6cac79fbe0b2dc3b07bca6215101bf78030581d0fca"
+  },
+  {
+    "path": "hermes_cli/auth_constants.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/auth_constants.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "3d978e76f28a18f8ee8b5d2e1df20031a2486b229b9dfcdd3555d62c7bfc5dc0"
+  },
+  {
+    "path": "hermes_cli/auth_device_flow.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/auth_device_flow.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "1f099456164fa9ac4673637ede11c7e7ec61a3f06c984e375e39f7a140ab47ad"
+  },
+  {
+    "path": "hermes_cli/auth_minimax.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/auth_minimax.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "13d7df63ec8f50d064c7d64b58eea34ba0515d2d75dad629149a96bcdaec177c"
+  },
+  {
+    "path": "hermes_cli/auth_model_picker.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/auth_model_picker.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "cb52c010032e0122aa856e30fd0c74e1f850b5c1045ae4177f47ecaba4b6c562"
+  },
+  {
+    "path": "hermes_cli/auth_nous.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/auth_nous.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "32e2f17ac05e70b93ff81d58e9ff5a6e0cd3da4c3e18658d3a2f6063a5145792"
+  },
+  {
+    "path": "hermes_cli/auth_oauth_grants.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/auth_oauth_grants.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "0bdd9fe77c05cb22c5d64bcfd371a597b42c58a705a032170c71a297cc25f151"
+  },
+  {
+    "path": "hermes_cli/auth_openrouter.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/auth_openrouter.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "9fdccca80ceda2c73ebb84969fa65b1b69f191e5c48e12b665293a01eea57ab1"
+  },
+  {
+    "path": "hermes_cli/auth_plugin_providers.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/auth_plugin_providers.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "a4e1d1c6f0199ab85b7e0ce6ef6f711c15c0bddd85306aae20588912173beede"
+  },
+  {
+    "path": "hermes_cli/auth_qwen.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/auth_qwen.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "c9f683157db77e4cca07a28c95c7b9211aaa5b562a5768bf21e387c0bd0abcac"
+  },
+  {
+    "path": "hermes_cli/auth_spotify.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/auth_spotify.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "cf0d3d68fc4d4b70b04cd23448d6ffe995c3849aa79b9cc3d2a89cdf51da488e"
+  },
+  {
+    "path": "hermes_cli/auth_xai.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/auth_xai.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "1f43899dbecb64e68d511338048c2a4e9cce188944a8c6df0334ea0f3ca34833"
+  },
+  {
+    "path": "hermes_cli/auth_zai_kimi.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/auth_zai_kimi.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "44dc1cc95ecfd1884098ae35724abc65503486d4ff205866b24de491ceeffe28"
+  },
+  {
+    "path": "hermes_cli/cli_output.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/cli_output.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "3d5f15198c5c86f44c8c4889aed4e1982e53ba4b4166b382bcc7be17eac111a0"
+  },
+  {
+    "path": "hermes_cli/colors.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/colors.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "12d4cd7deaa3832a73b7758609cc9607871a9aa222c5423ca6c0f3e3d4cc2ee6"
+  },
+  {
+    "path": "hermes_cli/config.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/config.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "39ee568739f6684daee357c128e0fbd324c65c00cd2d236afc27f789293a1e51"
+  },
+  {
+    "path": "hermes_cli/config_defaults.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/config_defaults.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "476dd1b026b2c339390ff0f521895e85b4465b33166a5dce56b3230785dee202"
+  },
+  {
+    "path": "hermes_cli/config_providers.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/config_providers.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "82ae24f163a134502908ef818e18196691ea7086e75fae97fb262e5c8687e4ca"
+  },
+  {
+    "path": "hermes_cli/default_soul.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/default_soul.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "b65192a631f0011fcef245c94d9741e0c716defe605d3edfd0e59f26da211d2d"
+  },
+  {
+    "path": "hermes_cli/managed_scope.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/managed_scope.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "b329d0568d1cdc96f638bfdeaf16b3a6ed704392852709ab79870a67e8806356"
+  },
+  {
+    "path": "hermes_cli/personality.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/personality.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "52895363403a0f13124bc7a60dd74e66ad60fb58de02f6e4feeb1ef06c11a8ce"
+  },
+  {
+    "path": "hermes_cli/route_identity.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/route_identity.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "54158ef139e58a32ce76a1549d95e2529445e32b6796efa23d44afcc1bd95d6b"
+  },
+  {
+    "path": "hermes_cli/secret_prompt.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/secret_prompt.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "d523702f8899ee5b42eed38e45883c871bde991a070cd40304f8c82186966356"
+  },
+  {
+    "path": "hermes_cli/sqlite_runtime.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/sqlite_runtime.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "8ca58b7997fa8afd097d92198c0e6040277f4b03ef87432a76c2358fd881a5cc"
+  },
+  {
+    "path": "hermes_cli/stale_modules.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/stale_modules.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "35625a6fe429f1b5555e200aa47e84fe73d01ae2815ff53d3c4fa8e56b575eb2"
+  },
+  {
+    "path": "hermes_cli/timefmt.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/timefmt.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "9b3209f989bdd4d66f16e26ae74f099ad3d32b7e5696e8b850b88cacf63a1495"
+  },
+  {
+    "path": "hermes_constants.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_constants.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "926e036c54cda326e1fad223626130aaf9b666a346a9a3253a69af094252d1d4"
+  },
+  {
+    "path": "hermes_platform/host/runtime.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_platform/host/runtime.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "fd760a3f044d6201aa5b543d0166de11f27e2da6a700839623ebd67ce1037d6a"
+  },
+  {
+    "path": "hermes_startup_watchdog.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_startup_watchdog.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "6f8aa7e3425f35589caaeac32ec71393b01c04a0c7b840f1b485b9fb8fc9a983"
+  },
+  {
+    "path": "hermes_state.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "2d145bdc1c0edb8474d671c7966e62ab095994daa4b7ca6451e89e70c3cdd276"
+  },
+  {
+    "path": "hermes_state_common.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state_common.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "a0dae61ea4760236f2d22cce3c480653d8352e42e39463c96f9b773a03a97ab5"
+  },
+  {
+    "path": "hermes_state_compression.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state_compression.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "d44d80e83c633accf5abd9a5395ab1e22f1303ffda67112c3b4d603217b17ac3"
+  },
+  {
+    "path": "hermes_state_dbfile.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state_dbfile.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "317c4e5cbc7469259331f19e0a90f9081b729bbf70e97e81e7670ea6e630f7df"
+  },
+  {
+    "path": "hermes_state_errors.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state_errors.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "03ddcf2d26426ebacf4219964aec7ebeef5df60bdd6efe18135bd560e25b5ae6"
+  },
+  {
+    "path": "hermes_state_fts.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state_fts.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "4111a73a105ce5e73c0c7e3d4fb843a7dfbaecc44bed5079ef1b9ffebf5749ab"
+  },
+  {
+    "path": "hermes_state_gateway.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state_gateway.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "e33f3726cd165459fef67e17ee23713a3ecc209821c717b8bce01528af3b7c8d"
+  },
+  {
+    "path": "hermes_state_guard.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state_guard.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "4119cd9839a5028d9527c741f263d4011b3851994db5f8cf46d869885c32c626"
+  },
+  {
+    "path": "hermes_state_holders.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state_holders.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "08af64fe0b3b38eb64ae380ff704a8daae341c976b3272384582e59a7461bb0a"
+  },
+  {
+    "path": "hermes_state_ids.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state_ids.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "c2b4531690fedd0f4d37c3f6c44f5478b4e87c1883b102c22a86340f3a4bdeb1"
+  },
+  {
+    "path": "hermes_state_lockguard.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state_lockguard.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "dbcffa9bdb9c3d235d2165ca8485c8f4a7b09869b219c2b38729942e022bebd6"
+  },
+  {
+    "path": "hermes_state_lockowners.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state_lockowners.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "2ec2c3476a292b874bf45828d63aa5d631709e644fc948d316c96666e2f501b9"
+  },
+  {
+    "path": "hermes_state_maintenance.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state_maintenance.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "fa38baad474f3d535e05bb9317d328fd116a33d8e4d0feb6b137ebb468d9911d"
+  },
+  {
+    "path": "hermes_state_messages.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state_messages.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "446b44e758a947dcd0a96edd78d6f3f7cccaf6237856759be3660b4e609d734b"
+  },
+  {
+    "path": "hermes_state_portability.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state_portability.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "fe3880b2939b7e4fad40e16286a55e55faac1af3f7df7abdc4cfacce8336be59"
+  },
+  {
+    "path": "hermes_state_profile_repair.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state_profile_repair.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "3be9f0a48317326d07df42d0430ac49398b73561995429e5d2e898380594123b"
+  },
+  {
+    "path": "hermes_state_readpool.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state_readpool.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "191aed84a6bad0102b8b5f829f74a21d32027c7a26f7a9bd91ca86c359e623b6"
+  },
+  {
+    "path": "hermes_state_repair.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state_repair.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "7af22ad9aa7cf3823e768177c4d56d1827b53f7253d0549e0bd7e3195ff0b14e"
+  },
+  {
+    "path": "hermes_state_rewind.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state_rewind.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "c147473e80de3d615a3a70c31798539338af3cd4d9405a0b9049bfd24830540b"
+  },
+  {
+    "path": "hermes_state_schema.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state_schema.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "c8a314f0660da8b92d8d22f492bf064ef764059f8faad5dea27268e4e5cf7685"
+  },
+  {
+    "path": "hermes_state_search.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state_search.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "9228e1e297037dae4f7d41d30e09bdd27f0d651c6d2343fcc55a9f16a4ed4d9b"
+  },
+  {
+    "path": "hermes_state_sessions.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state_sessions.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "eb8746accc8182f2dd0c9e112895e3b54aa7fce010e53c1c1737c39f9dc0a32e"
+  },
+  {
+    "path": "hermes_state_telegram.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state_telegram.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "31e916e99a2c40fe3d4d7cc8838f89567f3d9d0c035a07877279df8f56b49a8b"
+  },
+  {
+    "path": "hermes_state_titles.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state_titles.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "df8b44c7e8576cf5abb4da3a6dbff102b59fcb5e943ebb79acb9c0bcdfb11804"
+  },
+  {
+    "path": "hermes_state_usage.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state_usage.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "dfff8f361338bfa3d84e56b410f86ac75735294b20ede742e01cd6a711ad89b0"
+  },
+  {
+    "path": "hermes_state_wal.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state_wal.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "b6268c2bd4db6cfb8e066e4a604019f5b4344d4e363830a7c6f94324aa8d30a6"
+  },
+  {
+    "path": "tools/__init__.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/__init__.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "7bca460f476ac9ace706c8cfd07e98f8aae34d839862f0f68abafc3a8397cf35"
+  },
+  {
+    "path": "tools/environments/__init__.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/environments/__init__.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "3713689508ca473c45a92f06823112f8d44b43dc9dd7cf00814775495a144c43"
+  },
+  {
+    "path": "tools/environments/base.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/environments/base.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "c17e6c4755b3440dba83c90cee92aa6f222aac602d4a8de8e01b5db2c19d3ae8"
+  },
+  {
+    "path": "tools/environments/base_output.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/environments/base_output.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "2c7fb156a42df8593eb524268faf2004cc87c39bf9b8774995f87744e5abb1fa"
+  },
+  {
+    "path": "tools/environments/base_session_env.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/environments/base_session_env.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "d235d3162fa5d0267a39c262f3a98c9c222a5770472b8a5177ee2db2f413e430"
+  },
+  {
+    "path": "tools/environments/base_wait.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/environments/base_wait.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "8bfb5a97f1fd92a1c9a6f8e1c801473ef23caa6b767c9da7e3553ea86fc827c9"
+  },
+  {
+    "path": "tools/environments/local.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/environments/local.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "cfb8e337d762648a16c12ef81f35793fb164f1007ba0ec20cf2e43c909bc1ed8"
+  },
+  {
+    "path": "tools/environments/local_env_policy.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/environments/local_env_policy.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "9a1ebad051c45bf1e26e4529b2833473465303fce40637e7669de3eb3e3808d8"
+  },
+  {
+    "path": "tools/environments/local_gitbash_probe.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/environments/local_gitbash_probe.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "4519ff8b9d23df0f1e36f676f5427dd1206707eba309a2efee5e417bd113f031"
+  },
+  {
+    "path": "tools/environments/local_pythonpath.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/environments/local_pythonpath.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "5e63afb429e6d505bc824fd097183b269a9afc382bae74bdbf5db0b698ee15a9"
+  },
+  {
+    "path": "tools/hook_output_spill.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/hook_output_spill.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "3e2ab6e5f088920065c22549f34d072526aa793246096cef8656d8810f6012a0"
+  },
+  {
+    "path": "tools/interrupt.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/interrupt.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "3127f53b4ca1431df828015a3eb06d29ffd43ea9b6a51954d3a45bc69483917b"
+  },
+  {
+    "path": "tools/process_registry.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/process_registry.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "4e5f045452e35d98829cf8ad2619f4b8f184264ae7a7608975e0e2393a366c13"
+  },
+  {
+    "path": "tools/process_registry_checkpoint.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/process_registry_checkpoint.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "77d6e98c34c06a909abb2fad9001065108581c36e8ba844f9c8119c0efa74b51"
+  },
+  {
+    "path": "tools/process_registry_notifications.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/process_registry_notifications.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "bb14378d7f4e0e2b379c812a67795c8c191aa7de1ca7df8a79a23d1e357d1bb5"
+  },
+  {
+    "path": "tools/process_registry_results.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/process_registry_results.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "bcf6d5f7d1ac497e3b41d574650bec12183d4ff9e44c8c5b806b8ce96fd7d12d"
+  },
+  {
+    "path": "tools/registry.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/registry.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "40ed0e9b363d24e74fd6f9dcac19b3412e9302330e0fa81ecc7943d902a2e7cd"
+  },
+  {
+    "path": "tools/threat_patterns.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/threat_patterns.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "a27cb85ce18e93485959537cf054608df76b9e78c36607be5865069f679c7664"
+  },
+  {
+    "path": "tools/todo_tool.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/todo_tool.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "cd86aad0d6545d2085824049085e5e65a9fd51022d2af254a7679a9cb3525c66"
+  },
+  {
+    "path": "tools/tool_output_limits.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/tool_output_limits.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "49d0ce833499adc4312f92c5b79f7a485486b897b2404dd94ac88a3bf56169b5"
+  },
+  {
+    "path": "tools/tool_output_truncate.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/tool_output_truncate.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "c008f5f4dab87a9607e1d79ee5536207cededd574eb37a47e79c9587d59c3db1"
+  },
+  {
+    "path": "utils.py",
+    "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/utils.py",
+    "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "sha256": "bfff629509f0345e1c97e5b2ce51abd244a9a3c30be45e0995729e54e5960355"
+  }
+]

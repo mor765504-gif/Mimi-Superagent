@@ -1,0 +1,329 @@
+{
+  "phase": "green",
+  "evidenceLevel": "REAL_I0_APP_CORE_P5_AND_U01_U13_U14_DOM_WITH_NATIVE_PROTOCOL_FIXTURE_AND_U12_SOURCE_OVERLAY",
+  "fixedLab": "70262a593b90115a921727a0be932c955af40966",
+  "fixedBackend": "30feeb7a471fc83171d628ca0198facc8cd2ff38",
+  "candidate": "/home/mimi/Documents/Codex/ui26/I0",
+  "source": "/home/mimi/Documents/Codex/ui26/U12/web/features/notifications/feature.js",
+  "moduleSHA256": "c2c12bba4b325f568934b9b2cf8d79a2d1eeae4f40350697f7ca662bf057a13e",
+  "sourceBefore": {
+    "index.html": "8a4c4d8310c7eea75835213524fc9cc09f5b89969b66a0351efd06b82814b828",
+    "tools/run-ui26.py": "acdaeaecd9d68eec3e0d979a48efd0ee3decdb71e3591be41cf809397a1aacb4",
+    "tests/integration/ui26/isolated_host.py": "2e8420692b40740924aad3bf1e5b4c55e141b1db94b8ace21e3b793f48222db5",
+    "server/app.py": "35dbf9c35b405da855099d008a0c12c270b3fbe8930e1d273f97aef9e7f58689",
+    "server/shared/ui26_host.py": "cbb10e95d5c632d006669364bc05eb18a0cd9f6260ac44a2404fd2c6d8be0872",
+    "web/features/notifications/feature.js": "2a5a4e2b5f07193d4424fe162f731f1f8e4a4f8cbfacf35bad18fd5c25cc586d",
+    "web/shell/action-map.js": "63aa19623197161f0c36657b4a9f399dca9b971f81ead680350abaaa1e7a6be3",
+    "web/shell/feature-registry.generated.js": "7ed8019242cab3b3dc21ed66cbf73d45092b76e3daef4d65425faf1733581bc8",
+    "web/shell/main.js": "2acc8eaeac8c390cd23525c53bc755c68d7ddc82f16fadc958349064bc3f95a6",
+    "web/shell/prototype.js": "23c683a6684ec97b60d4279e33bea6b5b2d0862ca65d3d5356976c1f2572cfca",
+    "web/shell/runtime.js": "02f6e3b664b5cf2d29e59e9dc3557f7cdaab537a85df026fefec8ccb7d48b8db",
+    "web/features/target_role/feature.js": "8de75e7d1d747b9534b46efa5de1f6f76cfdf715d576ef4251e9d3a4536a1238",
+    "web/shared/chat/send.js": "a7b8cba3c1e01b5ff611fa7e8db8d14309e705a50d9762b9b049a6cfeffd0468",
+    "web/shared/chat/session.js": "c714bc119c85fabf3783d7c43abe3a7fd771cc4084c1dda97e89947bc8d25803",
+    "web/shared/chat/sides.js": "e2478ee401e56b408c52b6b4ba898f4a0de272001201abe7a620f7d00b7186d8",
+    "web/shared/chat/stream.js": "635f33c9075f2d778ea2c9f23c0471352164881a0839de39ad2a16a8bbae74a1",
+    "web/features/gu_renderer/feature.js": "afec1bf5037af9a369ad38606d53772c5a88e2294cb5bd90eb1d0a331b5b881a",
+    "web/features/gu_actions/actions.js": "0bd481300a039655ac301a30d1be2ef67a97f89b3b99014abd98439f527ff73c",
+    "web/features/gu_actions/feature.js": "2da7d3ce1a6641eee35d0df31edb69d5b6a7a8ab1a56e658fcad0ab0f1db9058",
+    "web/shared/genui/blocks.js": "924dfa53e14c4df1966511fbe311d96b90fee13311d6a64fa08933e0b6c64038",
+    "web/shared/genui/catalog.js": "ace8061728fb0021eb66dc0a000decb80204f98ea1a0c8c17c7b7a8ff45ebdd4",
+    "web/shared/genui/renderer.js": "037324b1f4a7283046bafb2e28e859cd27bfe9ed986d9c0d14b18a2b8b3d0731",
+    "web/shared/genui-state.js": "ca47aa517bc0c092711f9b32a9503d9907d82869d97570c5bbd5841d13b660f4"
+  },
+  "sourceAfter": {
+    "index.html": "8a4c4d8310c7eea75835213524fc9cc09f5b89969b66a0351efd06b82814b828",
+    "tools/run-ui26.py": "acdaeaecd9d68eec3e0d979a48efd0ee3decdb71e3591be41cf809397a1aacb4",
+    "tests/integration/ui26/isolated_host.py": "2e8420692b40740924aad3bf1e5b4c55e141b1db94b8ace21e3b793f48222db5",
+    "server/app.py": "35dbf9c35b405da855099d008a0c12c270b3fbe8930e1d273f97aef9e7f58689",
+    "server/shared/ui26_host.py": "cbb10e95d5c632d006669364bc05eb18a0cd9f6260ac44a2404fd2c6d8be0872",
+    "web/features/notifications/feature.js": "2a5a4e2b5f07193d4424fe162f731f1f8e4a4f8cbfacf35bad18fd5c25cc586d",
+    "web/shell/action-map.js": "63aa19623197161f0c36657b4a9f399dca9b971f81ead680350abaaa1e7a6be3",
+    "web/shell/feature-registry.generated.js": "7ed8019242cab3b3dc21ed66cbf73d45092b76e3daef4d65425faf1733581bc8",
+    "web/shell/main.js": "2acc8eaeac8c390cd23525c53bc755c68d7ddc82f16fadc958349064bc3f95a6",
+    "web/shell/prototype.js": "23c683a6684ec97b60d4279e33bea6b5b2d0862ca65d3d5356976c1f2572cfca",
+    "web/shell/runtime.js": "02f6e3b664b5cf2d29e59e9dc3557f7cdaab537a85df026fefec8ccb7d48b8db",
+    "web/features/target_role/feature.js": "8de75e7d1d747b9534b46efa5de1f6f76cfdf715d576ef4251e9d3a4536a1238",
+    "web/shared/chat/send.js": "a7b8cba3c1e01b5ff611fa7e8db8d14309e705a50d9762b9b049a6cfeffd0468",
+    "web/shared/chat/session.js": "c714bc119c85fabf3783d7c43abe3a7fd771cc4084c1dda97e89947bc8d25803",
+    "web/shared/chat/sides.js": "e2478ee401e56b408c52b6b4ba898f4a0de272001201abe7a620f7d00b7186d8",
+    "web/shared/chat/stream.js": "635f33c9075f2d778ea2c9f23c0471352164881a0839de39ad2a16a8bbae74a1",
+    "web/features/gu_renderer/feature.js": "afec1bf5037af9a369ad38606d53772c5a88e2294cb5bd90eb1d0a331b5b881a",
+    "web/features/gu_actions/actions.js": "0bd481300a039655ac301a30d1be2ef67a97f89b3b99014abd98439f527ff73c",
+    "web/features/gu_actions/feature.js": "2da7d3ce1a6641eee35d0df31edb69d5b6a7a8ab1a56e658fcad0ab0f1db9058",
+    "web/shared/genui/blocks.js": "924dfa53e14c4df1966511fbe311d96b90fee13311d6a64fa08933e0b6c64038",
+    "web/shared/genui/catalog.js": "ace8061728fb0021eb66dc0a000decb80204f98ea1a0c8c17c7b7a8ff45ebdd4",
+    "web/shared/genui/renderer.js": "037324b1f4a7283046bafb2e28e859cd27bfe9ed986d9c0d14b18a2b8b3d0731",
+    "web/shared/genui-state.js": "ca47aa517bc0c092711f9b32a9503d9907d82869d97570c5bbd5841d13b660f4"
+  },
+  "checks": [
+    {
+      "name": "actual U01 U12 U13 U14 features mount",
+      "status": "PASS",
+      "actual": true
+    },
+    {
+      "name": "desktop: combined U01 message and U13/U14 control",
+      "status": "PASS",
+      "actual": true
+    },
+    {
+      "name": "desktop: I0 nested-button assertion",
+      "status": "PASS",
+      "actual": true
+    },
+    {
+      "name": "desktop: no notification decoration on any generated descendant",
+      "status": "PASS",
+      "actual": true
+    },
+    {
+      "name": "desktop: Continue label and native identity remain intact",
+      "status": "PASS",
+      "actual": true
+    },
+    {
+      "name": "desktop: exactly one direct notification per authoritative outer message",
+      "status": "PASS",
+      "actual": true
+    },
+    {
+      "name": "desktop: repeated U12 paint preserves actual controls",
+      "status": "PASS",
+      "actual": true
+    },
+    {
+      "name": "desktop: viewport contains chat",
+      "status": "PASS",
+      "actual": true
+    },
+    {
+      "name": "ipad: combined U01 message and U13/U14 control",
+      "status": "PASS",
+      "actual": true
+    },
+    {
+      "name": "ipad: I0 nested-button assertion",
+      "status": "PASS",
+      "actual": true
+    },
+    {
+      "name": "ipad: no notification decoration on any generated descendant",
+      "status": "PASS",
+      "actual": true
+    },
+    {
+      "name": "ipad: Continue label and native identity remain intact",
+      "status": "PASS",
+      "actual": true
+    },
+    {
+      "name": "ipad: exactly one direct notification per authoritative outer message",
+      "status": "PASS",
+      "actual": true
+    },
+    {
+      "name": "ipad: repeated U12 paint preserves actual controls",
+      "status": "PASS",
+      "actual": true
+    },
+    {
+      "name": "ipad: viewport contains chat",
+      "status": "PASS",
+      "actual": true
+    },
+    {
+      "name": "desktop: notification opens for authoritative message without sending",
+      "status": "PASS",
+      "actual": true
+    },
+    {
+      "name": "ipad: notification opens for authoritative message without sending",
+      "status": "PASS",
+      "actual": true
+    },
+    {
+      "name": "no notification POST or real send",
+      "status": "PASS",
+      "actual": true
+    }
+  ],
+  "exceptions": [],
+  "requests": [
+    {
+      "method": "GET",
+      "path": "/api/context"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/target_role/sessions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/target_role/sessions/session-a/messages"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/target_role/targets"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/org_formal/registry"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/groups/items"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/mimi_today_brief/today"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/mimi_tasks/items"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/mimi_feed_source/items"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/connections/sources"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/preferences"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/approval/items"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/approval/items"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/notifications/items"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/org_formal/registry"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/org_actual/snapshot"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/workshop_redo/tasks"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/workshop_flags/incidents"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/routines_guard/items"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/routines_guard/quota"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/routines_guard/usage"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/mimi_goals/items"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/mimi_today_brief/today"
+    },
+    {
+      "method": "POST",
+      "path": "/api/features/mimi_feed_state/get"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/asr/jobs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/workshop_redo/tasks"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/workshop_flags/incidents"
+    },
+    {
+      "method": "POST",
+      "path": "/api/features/mimi_feed_state/get"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/asr/jobs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/target_role/sessions/session-a/messages"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/gu_renderer/blocks"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/workshop_redo/tasks"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/workshop_flags/incidents"
+    },
+    {
+      "method": "POST",
+      "path": "/api/features/mimi_feed_state/get"
+    },
+    {
+      "method": "POST",
+      "path": "/api/features/target_role/sessions/session-a/chat/stream"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/chat_feedback/ratings"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/target_role/sessions/session-a/messages"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/asr/jobs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/asr/jobs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/notifications/channels"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/notifications/items"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/notifications/channels"
+    },
+    {
+      "method": "GET",
+      "path": "/api/features/notifications/items"
+    }
+  ],
+  "networkViolations": [],
+  "state": "/private/tmp/u12-a3-state-SSJmh5",
+  "profile": "/private/tmp/u12-a3-chrome-fXCZmG"
+}

@@ -1,0 +1,91 @@
+{
+  "schema_version": 2,
+  "canonical_style": "pixel-wanzi",
+  "source_revision": "dd3bd7cac2d17585d154b78084712c6051122b10",
+  "hash_algorithm": "sha256",
+  "assets": [
+    {
+      "id": "idle",
+      "file": "pixel-idle.png",
+      "git_blob_sha": "22d1a48885904769910a3f072a256b7ed4e9879b",
+      "sha256": "2ffe82c4b87e91ce75a130380440ebee17d4306350834620fc40357ea1e6f3a8",
+      "bytes": 2499,
+      "width": 96,
+      "height": 96,
+      "source_path": "backend/ios/Mimi/Assets.xcassets/Mimi-wanzi-idle.imageset/Mimi-wanzi-idle.png"
+    },
+    {
+      "id": "running",
+      "file": "pixel-running.png",
+      "git_blob_sha": "6c8baf1016f6d87fc536fedf09ab2080fbdf52f0",
+      "sha256": "4936a22533fa08762ac5ac057e4a8b4c1b95a5be933399973a5807ba515f9d48",
+      "bytes": 2331,
+      "width": 96,
+      "height": 96,
+      "source_path": "backend/ios/Mimi/Assets.xcassets/Mimi-wanzi-running.imageset/Mimi-wanzi-running.png"
+    },
+    {
+      "id": "thinking",
+      "file": "pixel-thinking.png",
+      "git_blob_sha": "292ce6fc7108140736e7e1cd1a4469ed9ec12196",
+      "sha256": "0d070ba9b68423483d7bf2993b1886bf34a3ee3caf96aa709b7bb4d891a5f5e7",
+      "bytes": 2742,
+      "width": 96,
+      "height": 96,
+      "source_path": "backend/ios/Mimi/Assets.xcassets/Mimi-wanzi-thinking.imageset/Mimi-wanzi-thinking.png"
+    },
+    {
+      "id": "done",
+      "file": "pixel-done.png",
+      "git_blob_sha": "e1bb441e5f26356e08e35dc2ff529fb52c0cdfc2",
+      "sha256": "b4a86dd860714f07324c8c1b76902dc153931f4adbce05b9b664ded314e76112",
+      "bytes": 3755,
+      "width": 96,
+      "height": 96,
+      "source_path": "backend/ios/Mimi/Assets.xcassets/Mimi-wanzi-done.imageset/Mimi-wanzi-done.png"
+    },
+    {
+      "id": "blocked",
+      "file": "pixel-blocked.png",
+      "git_blob_sha": "b006c2ac6350399bab8d878c402cea2b51bbb317",
+      "sha256": "537a00584d5f6b0d7f70463d14697422f8aba6a2dacc265baa2a3d42e5e9bcc2",
+      "bytes": 3056,
+      "width": 96,
+      "height": 96,
+      "source_path": "backend/ios/Mimi/Assets.xcassets/Mimi-wanzi-blocked.imageset/Mimi-wanzi-blocked.png"
+    },
+    {
+      "id": "wait_auth",
+      "file": "pixel-wait_auth.png",
+      "git_blob_sha": "b357d3dcb747c963a314c7f50649521570de31d5",
+      "sha256": "42f4f103d18175b74cfc5d486657b26c83351c2903dc24adea55799a3619cc6d",
+      "bytes": 2748,
+      "width": 96,
+      "height": 96,
+      "source_path": "backend/ios/Mimi/Assets.xcassets/Mimi-wanzi-wait_auth.imageset/Mimi-wanzi-wait_auth.png"
+    },
+    {
+      "id": "sleeping",
+      "file": "pixel-sleeping.png",
+      "git_blob_sha": "53476875c6885fc5a06a057fb36d1f2f2ae4cef9",
+      "sha256": "e673913b1527da7113cec9f61b98b98af1fb34eef817aeba0bb8d60e721e2f03",
+      "bytes": 3010,
+      "width": 96,
+      "height": 96,
+      "source_path": "backend/ios/Mimi/Assets.xcassets/Mimi-wanzi-sleeping.imageset/Mimi-wanzi-sleeping.png"
+    }
+  ],
+  "compatibility_aliases": {
+    "body.png": "pixel-idle.png",
+    "default.png": "pixel-idle.png",
+    "finance.png": "pixel-idle.png",
+    "fix.png": "pixel-idle.png",
+    "law.png": "pixel-idle.png",
+    "lit.png": "pixel-idle.png",
+    "report.png": "pixel-idle.png",
+    "search.png": "pixel-idle.png",
+    "sec.png": "pixel-idle.png",
+    "workshop.png": "pixel-idle.png"
+  },
+  "policy": "Only the seven approved pixel Wanzi state images are character artwork. Legacy URLs are compatibility aliases, not independent artwork. Do not reintroduce 3D or role-costume assets."
+}

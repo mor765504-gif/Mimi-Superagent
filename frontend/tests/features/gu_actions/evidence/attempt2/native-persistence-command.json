@@ -1,0 +1,9 @@
+{
+  "command": [
+    "python3",
+    "tests/features/gu_actions/check-native-persistence.py",
+    "tests/features/gu_actions/evidence/attempt2/native-queue-loopback/report.json"
+  ],
+  "cwd": "/home/mimi/Documents/Codex/ui26/U14",
+  "exit": 0
+}

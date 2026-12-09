@@ -1,0 +1,164 @@
+{
+  "work": "/private/tmp/ui26-u24-ci-40315115754-irpyc5qb",
+  "manifest": {
+    "backend": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146",
+    "ui": "1e9e47f43be13a103df52e544c2fa810c91683f7",
+    "scope": "C0 immutable Git archives for isolated CI failure reproduction; never write these inputs"
+  },
+  "inputs": {
+    "backend": {
+      "path": "/home/mimi/Documents/Codex/ui26/.ci-fixed/backend-9f32",
+      "files": 2772,
+      "symlinks": 2,
+      "tree_sha256": "f677c18904d38c8e18abffef8dbd086830c7613725ed5f1f0c9681286f6ce280"
+    },
+    "ui": {
+      "path": "/home/mimi/Documents/Codex/ui26/.ci-fixed/ui-1e9e",
+      "files": 1760,
+      "symlinks": 1,
+      "tree_sha256": "f17b2410dfa90fd81809cc5c324b0200f2def6f78432ec168cbf769dae91d9b6"
+    }
+  },
+  "commands": [
+    {
+      "label": "combined-before",
+      "cwd": "/private/tmp/ui26-u24-ci-40315115754-irpyc5qb/backend",
+      "argv": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "core/tests",
+        "-p",
+        "test_ui26_mimi_feed_state.py",
+        "-v"
+      ],
+      "env": {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": "/private/tmp/ui26-u24-ci-40315115754-irpyc5qb/backend/core:/private/tmp/ui26-u24-ci-40315115754-irpyc5qb/backend:/private/tmp/ui26-u24-ci-40315115754-irpyc5qb/ui"
+      },
+      "exit": 1,
+      "log": "combined-before.log"
+    },
+    {
+      "label": "combined-after",
+      "cwd": "/private/tmp/ui26-u24-ci-40315115754-irpyc5qb/backend",
+      "argv": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "core/tests",
+        "-p",
+        "test_ui26_mimi_feed_state.py",
+        "-v"
+      ],
+      "env": {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": "/private/tmp/ui26-u24-ci-40315115754-irpyc5qb/backend/core:/private/tmp/ui26-u24-ci-40315115754-irpyc5qb/backend:/private/tmp/ui26-u24-ci-40315115754-irpyc5qb/ui"
+      },
+      "exit": 0,
+      "log": "combined-after.log"
+    },
+    {
+      "label": "combined-after-schema-probe",
+      "cwd": "/private/tmp/ui26-u24-ci-40315115754-irpyc5qb/backend",
+      "argv": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-c",
+        "import importlib.util, json\nfrom assisthub_core import contracts\nfrom assisthub_core.store import MIGRATIONS\nfrom pathlib import Path\nspec = importlib.util.spec_from_file_location(\"u24_fixture_probe\", \"core/tests/test_ui26_mimi_feed_state.py\")\nmodule = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(module)\npending = Path(module.__file__).resolve().parents[1]/\"assisthub_core/ui26_schema_mimi_feed_state.sql\"\nregistered = [(v, str(p)) for v, p in MIGRATIONS if p.resolve() == pending or p.read_text() == pending.read_text()]\ncase = module.FeedStateTests(\"test_request_replay_and_reuse_rejection\")\ncase.setUp()\ntry:\n    actual = int(case.store.conn.execute(\"SELECT value FROM schema_meta WHERE key='schema_version'\").fetchone()[0])\n    tables = {name: [list(row) for row in case.store.conn.execute(\"PRAGMA table_info(\"+name+\")\")] for name in [\"feed_states\", \"feed_state_requests\"]}\n    assert actual == contracts.SCHEMA_VERSION\n    assert tables[\"feed_states\"] and tables[\"feed_state_requests\"]\n    print(json.dumps({\"contracts_schema_version\": contracts.SCHEMA_VERSION, \"actual_schema_version\": actual, \"registered_feed_migrations\": registered, \"tables_after_actual_test_bootstrap\": tables}, indent=2))\nfinally:\n    case.tearDown()\n"
+      ],
+      "env": {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": "/private/tmp/ui26-u24-ci-40315115754-irpyc5qb/backend/core:/private/tmp/ui26-u24-ci-40315115754-irpyc5qb/backend:/private/tmp/ui26-u24-ci-40315115754-irpyc5qb/ui"
+      },
+      "exit": 0,
+      "log": "combined-after-schema-probe.log"
+    },
+    {
+      "label": "own-pending-after",
+      "cwd": "/home/mimi/Documents/Codex/ui26/U24/.local/backend",
+      "argv": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "core/tests",
+        "-p",
+        "test_ui26_mimi_feed_state.py",
+        "-v"
+      ],
+      "env": {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": "/home/mimi/Documents/Codex/ui26/U24/.local/backend/core:/home/mimi/Documents/Codex/ui26/U24/.local/backend:/home/mimi/Documents/Codex/ui26/U24"
+      },
+      "exit": 0,
+      "log": "own-pending-after.log"
+    },
+    {
+      "label": "own-pending-after-schema-probe",
+      "cwd": "/home/mimi/Documents/Codex/ui26/U24/.local/backend",
+      "argv": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-c",
+        "import importlib.util, json\nfrom assisthub_core import contracts\nfrom assisthub_core.store import MIGRATIONS\nfrom pathlib import Path\nspec = importlib.util.spec_from_file_location(\"u24_fixture_probe\", \"core/tests/test_ui26_mimi_feed_state.py\")\nmodule = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(module)\npending = Path(module.__file__).resolve().parents[1]/\"assisthub_core/ui26_schema_mimi_feed_state.sql\"\nregistered = [(v, str(p)) for v, p in MIGRATIONS if p.resolve() == pending or p.read_text() == pending.read_text()]\ncase = module.FeedStateTests(\"test_request_replay_and_reuse_rejection\")\ncase.setUp()\ntry:\n    actual = int(case.store.conn.execute(\"SELECT value FROM schema_meta WHERE key='schema_version'\").fetchone()[0])\n    tables = {name: [list(row) for row in case.store.conn.execute(\"PRAGMA table_info(\"+name+\")\")] for name in [\"feed_states\", \"feed_state_requests\"]}\n    assert actual == contracts.SCHEMA_VERSION\n    assert tables[\"feed_states\"] and tables[\"feed_state_requests\"]\n    print(json.dumps({\"contracts_schema_version\": contracts.SCHEMA_VERSION, \"actual_schema_version\": actual, \"registered_feed_migrations\": registered, \"tables_after_actual_test_bootstrap\": tables}, indent=2))\nfinally:\n    case.tearDown()\n"
+      ],
+      "env": {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": "/home/mimi/Documents/Codex/ui26/U24/.local/backend/core:/home/mimi/Documents/Codex/ui26/U24/.local/backend:/home/mimi/Documents/Codex/ui26/U24"
+      },
+      "exit": 0,
+      "log": "own-pending-after-schema-probe.log"
+    }
+  ],
+  "original_private_evidence": {
+    "/home/mimi/.control-plane/lanes/ui26/results/private/ci-40315115754-failed.log": "e786decf079609d78d3f22e0758bfe72f7408575c3c14d155b1995857a046b7d",
+    "/home/mimi/.control-plane/lanes/ui26/results/private/ci-40315115754-grouped.json": "54f69a760828f3a2da1c10a8a0d23a8e1f11fbb8b777a73f6534ce54ef8866c7"
+  },
+  "reproduced_feed_setup_errors": 8,
+  "business_methods_ast_unchanged": true,
+  "runtime": {
+    "python": "3.11.16",
+    "platform": "macOS-15.3.1-arm64-arm-64bit"
+  },
+  "patch": {
+    "path": "core/tests/test_ui26_mimi_feed_state.py",
+    "before_sha256": "b0e9c0bbd1978effc6d261c645b4b51913622d85c4d766628ee5a99dee08e2b8",
+    "after_sha256": "9df89ef4cfb9166dbd263cade8eace0278d46c5968f0ff2f0e7e7f94473f791f"
+  },
+  "integrity": {
+    "backend": {
+      "immutable_input_unchanged": true,
+      "working_copy_differences": [
+        "core/tests/test_ui26_mimi_feed_state.py"
+      ],
+      "symlinks_preserved": true
+    },
+    "ui": {
+      "immutable_input_unchanged": true,
+      "working_copy_differences": [],
+      "symlinks_preserved": true
+    },
+    "original_private_evidence_unchanged": true
+  },
+  "evidence_sha256": {
+    "backend-fixture.patch": "a00f7a539c6f073ba5a64486b1e830854d881e6d359653fb5fb3ec7e33aff401",
+    "combined-after-schema-probe.log": "131395f217763a16a33868dd3fa324aba77fa5c5bff7b5beee5e916365c9ef56",
+    "combined-after.log": "a9f7032cb270998e2c674417d75e1973cd9373599ea0cbc3bede270978b3d998",
+    "combined-before.log": "42c241e10f5ee72f92a42a5a0c62d54c4bc5b051e8eae04b5a4d31743ebef9f1",
+    "own-pending-after-schema-probe.log": "893b3fed8a7dfdb805021f90790944b4397a34b9ebf7e8368f45336acff6d2be",
+    "own-pending-after.log": "ecb8c9c63f5ee2061790518c7f542149b4d63409bdeefaca73542fe3d39978b7"
+  },
+  "scope_review": {
+    "product_sql_store_contracts_unchanged_in_combined_copy": true,
+    "only_backend_source_delta": "core/tests/test_ui26_mimi_feed_state.py",
+    "business_methods_ast_unchanged": true,
+    "full_suite_rerun": false,
+    "native_providers_rerun": false,
+    "independent_luna": "NOT_RUN; C0 owns subsequent dispatch",
+    "git_mutations": false
+  }
+}

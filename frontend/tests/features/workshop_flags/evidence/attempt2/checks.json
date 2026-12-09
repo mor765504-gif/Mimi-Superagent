@@ -1,0 +1,97 @@
+{
+  "core-green": {
+    "command": [
+      "/home/mimi/.local/bin/python3.11",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      ".local/backend/core/tests",
+      "-p",
+      "test_ui26_workshop_flags.py",
+      "-v"
+    ],
+    "exit": 0,
+    "environment_overrides": {
+      "PYTHONPATH": ".local/backend",
+      "PYTHONDONTWRITEBYTECODE": "1"
+    }
+  },
+  "history-closure": {
+    "command": [
+      "/home/mimi/.local/bin/python3.11",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      ".local/backend/tests/ui26/workshop_flags",
+      "-p",
+      "test_unresolved_history.py",
+      "-v"
+    ],
+    "exit": 0,
+    "environment_overrides": {
+      "PYTHONPATH": ".local/backend",
+      "PYTHONDONTWRITEBYTECODE": "1"
+    }
+  },
+  "adapter-green": {
+    "command": [
+      "/home/mimi/.local/bin/python3.11",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests/features/workshop_flags",
+      "-p",
+      "test_*.py",
+      "-v"
+    ],
+    "exit": 0,
+    "environment_overrides": {
+      "PYTHONPATH": ".local/backend",
+      "PYTHONDONTWRITEBYTECODE": "1"
+    }
+  },
+  "actions-final": {
+    "command": [
+      "/home/mimi/.local/node/bin/node",
+      "--test",
+      "tests/features/workshop_flags/actions.test.mjs"
+    ],
+    "exit": 0,
+    "environment_overrides": {
+      "PYTHONPATH": ".local/backend",
+      "PYTHONDONTWRITEBYTECODE": "1"
+    }
+  },
+  "composition-green": {
+    "command": [
+      "/home/mimi/.local/bin/python3.11",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      ".local/backend/tests/ui26/workshop_flags",
+      "-p",
+      "test_u18_integration.py",
+      "-v"
+    ],
+    "exit": 0,
+    "environment_overrides": {
+      "PYTHONPATH": ".local/backend",
+      "PYTHONDONTWRITEBYTECODE": "1"
+    }
+  },
+  "browser-final": {
+    "command": [
+      "/home/mimi/.local/bin/python3.11",
+      "tests/features/workshop_flags/browser-composition.py"
+    ],
+    "exit": 0,
+    "environment_overrides": {
+      "PYTHONPATH": ".local/backend",
+      "PYTHONDONTWRITEBYTECODE": "1"
+    }
+  }
+}

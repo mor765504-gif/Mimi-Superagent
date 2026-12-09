@@ -1,0 +1,112 @@
+{
+  "line": 24,
+  "feature_id": "mimi_feed_state",
+  "name": "Feed 已读与有用评价",
+  "original_group": "未定位对应实现",
+  "owner": "U24 负责人",
+  "branch": "feat/ui26-u24-mimi_feed_state",
+  "worktree": "../ui26-worktrees/u24-mimi_feed_state",
+  "bounded_deliverable": "为已有 Feed content_id 增加用户已读和有用/没用/取消评价的轻量持久状态；保留开详情自动已读及“全部已读”。",
+  "proposed_owned_paths": [
+    "web/features/mimi_feed_state/",
+    "server/features/mimi_feed_state/",
+    "tests/features/mimi_feed_state/"
+  ],
+  "minimum_acceptance": "打开内容成功回执后未读数减少；全部已读绑定提交时明确的内容集合；评价同值再点可取消；刷新与另一会话读到同一用户状态。",
+  "implementation_start_condition": "先确定 stable content_id 与下述最小契约；可用来源线fixture并行开发，无须真实抓取就绪。",
+  "live_acceptance_condition": "稳定内容 ID 已联调；owner/content_id 状态服务与版本写回可用。",
+  "parallel_start": true,
+  "original_index": 12,
+  "reused_ui": {
+    "objects": [
+      "FEED"
+    ],
+    "functions": [
+      "mimiPanel",
+      "renderPanel"
+    ],
+    "actions": [
+      "mark-read",
+      "rate"
+    ],
+    "source": "https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html"
+  },
+  "existing_gap": "需给稳定内容 ID 绑定用户已读和评价状态，不能直接调用 Gmail 已读或旧任务反馈接口。",
+  "backend_evidence": [
+    {
+      "repo": "mor765504-gif/Mimi-Superagent",
+      "path": "adapters/google_workspace_mcp/mcp_server.py",
+      "symbol": "gmail_modify / gmail_bulk_modify",
+      "api": "Gmail remove UNREAD；不是 Feed unread",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "branch": "main",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/Mimi-Superagent",
+      "path": "vps/opt-assisthub/intelligence-production/releases/c768b34d3310f674/personal_feedback.py",
+      "symbol": "read_state / apply_feedback",
+      "api": "旧任务/作业 feedback 状态；不是内容 up/down",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "branch": "main",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/Mimi-Superagent",
+      "path": "db/migrations/011_personal_feedback.sql",
+      "symbol": "feedback_events",
+      "api": "target_kind=task/assignment，complete/pause/not_mine/restore/plan",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "branch": "main",
+      "note": ""
+    }
+  ],
+  "reuse_interpretation": "按以下路径和符号复用既有能力；不表示浏览器接口已存在、宿主已绑定或已部署。",
+  "minimal_contract": {
+    "fields": [
+      "owner(宿主绑定)",
+      "content_id",
+      "read_at(nullable)",
+      "rating(up|down|null)",
+      "version"
+    ],
+    "commands": [
+      "get_batch(content_ids)",
+      "mark_read(content_ids,request_key)",
+      "set_rating(content_id,value,expected_version,request_key)"
+    ],
+    "boundaries": "仅本站内容状态，不调用 Gmail 已读，不点赞/点踩 B站，不加入推荐算法；全部已读以本次展示/查询明确快照集合为准。",
+    "authority": "状态权威放assisthub对应新增领域模块及迁移；lab只做认证后的浏览器适配。本线同时负责相关后端PR，不新增建设线。"
+  },
+  "line_id": "U24",
+  "cross_feature_final_acceptance": [
+    "mimi_feed_source"
+  ],
+  "dependency_note": "上列是共享契约/最终联调交点，不要求先等另一条前端完成或ACCEPTED；本线可直接调用既有后端原语，并以冻结契约fixture同期开工。",
+  "lab_adapter_scope": "server/features仅写浏览器到既有/同线新增后端的适配、身份绑定和状态投影；不在lab成为新的领域状态权威。",
+  "backend_reuse_rule": "backend_evidence中“不是/不等于”条目是排除误配的邻近证据，不能当成可直接复用实现；生产复用只取其实际存在的子能力。",
+  "same_line_backend_work": {
+    "repo": "mor765504-gif/Mimi-Superagent",
+    "proposed_paths": [
+      "core/assisthub_core/feed_state.py（拟新增）",
+      "core/assisthub_core/schema_v*.sql（拟新增，版本由I0分配；I0更新store.py:MIGRATIONS与contracts.py:SCHEMA_VERSION）"
+    ],
+    "scope_note": "路径含“拟/接点”者是设计落点，需实施时按现有结构确定；仅补缺口，复用现成实现。UI源/官方Hermes不在此设计阶段改写。"
+  },
+  "required_contracts": [
+    "稳定content_id",
+    "owner/content状态",
+    "全已读处理点击时明确 content_id 集合及相应版本，不覆盖后到内容；原子冲突语义见指导。"
+  ],
+  "document_kind": "construction_guidance",
+  "implementation_status_at_preparation": "NOT_IMPLEMENTED_NOT_ACCEPTED",
+  "guide": "docs/worklines/U24/IMPLEMENTATION.md",
+  "start_requires": "U06 content_id 契约与固定内容 fixture；不等真实抓取或来源页面验收。",
+  "integration_requires": "同线 Core companion PR、I0 迁移/注册、U06 真实身份、U07 owner；可选习惯交点对接 U08。",
+  "acceptance_requires": "真实内容 ID 联调、Core 写回与重载/并发回读；U03 未读摘要使用同一集合口径。",
+  "direct_reuse_owned": [],
+  "source_precision_note": "已同步施工指导中的源符号补正；拟新增接口不是现有端点，历史分支引用不代表已合入。"
+}

@@ -1,0 +1,37 @@
+[
+  {
+    "version": "c-f/1.0",
+    "outcome": "success",
+    "payload": {
+      "value": "-42.00",
+      "currency": "USD",
+      "unit": "million",
+      "period": "2025"
+    },
+    "reason": null
+  },
+  {
+    "version": "c-f/1.0",
+    "outcome": "denial",
+    "payload": null,
+    "reason": "denial"
+  },
+  {
+    "version": "c-f/1.0",
+    "outcome": "failure",
+    "payload": null,
+    "reason": "failure"
+  },
+  {
+    "version": "c-f/1.0",
+    "outcome": "unknown",
+    "payload": null,
+    "reason": "unknown"
+  },
+  {
+    "version": "c-f/1.0",
+    "outcome": "conflict",
+    "payload": null,
+    "reason": "conflict"
+  }
+]

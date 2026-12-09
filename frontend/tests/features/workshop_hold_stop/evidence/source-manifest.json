@@ -1,0 +1,29 @@
+{
+  "assigned_feature_head": "685ff914f1cb98641d4a28820ba9e97b4712c5d1",
+  "assigned_backend_base": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+  "candidate": "uncommitted scoped files; no Git commands executed",
+  "python": "3.11.16",
+  "platform": "macOS-15.3.1-arm64-arm-64bit",
+  "files": {
+    "web/features/workshop_hold_stop/feature.js": "943db0431a964cdf2797bdd5eca6a4ce5f0f1bdadeb0ef6f0165f4c8da04d4eb",
+    "web/shared/workshop/monitor.js": "82b892286b206f69a1d09a887d50d37e074c11d5bb99bc6fa6b1624a75a313d5",
+    "web/shared/workshop/workers.js": "f79e228afa44924ef83d269cd27e83eb3ca3bccb97e2dbf60072993b3d9c9bb0",
+    "server/shared/workshop_control.py": "4fa5fcce662a3a1e927aa90de16ce70550c0c0b4ea4e81b599c48695993d380c",
+    "server/features/workshop_hold_stop/feature.py": "0018914cc3276e73003d2a558ec58d480e96373f270ed39119075e2735195d8b",
+    "server/features/workshop_hold_stop/CONTRACT.md": "1fb93a48ff142694d8b494add5137ccbf217c7974b5c22a8033183d3df128f5c",
+    ".local/backend/engineering/parallel_control/ui26_workshop_hold.py": "e2b52a2cae54799f29470b53c6c0a2d5bc2ef7c81dd25316a14dc739c4343154",
+    ".local/backend/core/assisthub_core/ui26_schema_workshop_hold_stop.sql": "b2776bdeea9ae4332879957fbb71a3904a6c691ca6586c0949d29aea479de7cf",
+    ".local/backend/core/tests/test_ui26_workshop_hold_stop.py": "e610744b0bd27f1112e2d00254611aac17344ec615fe5b64fc2eff69947ab09b",
+    ".local/backend/tests/ui26/workshop_hold_stop/REGISTRATION.md": "98d969050ea4719ebed2399750f17209f9fffe5c9bf676e9d807618b54c38b0d",
+    "tests/features/workshop_hold_stop/browser_host.py": "a7583b8a783e1fdb31bf08806215c03e7ab2204a3b45a98cf93c334cca150f73",
+    "tests/features/workshop_hold_stop/test_control.py": "d085bc51155401d3f27a4c1914815930c34b0fcf0bc8610e18b1313ca1590af5",
+    "tests/features/workshop_hold_stop/browser-check.mjs": "7cb79d8e84dc84b1979ce76152a21ca06e6fee95a411eab9ce27c0d7d4d6c520",
+    "tests/features/workshop_hold_stop/feature.test.mjs": "26be3036e0b9afdcc0f651007c91a98834d708ee3b23bb9c3d9c092f8d7afa28"
+  },
+  "read_only_producer_sources": {
+    "/home/mimi/Documents/Codex/ui26/I0/web/shell/prototype.js": "9bc625f37ff983153ec7c2756a07a2e075904c258c158297f99bc5bc8b87741d",
+    "/home/mimi/Documents/Codex/ui26/I0/web/shell/runtime.js": "1bf83d47895af70ea7422c8bf0709fa1cc5354c7a2996596a64acddf6e8b57c7",
+    "/home/mimi/Documents/Codex/ui26/I0/server/app.py": "38d774c8fbdc80fff2ea25e6ca05faf19c87caeb740c4cfdfa4f0bf50aeb7573",
+    "/home/mimi/Documents/Codex/ui26/sources/workshop-panel.html": "9e48b7af8cb51e8bbcd60936c38aa583cf215656e9c4c6c7dca4899790e6a072"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "status": "FAIL",
+  "stage": "actual_u01_session_group_binding_regression",
+  "exit_status": 1,
+  "source_mode": "current-u01",
+  "expected": "group_id omission is rejected before any native admission",
+  "actual": "test_group_id_cannot_be_omitted (test_u01_consumer.ConsumerTests.test_group_id_cannot_be_omitted) ... FAIL\n\n======================================================================\nFAIL: test_group_id_cannot_be_omitted (test_u01_consumer.ConsumerTests.test_group_id_cannot_be_omitted)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/home/mimi/Documents/Codex/ui26/U02/tests/features/groups/check_u01_binding.py\", line 45, in omitted_group\n    self.assertEqual(denied.exception.code,'GROUP_BINDING_REQUIRED')\nAssertionError: 'DISPATCH_UNBOUND' != 'GROUP_BINDING_REQUIRED'\n- DISPATCH_UNBOUND\n+ GROUP_BINDING_REQUIRED\n\n\n----------------------------------------------------------------------\nRan 1 test in 13.245s\n\nFAILED (failures=1)\nsource_mode=current-u01\n",
+  "evidence_level": "actual unmodified U01 consumer + U02/Core; native HTTP fixture"
+}

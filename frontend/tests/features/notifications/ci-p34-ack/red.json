@@ -1,0 +1,39 @@
+{
+  "command": [
+    "/private/tmp/ui26-i0-a5-runtime/bin/python",
+    "-B",
+    "-c",
+    "import json,socket,sys,unittest\nfrom pathlib import Path\nfrom unittest.mock import patch\nwith patch.object(socket.socket,'connect',side_effect=AssertionError('network forbidden')), patch.object(socket,'getaddrinfo',side_effect=AssertionError('DNS forbidden')):\n    suite=unittest.defaultTestLoader.loadTestsFromNames(sys.argv[2:])\n    result=unittest.TextTestRunner(verbosity=2).run(suite)\nPath(sys.argv[1]).write_text(json.dumps(dict(run=result.testsRun,failed=len(result.failures),errors=len(result.errors),skipped=len(result.skipped))))\nsys.exit(0 if result.wasSuccessful() and result.testsRun and not result.skipped else 1)\n",
+    "/private/tmp/ui26-u12-ci-p34-ack-jsit4c4m/red-counts.json",
+    "adapters.p34_host.tests.test_g2_identity_boundary.G2IdentityBoundaryTests.test_schema18_real_ebook_pipeline_outbox_reconcile_and_no_resend",
+    "adapters.p34_host.tests.test_g2_identity_boundary.G2IdentityBoundaryTests.test_wecom_turn_enqueues_owner_and_receipt_translates_only_after_matching_channel"
+  ],
+  "cwd": "/private/tmp/ui26-u12-ci-p34-ack-jsit4c4m/backend",
+  "environment": {
+    "PATH": "/private/tmp/ui26-i0-a5-runtime/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+    "HOME": "/private/tmp/ui26-u12-ci-p34-ack-jsit4c4m/home",
+    "TMPDIR": "/private/tmp/ui26-u12-ci-p34-ack-jsit4c4m",
+    "LANG": "en_US.UTF-8",
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "PYTHONPATH": "/private/tmp/ui26-u12-ci-p34-ack-jsit4c4m/backend:/private/tmp/ui26-u12-ci-p34-ack-jsit4c4m/backend/core",
+    "UI26_LAB_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+    "UI26_U13_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+    "UI26_I0_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+    "NO_PROXY": "127.0.0.1,localhost",
+    "HERMES_TELEMETRY_ENABLED": "false",
+    "PIP_NO_INDEX": "1",
+    "GIT_TERMINAL_PROMPT": "0",
+    "npm_config_update_notifier": "false",
+    "npm_config_offline": "true"
+  },
+  "exit": 1,
+  "counts": {
+    "run": 2,
+    "failed": 0,
+    "errors": 2,
+    "skipped": 0
+  },
+  "log": "/private/tmp/ui26-u12-ci-p34-ack-jsit4c4m/red.log",
+  "log_sha256": "e3bffdd41435df6b2f64944cdd4aaba37e60e5426f36b1955d7d1a2695df14c9",
+  "changed_snapshot_paths": []
+}

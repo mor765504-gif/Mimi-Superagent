@@ -1,0 +1,40 @@
+{
+  "ui26_org_proposals": [
+    {
+      "proposal_id": "create-transcribe",
+      "body": "{\"kind\":\"\u8bbe\u65b0\u5c97\u4f4d\",\"operations\":[{\"op\":\"create_seat\",\"seat\":{\"entry\":null,\"id\":\"zhuanxie\",\"layer\":\"core\",\"name\":\"\u8f6c\u5199\",\"parent\":\"mimi\",\"status\":\"active\"}}],\"proposal_id\":\"create-transcribe\",\"text\":\"\u9694\u79bb\u5e94\u7528\u6d4b\u8bd5\uff1a\u8bbe\u7acb\u8f6c\u5199\u5c97\u4f4d\uff0c\u53ef\u64a4\u9500\u3002\"}",
+      "revision": 2,
+      "status": "open",
+      "decision_ref": "org-decision-32695c5f644444a590b47c5aeed03032"
+    },
+    {
+      "proposal_id": "caller-9663d3b987f7eb49bdedd8a8",
+      "body": "{\"evidence_refs\":[\"isolated-fixture-observations:1\",\"isolated-fixture-observations:2\",\"isolated-fixture-observations:3\",\"isolated-fixture-observations:4\",\"isolated-fixture-observations:5\",\"isolated-fixture-observations:6\",\"isolated-fixture-observations:7\"],\"kind\":\"\u8c03\u6574\u5165\u53e3\",\"operations\":[{\"caller_seat_id\":\"c0\",\"op\":\"add_caller\",\"seat_id\":\"sec\"}],\"proposal_id\":\"caller-9663d3b987f7eb49bdedd8a8\",\"seat_id\":\"sec\",\"text\":\"\u5df2\u89c2\u5bdf c0 \u8c03\u7528 sec 7 \u6b21\uff0c\u767b\u8bb0\u8868\u672a\u5217\u6b64\u5165\u53e3\u3002\u5efa\u8bae\u767b\u8bb0\u8c03\u7528\u5173\u7cfb\u3002\",\"window_end\":\"2026-10-26T00:00:00+00:00\",\"window_start\":\"2026-09-26T00:00:00+00:00\"}",
+      "revision": 0,
+      "status": "open",
+      "decision_ref": null
+    }
+  ],
+  "ui26_org_decisions": [
+    {
+      "decision_ref": "org-decision-e8bf57c7ccb744ee911f19b2d3bfd23b",
+      "proposal_id": "create-transcribe",
+      "revision": 1,
+      "principal": "isolated-test-owner",
+      "request_key": "9a56b052-9ffc-44d0-9579-c8239328eab8",
+      "request_body": "{\"choice\":\"accept\",\"expected_registry_version\":\"sha256:2deb837b60efe6f4ad2a11d4c682a404040662020bee1fc88b692f9f4005f894\",\"expected_version\":0,\"proposal_id\":\"create-transcribe\",\"request_key\":\"9a56b052-9ffc-44d0-9579-c8239328eab8\"}",
+      "state": "committed",
+      "body": "{\"after_raw\":\"{\\\"metadata\\\":{\\\"evidence\\\":\\\"isolated test registry, not production\\\"},\\\"seats\\\":[{\\\"id\\\":\\\"run\\\",\\\"layer\\\":\\\"apex\\\",\\\"name\\\":\\\"\u6d4b\u8bd5\u64cd\u4f5c\u8005\\\",\\\"parent\\\":null,\\\"status\\\":\\\"active\\\"},{\\\"id\\\":\\\"mimi\\\",\\\"layer\\\":\\\"middle\\\",\\\"name\\\":\\\"\u79d8\u79d8\\\",\\\"parent\\\":\\\"run\\\",\\\"purpose\\\":\\\"\u4fdd\u7559\u539f\u6709\u5f62\u8c61\u4e0e\u4ea4\u4e92\\\",\\\"status\\\":\\\"active\\\"},{\\\"id\\\":\\\"c0\\\",\\\"layer\\\":\\\"middle\\\",\\\"name\\\":\\\"\u603b\u63a7\\\",\\\"parent\\\":\\\"run\\\",\\\"status\\\":\\\"active\\\"},{\\\"called_via\\\":[\\\"mimi\\\"],\\\"id\\\":\\\"sec\\\",\\\"layer\\\":\\\"support\\\",\\\"name\\\":\\\"\u7f51\u5b89\\\",\\\"parent\\\":\\\"run\\\",\\\"status\\\":\\\"active\\\"},{\\\"entry\\\":null,\\\"id\\\":\\\"zhuanxie\\\",\\\"layer\\\":\\\"core\\\",\\\"name\\\":\\\"\u8f6c\u5199\\\",\\\"parent\\\":\\\"mimi\\\",\\\"status\\\":\\\"active\\\"}]}\\n\",\"after_version\":\"sha256:d3962665c770e59acd9eb18771e38f7f794a0f5fdf5748fc7f90ff0f6dbe21c0\",\"before_raw\":\"{\\\"metadata\\\": {\\\"evidence\\\": \\\"isolated test registry, not production\\\"}, \\\"seats\\\": [{\\\"id\\\": \\\"run\\\", \\\"name\\\": \\\"\\\\u6d4b\\\\u8bd5\\\\u64cd\\\\u4f5c\\\\u8005\\\", \\\"parent\\\": null, \\\"layer\\\": \\\"apex\\\", \\\"status\\\": \\\"active\\\"}, {\\\"id\\\": \\\"mimi\\\", \\\"name\\\": \\\"\\\\u79d8\\\\u79d8\\\", \\\"parent\\\": \\\"run\\\", \\\"layer\\\": \\\"middle\\\", \\\"status\\\": \\\"active\\\", \\\"purpose\\\": \\\"\\\\u4fdd\\\\u7559\\\\u539f\\\\u6709\\\\u5f62\\\\u8c61\\\\u4e0e\\\\u4ea4\\\\u4e92\\\"}, {\\\"id\\\": \\\"c0\\\", \\\"name\\\": \\\"\\\\u603b\\\\u63a7\\\", \\\"parent\\\": \\\"run\\\", \\\"layer\\\": \\\"middle\\\", \\\"status\\\": \\\"active\\\"}, {\\\"id\\\": \\\"sec\\\", \\\"name\\\": \\\"\\\\u7f51\\\\u5b89\\\", \\\"parent\\\": \\\"run\\\", \\\"layer\\\": \\\"support\\\", \\\"status\\\": \\\"active\\\", \\\"called_via\\\": [\\\"mimi\\\"]}]}\",\"before_version\":\"sha256:2deb837b60efe6f4ad2a11d4c682a404040662020bee1fc88b692f9f4005f894\",\"choice\":\"accept\",\"correction_of\":null,\"created_at\":\"2026-10-26T00:00:00+00:00\",\"decision_ref\":\"org-decision-e8bf57c7ccb744ee911f19b2d3bfd23b\",\"mutated\":true,\"principal\":\"isolated-test-owner\",\"proposal_id\":\"create-transcribe\",\"proposal_status\":\"accepted\",\"receipt\":{\"readback_version\":\"sha256:d3962665c770e59acd9eb18771e38f7f794a0f5fdf5748fc7f90ff0f6dbe21c0\",\"registry_source\":\"isolated-test-registry\"},\"revision\":1}"
+    },
+    {
+      "decision_ref": "org-decision-32695c5f644444a590b47c5aeed03032",
+      "proposal_id": "create-transcribe",
+      "revision": 2,
+      "principal": "isolated-test-owner",
+      "request_key": "53da513a-7873-4775-913e-62fa8ce18275",
+      "request_body": "{\"choice\":\"undo\",\"expected_registry_version\":\"sha256:d3962665c770e59acd9eb18771e38f7f794a0f5fdf5748fc7f90ff0f6dbe21c0\",\"expected_version\":1,\"proposal_id\":\"create-transcribe\",\"request_key\":\"53da513a-7873-4775-913e-62fa8ce18275\"}",
+      "state": "committed",
+      "body": "{\"after_raw\":\"{\\\"metadata\\\": {\\\"evidence\\\": \\\"isolated test registry, not production\\\"}, \\\"seats\\\": [{\\\"id\\\": \\\"run\\\", \\\"name\\\": \\\"\\\\u6d4b\\\\u8bd5\\\\u64cd\\\\u4f5c\\\\u8005\\\", \\\"parent\\\": null, \\\"layer\\\": \\\"apex\\\", \\\"status\\\": \\\"active\\\"}, {\\\"id\\\": \\\"mimi\\\", \\\"name\\\": \\\"\\\\u79d8\\\\u79d8\\\", \\\"parent\\\": \\\"run\\\", \\\"layer\\\": \\\"middle\\\", \\\"status\\\": \\\"active\\\", \\\"purpose\\\": \\\"\\\\u4fdd\\\\u7559\\\\u539f\\\\u6709\\\\u5f62\\\\u8c61\\\\u4e0e\\\\u4ea4\\\\u4e92\\\"}, {\\\"id\\\": \\\"c0\\\", \\\"name\\\": \\\"\\\\u603b\\\\u63a7\\\", \\\"parent\\\": \\\"run\\\", \\\"layer\\\": \\\"middle\\\", \\\"status\\\": \\\"active\\\"}, {\\\"id\\\": \\\"sec\\\", \\\"name\\\": \\\"\\\\u7f51\\\\u5b89\\\", \\\"parent\\\": \\\"run\\\", \\\"layer\\\": \\\"support\\\", \\\"status\\\": \\\"active\\\", \\\"called_via\\\": [\\\"mimi\\\"]}]}\",\"after_version\":\"sha256:2deb837b60efe6f4ad2a11d4c682a404040662020bee1fc88b692f9f4005f894\",\"before_raw\":\"{\\\"metadata\\\":{\\\"evidence\\\":\\\"isolated test registry, not production\\\"},\\\"seats\\\":[{\\\"id\\\":\\\"run\\\",\\\"layer\\\":\\\"apex\\\",\\\"name\\\":\\\"\u6d4b\u8bd5\u64cd\u4f5c\u8005\\\",\\\"parent\\\":null,\\\"status\\\":\\\"active\\\"},{\\\"id\\\":\\\"mimi\\\",\\\"layer\\\":\\\"middle\\\",\\\"name\\\":\\\"\u79d8\u79d8\\\",\\\"parent\\\":\\\"run\\\",\\\"purpose\\\":\\\"\u4fdd\u7559\u539f\u6709\u5f62\u8c61\u4e0e\u4ea4\u4e92\\\",\\\"status\\\":\\\"active\\\"},{\\\"id\\\":\\\"c0\\\",\\\"layer\\\":\\\"middle\\\",\\\"name\\\":\\\"\u603b\u63a7\\\",\\\"parent\\\":\\\"run\\\",\\\"status\\\":\\\"active\\\"},{\\\"called_via\\\":[\\\"mimi\\\"],\\\"id\\\":\\\"sec\\\",\\\"layer\\\":\\\"support\\\",\\\"name\\\":\\\"\u7f51\u5b89\\\",\\\"parent\\\":\\\"run\\\",\\\"status\\\":\\\"active\\\"},{\\\"entry\\\":null,\\\"id\\\":\\\"zhuanxie\\\",\\\"layer\\\":\\\"core\\\",\\\"name\\\":\\\"\u8f6c\u5199\\\",\\\"parent\\\":\\\"mimi\\\",\\\"status\\\":\\\"active\\\"}]}\\n\",\"before_version\":\"sha256:d3962665c770e59acd9eb18771e38f7f794a0f5fdf5748fc7f90ff0f6dbe21c0\",\"choice\":\"undo\",\"correction_of\":\"org-decision-e8bf57c7ccb744ee911f19b2d3bfd23b\",\"created_at\":\"2026-10-26T00:00:00+00:00\",\"decision_ref\":\"org-decision-32695c5f644444a590b47c5aeed03032\",\"mutated\":true,\"principal\":\"isolated-test-owner\",\"proposal_id\":\"create-transcribe\",\"proposal_status\":\"open\",\"receipt\":{\"readback_version\":\"sha256:2deb837b60efe6f4ad2a11d4c682a404040662020bee1fc88b692f9f4005f894\",\"registry_source\":\"isolated-test-registry\"},\"revision\":2}"
+    }
+  ]
+}

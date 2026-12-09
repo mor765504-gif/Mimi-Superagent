@@ -1,0 +1,109 @@
+{
+  "platform": "macOS-15.3.1-arm64-arm-64bit",
+  "python": "/private/tmp/ui26-i0-a5-runtime/bin/python",
+  "supplied_fixed_inputs": {
+    "lab": "71df96dac56b176833204749d85b8cbb0443398c",
+    "backend": "7ced75dbc25584c3d41663b783f2e7f5fd28d03c"
+  },
+  "evidence_level": "isolated mounted app/native sessions/Core authorities/real MM, fake provider only",
+  "environment": {
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "PYTHONPATH": "/home/mimi/Documents/Codex/ui26/U10/.local/backend:/home/mimi/Documents/Codex/ui26/U10/.local/backend/core",
+    "UI26_U10_A3_EVIDENCE": "/home/mimi/Documents/Codex/ui26/U10/tests/features/asr/evidence/attempt3/verification"
+  },
+  "results": [
+    {
+      "name": "native",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "/home/mimi/Documents/Codex/ui26/U10/.local/backend/tests/ui26/asr",
+        "-p",
+        "test_native_authority.py",
+        "-v"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U10",
+      "exit": 0,
+      "started_at": "2026-10-26T00:09:03.398579+00:00",
+      "finished_at": "2026-10-26T00:09:14.522744+00:00",
+      "stdout": "/home/mimi/Documents/Codex/ui26/U10/tests/features/asr/evidence/attempt3/verification/native.log",
+      "stdout_sha256": "77fb8e5209ba424f5afc617b7b300fd99c61840e56267fb603bee0c9cc1b2020"
+    },
+    {
+      "name": "original-backend",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "/home/mimi/Documents/Codex/ui26/U10/.local/backend/tests/ui26/asr",
+        "-p",
+        "test_asr.py",
+        "-v"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U10",
+      "exit": 0,
+      "started_at": "2026-10-26T00:09:03.398713+00:00",
+      "finished_at": "2026-10-26T00:09:04.213027+00:00",
+      "stdout": "/home/mimi/Documents/Codex/ui26/U10/tests/features/asr/evidence/attempt3/verification/original-backend.log",
+      "stdout_sha256": "db18a8230aebeffe42eb1d0b02ac13d03f6ba6c8f1c42e3d736642949f7550a5"
+    },
+    {
+      "name": "original-core-authorities",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "core.tests.test_material_authority",
+        "core.tests.test_processing_authority",
+        "-v"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U10/.local/backend",
+      "exit": 0,
+      "started_at": "2026-10-26T00:09:03.398781+00:00",
+      "finished_at": "2026-10-26T00:09:20.669108+00:00",
+      "stdout": "/home/mimi/Documents/Codex/ui26/U10/tests/features/asr/evidence/attempt3/verification/original-core-authorities.log",
+      "stdout_sha256": "fd38374f116c9081c225eb11630f2b0c593ef712caed94b4e9bafd3fd7011c9e"
+    },
+    {
+      "name": "actual-u09-u10-mount",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests/features/asr",
+        "-p",
+        "test_*.py",
+        "-v"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U10",
+      "exit": 0,
+      "started_at": "2026-10-26T00:09:03.398862+00:00",
+      "finished_at": "2026-10-26T00:09:04.619774+00:00",
+      "stdout": "/home/mimi/Documents/Codex/ui26/U10/tests/features/asr/evidence/attempt3/verification/actual-u09-u10-mount.log",
+      "stdout_sha256": "89340fd35a96ee4603fc86fe7d27869e0266805b4b6496c128a7db3c7402d504"
+    },
+    {
+      "name": "original-frontend",
+      "command": [
+        "node",
+        "--test",
+        "tests/features/asr/asr.test.mjs",
+        "tests/features/asr/recovery.test.mjs",
+        "tests/features/asr/action_recovery.test.mjs"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U10",
+      "exit": 0,
+      "started_at": "2026-10-26T00:09:03.400207+00:00",
+      "finished_at": "2026-10-26T00:09:03.564695+00:00",
+      "stdout": "/home/mimi/Documents/Codex/ui26/U10/tests/features/asr/evidence/attempt3/verification/original-frontend.log",
+      "stdout_sha256": "35bcab87cf56b040b8b2509d7a6d184c669da9adb71353893cb805cd1bffb64e"
+    }
+  ]
+}

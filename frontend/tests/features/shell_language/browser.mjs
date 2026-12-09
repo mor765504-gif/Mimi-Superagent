@@ -1,0 +1,112 @@
+import {spawn} from 'node:child_process';
+import {mkdtemp,writeFile,mkdir} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+const repo=fileURLToPath(new URL('../../../../',import.meta.url));
+const out=path.join(repo,'.local/shell-language-browser');await mkdir(out,{recursive:true});
+const temp=await mkdtemp(path.join(tmpdir(),'c2-browser-'));
+const python=process.env.UI26_PYTHON || 'python3';
+const childEnv=Object.fromEntries(['PATH','LANG','LC_ALL','TZ','TMPDIR','UI26_PROFILE_RUNTIME_ROOT'].filter(k=>process.env[k]).map(k=>[k,process.env[k]]));childEnv.HOME=temp;childEnv.PYTHONDONTWRITEBYTECODE='1';
+const host=spawn(python,[path.join(repo,'frontend/tests/features/workspace_profiles/browser_host.py')],{env:childEnv,stdio:['ignore','pipe','pipe']});
+let logs='';host.stderr.on('data',x=>logs+=x);
+const delay=ms=>new Promise(r=>setTimeout(r,ms));
+let chrome,socket;const checks=[];
+try{
+ const config=await new Promise((resolve,reject)=>{host.stdout.once('data',x=>resolve(JSON.parse(x.toString().trim())));host.once('exit',c=>reject(Error('host exit '+c+' '+logs)));});
+ await writeFile(path.join(out,'fixture-source.json'),JSON.stringify(config,null,2)+'\n');
+ const chromeBin=process.env.CHROME_BIN || (process.platform==='darwin'?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':'chromium');
+ chrome=spawn(chromeBin,['--headless=new','--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-component-update','--disable-sync','--disable-extensions','--password-store=basic','--use-mock-keychain','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1','--remote-debugging-port=18439','--user-data-dir='+path.join(temp,'chrome'),'about:blank'],{stdio:'ignore'});
+ let pages;for(let i=0;i<100;i++){try{pages=await(await fetch('http://127.0.0.1:18439/json/list')).json();break;}catch{}await delay(100);}
+ socket=new WebSocket(pages.find(p=>p.type==='page').webSocketDebuggerUrl);await new Promise(r=>socket.addEventListener('open',r,{once:true}));
+ let id=0;const pending=new Map();socket.addEventListener('message',e=>{const m=JSON.parse(e.data);if(m.id){const p=pending.get(m.id);pending.delete(m.id);m.error?p.reject(Error(JSON.stringify(m.error))):p.resolve(m.result);}});
+ const cdp=(method,params={})=>new Promise((resolve,reject)=>{const key=++id;pending.set(key,{resolve,reject});socket.send(JSON.stringify({id:key,method,params}));});
+ const ev=async expression=>{const r=await cdp('Runtime.evaluate',{expression:'(async()=>{'+expression+'})()',returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;};
+ const check=async(name,expr)=>{const result=await ev("return "+expr);checks.push({name,result});if(result!==true)throw Error(name+': '+JSON.stringify(result));};
+ const ready=async()=>{for(let i=0;i<160;i++){if(await ev('return Boolean(window.ui26?.ready)'))return;await delay(100);}throw Error('UI not ready');};
+ const origin=`http://127.0.0.1:${config.port}`;
+ await cdp('Network.enable');await cdp('Network.setCookie',{name:'synthetic',value:'yes',url:origin});
+ await cdp('Page.enable');await cdp('Page.navigate',{url:origin});await ready();
+ await ev("document.querySelector('#overview-close')?.click()");
+ await check('authenticated owner has truthful fallback',"document.querySelector('.mebtn .who b').textContent==='你'");
+ await ev(`window.copyRoot=document.createElement('div');copyRoot.innerHTML='<select multiple><option data-i18n-copy value="a">甲</option><option data-i18n-copy>乙</option><option value="u">用户内容</option></select><input value="draft">';document.body.append(copyRoot);window.sel=copyRoot.querySelector('select');sel.options[0].selected=true;sel.options[1].selected=true;sel.focus();window.copyModule=await import('/web/shared/i18n.js');window.nodes=[...sel.options];window.beforeValue=sel.value;window.copyModule.updateCopy(copyRoot,'<select multiple><option data-i18n-copy value="a">Alpha</option><option data-i18n-copy>Beta</option><option value="u">User content</option></select><input value="new">')`);
+ await check('option UI translated in place with selection focus and user data retained',"document.activeElement===sel && sel.value===beforeValue && sel.options[0]===nodes[0] && sel.options[1]===nodes[1] && sel.options[0].selected && sel.options[1].selected && sel.options[1].value==='乙' && sel.options[0].textContent==='Alpha' && sel.options[1].textContent==='Beta' && sel.options[2].textContent==='用户内容' && copyRoot.querySelector('input').value==='draft'");
+ await ev("copyRoot.remove();document.querySelector('#input').value='Unsent 草稿';document.querySelector('#input').focus();document.querySelector('#input').setSelectionRange(2,5);window.draftNode=document.querySelector('#input');window.originalFetch=window.fetch;window.localeWrites=0;window.fetch=(...args)=>{if((args[1]?.method||'GET').toUpperCase()==='POST')localeWrites++;return originalFetch(...args)};document.documentElement.lang='en';document.dispatchEvent(new Event('mimi:language'))");
+ await check('locale event preserves composer node selection focus and makes no POST',"document.activeElement===draftNode && draftNode.value==='Unsent 草稿' && draftNode.selectionStart===2 && draftNode.selectionEnd===5 && localeWrites===0 && document.querySelector('.mebtn').getAttribute('aria-label')==='Settings & connections' && document.querySelector('.mebtn .who b').textContent==='You'");
+ await ev("document.documentElement.lang='zh-CN';document.dispatchEvent(new Event('mimi:language'));window.fetch=originalFetch");
+
+ await ev("document.querySelector('[data-act=new-group]').click()");
+ for(let i=0;i<50 && !(await ev("return !!document.querySelector('#mf-name')"));i++)await delay(100);
+ await ev("window.menuField=document.querySelector('#mf-name');menuField.value='名字草稿';menuField.focus();menuField.setSelectionRange(1,3);menuField.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,data:'名字'}));window.menuFetch=window.fetch;window.menuWrites=0;window.fetch=(...a)=>{if((a[1]?.method||'GET').toUpperCase()==='POST')menuWrites++;return menuFetch(...a)};document.querySelector('#overview-entry').click();document.querySelector('#overview-language').click();document.querySelector('#overview-close').click()");
+ await check('actual toggle preserves open menu field composition and selection',"document.documentElement.lang==='en' && document.querySelector('#menu').classList.contains('open') && document.querySelector('#mf-name')===menuField && menuField.value==='名字草稿' && menuField.selectionStart===1 && menuField.selectionEnd===3 && document.activeElement===menuField && document.querySelector('[data-act=nk][data-id=side]').textContent==='Side chat' && menuWrites===0");
+ await ev("menuField.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'名字'}));window.fetch=menuFetch;document.querySelector('#overview-entry').click();document.querySelector('#overview-language').click();document.querySelector('#overview-close').click();document.querySelector('[data-act=menu-cancel]').click()");
+ await ev("document.querySelector('[data-act=settings]').click()");
+ for(let i=0;i<60 && !(await ev("return document.querySelector('#p-title').textContent==='设置与连接' && !!document.querySelector('[data-act=font]')"));i++) await delay(100);
+ await check('Chinese settings shell appears',"document.querySelector('#p-title').textContent==='设置与连接' && document.querySelector('[data-act=font] b').textContent.includes('系统')");
+ await ev("document.querySelector('#overview-entry').click();document.querySelector('#overview-language').click();document.querySelector('#overview-close').click()");
+ await check('actual language control updates settings while retaining draft and nodes',"document.documentElement.lang==='en' && document.querySelector('#p-title').textContent==='Settings & connections' && document.querySelector('[data-act=font] b').textContent.includes('System') && document.querySelector('[data-act=pref]').getAttribute('aria-label')==='Browse automatically off peak' && document.querySelector('#input')===draftNode && draftNode.value==='Unsent 草稿'");
+ await ev("document.querySelector('#overview-entry').click();document.querySelector('#overview-language').click();document.querySelector('#overview-close').click()");
+ await check('actual language control returns settings to Chinese',"document.documentElement.lang==='zh-CN' && document.querySelector('#p-title').textContent==='设置与连接'");
+
+
+ await check('extension mounted, two fixed slots',`window.ui26.mounted.includes('mimi_profiles') && (await (await fetch('/api/features/mimi_profiles/bindings')).json()).routes.filter(r=>r.state==='active').length===2`);
+ await check('default current SID',"(await ui26.ctx.dispatch('chat:draft-capture')).session_id === (await (await fetch('/api/features/mimi_profiles/bindings')).json()).routes.find(r=>r.bot_id==='mimi').native_sid");
+ await ev("document.querySelector('#input').value='Mimi draft';document.querySelector('#input').dispatchEvent(new Event('input'));ui26.ctx.dispatch('view',{id:'a3'})");
+ await check('repair has separate real SID and empty draft',"(await ui26.ctx.dispatch('chat:draft-capture')).session_id === (await (await fetch('/api/features/mimi_profiles/bindings')).json()).routes.find(r=>r.bot_id==='a3').native_sid && document.querySelector('#input').value===''");
+ await ev("document.querySelector('#input').value='Repair draft';document.querySelector('#input').dispatchEvent(new Event('input'));await ui26.ctx.dispatch('view',{id:'mimi'})");
+ await check('switch restores Mimi draft',"document.querySelector('#input').value==='Mimi draft'");
+ await ev("await ui26.ctx.dispatch('view',{id:'a3'});await ui26.ctx.dispatch('chat:new',{})");
+ await check('new repair uses durable route',"(await (await fetch('/api/features/mimi_profiles/bindings')).json()).routes.filter(r=>r.bot_id==='a3').length===2 && document.querySelector('#input').value===''");
+ await ev("document.querySelector('#input').value='New repair draft';document.querySelector('#input').dispatchEvent(new Event('input'))");
+ await cdp('Page.reload');await ready();await ev("document.querySelector('#overview-close')?.click();await ui26.ctx.dispatch('view',{id:'a3'})");
+ await check('reload keeps selected repair and per-session draft',"document.querySelector('#input').value==='New repair draft'");
+ await ev("document.querySelector('#overview-entry').click();document.querySelector('#overview-language').click();document.querySelector('#overview-close').click()");
+ await check('language keeps draft and translates extension',"document.documentElement.lang==='en' && document.querySelector('#input').value==='New repair draft' && document.querySelector('[data-profile-status]').textContent.includes('Session bound') && !document.querySelector('[data-profile-status] button')");
+ await check('history stays empty without fake model reply',"ui26.ctx.prototype.get('THREADS').a3.length===0");
+ await check('current header uses Repair only, no navigation strip',"document.querySelector('[data-profile-status]').dataset.profileBot==='a3' && !document.querySelector('[data-profile-seats]')");
+ await ev("await fetch('/api/features/mimi_profiles/fixture-entry',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({configured:false})});await ui26.ctx.dispatch('profiles:refresh')");
+ await check('unconfigured entry is explicit, preserves draft and has no connection retry',"document.querySelector('[data-profile-status]').textContent.includes('Message entry is not configured') && !document.querySelector('[data-profile-status] button') && document.querySelector('#input').value==='New repair draft'");
+ await ev("document.querySelector('#overview-entry').click();document.querySelector('#overview-language').click();document.querySelector('#overview-close').click()");
+ await check('Chinese current seat and unavailable reason',"document.querySelector('[data-profile-status]').textContent.includes('维修 · 会话已绑定') && document.querySelector('[data-profile-status]').textContent.includes('消息入口未配置')");
+ await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+ await ev("document.documentElement.dataset.theme='dark';document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");await delay(350);
+ await check('dark narrow no overflow or draft loss',"document.documentElement.scrollWidth<=innerWidth && document.querySelector('#input').value==='New repair draft' && !document.querySelector('#app').classList.contains('drawer') && document.querySelector('[data-profile-status]').getBoundingClientRect().right<=innerWidth");
+ const narrow=await cdp('Page.captureScreenshot',{format:'png'});await writeFile(path.join(out,'repair-zh-dark.png'),Buffer.from(narrow.data,'base64'));
+ await ev("await ui26.ctx.dispatch('view',{id:'org'})");
+ await check('unrelated view has no profile strip',"!document.querySelector('[data-profile-status]')");
+ await ev("await ui26.ctx.dispatch('view',{id:'a3'});await fetch('/api/features/mimi_profiles/fixture-entry',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({configured:true})});await ui26.ctx.dispatch('profiles:refresh');window.fixtureSendResult=await ui26.ctx.dispatch('chat:send',{value:'Synthetic fixture turn'})");
+ await check('actual ChatSender stream to bound run readback completes with saved identity',"fixtureSendResult.status==='completed' && !fixtureSendResult.error && fixtureSendResult.messages.some(m=>m.role==='assistant' && m.native_identity==='verified')");
+ await ev("document.querySelector('#overview-entry').click();document.querySelector('#overview-language').click();document.querySelector('#overview-close').click()");
+ await check('notification message action localizes',"document.documentElement.lang==='en' && [...document.querySelectorAll('[data-act=notification-compose]')].some(b=>b.textContent==='Notify')");
+ await ev("document.querySelector('#overview-entry').click();document.querySelector('#overview-language').click();document.querySelector('#overview-close').click()");
+ await ev("await fetch('/api/features/mimi_profiles/fixture-delay',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});window.late=ui26.ctx.dispatch('chat:send',{value:'Delayed repair turn'});await ui26.ctx.dispatch('view',{id:'mimi'})");
+ await ev("await window.late");
+ await check('late reply remains on originating seat',"ui26.ctx.prototype.get('view')==='mimi' && !document.querySelector('#thread').textContent.includes('Delayed repair turn') && ui26.ctx.prototype.get('THREADS').a3.some(m=>m.content==='Delayed repair turn')");
+ await ev("await ui26.ctx.dispatch('view',{id:'mimi'});document.querySelector('#input').value='Default preserved';document.querySelector('#input').dispatchEvent(new Event('input'));await fetch('/api/features/mimi_profiles/fixture-history',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fail_default:true})});window.isolation=await ui26.ctx.dispatch('profiles:refresh')");
+ await check('default failure preserves old binding/draft and reports per-seat error',"!!isolation.errors.mimi && !isolation.errors.a3 && document.querySelector('#input').value==='Default preserved' && document.querySelector('[data-profile-status]').textContent.includes('历史暂不可用') && !!document.querySelector('[data-profile-status] button')");
+ const failureShot=await cdp('Page.captureScreenshot',{format:'png'});await writeFile(path.join(out,'default-history-failed.png'),Buffer.from(failureShot.data,'base64'));
+ await ev("await ui26.ctx.dispatch('view',{id:'a3'});await ui26.ctx.dispatch('chat:new',{});window.maintResult=await ui26.ctx.dispatch('chat:send',{value:'Maint independent fixture turn'})");
+ await check('maint new/send succeeds despite default history failure',"maintResult.status==='completed' && !document.querySelector('[data-profile-status]').dataset.historyError");
+ await cdp('Page.reload');await ready();await ev("await ui26.ctx.dispatch('view',{id:'a3'})");
+ await check('fresh mount binds maint despite first default history failure',"!!(await ui26.ctx.dispatch('chat:draft-capture')).session_id && !document.querySelector('[data-profile-status]').dataset.historyError");
+ await ev("await ui26.ctx.dispatch('view',{id:'mimi'});document.querySelector('#overview-entry').click();document.querySelector('#overview-language').click();document.querySelector('#overview-close').click()");
+ await check('history failure and retry localize to English',"document.querySelector('[data-profile-status]').textContent.includes('History unavailable') && document.querySelector('[data-profile-status] button').textContent==='Retry history'");
+ await ev("window.beforeRecoveryCount=(await (await fetch('/api/features/mimi_profiles/bindings')).json()).routes.length;await fetch('/api/features/mimi_profiles/fixture-history',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fail_default:false})});document.querySelector('[data-profile-status] button').focus()");
+ await check('retry retains keyboard focus',"document.activeElement===document.querySelector('[data-profile-status] button')");
+ await cdp('Emulation.setFocusEmulationEnabled',{enabled:true});await cdp('Page.bringToFront');
+ await cdp('Input.dispatchKeyEvent',{text:'\r',unmodifiedText:'\r',type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});await cdp('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+ for(let i=0;i<60;i++){if(await ev("return !document.querySelector('[data-profile-status]').dataset.historyError"))break;await delay(100);}
+ await check('history recovery clears only error and keeps slots/draft',"!document.querySelector('[data-profile-status]').dataset.historyError && !document.querySelector('[data-profile-status] button') && document.querySelector('#input').value==='Default preserved' && (await (await fetch('/api/features/mimi_profiles/bindings')).json()).routes.length===beforeRecoveryCount");
+
+ // Exercise the original shell renderer inside the actual controlled App. The
+ // registry here is the shell fixture, not live organizational evidence.
+ await ev("ui26.ctx.prototype.set('orgView','list');window.fixtureName='权限';window.savedSeats=[...ui26.ctx.prototype.get('SEATS')];window.savedCalls=[...ui26.ctx.prototype.get('CALLS')];ui26.ctx.prototype.set('SEATS',[{id:'run',name:'Owner',layer:'apex'},{id:'mimi',name:fixtureName,layer:'middle',parent:'run'},{id:'c0',name:'Coordinator',layer:'middle',parent:'run'}]);ui26.ctx.prototype.set('CALLS',[]);document.querySelector('#thread').innerHTML=ui26.ctx.prototype.call('orgHTML');document.querySelector('#p-body').innerHTML=ui26.ctx.prototype.call('todayHTML')");
+ await ev("document.documentElement.lang='en';document.dispatchEvent(new Event('mimi:language'))");
+ await check('original org and Today renderer localizes fixed labels and retains seat name',"document.querySelector('.oseg2 [data-id=list]').textContent==='List' && document.querySelector('.org').textContent.includes(fixtureName) && document.querySelector('#p-body .brief').textContent.includes('new items')");
+ await ev("document.documentElement.lang='zh-CN';document.dispatchEvent(new Event('mimi:language'))");
+ await check('original renderer copy returns to Chinese without changing seat name',"document.querySelector('.oseg2 [data-id=list]').textContent==='列表' && document.querySelector('.org').textContent.includes(fixtureName) && document.querySelector('#p-body .brief').textContent.includes('没有新内容')");
+ await ev("ui26.ctx.prototype.set('SEATS',savedSeats);ui26.ctx.prototype.set('CALLS',savedCalls)");
+ const shot=await cdp('Page.captureScreenshot',{format:'png'});await writeFile(path.join(out,'repair-en.png'),Buffer.from(shot.data,'base64'));
+ await writeFile(path.join(out,'checks.json'),JSON.stringify({fixture:true,source:config,checks},null,2));
+ console.log(JSON.stringify({checks}));
+}finally{await writeFile(path.join(out,'host.log'),logs);socket?.close();chrome?.kill('SIGTERM');host.kill('SIGTERM');}

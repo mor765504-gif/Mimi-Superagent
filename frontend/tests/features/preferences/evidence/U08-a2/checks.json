@@ -1,0 +1,46 @@
+{
+  "status": "PASS",
+  "stage": "targeted_local_receipt_repair",
+  "expected": "Reject malformed native receipts, persist unknown and quota without resend; accept valid native rotation",
+  "actual": "6 affected consumer tests PASS, including 20 malformed receipt subcases and explicit rotated-session success/replay",
+  "environment": {
+    "python": "3.9.6 (default, Apr 30 2025, 02:07:17) \n[Clang 17.0.0 (clang-1700.0.13.5)]",
+    "platform": "macOS-15.3.1-arm64-arm-64bit",
+    "external_http": "fixture opener only"
+  },
+  "supplied_baselines": {
+    "backend": "40073db97de2be31b147ee1032e0f50656eeb759",
+    "lab": "1abb4cc989b0712409db36f6151021f65879cd69"
+  },
+  "commands": [
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .local/backend/tests/ui26/preferences -p 'test_consumers.py' -v > tests/features/preferences/evidence/U08-a2/consumers-red.log 2>&1",
+      "phase": "red",
+      "exit": 1
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .local/backend/tests/ui26/preferences -p 'test_consumers.py' -v > tests/features/preferences/evidence/U08-a2/consumers-green.log 2>&1",
+      "phase": "green",
+      "exit": 0
+    },
+    {
+      "command": "test ! -e /home/mimi/.control-plane/failover/STOP_REQUESTED",
+      "phase": "final_stop_check",
+      "exit": 0
+    }
+  ],
+  "evidence": [
+    "consumers-red.log",
+    "consumers-green.log",
+    "source-manifest.json",
+    "native-source-basis.txt",
+    "repair.diff"
+  ],
+  "remaining": [
+    "C0 commit/push",
+    "Luna independent recheck",
+    "I0 registration",
+    "U22/U07/U06 wiring",
+    "joint/live acceptance"
+  ]
+}

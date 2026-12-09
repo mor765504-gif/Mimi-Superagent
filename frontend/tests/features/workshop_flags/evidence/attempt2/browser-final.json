@@ -1,0 +1,7 @@
+{
+  "command": [
+    "/home/mimi/.local/bin/python3.11",
+    "tests/features/workshop_flags/browser-composition.py"
+  ],
+  "exit": 0
+}

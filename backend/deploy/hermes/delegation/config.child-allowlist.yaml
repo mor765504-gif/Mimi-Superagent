@@ -1,0 +1,16 @@
+# 合并进 default profile 的 config.yaml；不要替换整个文件。
+# platform_toolsets.feishu 仅在既有列表末尾追加 delegation，其余条目不动。
+# 前提：父代理已能使用下列两个只读 MCP；若没有，交集为空会拒绝委派。
+# 保留现有 mcp_servers 和 agent.disabled_toolsets；不自动开权限或补凭据。
+delegation:
+  provider: deepseek
+  model: deepseek-flash
+  reasoning_effort: "none"
+  fallback_providers: []
+  max_iterations: 6
+  max_spawn_depth: 1
+  max_concurrent_children: 1
+  max_summary_chars: 1000
+  child_toolsets:
+    - mcp-google-workspace-ro
+    - mcp-google-workspace-University-ro

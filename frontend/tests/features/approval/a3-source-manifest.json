@@ -1,0 +1,154 @@
+[
+  {
+    "repository": "NousResearch/hermes-agent",
+    "commit": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "path": "agent/terminal_approval_batch.py",
+    "blob": "a21b310c9e4dff8993912accbdf3fe5f10ea449a",
+    "saved_as": ".local/native-source/agent-terminal_approval_batch.py",
+    "url": "https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/terminal_approval_batch.py",
+    "method": "GitHub connector github_fetch_file pinned ref",
+    "sha256": "8c7c5be7f6650946f98cdee2705959bcc567c77927d24dfa04fd2c6187c09e38",
+    "calculated_blob": "a21b310c9e4dff8993912accbdf3fe5f10ea449a",
+    "blob_verified": true
+  },
+  {
+    "repository": "NousResearch/hermes-agent",
+    "commit": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "path": "model_tools.py",
+    "blob": "9a068d5a1b42f1fa7bd7e17d9e5d456b40a56713",
+    "saved_as": ".local/native-source/model_tools.py",
+    "url": "https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/model_tools.py",
+    "method": "GitHub connector github_fetch_file pinned ref",
+    "sha256": "5d5a947d84f31f1ba4ef5267e28154b819e8f957a0b378739696f1ac305e1509",
+    "calculated_blob": "9a068d5a1b42f1fa7bd7e17d9e5d456b40a56713",
+    "blob_verified": true
+  },
+  {
+    "repository": "NousResearch/hermes-agent",
+    "commit": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "path": "tools/terminal_tool.py",
+    "blob": "80cfaf9fd046944770b46150981695d04bbe446a",
+    "saved_as": ".local/native-source/tools-terminal_tool.py",
+    "url": "https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/terminal_tool.py",
+    "method": "GitHub connector github_fetch_file pinned ref",
+    "sha256": "750bfed30a0bf5f0886295423a683c28dce13b9aea6ee237fd4471a79ba8f19f",
+    "calculated_blob": "80cfaf9fd046944770b46150981695d04bbe446a",
+    "blob_verified": true
+  },
+  {
+    "repository": "NousResearch/hermes-agent",
+    "commit": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "path": "tools/approval_human_wait.py",
+    "blob": "37ad9942e45c49dfd66c59bc04b0a93900cf8da8",
+    "saved_as": ".local/native-source/tools-approval_human_wait.py",
+    "url": "https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/approval_human_wait.py",
+    "method": "GitHub connector github_fetch_file pinned ref",
+    "sha256": "36a54842802456364fbe9b68cb3598b21bf295d7b0fd9bdb42b63350864cad6f",
+    "calculated_blob": "37ad9942e45c49dfd66c59bc04b0a93900cf8da8",
+    "blob_verified": true
+  },
+  {
+    "repository": "NousResearch/hermes-agent",
+    "commit": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "path": "tools/approval_detection.py",
+    "blob": "aa05e27567f95e148b2e247886e8ecdf4dbedfdd",
+    "saved_as": ".local/native-source/tools-approval_detection.py",
+    "url": "https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/approval_detection.py",
+    "method": "GitHub connector github_fetch_file pinned ref",
+    "sha256": "a06d3e50a447db4120ede60c26694ed31df25d7d82adabd22a99dc78e077c1fb",
+    "calculated_blob": "aa05e27567f95e148b2e247886e8ecdf4dbedfdd",
+    "blob_verified": true
+  },
+  {
+    "repository": "NousResearch/hermes-agent",
+    "commit": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "path": "tools/approval_floors.py",
+    "blob": "66172bbad62972ba211c92c62bdadbd9e2dc1973",
+    "saved_as": ".local/native-source/tools-approval_floors.py",
+    "url": "https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/approval_floors.py",
+    "method": "GitHub connector github_fetch_file pinned ref",
+    "sha256": "5b9af7c961926461382ff0c0f1193ad5b8dfbf7735a4bf8796855a055ff7c6d4",
+    "calculated_blob": "66172bbad62972ba211c92c62bdadbd9e2dc1973",
+    "blob_verified": true
+  },
+  {
+    "repository": "NousResearch/hermes-agent",
+    "commit": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "path": "tools/registry.py",
+    "blob": "468c97a0f7e9c2b7f9618ca26d48fd89c63404c1",
+    "saved_as": ".local/native-source/tools-registry.py",
+    "url": "https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/registry.py",
+    "method": "GitHub connector github_fetch_file pinned ref",
+    "sha256": "40ed0e9b363d24e74fd6f9dcac19b3412e9302330e0fa81ecc7943d902a2e7cd",
+    "calculated_blob": "468c97a0f7e9c2b7f9618ca26d48fd89c63404c1",
+    "blob_verified": true
+  },
+  {
+    "repository": "NousResearch/hermes-agent",
+    "commit": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "path": "tools/terminal_tool_result.py",
+    "blob": "681d1fb0c19f23563f42768bfe431d787e569631",
+    "saved_as": ".local/native-source/tools-terminal_tool_result.py",
+    "url": "https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/terminal_tool_result.py",
+    "method": "GitHub connector github_fetch_file pinned ref",
+    "sha256": "c7aa65251dd940a6291e98cacbd993e1b120d5f5d8030b26f5f7f922414fd6e8",
+    "calculated_blob": "681d1fb0c19f23563f42768bfe431d787e569631",
+    "blob_verified": true
+  },
+  {
+    "repository": "NousResearch/hermes-agent",
+    "commit": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "path": "run_agent.py",
+    "supplied_path": "/home/mimi/Documents/Codex/ui26/sources/hermes-run_agent.py",
+    "method": "C0 supplied pin; no Git operation",
+    "sha256": "a6b7fe828c7aa84b293bc2d085476bcfc2998c31fc5e11109887198966411c40"
+  },
+  {
+    "repository": "NousResearch/hermes-agent",
+    "commit": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "path": "agent/tool_executor.py",
+    "supplied_path": "/home/mimi/Documents/Codex/ui26/sources/hermes-agent-tool_executor.py",
+    "method": "C0 supplied pin; no Git operation",
+    "sha256": "9ecf2596e08a0bf067d596f7f93b8842b72a1c2d159e9b32af99c4d10ee3d997"
+  },
+  {
+    "repository": "NousResearch/hermes-agent",
+    "commit": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "path": "tools/approval.py",
+    "supplied_path": "/home/mimi/Documents/Codex/ui26/sources/hermes-tools-approval.py",
+    "method": "C0 supplied pin; no Git operation",
+    "sha256": "7bd88a717c59dfce2f9e870bf080e870b3aea88421d05c6395975069b155c116"
+  },
+  {
+    "repository": "NousResearch/hermes-agent",
+    "commit": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "path": "tools/approval_gateway_wait.py",
+    "supplied_path": "/home/mimi/Documents/Codex/ui26/sources/hermes-tools-approval_gateway_wait.py",
+    "method": "C0 supplied pin; no Git operation",
+    "sha256": "14ccd0417f895d2055c9abdad081c62d76e94bab0aad1ee52fe0ad84be63d8bf"
+  },
+  {
+    "repository": "NousResearch/hermes-agent",
+    "commit": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "path": "tools/approval_context.py",
+    "supplied_path": "/home/mimi/Documents/Codex/ui26/sources/hermes-tools-approval_context.py",
+    "method": "C0 supplied pin; no Git operation",
+    "sha256": "129e274f7bf5e3dfa72717986f71f14ab65826000782dcfb68010cf2351c639b"
+  },
+  {
+    "repository": "NousResearch/hermes-agent",
+    "commit": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "path": "gateway/platforms/api_server.py",
+    "supplied_path": "/home/mimi/Documents/Codex/ui26/sources/hermes-api_server.py",
+    "method": "C0 supplied pin; no Git operation",
+    "sha256": "34c7ceacd2d3029ca70b6c9bd42246457ff7ab408d996831dc5f05ca03851948"
+  },
+  {
+    "repository": "NousResearch/hermes-agent",
+    "commit": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "path": "gateway/platforms/api_server_runs.py",
+    "supplied_path": "/home/mimi/Documents/Codex/ui26/sources/hermes-api_server_runs.py",
+    "method": "C0 supplied pin; no Git operation",
+    "sha256": "7cf6520157f5bdb4a7c6fc845f487c2500bf9c3a4f1c4423a466750a3e9e7c6d"
+  }
+]

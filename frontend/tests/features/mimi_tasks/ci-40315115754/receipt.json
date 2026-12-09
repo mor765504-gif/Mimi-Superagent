@@ -1,0 +1,120 @@
+{
+  "status": "PASS",
+  "scope": "U04 test bootstrap only; eight unchanged business tests",
+  "inputs": {
+    "backend": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146",
+    "ui": "1e9e47f43be13a103df52e544c2fa810c91683f7",
+    "scope": "C0 immutable Git archives for isolated CI failure reproduction; never write these inputs"
+  },
+  "manifest_sha256": "3d748b34e5aabbf96594945064b8813dafc701a94f462738eaf2130d4d82159c",
+  "own_start_ui": "6da6e2c6cfe40cc12cc1864680a16730342a637a",
+  "own_start_backend": "2711a7572ab56ee08a8f92b436d7b38478ca2ada",
+  "workspace": "/private/tmp/ui26-u04-ci40315115754-ynj6upkt",
+  "copy": "shutil.copytree(symlinks=True)",
+  "input_tree_sha256": {
+    "backend": "35f631966563000dcadb41074fbf25c467a1b32abc4bc4762fe6d0eeef502a84",
+    "ui": "695ac95be2007d5ae48d5a769ac4e1bddaec96706b950966c0ecc5cec23adc75"
+  },
+  "combined_after_tree_sha256": {
+    "backend": "525dd45a99c2bf583e8d8b1f890b26b2fc08ba5f62ac4ce573bc4eab7f95cc13",
+    "ui": "695ac95be2007d5ae48d5a769ac4e1bddaec96706b950966c0ecc5cec23adc75"
+  },
+  "symlink_counts": {
+    "backend": 2,
+    "ui": 1
+  },
+  "declared_copy_changes": {
+    "backend": [
+      "core/tests/test_ui26_mimi_tasks.py"
+    ],
+    "ui": []
+  },
+  "immutable_inputs_unchanged": true,
+  "private_originals_unchanged_sha256": {
+    "ci-40315115754-failed.log": "e786decf079609d78d3f22e0758bfe72f7408575c3c14d155b1995857a046b7d",
+    "ci-40315115754-grouped.json": "54f69a760828f3a2da1c10a8a0d23a8e1f11fbb8b777a73f6534ce54ef8866c7"
+  },
+  "business_methods_ast_unchanged": true,
+  "patch_sha256": "e48171d1fa551d33b1c8a7eb39d9d13ea8fa17b00ae480e9d45d8d291afc246a",
+  "support_script_sha256": "9c936f828c3a5e9c281d749691440db59e4f8d2b472c7f3ee2f560cc70893dcf",
+  "platform": "macOS-15.3.1-arm64-arm-64bit",
+  "python": "/private/tmp/ui26-i0-a5-runtime/bin/python",
+  "checks": [
+    {
+      "label": "combined-before",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "core/tests",
+        "-p",
+        "test_ui26_mimi_tasks.py",
+        "-v"
+      ],
+      "cwd": "/private/tmp/ui26-u04-ci40315115754-ynj6upkt/backend",
+      "env": {
+        "PATH": "/bin:/usr/bin",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": "/private/tmp/ui26-u04-ci40315115754-ynj6upkt/backend/core:/private/tmp/ui26-u04-ci40315115754-ynj6upkt/backend",
+        "UI26_LAB_ROOT": "/private/tmp/ui26-u04-ci40315115754-ynj6upkt/ui"
+      },
+      "exit": 1,
+      "log": "combined-before.log",
+      "sha256": "cb862fa887fc1b3c370458dd8bb0006022747c64c8432bb2f636a40cf4bd40ab",
+      "test_sha256": "a9218dfd32690207bc2bf0898c246d042c38e060f05db23b76689b4ec0e534d0"
+    },
+    {
+      "label": "combined-after",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "core/tests",
+        "-p",
+        "test_ui26_mimi_tasks.py",
+        "-v"
+      ],
+      "cwd": "/private/tmp/ui26-u04-ci40315115754-ynj6upkt/backend",
+      "env": {
+        "PATH": "/bin:/usr/bin",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": "/private/tmp/ui26-u04-ci40315115754-ynj6upkt/backend/core:/private/tmp/ui26-u04-ci40315115754-ynj6upkt/backend",
+        "UI26_LAB_ROOT": "/private/tmp/ui26-u04-ci40315115754-ynj6upkt/ui"
+      },
+      "exit": 0,
+      "log": "combined-after.log",
+      "sha256": "897b7f2fd6f0e46c32c9edcdbf0b7626ce9a33d6d4ff038e4c47fe5f782bda86",
+      "test_sha256": "225454c9613813ff2a6914e49472e1a8cd478722f75f24a86be006fbd910389e"
+    },
+    {
+      "label": "pending-after",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "core/tests",
+        "-p",
+        "test_ui26_mimi_tasks.py",
+        "-v"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U04/.local/backend",
+      "env": {
+        "PATH": "/bin:/usr/bin",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": "/home/mimi/Documents/Codex/ui26/U04/.local/backend/core:/home/mimi/Documents/Codex/ui26/U04/.local/backend",
+        "UI26_LAB_ROOT": "/home/mimi/Documents/Codex/ui26/U04"
+      },
+      "exit": 0,
+      "log": "pending-after.log",
+      "sha256": "e2193d2bf90dbedba08c8e099a41d37a061ed37c43e8922547f4195df554549a",
+      "test_sha256": "225454c9613813ff2a6914e49472e1a8cd478722f75f24a86be006fbd910389e"
+    }
+  ],
+  "boundary": "Actual local Core Store and temporary SQLite DBs. No native/provider/live acceptance; no full suite. Patched combined copy is not unchanged backend SHA."
+}

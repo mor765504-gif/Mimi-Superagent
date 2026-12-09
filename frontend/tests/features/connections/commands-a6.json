@@ -1,0 +1,188 @@
+{
+  "runs": [
+    {
+      "argv": [
+        "/home/mimi/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/bin/python3.11",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests/features/connections",
+        "-p",
+        "test_peer_error_a6.py",
+        "-v"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U07",
+      "env": {
+        "PYTHONDONTWRITEBYTECODE": "1"
+      },
+      "exit": 1,
+      "evidence": "tests/features/connections/peer-error-a6-red.log",
+      "evidence_level": "RED local kernel plus deterministic closure/order tests; no Linux cross-UID"
+    },
+    {
+      "argv": [
+        "/home/mimi/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/bin/python3.11",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests/features/connections",
+        "-p",
+        "test_peer_error_a6.py",
+        "-v"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U07",
+      "env": {
+        "PYTHONDONTWRITEBYTECODE": "1"
+      },
+      "exit": 0,
+      "evidence": "tests/features/connections/peer-error-a6-green.log",
+      "evidence_level": "local kernel peers plus deterministic bounds/order tests"
+    },
+    {
+      "argv": [
+        "/home/mimi/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/bin/python3.11",
+        "-m",
+        "unittest",
+        "-v",
+        "test_access_a4.AccessTests.test_actual_kernel_uid_denied_despite_existing_group_and_forged_identity",
+        "test_access_a4.AccessTests.test_shared_config_actual_process_lifecycle_and_permissions",
+        "test_native_bridge.NativeBridgeTests.test_profile_bot_selector_missing_and_malformed_requests",
+        "test_native_bridge.NativeBridgeTests.test_server_kernel_peer_denial"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U07",
+      "env": {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": "/home/mimi/Documents/Codex/ui26/U07/tests/features/connections"
+      },
+      "exit": 0,
+      "evidence": "tests/features/connections/native-error-a6.log",
+      "evidence_level": "focused macOS kernel IPC and pinned native lifecycle methods; isolated loopback provider"
+    },
+    {
+      "argv": [
+        "/home/mimi/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/bin/python3.11",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests/features/connections",
+        "-p",
+        "test_linux_evidence_a6.py",
+        "-v"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U07",
+      "env": {
+        "PYTHONDONTWRITEBYTECODE": "1"
+      },
+      "exit": 0,
+      "evidence": "tests/features/connections/linux-evidence-a6.log",
+      "evidence_level": "local product socket with fixture adapter counters; a5 identity body preservation"
+    },
+    {
+      "argv": [
+        "bash",
+        "-n",
+        "tests/features/connections/stage_cross_uid_linux_a6.sh"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U07",
+      "env": {
+        "PYTHONDONTWRITEBYTECODE": "1"
+      },
+      "exit": 0,
+      "evidence": "tests/features/connections/syntax-a6-shell.log",
+      "evidence_level": "shell syntax"
+    },
+    {
+      "argv": [
+        "/home/mimi/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/bin/python3.11",
+        "tests/features/connections/verify_cross_uid_linux_a6.py",
+        "--stage",
+        "/tmp/u07-a6-not-created",
+        "--bridge",
+        "/tmp/u07-a6-not-created/bridge.py",
+        "--hermes-user",
+        "UNUSED_HERMES",
+        "--core-user",
+        "UNUSED_CORE"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U07",
+      "env": {
+        "PYTHONDONTWRITEBYTECODE": "1"
+      },
+      "exit": 1,
+      "evidence": "tests/features/connections/linux-a6-not-run.log",
+      "evidence_level": "NOT_RUN: platform guard before identities or staging"
+    },
+    {
+      "argv": [
+        "/home/mimi/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/bin/python3.11",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests/features/connections",
+        "-p",
+        "test_peer_error_a6.py",
+        "-v"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U07",
+      "env": {
+        "PYTHONDONTWRITEBYTECODE": "1"
+      },
+      "exit": 0,
+      "evidence": "tests/features/connections/peer-error-a6-final.log",
+      "evidence_level": "local kernel IPC/closure and deterministic auth/frame bounds; 6 tests"
+    },
+    {
+      "argv": [
+        "/home/mimi/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/bin/python3.11",
+        "-c",
+        "from pathlib import Path; paths = [Path('.local/backend/deploy/hermes/ui26_connections_bridge.py')] + [Path('tests/features/connections') / n for n in ('verify_cross_uid_linux_a6.py', 'test_peer_error_a6.py', 'test_linux_evidence_a6.py', 'verify_preservation_a6.py')]; [compile(p.read_text(), str(p), 'exec') for p in paths]; print('PASS: five scoped Python files compile; no bytecode written')"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U07",
+      "env": {
+        "PYTHONDONTWRITEBYTECODE": "1"
+      },
+      "exit": 0,
+      "evidence": "tests/features/connections/syntax-a6-python.log",
+      "evidence_level": "syntax only"
+    },
+    {
+      "argv": [
+        "/home/mimi/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/bin/python3.11",
+        "-c",
+        "from pathlib import Path\nimport subprocess,tempfile\nfolder=Path('tests/features/connections').resolve()\nwith tempfile.TemporaryDirectory(prefix='u07-a6-patch-') as tmp:\n    dest=Path(tmp)/'deploy/hermes/ui26_connections_bridge.py'\n    dest.parent.mkdir(parents=True)\n    dest.write_bytes((folder/'a6-baseline/bridge.py').read_bytes())\n    argv=['patch','--batch','-p1','-d',tmp,'-i',str(folder/'product-a6.patch')]\n    print('argv:',argv)\n    result=subprocess.run(argv,check=True)\n    print('patch exit:',result.returncode)\n    assert dest.read_bytes()==Path('.local/backend/deploy/hermes/ui26_connections_bridge.py').read_bytes()\n    print('PASS: patch reconstructs exact candidate from saved pre-attempt source in fresh temp directory')\n"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U07",
+      "env": {
+        "PYTHONDONTWRITEBYTECODE": "1"
+      },
+      "exit": 0,
+      "evidence": "tests/features/connections/patch-a6.log",
+      "evidence_level": "patch roundtrip in fresh disposable directory"
+    },
+    {
+      "argv": [
+        "/home/mimi/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/bin/python3.11",
+        "tests/features/connections/verify_preservation_a6.py"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U07",
+      "env": {
+        "PYTHONDONTWRITEBYTECODE": "1"
+      },
+      "exit": 0,
+      "evidence": "tests/features/connections/preservation-a6.log",
+      "evidence_level": "pre-existing scoped input preservation"
+    }
+  ],
+  "preparation_notes": [
+    {
+      "stage": "initial scoped hash capture",
+      "python_exit": 1,
+      "outer_shell_exit": 0,
+      "actual": "Allocated core/tests/test_ui26_connections.py absent in this local backend copy; initial manifest not written; no source edits. Corrected capture records only existing scoped files. This is a transcript summary, not reconstructed raw stderr."
+    }
+  ]
+}

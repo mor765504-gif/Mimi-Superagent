@@ -1,0 +1,12 @@
+{
+  "web/features/mimi_tasks/client.js": "aea883191ef696692a1211728d0c032e651be78820d1d417645521c32b4e396b",
+  "web/features/mimi_tasks/feature.js": "7e1eed7e1844d16e82c49f89ca7ffbf4901a6768693e014506ffc8a002d1f34e",
+  "web/features/mimi_tasks/view.js": "239561634fef8fa26d15173ddc9b012cb7ac8d160d4f635ee945a88447e0aa49",
+  "web/shared/tracking/waiting.js": "8e5d354ac73e7e2db40d4482349d9765ae51a588eb43664bed4c2b62371959a1",
+  "server/features/mimi_tasks/adapter.py": "834ff329fb1b08eb436ccbaaf53a128b7a81b7035ca2286f41a57d49a54e0efa",
+  "server/features/mimi_tasks/feature.py": "224ba59607f26186f5db459be127af0c09eba1a32b3e91ebb6ce8b5f98a7ac2e",
+  ".local/backend/core/assisthub_core/tasks.py": "2140858b6d847a86c163f6c776729caa740fa125262956f632d4504ab3446c04",
+  ".local/backend/core/assisthub_core/ui26_task_restore.py": "ca74b7b7cbf4a0ab762ce286f023b8897230d8e70bd622a233bdd5381eec983e",
+  ".local/backend/core/assisthub_core/ui26_schema_mimi_tasks.sql": "44fd346f0a50849c2d006672c4a1e69eb7ad8fe269e8532a184ddc924ae21efd",
+  ".local/backend/core/tests/test_ui26_mimi_tasks.py": "a9218dfd32690207bc2bf0898c246d042c38e060f05db23b76689b4ec0e534d0"
+}

@@ -1,0 +1,30 @@
+{
+  "command": [
+    "/Library/Developer/CommandLineTools/usr/bin/python3",
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    ".local/backend/tests/ui26/preferences",
+    "-p",
+    "test_*.py",
+    "-v"
+  ],
+  "cwd": "/home/mimi/Documents/Codex/ui26/U08",
+  "exit": 0,
+  "result": "PASS",
+  "evidence_level": "temporary real Core + actual legacy main in child; external effects captured; native cron adapter boundary fixture",
+  "log": "tests/features/preferences/evidence/U08-a3/focused-final.log",
+  "fixed_inputs": {
+    "lab": "605794fcc43c968a1a27cc6feec191692ddd419c",
+    "backend": "8ed6ef9108a34d116aea0fd6b1f9c3f6fb954be6",
+    "legacy_bili": "e49f38bce1d83c54bb26716f95f362b343be631a",
+    "hermes": "c07501ec411b5364e5b12b7258c25a6a4c758545"
+  },
+  "remaining": [
+    "numerical policy/source pending",
+    "I0/U07/U22 native wiring",
+    "independent Luna high by C0",
+    "final real candidate/live by C0"
+  ]
+}

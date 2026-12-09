@@ -1,0 +1,20 @@
+{
+  "name": "green-portable-interface",
+  "argv": [
+    "/private/tmp/ui26-i0-a5-runtime/bin/python",
+    "-I",
+    "-B",
+    "-c",
+    "import importlib.util, sys, unittest\nfrom pathlib import Path\nroot=Path.cwd()\nsys.path[:0]=[str(root),str(root/'core')]\nassert importlib.util.find_spec('agent') is None, 'native agent unexpectedly in normal Python path'\nprint('native agent absent from normal Python path', flush=True)\nargs=sys.argv[1:]\nsuite=unittest.defaultTestLoader.discover('tests/ui26/mimi_memory') if args==['portable-interface'] else unittest.defaultTestLoader.loadTestsFromNames(args)\nresult=unittest.TextTestRunner(verbosity=2).run(suite)\nassert 'agent' not in sys.modules and 'agent.memory_provider' not in sys.modules\nassert not any('hermes-agent' in p or p.endswith('/deploy/hermes/plugins') for p in sys.path)\nprint('no native alias or native/plugin sys.path leakage', flush=True)\nsys.exit(not result.wasSuccessful())\n",
+    "portable-interface"
+  ],
+  "cwd": "/private/tmp/ui26-u05-ci-40315115754-7gc7y0s_/backend",
+  "env": {
+    "PATH": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path:/home/mimi/.local/bin:/home/mimi/.local/node/bin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/home/mimi/.codex/tmp/arg0-macos/codex-arg0gxndf4:/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path:/home/mimi/.control-plane/lanes/ui26/bin:/home/mimi/.local/bin:/home/mimi/.local/node/bin:/home/mimi/.codex/tmp/arg0-macos/codex-arg03ZGzbQ:/home/mimi/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override:/home/mimi/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback:/Applications/ChatGPT.app/Contents/Resources:/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS",
+    "HOME": "/private/tmp/ui26-u05-ci-40315115754-7gc7y0s_/home",
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "LC_ALL": "C",
+    "UI26_LAB_ROOT": "/private/tmp/ui26-u05-ci-40315115754-7gc7y0s_/ui"
+  },
+  "exit": 0
+}

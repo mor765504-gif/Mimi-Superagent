@@ -1,0 +1,28 @@
+[
+  {
+    "name": "observation",
+    "command": [
+      "/home/mimi/.local/share/uv/tools/browser-use/bin/python",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests/features/target_role",
+      "-p",
+      "test_observation.py",
+      "-v"
+    ],
+    "cwd": "/home/mimi/Documents/Codex/ui26/U01",
+    "exit": 0,
+    "status": "PASS",
+    "log": "observation.log",
+    "env": {
+      "PYTHONDONTWRITEBYTECODE": "1",
+      "PYTHONPATH": "/home/mimi/Documents/Codex/ui26/U01/.local/backend:/home/mimi/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/lib/python3.11/site-packages",
+      "NODE_OPTIONS": "--experimental-loader=/home/mimi/Documents/Codex/ui26/U01/tests/features/target_role/consumer-loader.mjs",
+      "U01_EVIDENCE_DIR": "/home/mimi/Documents/Codex/ui26/U01/tests/features/target_role/evidence/repair-attempt4",
+      "UI26_U01_ROOT": "/home/mimi/Documents/Codex/ui26/U01",
+      "NET": "1"
+    }
+  }
+]

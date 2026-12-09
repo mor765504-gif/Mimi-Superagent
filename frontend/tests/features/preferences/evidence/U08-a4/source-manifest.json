@@ -1,0 +1,42 @@
+{
+  "core/assisthub_core/preferences.py": {
+    "before": "079aed99b517fa13edca7e6d66ad467dd59090890e0ebd4fe8cd5f98f170a234",
+    "after": "7ff4a32dc28ef23a88c8f8c580b66633e21b88b4a811e925b3e6187606c825f6",
+    "changed": true
+  },
+  "deploy/mimi-bili/bili_job.py": {
+    "before": "e44f66cee0b33ce4d92f6ba08b5ae8a62444389ce692bc9e6138449c12f26ad7",
+    "after": "0cecfce7f96357999f9f0d2b4027016f554e297c7ecea6c9b6903621b7d81e16",
+    "changed": true
+  },
+  "deploy/mimi-bili/ui26_preferences.py": {
+    "before": "81924a43efc46fc68a5b4ccaa62dd0e88c809c3d33886db07306cad620154d07",
+    "after": "98db9f6e6cf2704884ce8fce0df8f8050fa521c581eb422a7e48152b6d5323f8",
+    "changed": true
+  },
+  "tests/ui26/preferences/producer_process.py": {
+    "before": "e9100879f5426daf1dcc6413f6ef7f35bab84a71bdb455a3276ed4f8cf32f2c5",
+    "after": "9357a8993dc0d1be4d00e1fe6045b04029240ab79e6466ac6554ad2a1ffbb345",
+    "changed": true
+  },
+  "tests/ui26/preferences/test_producer_paths.py": {
+    "before": "e1ed2b910e14b2e637873ae816c748706097063e0cad81fd2b12693a18da7c42",
+    "after": "600ca99f6f427628c63fa91ba9cf8d4e7b1220771264a6025601711654c98e83",
+    "changed": true
+  },
+  "deploy/hermes/ui26_rating.py": {
+    "before": null,
+    "after": "9543d2d5fd26b6733fd9c73f78cf71ee5d2cec8127a543ffd5c0c27f5e99df1e",
+    "changed": true
+  },
+  "deploy/mimi-bili/ui26_scoring.py": {
+    "before": null,
+    "after": "6d7fe4a7bee35bd9de148b7d9d12719d18a0209a7503feec0d14dacf83f824f0",
+    "changed": true
+  },
+  "tests/ui26/preferences/test_scoring.py": {
+    "before": null,
+    "after": "237ebffe357956ab659129fa4836f7f8304187509c2dc7e12651f9697b1f33f9",
+    "changed": true
+  }
+}

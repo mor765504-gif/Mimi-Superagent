@@ -1,0 +1,3 @@
+# Backend release source
+
+This is the sole backend in the public Mimi release tree, mapped from assisthub root at the version in [sources.lock.json](../sources.lock.json). Read the [product entry](../README.md), [stable rules](../AGENTS.md), [source NEXT snapshot](docs/program/NEXT.md), [Lean Core](docs/architecture/LEAN_CORE.md), and the relevant module README and final evidence. Tests, deploy/migrate and maintenance scripts retain their canonical module-relative paths. Run backend checks from this directory with `PYTHONPATH=.:core`. Historical PostgreSQL/API/ops compatibility remains until consumers and rollback needs are resolved.

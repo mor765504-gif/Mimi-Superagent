@@ -1,0 +1,52 @@
+{
+ "schema_version": 1,
+ "profiles": {
+  "default": {
+   "character_id": "acheng",
+   "mode_id": "secretary",
+   "include_entry_ids": [
+    "core-temper",
+    "core-style",
+    "kw-vpn",
+    "sel-night",
+    "not-any",
+    "timed",
+    "late",
+    "long-lore",
+    "off",
+    "ex-hello",
+    "ex-auth",
+    "ex-free"
+   ],
+   "role_source": null,
+   "capability_contract_ref": "fixture",
+   "planner_enabled": false
+  },
+  "maint": {
+   "character_id": "acheng",
+   "mode_id": "maintenance",
+   "include_entry_ids": [
+    "core-temper",
+    "core-style",
+    "mode-work",
+    "kw-vpn",
+    "ex-hello"
+   ],
+   "role_source": "deploy/hermes/persona/tests/fixtures/ROLE_maint.md",
+   "capability_contract_ref": "fixture",
+   "planner_enabled": false
+  },
+  "link-intake": {
+   "character_id": "acheng",
+   "mode_id": "link_intake",
+   "include_entry_ids": [
+    "core-temper",
+    "core-style",
+    "ex-hello"
+   ],
+   "role_source": "deploy/hermes/persona/tests/fixtures/ROLE_link.md",
+   "capability_contract_ref": "fixture",
+   "planner_enabled": false
+  }
+ }
+}

@@ -1,0 +1,152 @@
+{
+  "package_id": "U11",
+  "status": "PASS",
+  "stage": "bounded_native_producer_adapter_and_browser_verification",
+  "baseline": {
+    "lab": "c724f6d70c9d3811d903895c9d64fcac80901e32",
+    "backend": "a48b58345f87e23e61235503863351ebf75a858c",
+    "native_source": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "origin": "C0-supplied; no Git revalidation"
+  },
+  "expected": "Bounded locked-source native approval continuation and final isolated browser check; report exact unavailable caller boundary",
+  "actual": "Pinned native pending source patch and Core-only-dispatch adapter added. Actual extracted native notification/approval route and real temporary Core Store pass scoped lifecycle. Final isolated Chrome/CDP command exit 0. Full native tool caller remains unpatched because its locked source is absent.",
+  "checks": [
+    {
+      "stage": "original_frontend",
+      "status": "PASS",
+      "command": [
+        "node",
+        "--test",
+        "tests/features/approval/approval.test.mjs"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U11",
+      "exit_status": 0,
+      "evidence_level": "original controller assertions",
+      "output": "tests/features/approval/a2-node.txt"
+    },
+    {
+      "stage": "original_adapter",
+      "status": "PASS",
+      "command": [
+        "/Library/Developer/CommandLineTools/usr/bin/python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests/features/approval",
+        "-p",
+        "test_*.py"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U11",
+      "exit_status": 0,
+      "evidence_level": "original host/adapter assertions",
+      "output": "tests/features/approval/a2-adapter.txt"
+    },
+    {
+      "stage": "approval_lifecycle_and_native_source",
+      "status": "PASS",
+      "command": [
+        "/Library/Developer/CommandLineTools/usr/bin/python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".local/backend/tests/ui26/approval",
+        "-p",
+        "test_*.py"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U11",
+      "exit_status": 0,
+      "evidence_level": "original authority lifecycle + exact extracted native producer/route; real Core temporary Store; missing native tool guard wait is a double",
+      "output": "tests/features/approval/a2-backend.txt"
+    },
+    {
+      "stage": "original_core",
+      "status": "PASS",
+      "command": [
+        "/Library/Developer/CommandLineTools/usr/bin/python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".local/backend/core/tests",
+        "-p",
+        "test_ui26_approval.py"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U11",
+      "exit_status": 0,
+      "evidence_level": "original real Core persistence/race assertions",
+      "output": "tests/features/approval/a2-core.txt"
+    },
+    {
+      "stage": "original_localization",
+      "status": "PASS",
+      "command": [
+        "/Library/Developer/CommandLineTools/usr/bin/python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "adapters/tests",
+        "-p",
+        "test_hermes_approval_patch.py"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/U11/.local/backend",
+      "exit_status": 0,
+      "evidence_level": "original patch anchor assertions",
+      "output": "tests/features/approval/a2-localization.txt"
+    },
+    {
+      "stage": "isolated_browser_final",
+      "command": [
+        "node",
+        "tests/features/approval/browser-check.mjs"
+      ],
+      "exit_status": 0,
+      "status": "PASS",
+      "output": "tests/features/approval/browser-final.json",
+      "evidence_level": "actual shell/U11/Core temp DB/file effects; Hermes protocol fixture"
+    }
+  ],
+  "evidence": [
+    "tests/features/approval/U11-a2.md",
+    "tests/features/approval/I0-INTEGRATION.md",
+    "tests/features/approval/a2-backend.txt",
+    "tests/features/approval/browser-final.json",
+    "tests/features/approval/browser-final.png"
+  ],
+  "suspected_class": null,
+  "reproducibility": "PYTHONDONTWRITEBYTECODE=1 python3 tests/features/approval/verify-a2.py; node tests/features/approval/browser-check.mjs",
+  "downstream_impact": [
+    "U11 native tool caller patch requires pinned tools.approval/waiter and run_agent.AIAgent dispatch source",
+    "I0 shared mount/application only after that caller patch exists",
+    "C0 commit/publication to existing PR11",
+    "Luna independent acceptance"
+  ],
+  "not_run": [
+    {
+      "stage": "full_native_tool_caller_replacement",
+      "status": "NOT_RUN",
+      "actual": "Runs _run_agent_sync:777-779 calls agent.run_conversation(user_message, conversation_history, task_id, **author_kwargs); _handle_run_approval:1107 resolves a waiter only. Pinned tool guard/effect source, message binding and deadline producer are absent. Exact evidence/signatures in U11-a2.md. New gated_call is a U11 contract, not an existing Hermes hook.",
+      "evidence": [
+        "tests/features/approval/U11-a2.md",
+        "tests/features/approval/I0-INTEGRATION.md"
+      ]
+    },
+    {
+      "stage": "combined_host_and_live_integration",
+      "status": "NOT_RUN",
+      "actual": "I0/U01/U07/U18 combined candidate and complete Hermes tool chain not executed."
+    },
+    {
+      "stage": "independent_acceptance",
+      "status": "NOT_RUN",
+      "actual": "C0 owns Luna independent check."
+    },
+    {
+      "stage": "publication",
+      "status": "NOT_RUN",
+      "actual": "No Git commands by explicit instruction; C0 owns existing PR11."
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+# Same required packages as frontend/requirements.txt; Python 3.11+.
+httpx==0.28.1
+PyYAML==6.0.3
+# SDK verified with the pinned Hermes kernel.
+mcp==2.3.0
+
+# PDF table extraction for finance imports.
+pdfplumber==0.11.10
+pypdf==6.21.4
+
+# Owned browser runtime, verified with the collaboration host.
+playwright==1.64.1
+
+# Offline local ASR, tested with the private Mimi runtime.
+faster-whisper==1.1.1
+av==14.2.0
+lxml==6.1.3

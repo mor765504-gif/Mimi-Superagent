@@ -1,0 +1,28 @@
+{
+  "status": "PASS",
+  "stage": "targeted_local_repair_affected_verification",
+  "expected": "Core session binding before physical admission; actual U26 invocation on normal/stream/U14 next turn",
+  "actual": "U02 original check changed FAIL to PASS on actual U01; unchanged U02 consumer, U01 adapter/chat/dispatch checks pass; 5 repair checks passed and full U14 Core check passed in targeted recheck; transient timeout records preserved",
+  "evidence": [
+    "source-manifest.json",
+    "verification.json",
+    "u14-core-initial-failure.json",
+    "u14-core-recheck-timeout.json",
+    "u14-core-diagnostic.json",
+    "native-outbound-fixture.json",
+    "u14-core-outbound-fixture.json"
+  ],
+  "suspected_class": null,
+  "reproducibility": "bounded affected commands and exits in U01-repair-attempt2.md; no patch overlay",
+  "downstream_impact": [
+    "I0 trusted service binding",
+    "U02 membership admission",
+    "U14 host request port",
+    "U26 preparation"
+  ],
+  "stop_requested_at_final_check": false,
+  "independent_review": "NOT_RUN C0-owned",
+  "git_upload": "NOT_RUN per user instruction",
+  "live_acceptance": "NOT_RUN",
+  "production": "NOT_RUN"
+}

@@ -1,0 +1,101 @@
+{
+  "source_report": "/home/mimi/Documents/Codex/ui26/I0/tests/features/i0_ci_closure/i0-attempt21-REPORT.md",
+  "report_sha256": "d8496273005cf407e86e48bbba287b685b7defd31c3c3f69e659566f98d529cb",
+  "original_commands": [
+    {
+      "name": "required",
+      "argv": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        ".github/scripts/run_required_tests.py"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/I0/.local/backend",
+      "environment": {
+        "PATH": "/private/tmp/ui26-i0-a5-runtime/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        "HOME": "/private/tmp/ui26-i0-attempt21/home",
+        "TMPDIR": "/private/tmp/ui26-i0-attempt21",
+        "LANG": "en_US.UTF-8",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": "/home/mimi/Documents/Codex/ui26/I0/.local/backend:/home/mimi/Documents/Codex/ui26/I0/.local/backend/core",
+        "UI26_LAB_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+        "UI26_U13_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+        "UI26_I0_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+        "NO_PROXY": "127.0.0.1,localhost",
+        "HERMES_TELEMETRY_ENABLED": "false",
+        "PIP_NO_INDEX": "1",
+        "GIT_TERMINAL_PROMPT": "0"
+      },
+      "exit": 1,
+      "log": "tests/features/i0_ci_closure/i0-attempt21-logs/required.log",
+      "log_sha256": "c3cea15bd2f3e8b3403ee9bc4f7cb70f269be3d9a324e4f2ecd57ab2e660e680"
+    },
+    {
+      "name": "environment-affected-required",
+      "argv": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        ".github/scripts/run_required_tests.py",
+        "adapters/link_intake/tests/test_auxiliary_capture.py",
+        "adapters/link_intake/tests/test_av_review_regressions.py",
+        "adapters/link_intake/tests/test_x_acquisition.py",
+        "adapters/link_intake/tests/test_x_content.py",
+        "adapters/p34_host/tests/test_actual_socket.py",
+        "adapters/p34_host/tests/test_archive_item.py",
+        "adapters/p34_host/tests/test_g2_identity_boundary.py",
+        "adapters/secretary_school/tests/test_core_wiring.py",
+        "adapters/secretary_school/tests/test_reader.py",
+        "adapters/secretary_school/tests/test_runtime.py",
+        "adapters/secretary_school/tests/test_student_host_assembly.py",
+        "adapters/tests/test_delivery_callers.py",
+        "adapters/tests/test_delivery_callers_real_authority.py",
+        "adapters/tests/test_e2e_core.py",
+        "adapters/tests/test_link12_ai_rich_host.py",
+        "adapters/tests/test_link12_article_runtime.py",
+        "adapters/tests/test_link12_av_host.py",
+        "adapters/tests/test_link12_chatgpt.py",
+        "adapters/tests/test_link12_content_intake.py",
+        "adapters/tests/test_link12_douyin_host.py",
+        "adapters/tests/test_link12_fallback_review.py",
+        "adapters/tests/test_link12_fxembed_host.py",
+        "adapters/tests/test_link12_media_integration.py",
+        "adapters/tests/test_link12_required_discovery.py",
+        "adapters/tests/test_link12_social_host.py",
+        "adapters/tests/test_link12_social_review.py",
+        "adapters/tests/test_link_intake_facade.py",
+        "adapters/tests/test_spool.py",
+        "adapters/tests/test_spool_node_interop.py",
+        "core/tests/test_student_deadline_wiring.py"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/I0/.local/backend",
+      "environment": {
+        "PATH": "/private/tmp/ui26-i0-a5-runtime/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        "HOME": "/private/tmp/ui26-i0-attempt21/home",
+        "TMPDIR": "/private/tmp/ui26-i0-attempt21",
+        "LANG": "en_US.UTF-8",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": "/home/mimi/Documents/Codex/ui26/I0/.local/backend:/home/mimi/Documents/Codex/ui26/I0/.local/backend/core",
+        "UI26_LAB_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+        "UI26_U13_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+        "UI26_I0_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+        "NO_PROXY": "127.0.0.1,localhost",
+        "HERMES_TELEMETRY_ENABLED": "false",
+        "PIP_NO_INDEX": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+        "npm_config_update_notifier": "false",
+        "npm_config_offline": "true"
+      },
+      "exit": 1,
+      "log": "tests/features/i0_ci_closure/i0-attempt21-logs/environment-affected-required.log",
+      "log_sha256": "e57ddedbb7a5b7ed89aa24198f5919d0dcc205cd1afe41a98996a20986c03bf2"
+    }
+  ],
+  "original_error": "FileNotFoundError: sent/*.receipt.json absent in both exact G2 cases",
+  "original_log_lines": {
+    "required": [
+      3317,
+      3349
+    ],
+    "environment_affected_required": [
+      253,
+      285
+    ]
+  }
+}

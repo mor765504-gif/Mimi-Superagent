@@ -1,0 +1,115 @@
+{
+  "commands": [
+    {
+      "case": "synthetic-01",
+      "cwd": "U08",
+      "argv": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "tests/features/preferences/c0_native_host/verify_loopback.py",
+        "--backend-root",
+        "../I0/.local/backend",
+        "--native-root",
+        "../I0/.local/i0-attempt6/native-original",
+        "--native-archive",
+        "../I0/.local/i0-attempt6/hermes-c07501.tar.gz",
+        "--private-source",
+        "../I0/.local/capture-producer-ref",
+        "--python",
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "--case",
+        "synthetic-01",
+        "--correction",
+        "initial-genuine-factory-loopback"
+      ],
+      "driver_exit": 1,
+      "probe_exit": 1,
+      "credential_transport": "synthetic JSON via inherited pipe FD, never argv/config",
+      "result": "synthetic-01-result.json",
+      "manifest": "synthetic-01-manifest.json"
+    },
+    {
+      "case": "synthetic-02",
+      "cwd": "U08",
+      "argv": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "tests/features/preferences/c0_native_host/verify_loopback.py",
+        "--backend-root",
+        "../I0/.local/backend",
+        "--native-root",
+        "../I0/.local/i0-attempt6/native-original",
+        "--native-archive",
+        "../I0/.local/i0-attempt6/hermes-c07501.tar.gz",
+        "--private-source",
+        "../I0/.local/capture-producer-ref",
+        "--python",
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "--case",
+        "synthetic-02",
+        "--correction",
+        "auxiliary.title_generation-native-config-path-and-video_identity.bvid"
+      ],
+      "driver_exit": 0,
+      "probe_exit": 0,
+      "credential_transport": "synthetic JSON via inherited pipe FD, never argv/config",
+      "result": "synthetic-02-result.json",
+      "manifest": "synthetic-02-manifest.json"
+    },
+    {
+      "case": "synthetic-guards-01",
+      "purpose_or_correction": "purposeful negative cases after full probe passed; first streaming fixture failed",
+      "launcher": "clean Python subprocess.run(argv, env=environment, stdin=DEVNULL)",
+      "argv": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-s",
+        "/home/mimi/Documents/Codex/ui26/U08/tests/features/preferences/c0_native_host/verify_guards.py",
+        "--backend-root",
+        "/home/mimi/Documents/Codex/ui26/U08/tests/features/preferences/c0_native_host/.private/synthetic-02/backend",
+        "--native-root",
+        "/home/mimi/Documents/Codex/ui26/I0/.local/i0-attempt6/native-original",
+        "--private-source",
+        "/home/mimi/Documents/Codex/ui26/I0/.local/capture-producer-ref",
+        "--case",
+        "synthetic-guards-01"
+      ],
+      "environment": {
+        "PATH": "/usr/bin:/bin",
+        "LANG": "en_US.UTF-8",
+        "HOME": "/home/mimi/Documents/Codex/ui26/U08/tests/features/preferences/c0_native_host/.private/synthetic-guards-01/home",
+        "HERMES_HOME": "/home/mimi/Documents/Codex/ui26/U08/tests/features/preferences/c0_native_host/.private/synthetic-guards-01/hermes",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONNOUSERSITE": "1"
+      },
+      "driver_exit": 1,
+      "result": "synthetic-guards-01-result.json"
+    },
+    {
+      "case": "synthetic-guards-02",
+      "purpose_or_correction": "corrected supplemental fixture to emit SSE for stream requests",
+      "launcher": "clean Python subprocess.run(argv, env=environment, stdin=DEVNULL)",
+      "argv": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-s",
+        "/home/mimi/Documents/Codex/ui26/U08/tests/features/preferences/c0_native_host/verify_guards.py",
+        "--backend-root",
+        "/home/mimi/Documents/Codex/ui26/U08/tests/features/preferences/c0_native_host/.private/synthetic-02/backend",
+        "--native-root",
+        "/home/mimi/Documents/Codex/ui26/I0/.local/i0-attempt6/native-original",
+        "--private-source",
+        "/home/mimi/Documents/Codex/ui26/I0/.local/capture-producer-ref",
+        "--case",
+        "synthetic-guards-02"
+      ],
+      "environment": {
+        "PATH": "/usr/bin:/bin",
+        "LANG": "en_US.UTF-8",
+        "HOME": "/home/mimi/Documents/Codex/ui26/U08/tests/features/preferences/c0_native_host/.private/synthetic-guards-02/home",
+        "HERMES_HOME": "/home/mimi/Documents/Codex/ui26/U08/tests/features/preferences/c0_native_host/.private/synthetic-guards-02/hermes",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONNOUSERSITE": "1"
+      },
+      "driver_exit": 0,
+      "result": "synthetic-guards-02-result.json"
+    }
+  ],
+  "postrun_core_readback_exit": 0
+}

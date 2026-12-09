@@ -1,0 +1,13 @@
+{
+  "web/features/preferences/feature.js": "69ecf47043fe420ca7d6ca1f5a6f12a139e07506ae8044d28f39291aba8d9e0a",
+  "server/features/preferences/feature.py": "4124146ef2c4516a546456b657dbf26eaa7eb6920c18b5b05ba2963bdb9e3be3",
+  "server/features/preferences/core_client.py": "fc75f2a3989b40f9ab9150158ffea3442dbfd571ba184d64c95d03446387d5e6",
+  ".local/backend/core/assisthub_core/preferences.py": "079aed99b517fa13edca7e6d66ad467dd59090890e0ebd4fe8cd5f98f170a234",
+  ".local/backend/core/assisthub_core/ui26_schema_preferences.sql": "14f6d3b9edb72e346337f2bc6d7dd2b41907664360c9d943ffcfd48f0abebfed",
+  ".local/backend/deploy/mimi-bili/bili_api.py": "5552c3a19ca8e65114497efadc7ef6b0a13b558e5b2a42633d2515a33f878fcc",
+  ".local/backend/deploy/mimi-bili/ui26_preferences.py": "2de5a7c8d5a86fedc7848a0626c0befef07289d8f2029cf2f7652acec8e2a70b",
+  ".local/backend/deploy/mimi-bili/bili_job.py": "d4aaad5ffa00184b104b92c948ff714a52bf74e017cad52298fc96cb2e31f281",
+  ".local/backend/deploy/hermes/ui26_proactive.py": "6271cc5eece05ea75d174dc337d328573044848d495cdd8e52151c74c5628970",
+  ".local/backend/core/tests/test_ui26_preferences.py": "b7a8ef96a2df753fa46377e088acebec063a09d0cda5360fee4301f7ea89189d",
+  ".local/backend/tests/ui26/preferences/test_consumers.py": "77b8da0ee563fc1abc307b54057b374e0d6cbb77feefd1236add176cef054e87"
+}

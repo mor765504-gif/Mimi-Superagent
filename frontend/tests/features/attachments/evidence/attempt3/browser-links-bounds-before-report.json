@@ -1,0 +1,65 @@
+{
+  "status": "FAIL",
+  "checks": [
+    {
+      "name": "actual I0 shell mounts U09 and base-context exported API resolves",
+      "status": "PASS"
+    }
+  ],
+  "observations": [
+    {
+      "operation": "apply",
+      "controls": [
+        {
+          "act": "attachment-link-apply",
+          "session": "session-a",
+          "snapshot": "si_958a6a91f8589804",
+          "hash": "sha256:1cd0c33a05a6cbee15d53800ee082515de664ee62b5c4d2768dbe6f14536f3d9"
+        },
+        {
+          "act": "attachment-link-dismiss",
+          "session": "session-a",
+          "snapshot": "si_958a6a91f8589804",
+          "hash": "sha256:1cd0c33a05a6cbee15d53800ee082515de664ee62b5c4d2768dbe6f14536f3d9"
+        }
+      ],
+      "bounds": [
+        {
+          "action": "attachment-link-apply",
+          "top": 3776.600341796875,
+          "bottom": 3820.600341796875,
+          "left": 16,
+          "right": 1560.265625,
+          "visible": false
+        },
+        {
+          "action": "attachment-link-dismiss",
+          "top": 3820.600341796875,
+          "bottom": 3864.600341796875,
+          "left": 16,
+          "right": 1560.265625,
+          "visible": false
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "url": "http://127.0.0.1:18390/api/features/attachments/links/create",
+      "body": {
+        "session_id": "session-a",
+        "text": "https://chatgpt.com/share/68d1c492-1540-8006-aa29-ee2e0a831385",
+        "requested_outputs": []
+      }
+    }
+  ],
+  "network": [
+    {
+      "url": "http://127.0.0.1:18390/api/features/attachments/links/create",
+      "status": 200,
+      "requestId": "69191.27"
+    }
+  ],
+  "exceptions": [],
+  "error": "AssertionError [ERR_ASSERTION]: snapshot controls must fit the viewport: [{\"action\":\"attachment-link-apply\",\"top\":3776.600341796875,\"bottom\":3820.600341796875,\"left\":16,\"right\":1560.265625,\"visible\":false},{\"action\":\"attachment-link-dismiss\",\"top\":3820.600341796875,\"bottom\":3864.600341796875,\"left\":16,\"right\":1560.265625,\"visible\":false}]\n    at file:///home/mimi/Documents/Codex/ui26/U09/tests/features/attachments/browser-links-check.mjs:126:10"
+}

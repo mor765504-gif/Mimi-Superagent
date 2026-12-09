@@ -1,0 +1,204 @@
+{
+  "platform": "macOS-15.3.1-arm64-arm-64bit",
+  "python": "3.11.16 (main, Sep  1 2026, 14:08:22) [Clang 22.1.3 ]",
+  "fixed_combined_heads": {
+    "ui": "0c7fcbe05e6fb4e14ee777009762355f338faf02",
+    "backend": "69edf9acf227a06d71524c08fd9bda4fc797f785"
+  },
+  "source_merge_baselines": {
+    "ui": "9f2cf3c557120845dfb63f5417c866c744c520a3",
+    "backend": "6f143bb16ac6865a4e261a20edd49982d9d282e2"
+  },
+  "recipe": {
+    "path": ".local/i0-attempt21/run.py",
+    "sha256": "6cb1c0682439ffb1de4c2d922e05a53a898e3e40bafbb3ed0c80442b254196fe"
+  },
+  "original_logs": {
+    "tests/features/i0_ci_closure/i0-attempt21-logs/required.log": "c3cea15bd2f3e8b3403ee9bc4f7cb70f269be3d9a324e4f2ecd57ab2e660e680",
+    "tests/features/i0_ci_closure/i0-attempt21-logs/affected-migrations-and-core-env.log": "b3042239557f29015d8e2386fea35483deb484316211a781028b478a392bb85c"
+  },
+  "runs": [
+    {
+      "name": "red",
+      "argv": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "-v",
+        "core.tests.test_subscriptions.SubscriptionMigrations.test_v8_upgrade_preserves_all_table_definitions_and_rows"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/I0/.local/backend",
+      "environment": {
+        "PATH": "/private/tmp/ui26-i0-a5-runtime/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        "HOME": "/private/tmp/ui26-i0-attempt21/home",
+        "TMPDIR": "/private/tmp/ui26-i0-attempt21",
+        "LANG": "en_US.UTF-8",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": "/home/mimi/Documents/Codex/ui26/I0/.local/backend:/home/mimi/Documents/Codex/ui26/I0/.local/backend/core",
+        "UI26_LAB_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+        "UI26_U13_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+        "UI26_I0_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+        "NO_PROXY": "127.0.0.1,localhost",
+        "HERMES_TELEMETRY_ENABLED": "false",
+        "PIP_NO_INDEX": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+        "npm_config_update_notifier": "false",
+        "npm_config_offline": "true"
+      },
+      "exit": 1,
+      "seconds": 0.186,
+      "source_sha256": "2a1a645a79376e763d37dfcdbbeb1cb3b6fd3934210e778fd08b606096f36767",
+      "helper_sha256": "dc66a58b7d5e9b3d79c2047406a18bed926fec7ad70c38ed9ccab550925a7a6c",
+      "log": "tests/features/i0_ci_closure/i0-attempt22-logs/red.log",
+      "log_sha256": "a260061f40024d52a921516b6813b5392ad30acd0ddc9780d1f320da016c9bee",
+      "stop_requested_after": false
+    },
+    {
+      "name": "affected",
+      "argv": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        ".github/scripts/run_required_tests.py",
+        "core/tests/test_integration_migrations.py",
+        "core/tests/test_subscriptions.py",
+        "core/tests/test_subscription_host.py",
+        "core/tests/test_subscription_interfaces.py",
+        "core/tests/test_subscription_reminders.py",
+        "core/tests/test_subscription_trust.py"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/I0/.local/backend",
+      "environment": {
+        "PATH": "/private/tmp/ui26-i0-a5-runtime/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        "HOME": "/private/tmp/ui26-i0-attempt21/home",
+        "TMPDIR": "/private/tmp/ui26-i0-attempt21",
+        "LANG": "en_US.UTF-8",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": "/home/mimi/Documents/Codex/ui26/I0/.local/backend:/home/mimi/Documents/Codex/ui26/I0/.local/backend/core",
+        "UI26_LAB_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+        "UI26_U13_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+        "UI26_I0_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+        "NO_PROXY": "127.0.0.1,localhost",
+        "HERMES_TELEMETRY_ENABLED": "false",
+        "PIP_NO_INDEX": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+        "npm_config_update_notifier": "false",
+        "npm_config_offline": "true"
+      },
+      "exit": 0,
+      "seconds": 3.796,
+      "source_sha256": "ec8348f3a7a8a8ca2ebff75c7a6169104926b05715fb590a9472778843011d05",
+      "helper_sha256": "dc66a58b7d5e9b3d79c2047406a18bed926fec7ad70c38ed9ccab550925a7a6c",
+      "log": "tests/features/i0_ci_closure/i0-attempt22-logs/affected.log",
+      "log_sha256": "b5499ee3a0d1a9a116d6b0f295b3c101f992399d66f8ea7444a23876ee356c08",
+      "stop_requested_after": false
+    }
+  ],
+  "fixture_hashes": {
+    "committed_sha256": "2a1a645a79376e763d37dfcdbbeb1cb3b6fd3934210e778fd08b606096f36767",
+    "working_sha256": "ec8348f3a7a8a8ca2ebff75c7a6169104926b05715fb590a9472778843011d05"
+  },
+  "shared_helper_hashes": {
+    "committed_sha256": "dc66a58b7d5e9b3d79c2047406a18bed926fec7ad70c38ed9ccab550925a7a6c",
+    "working_sha256": "dc66a58b7d5e9b3d79c2047406a18bed926fec7ad70c38ed9ccab550925a7a6c"
+  },
+  "verification_commands": [
+    {
+      "argv": [
+        "git",
+        "rev-parse",
+        "HEAD"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/I0",
+      "exit": 0,
+      "output": "0c7fcbe05e6fb4e14ee777009762355f338faf02\n"
+    },
+    {
+      "argv": [
+        "git",
+        "rev-parse",
+        "HEAD"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/I0/.local/backend",
+      "exit": 0,
+      "output": "69edf9acf227a06d71524c08fd9bda4fc797f785\n"
+    },
+    {
+      "argv": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/I0",
+      "exit": 0,
+      "output": ""
+    },
+    {
+      "argv": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/I0/.local/backend",
+      "exit": 0,
+      "output": ""
+    },
+    {
+      "argv": [
+        "git",
+        "diff",
+        "--name-only"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/I0/.local/backend",
+      "exit": 0,
+      "output": "core/tests/test_subscriptions.py\n"
+    },
+    {
+      "argv": [
+        "git",
+        "diff",
+        "--",
+        "core/tests/test_subscriptions.py"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/I0/.local/backend",
+      "exit": 0,
+      "output": "diff --git a/core/tests/test_subscriptions.py b/core/tests/test_subscriptions.py\nindex 32d0d80cf..9a8bb5627 100644\n--- a/core/tests/test_subscriptions.py\n+++ b/core/tests/test_subscriptions.py\n@@ -199,6 +199,9 @@ class SubscriptionMigrations(unittest.TestCase):\n                     self.assertEqual(st.conn.execute('SELECT sql FROM sqlite_master WHERE name=?', (table,)).fetchone()[0], sql)\n                 for table, rows in before.items():\n                     expected = [tuple(r) + ('legacy', 'shared') for r in rows] if table in CONTEXT_V17_SQL else rows\n+                    if table == 'context_events':\n+                        # v20 leaves legacy events without an original request digest.\n+                        expected = [tuple(r) + (None,) for r in expected]\n                     self.assertEqual([tuple(r) for r in st.conn.execute('SELECT * FROM \"'+table+'\"')], expected)\n                 self.assertEqual(st.conn.execute('PRAGMA foreign_key_check').fetchall(), [])\n                 self.assertEqual(st.conn.execute('PRAGMA integrity_check').fetchone()[0], 'ok')\n"
+    },
+    {
+      "argv": [
+        "git",
+        "show",
+        "HEAD:core/tests/test_subscriptions.py"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/I0/.local/backend",
+      "exit": 0,
+      "output_sha256": "2a1a645a79376e763d37dfcdbbeb1cb3b6fd3934210e778fd08b606096f36767"
+    },
+    {
+      "argv": [
+        "git",
+        "show",
+        "HEAD:core/tests/test_integration_migrations.py"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/I0/.local/backend",
+      "exit": 0,
+      "output_sha256": "dc66a58b7d5e9b3d79c2047406a18bed926fec7ad70c38ed9ccab550925a7a6c"
+    }
+  ],
+  "static_compile": {
+    "path": "tests/features/i0_ci_closure/i0-attempt22-run.py",
+    "result": "PASS",
+    "bytecode_written": false,
+    "sha256": "d318f6a6454d34f518e6c98a54b23d41cc9c609d202ce1d206545207ec591c14"
+  },
+  "affected_counts": {
+    "collected": 51,
+    "passed": 51,
+    "skipped": 0,
+    "failed": 0
+  },
+  "required_runner_child_environment_overlay": {
+    "PYTHONPATH": "/home/mimi/Documents/Codex/ui26/I0/.local/backend:/home/mimi/Documents/Codex/ui26/I0/.local/backend/core",
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "LINK12_NATIVE_CORE": "1"
+  },
+  "final_stop_requested": false
+}

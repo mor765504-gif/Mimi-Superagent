@@ -1,0 +1,1815 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "width_mode": "default",
+    "summary": {
+      "content": "合成数据：11项结果演示"
+    },
+    "style": {
+      "color": {
+        "cus-group": {
+          "light_mode": "rgba(120,120,128,0.08)",
+          "dark_mode": "rgba(118,118,128,0.18)"
+        },
+        "cus-text-2": {
+          "light_mode": "rgba(60,60,67,0.62)",
+          "dark_mode": "rgba(235,235,245,0.60)"
+        },
+        "cus-text-3": {
+          "light_mode": "rgba(60,60,67,0.42)",
+          "dark_mode": "rgba(235,235,245,0.36)"
+        },
+        "cus-ok-fg": {
+          "light_mode": "#248A3D",
+          "dark_mode": "#30D158"
+        },
+        "cus-ok-bg": {
+          "light_mode": "rgba(52,199,89,0.16)",
+          "dark_mode": "rgba(48,209,88,0.18)"
+        },
+        "cus-maybe-fg": {
+          "light_mode": "#B25000",
+          "dark_mode": "#FFB340"
+        },
+        "cus-maybe-bg": {
+          "light_mode": "rgba(255,149,0,0.18)",
+          "dark_mode": "rgba(255,159,10,0.20)"
+        },
+        "cus-todo-fg": {
+          "light_mode": "rgba(60,60,67,0.62)",
+          "dark_mode": "rgba(235,235,245,0.60)"
+        },
+        "cus-todo-bg": {
+          "light_mode": "rgba(120,120,128,0.14)",
+          "dark_mode": "rgba(118,118,128,0.28)"
+        },
+        "cus-bad-fg": {
+          "light_mode": "#D70015",
+          "dark_mode": "#FF6961"
+        },
+        "cus-bad-bg": {
+          "light_mode": "rgba(255,59,48,0.14)",
+          "dark_mode": "rgba(255,69,58,0.20)"
+        },
+        "cus-info-fg": {
+          "light_mode": "#0062CC",
+          "dark_mode": "#64B5FF"
+        },
+        "cus-info-bg": {
+          "light_mode": "rgba(0,122,255,0.12)",
+          "dark_mode": "rgba(10,132,255,0.22)"
+        },
+        "cus-btn": {
+          "light_mode": "#1C1C1E",
+          "dark_mode": "#F2F2F7"
+        },
+        "cus-btn-text": {
+          "light_mode": "#FFFFFF",
+          "dark_mode": "#1C1C1E"
+        },
+        "cus-tile-teal": {
+          "light_mode": "#30B0C7",
+          "dark_mode": "#40C8E0"
+        },
+        "cus-tile-indigo": {
+          "light_mode": "#5856D6",
+          "dark_mode": "#5E5CE6"
+        },
+        "cus-tile-orange": {
+          "light_mode": "#FF9500",
+          "dark_mode": "#FF9F0A"
+        },
+        "cus-tile-pink": {
+          "light_mode": "#FF2D55",
+          "dark_mode": "#FF375F"
+        },
+        "cus-tile-green": {
+          "light_mode": "#34C759",
+          "dark_mode": "#30D158"
+        },
+        "cus-tile-blue": {
+          "light_mode": "#007AFF",
+          "dark_mode": "#0A84FF"
+        },
+        "cus-tile-purple": {
+          "light_mode": "#AF52DE",
+          "dark_mode": "#BF5AF2"
+        },
+        "cus-tile-graphite": {
+          "light_mode": "#8E8E93",
+          "dark_mode": "#98989D"
+        }
+      },
+      "text_size": {
+        "cus-title": {
+          "default": "heading-4",
+          "pc": "heading-4",
+          "mobile": "heading-3"
+        },
+        "cus-body": {
+          "default": "normal",
+          "pc": "normal",
+          "mobile": "normal"
+        },
+        "cus-sub": {
+          "default": "notation",
+          "pc": "notation",
+          "mobile": "notation"
+        },
+        "cus-tile": {
+          "default": "x-small",
+          "pc": "x-small",
+          "mobile": "x-small"
+        }
+      }
+    }
+  },
+  "body": {
+    "padding": "16px 14px 14px 14px",
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "**合成数据：11项结果演示**"
+      },
+      {
+        "tag": "interactive_container",
+        "direction": "horizontal",
+        "background_style": "default",
+        "corner_radius": "0px",
+        "padding": "8px 0px 14px 0px",
+        "width": "fill",
+        "height": "auto",
+        "horizontal_spacing": "8px",
+        "vertical_spacing": "8px",
+        "horizontal_align": "left",
+        "vertical_align": "center",
+        "elements": [
+          {
+            "tag": "interactive_container",
+            "direction": "vertical",
+            "background_style": "cus-group",
+            "corner_radius": "10px",
+            "padding": "2px 9px",
+            "width": "auto",
+            "height": "auto",
+            "horizontal_spacing": "0px",
+            "vertical_spacing": "0px",
+            "horizontal_align": "left",
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "markdown",
+                "content": "<font color='cus-text-2'>8 已确认</font>",
+                "text_size": "cus-sub",
+                "text_align": "left"
+              }
+            ],
+            "behaviors": []
+          },
+          {
+            "tag": "interactive_container",
+            "direction": "vertical",
+            "background_style": "cus-group",
+            "corner_radius": "10px",
+            "padding": "2px 9px",
+            "width": "auto",
+            "height": "auto",
+            "horizontal_spacing": "0px",
+            "vertical_spacing": "0px",
+            "horizontal_align": "left",
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "markdown",
+                "content": "<font color='cus-text-2'>1 八成</font>",
+                "text_size": "cus-sub",
+                "text_align": "left"
+              }
+            ],
+            "behaviors": []
+          },
+          {
+            "tag": "interactive_container",
+            "direction": "vertical",
+            "background_style": "cus-group",
+            "corner_radius": "10px",
+            "padding": "2px 9px",
+            "width": "auto",
+            "height": "auto",
+            "horizontal_spacing": "0px",
+            "vertical_spacing": "0px",
+            "horizontal_align": "left",
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "markdown",
+                "content": "<font color='cus-text-2'>2 待查</font>",
+                "text_size": "cus-sub",
+                "text_align": "left"
+              }
+            ],
+            "behaviors": []
+          }
+        ],
+        "behaviors": []
+      },
+      {
+        "tag": "div",
+        "width": "fill",
+        "text": {
+          "tag": "plain_text",
+          "content": "合成组甲 · 5项",
+          "text_size": "cus-sub",
+          "text_color": "cus-text-3",
+          "text_align": "left",
+          "lines": 1
+        }
+      },
+      {
+        "tag": "interactive_container",
+        "direction": "vertical",
+        "background_style": "cus-group",
+        "corner_radius": "12px",
+        "padding": "4px 12px",
+        "width": "fill",
+        "height": "auto",
+        "horizontal_spacing": "0px",
+        "vertical_spacing": "0px",
+        "horizontal_align": "left",
+        "vertical_align": "center",
+        "elements": [
+          {
+            "tag": "interactive_container",
+            "direction": "horizontal",
+            "background_style": "default",
+            "corner_radius": "0px",
+            "padding": "8px 0px",
+            "width": "fill",
+            "height": "auto",
+            "horizontal_spacing": "10px",
+            "vertical_spacing": "10px",
+            "horizontal_align": "left",
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "cus-tile-indigo",
+                "corner_radius": "7px",
+                "padding": "0px",
+                "width": "28px",
+                "height": "28px",
+                "horizontal_spacing": "0px",
+                "vertical_spacing": "0px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='white'>SYN</font>",
+                    "text_size": "cus-tile",
+                    "text_align": "center"
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "default",
+                "corner_radius": "0px",
+                "padding": "0px",
+                "width": "auto",
+                "height": "auto",
+                "horizontal_spacing": "2px",
+                "vertical_spacing": "2px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "div",
+                    "width": "fill",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "合成条目 1",
+                      "text_size": "cus-body",
+                      "text_color": "default",
+                      "text_align": "left",
+                      "lines": 1
+                    }
+                  },
+                  {
+                    "tag": "div",
+                    "width": "fill",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "合成编号 · 非真实课程",
+                      "text_size": "cus-sub",
+                      "text_color": "cus-text-2",
+                      "text_align": "left",
+                      "lines": 1
+                    }
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "cus-maybe-bg",
+                "corner_radius": "10px",
+                "padding": "2px 9px",
+                "width": "auto",
+                "height": "auto",
+                "horizontal_spacing": "0px",
+                "vertical_spacing": "0px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='cus-maybe-fg'>八成</font>",
+                    "text_size": "cus-sub",
+                    "text_align": "left"
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "div",
+                "width": "auto",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "",
+                  "text_size": "cus-sub",
+                  "text_color": "cus-text-3",
+                  "text_align": "left",
+                  "lines": 1
+                },
+                "icon": {
+                  "tag": "standard_icon",
+                  "token": "right_outlined",
+                  "color": "cus-text-3"
+                }
+              }
+            ],
+            "behaviors": [
+              {
+                "type": "open_url",
+                "default_url": "https://example.org/synthetic/source-1"
+              }
+            ],
+            "hover_tips": {
+              "tag": "plain_text",
+              "content": "打开来源"
+            }
+          },
+          {
+            "tag": "hr",
+            "margin": "0px 0px 0px 38px"
+          },
+          {
+            "tag": "interactive_container",
+            "direction": "horizontal",
+            "background_style": "default",
+            "corner_radius": "0px",
+            "padding": "8px 0px",
+            "width": "fill",
+            "height": "auto",
+            "horizontal_spacing": "10px",
+            "vertical_spacing": "10px",
+            "horizontal_align": "left",
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "cus-tile-indigo",
+                "corner_radius": "7px",
+                "padding": "0px",
+                "width": "28px",
+                "height": "28px",
+                "horizontal_spacing": "0px",
+                "vertical_spacing": "0px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='white'>SYN</font>",
+                    "text_size": "cus-tile",
+                    "text_align": "center"
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "default",
+                "corner_radius": "0px",
+                "padding": "0px",
+                "width": "auto",
+                "height": "auto",
+                "horizontal_spacing": "2px",
+                "vertical_spacing": "2px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "div",
+                    "width": "fill",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "合成条目 2",
+                      "text_size": "cus-body",
+                      "text_color": "default",
+                      "text_align": "left",
+                      "lines": 1
+                    }
+                  },
+                  {
+                    "tag": "div",
+                    "width": "fill",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "合成编号 · 非真实课程",
+                      "text_size": "cus-sub",
+                      "text_color": "cus-text-2",
+                      "text_align": "left",
+                      "lines": 1
+                    }
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "cus-ok-bg",
+                "corner_radius": "10px",
+                "padding": "2px 9px",
+                "width": "auto",
+                "height": "auto",
+                "horizontal_spacing": "0px",
+                "vertical_spacing": "0px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='cus-ok-fg'>已确认</font>",
+                    "text_size": "cus-sub",
+                    "text_align": "left"
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "div",
+                "width": "auto",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "",
+                  "text_size": "cus-sub",
+                  "text_color": "cus-text-3",
+                  "text_align": "left",
+                  "lines": 1
+                },
+                "icon": {
+                  "tag": "standard_icon",
+                  "token": "right_outlined",
+                  "color": "cus-text-3"
+                }
+              }
+            ],
+            "behaviors": [
+              {
+                "type": "open_url",
+                "default_url": "https://example.org/synthetic/source-2"
+              }
+            ],
+            "hover_tips": {
+              "tag": "plain_text",
+              "content": "打开来源"
+            }
+          },
+          {
+            "tag": "hr",
+            "margin": "0px 0px 0px 38px"
+          },
+          {
+            "tag": "interactive_container",
+            "direction": "horizontal",
+            "background_style": "default",
+            "corner_radius": "0px",
+            "padding": "8px 0px",
+            "width": "fill",
+            "height": "auto",
+            "horizontal_spacing": "10px",
+            "vertical_spacing": "10px",
+            "horizontal_align": "left",
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "cus-tile-indigo",
+                "corner_radius": "7px",
+                "padding": "0px",
+                "width": "28px",
+                "height": "28px",
+                "horizontal_spacing": "0px",
+                "vertical_spacing": "0px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='white'>SYN</font>",
+                    "text_size": "cus-tile",
+                    "text_align": "center"
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "default",
+                "corner_radius": "0px",
+                "padding": "0px",
+                "width": "auto",
+                "height": "auto",
+                "horizontal_spacing": "2px",
+                "vertical_spacing": "2px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "div",
+                    "width": "fill",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "合成条目 3",
+                      "text_size": "cus-body",
+                      "text_color": "default",
+                      "text_align": "left",
+                      "lines": 1
+                    }
+                  },
+                  {
+                    "tag": "div",
+                    "width": "fill",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "合成编号 · 非真实课程",
+                      "text_size": "cus-sub",
+                      "text_color": "cus-text-2",
+                      "text_align": "left",
+                      "lines": 1
+                    }
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "cus-ok-bg",
+                "corner_radius": "10px",
+                "padding": "2px 9px",
+                "width": "auto",
+                "height": "auto",
+                "horizontal_spacing": "0px",
+                "vertical_spacing": "0px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='cus-ok-fg'>已确认</font>",
+                    "text_size": "cus-sub",
+                    "text_align": "left"
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "div",
+                "width": "auto",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "",
+                  "text_size": "cus-sub",
+                  "text_color": "cus-text-3",
+                  "text_align": "left",
+                  "lines": 1
+                },
+                "icon": {
+                  "tag": "standard_icon",
+                  "token": "right_outlined",
+                  "color": "cus-text-3"
+                }
+              }
+            ],
+            "behaviors": [
+              {
+                "type": "open_url",
+                "default_url": "https://example.org/synthetic/source-3"
+              }
+            ],
+            "hover_tips": {
+              "tag": "plain_text",
+              "content": "打开来源"
+            }
+          },
+          {
+            "tag": "hr",
+            "margin": "0px 0px 0px 38px"
+          },
+          {
+            "tag": "interactive_container",
+            "direction": "horizontal",
+            "background_style": "default",
+            "corner_radius": "0px",
+            "padding": "8px 0px",
+            "width": "fill",
+            "height": "auto",
+            "horizontal_spacing": "10px",
+            "vertical_spacing": "10px",
+            "horizontal_align": "left",
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "cus-tile-indigo",
+                "corner_radius": "7px",
+                "padding": "0px",
+                "width": "28px",
+                "height": "28px",
+                "horizontal_spacing": "0px",
+                "vertical_spacing": "0px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='white'>SYN</font>",
+                    "text_size": "cus-tile",
+                    "text_align": "center"
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "default",
+                "corner_radius": "0px",
+                "padding": "0px",
+                "width": "auto",
+                "height": "auto",
+                "horizontal_spacing": "2px",
+                "vertical_spacing": "2px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "div",
+                    "width": "fill",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "合成条目 4",
+                      "text_size": "cus-body",
+                      "text_color": "default",
+                      "text_align": "left",
+                      "lines": 1
+                    }
+                  },
+                  {
+                    "tag": "div",
+                    "width": "fill",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "合成编号 · 非真实课程",
+                      "text_size": "cus-sub",
+                      "text_color": "cus-text-2",
+                      "text_align": "left",
+                      "lines": 1
+                    }
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "cus-ok-bg",
+                "corner_radius": "10px",
+                "padding": "2px 9px",
+                "width": "auto",
+                "height": "auto",
+                "horizontal_spacing": "0px",
+                "vertical_spacing": "0px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='cus-ok-fg'>已确认</font>",
+                    "text_size": "cus-sub",
+                    "text_align": "left"
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "div",
+                "width": "auto",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "",
+                  "text_size": "cus-sub",
+                  "text_color": "cus-text-3",
+                  "text_align": "left",
+                  "lines": 1
+                },
+                "icon": {
+                  "tag": "standard_icon",
+                  "token": "right_outlined",
+                  "color": "cus-text-3"
+                }
+              }
+            ],
+            "behaviors": [
+              {
+                "type": "open_url",
+                "default_url": "https://example.org/synthetic/source-4"
+              }
+            ],
+            "hover_tips": {
+              "tag": "plain_text",
+              "content": "打开来源"
+            }
+          },
+          {
+            "tag": "hr",
+            "margin": "0px 0px 0px 38px"
+          },
+          {
+            "tag": "interactive_container",
+            "direction": "horizontal",
+            "background_style": "default",
+            "corner_radius": "0px",
+            "padding": "8px 0px",
+            "width": "fill",
+            "height": "auto",
+            "horizontal_spacing": "10px",
+            "vertical_spacing": "10px",
+            "horizontal_align": "left",
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "cus-tile-indigo",
+                "corner_radius": "7px",
+                "padding": "0px",
+                "width": "28px",
+                "height": "28px",
+                "horizontal_spacing": "0px",
+                "vertical_spacing": "0px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='white'>SYN</font>",
+                    "text_size": "cus-tile",
+                    "text_align": "center"
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "default",
+                "corner_radius": "0px",
+                "padding": "0px",
+                "width": "auto",
+                "height": "auto",
+                "horizontal_spacing": "2px",
+                "vertical_spacing": "2px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "div",
+                    "width": "fill",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "合成条目 5",
+                      "text_size": "cus-body",
+                      "text_color": "default",
+                      "text_align": "left",
+                      "lines": 1
+                    }
+                  },
+                  {
+                    "tag": "div",
+                    "width": "fill",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "合成编号 · 非真实课程",
+                      "text_size": "cus-sub",
+                      "text_color": "cus-text-2",
+                      "text_align": "left",
+                      "lines": 1
+                    }
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "cus-ok-bg",
+                "corner_radius": "10px",
+                "padding": "2px 9px",
+                "width": "auto",
+                "height": "auto",
+                "horizontal_spacing": "0px",
+                "vertical_spacing": "0px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='cus-ok-fg'>已确认</font>",
+                    "text_size": "cus-sub",
+                    "text_align": "left"
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "div",
+                "width": "auto",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "",
+                  "text_size": "cus-sub",
+                  "text_color": "cus-text-3",
+                  "text_align": "left",
+                  "lines": 1
+                },
+                "icon": {
+                  "tag": "standard_icon",
+                  "token": "right_outlined",
+                  "color": "cus-text-3"
+                }
+              }
+            ],
+            "behaviors": [
+              {
+                "type": "open_url",
+                "default_url": "https://example.org/synthetic/source-5"
+              }
+            ],
+            "hover_tips": {
+              "tag": "plain_text",
+              "content": "打开来源"
+            }
+          }
+        ],
+        "behaviors": []
+      },
+      {
+        "tag": "div",
+        "width": "fill",
+        "text": {
+          "tag": "plain_text",
+          "content": "合成组乙 · 4项",
+          "text_size": "cus-sub",
+          "text_color": "cus-text-3",
+          "text_align": "left",
+          "lines": 1
+        }
+      },
+      {
+        "tag": "interactive_container",
+        "direction": "vertical",
+        "background_style": "cus-group",
+        "corner_radius": "12px",
+        "padding": "4px 12px",
+        "width": "fill",
+        "height": "auto",
+        "horizontal_spacing": "0px",
+        "vertical_spacing": "0px",
+        "horizontal_align": "left",
+        "vertical_align": "center",
+        "elements": [
+          {
+            "tag": "interactive_container",
+            "direction": "horizontal",
+            "background_style": "default",
+            "corner_radius": "0px",
+            "padding": "8px 0px",
+            "width": "fill",
+            "height": "auto",
+            "horizontal_spacing": "10px",
+            "vertical_spacing": "10px",
+            "horizontal_align": "left",
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "cus-tile-indigo",
+                "corner_radius": "7px",
+                "padding": "0px",
+                "width": "28px",
+                "height": "28px",
+                "horizontal_spacing": "0px",
+                "vertical_spacing": "0px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='white'>SYN</font>",
+                    "text_size": "cus-tile",
+                    "text_align": "center"
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "default",
+                "corner_radius": "0px",
+                "padding": "0px",
+                "width": "auto",
+                "height": "auto",
+                "horizontal_spacing": "2px",
+                "vertical_spacing": "2px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "div",
+                    "width": "fill",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "合成条目 6",
+                      "text_size": "cus-body",
+                      "text_color": "default",
+                      "text_align": "left",
+                      "lines": 1
+                    }
+                  },
+                  {
+                    "tag": "div",
+                    "width": "fill",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "合成编号 · 非真实课程",
+                      "text_size": "cus-sub",
+                      "text_color": "cus-text-2",
+                      "text_align": "left",
+                      "lines": 1
+                    }
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "cus-ok-bg",
+                "corner_radius": "10px",
+                "padding": "2px 9px",
+                "width": "auto",
+                "height": "auto",
+                "horizontal_spacing": "0px",
+                "vertical_spacing": "0px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='cus-ok-fg'>已确认</font>",
+                    "text_size": "cus-sub",
+                    "text_align": "left"
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "div",
+                "width": "auto",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "",
+                  "text_size": "cus-sub",
+                  "text_color": "cus-text-3",
+                  "text_align": "left",
+                  "lines": 1
+                },
+                "icon": {
+                  "tag": "standard_icon",
+                  "token": "right_outlined",
+                  "color": "cus-text-3"
+                }
+              }
+            ],
+            "behaviors": [
+              {
+                "type": "open_url",
+                "default_url": "https://example.org/synthetic/source-6"
+              }
+            ],
+            "hover_tips": {
+              "tag": "plain_text",
+              "content": "打开来源"
+            }
+          },
+          {
+            "tag": "hr",
+            "margin": "0px 0px 0px 38px"
+          },
+          {
+            "tag": "interactive_container",
+            "direction": "horizontal",
+            "background_style": "default",
+            "corner_radius": "0px",
+            "padding": "8px 0px",
+            "width": "fill",
+            "height": "auto",
+            "horizontal_spacing": "10px",
+            "vertical_spacing": "10px",
+            "horizontal_align": "left",
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "cus-tile-indigo",
+                "corner_radius": "7px",
+                "padding": "0px",
+                "width": "28px",
+                "height": "28px",
+                "horizontal_spacing": "0px",
+                "vertical_spacing": "0px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='white'>SYN</font>",
+                    "text_size": "cus-tile",
+                    "text_align": "center"
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "default",
+                "corner_radius": "0px",
+                "padding": "0px",
+                "width": "auto",
+                "height": "auto",
+                "horizontal_spacing": "2px",
+                "vertical_spacing": "2px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "div",
+                    "width": "fill",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "合成条目 7",
+                      "text_size": "cus-body",
+                      "text_color": "default",
+                      "text_align": "left",
+                      "lines": 1
+                    }
+                  },
+                  {
+                    "tag": "div",
+                    "width": "fill",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "合成编号 · 非真实课程",
+                      "text_size": "cus-sub",
+                      "text_color": "cus-text-2",
+                      "text_align": "left",
+                      "lines": 1
+                    }
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "cus-ok-bg",
+                "corner_radius": "10px",
+                "padding": "2px 9px",
+                "width": "auto",
+                "height": "auto",
+                "horizontal_spacing": "0px",
+                "vertical_spacing": "0px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='cus-ok-fg'>已确认</font>",
+                    "text_size": "cus-sub",
+                    "text_align": "left"
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "div",
+                "width": "auto",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "",
+                  "text_size": "cus-sub",
+                  "text_color": "cus-text-3",
+                  "text_align": "left",
+                  "lines": 1
+                },
+                "icon": {
+                  "tag": "standard_icon",
+                  "token": "right_outlined",
+                  "color": "cus-text-3"
+                }
+              }
+            ],
+            "behaviors": [
+              {
+                "type": "open_url",
+                "default_url": "https://example.org/synthetic/source-7"
+              }
+            ],
+            "hover_tips": {
+              "tag": "plain_text",
+              "content": "打开来源"
+            }
+          },
+          {
+            "tag": "hr",
+            "margin": "0px 0px 0px 38px"
+          },
+          {
+            "tag": "interactive_container",
+            "direction": "horizontal",
+            "background_style": "default",
+            "corner_radius": "0px",
+            "padding": "8px 0px",
+            "width": "fill",
+            "height": "auto",
+            "horizontal_spacing": "10px",
+            "vertical_spacing": "10px",
+            "horizontal_align": "left",
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "cus-tile-indigo",
+                "corner_radius": "7px",
+                "padding": "0px",
+                "width": "28px",
+                "height": "28px",
+                "horizontal_spacing": "0px",
+                "vertical_spacing": "0px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='white'>SYN</font>",
+                    "text_size": "cus-tile",
+                    "text_align": "center"
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "default",
+                "corner_radius": "0px",
+                "padding": "0px",
+                "width": "auto",
+                "height": "auto",
+                "horizontal_spacing": "2px",
+                "vertical_spacing": "2px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "div",
+                    "width": "fill",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "合成条目 8",
+                      "text_size": "cus-body",
+                      "text_color": "default",
+                      "text_align": "left",
+                      "lines": 1
+                    }
+                  },
+                  {
+                    "tag": "div",
+                    "width": "fill",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "合成编号 · 非真实课程",
+                      "text_size": "cus-sub",
+                      "text_color": "cus-text-2",
+                      "text_align": "left",
+                      "lines": 1
+                    }
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "cus-ok-bg",
+                "corner_radius": "10px",
+                "padding": "2px 9px",
+                "width": "auto",
+                "height": "auto",
+                "horizontal_spacing": "0px",
+                "vertical_spacing": "0px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='cus-ok-fg'>已确认</font>",
+                    "text_size": "cus-sub",
+                    "text_align": "left"
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "div",
+                "width": "auto",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "",
+                  "text_size": "cus-sub",
+                  "text_color": "cus-text-3",
+                  "text_align": "left",
+                  "lines": 1
+                },
+                "icon": {
+                  "tag": "standard_icon",
+                  "token": "right_outlined",
+                  "color": "cus-text-3"
+                }
+              }
+            ],
+            "behaviors": [
+              {
+                "type": "open_url",
+                "default_url": "https://example.org/synthetic/source-8"
+              }
+            ],
+            "hover_tips": {
+              "tag": "plain_text",
+              "content": "打开来源"
+            }
+          },
+          {
+            "tag": "hr",
+            "margin": "0px 0px 0px 38px"
+          },
+          {
+            "tag": "interactive_container",
+            "direction": "horizontal",
+            "background_style": "default",
+            "corner_radius": "0px",
+            "padding": "8px 0px",
+            "width": "fill",
+            "height": "auto",
+            "horizontal_spacing": "10px",
+            "vertical_spacing": "10px",
+            "horizontal_align": "left",
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "cus-tile-indigo",
+                "corner_radius": "7px",
+                "padding": "0px",
+                "width": "28px",
+                "height": "28px",
+                "horizontal_spacing": "0px",
+                "vertical_spacing": "0px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='white'>SYN</font>",
+                    "text_size": "cus-tile",
+                    "text_align": "center"
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "default",
+                "corner_radius": "0px",
+                "padding": "0px",
+                "width": "auto",
+                "height": "auto",
+                "horizontal_spacing": "2px",
+                "vertical_spacing": "2px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "div",
+                    "width": "fill",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "合成条目 9",
+                      "text_size": "cus-body",
+                      "text_color": "default",
+                      "text_align": "left",
+                      "lines": 1
+                    }
+                  },
+                  {
+                    "tag": "div",
+                    "width": "fill",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "合成编号 · 非真实课程",
+                      "text_size": "cus-sub",
+                      "text_color": "cus-text-2",
+                      "text_align": "left",
+                      "lines": 1
+                    }
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "cus-ok-bg",
+                "corner_radius": "10px",
+                "padding": "2px 9px",
+                "width": "auto",
+                "height": "auto",
+                "horizontal_spacing": "0px",
+                "vertical_spacing": "0px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='cus-ok-fg'>已确认</font>",
+                    "text_size": "cus-sub",
+                    "text_align": "left"
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "div",
+                "width": "auto",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "",
+                  "text_size": "cus-sub",
+                  "text_color": "cus-text-3",
+                  "text_align": "left",
+                  "lines": 1
+                },
+                "icon": {
+                  "tag": "standard_icon",
+                  "token": "right_outlined",
+                  "color": "cus-text-3"
+                }
+              }
+            ],
+            "behaviors": [
+              {
+                "type": "open_url",
+                "default_url": "https://example.org/synthetic/source-9"
+              }
+            ],
+            "hover_tips": {
+              "tag": "plain_text",
+              "content": "打开来源"
+            }
+          }
+        ],
+        "behaviors": []
+      },
+      {
+        "tag": "div",
+        "width": "fill",
+        "text": {
+          "tag": "plain_text",
+          "content": "合成待查 · 2项",
+          "text_size": "cus-sub",
+          "text_color": "cus-text-3",
+          "text_align": "left",
+          "lines": 1
+        }
+      },
+      {
+        "tag": "interactive_container",
+        "direction": "vertical",
+        "background_style": "cus-group",
+        "corner_radius": "12px",
+        "padding": "4px 12px",
+        "width": "fill",
+        "height": "auto",
+        "horizontal_spacing": "0px",
+        "vertical_spacing": "0px",
+        "horizontal_align": "left",
+        "vertical_align": "center",
+        "elements": [
+          {
+            "tag": "interactive_container",
+            "direction": "horizontal",
+            "background_style": "default",
+            "corner_radius": "0px",
+            "padding": "8px 0px",
+            "width": "fill",
+            "height": "auto",
+            "horizontal_spacing": "10px",
+            "vertical_spacing": "10px",
+            "horizontal_align": "left",
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "cus-tile-indigo",
+                "corner_radius": "7px",
+                "padding": "0px",
+                "width": "28px",
+                "height": "28px",
+                "horizontal_spacing": "0px",
+                "vertical_spacing": "0px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='white'>SYN</font>",
+                    "text_size": "cus-tile",
+                    "text_align": "center"
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "default",
+                "corner_radius": "0px",
+                "padding": "0px",
+                "width": "auto",
+                "height": "auto",
+                "horizontal_spacing": "2px",
+                "vertical_spacing": "2px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "div",
+                    "width": "fill",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "合成条目 10",
+                      "text_size": "cus-body",
+                      "text_color": "default",
+                      "text_align": "left",
+                      "lines": 1
+                    }
+                  },
+                  {
+                    "tag": "div",
+                    "width": "fill",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "合成编号 · 非真实课程",
+                      "text_size": "cus-sub",
+                      "text_color": "cus-text-2",
+                      "text_align": "left",
+                      "lines": 1
+                    }
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "cus-todo-bg",
+                "corner_radius": "10px",
+                "padding": "2px 9px",
+                "width": "auto",
+                "height": "auto",
+                "horizontal_spacing": "0px",
+                "vertical_spacing": "0px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='cus-todo-fg'>待查</font>",
+                    "text_size": "cus-sub",
+                    "text_align": "left"
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "div",
+                "width": "auto",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "",
+                  "text_size": "cus-sub",
+                  "text_color": "cus-text-3",
+                  "text_align": "left",
+                  "lines": 1
+                },
+                "icon": {
+                  "tag": "standard_icon",
+                  "token": "right_outlined",
+                  "color": "cus-text-3"
+                }
+              }
+            ],
+            "behaviors": [
+              {
+                "type": "open_url",
+                "default_url": "https://example.org/synthetic/source-10"
+              }
+            ],
+            "hover_tips": {
+              "tag": "plain_text",
+              "content": "打开来源"
+            }
+          },
+          {
+            "tag": "hr",
+            "margin": "0px 0px 0px 38px"
+          },
+          {
+            "tag": "interactive_container",
+            "direction": "horizontal",
+            "background_style": "default",
+            "corner_radius": "0px",
+            "padding": "8px 0px",
+            "width": "fill",
+            "height": "auto",
+            "horizontal_spacing": "10px",
+            "vertical_spacing": "10px",
+            "horizontal_align": "left",
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "cus-tile-indigo",
+                "corner_radius": "7px",
+                "padding": "0px",
+                "width": "28px",
+                "height": "28px",
+                "horizontal_spacing": "0px",
+                "vertical_spacing": "0px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='white'>SYN</font>",
+                    "text_size": "cus-tile",
+                    "text_align": "center"
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "default",
+                "corner_radius": "0px",
+                "padding": "0px",
+                "width": "auto",
+                "height": "auto",
+                "horizontal_spacing": "2px",
+                "vertical_spacing": "2px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "div",
+                    "width": "fill",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "合成条目 11",
+                      "text_size": "cus-body",
+                      "text_color": "default",
+                      "text_align": "left",
+                      "lines": 1
+                    }
+                  },
+                  {
+                    "tag": "div",
+                    "width": "fill",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "合成编号 · 非真实课程",
+                      "text_size": "cus-sub",
+                      "text_color": "cus-text-2",
+                      "text_align": "left",
+                      "lines": 1
+                    }
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "interactive_container",
+                "direction": "vertical",
+                "background_style": "cus-todo-bg",
+                "corner_radius": "10px",
+                "padding": "2px 9px",
+                "width": "auto",
+                "height": "auto",
+                "horizontal_spacing": "0px",
+                "vertical_spacing": "0px",
+                "horizontal_align": "left",
+                "vertical_align": "center",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='cus-todo-fg'>待查</font>",
+                    "text_size": "cus-sub",
+                    "text_align": "left"
+                  }
+                ],
+                "behaviors": []
+              },
+              {
+                "tag": "div",
+                "width": "auto",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "",
+                  "text_size": "cus-sub",
+                  "text_color": "cus-text-3",
+                  "text_align": "left",
+                  "lines": 1
+                },
+                "icon": {
+                  "tag": "standard_icon",
+                  "token": "right_outlined",
+                  "color": "cus-text-3"
+                }
+              }
+            ],
+            "behaviors": [
+              {
+                "type": "open_url",
+                "default_url": "https://example.org/synthetic/source-11"
+              }
+            ],
+            "hover_tips": {
+              "tag": "plain_text",
+              "content": "打开来源"
+            }
+          }
+        ],
+        "behaviors": []
+      },
+      {
+        "tag": "div",
+        "width": "fill",
+        "text": {
+          "tag": "plain_text",
+          "content": "要继续查看合成样例吗？",
+          "text_size": "cus-body",
+          "text_color": "default",
+          "text_align": "left",
+          "lines": 1
+        }
+      },
+      {
+        "tag": "interactive_container",
+        "direction": "horizontal",
+        "background_style": "default",
+        "corner_radius": "0px",
+        "padding": "10px 0px 0px 0px",
+        "width": "fill",
+        "height": "auto",
+        "horizontal_spacing": "8px",
+        "vertical_spacing": "8px",
+        "horizontal_align": "left",
+        "vertical_align": "center",
+        "elements": [
+          {
+            "tag": "interactive_container",
+            "direction": "vertical",
+            "background_style": "cus-btn",
+            "corner_radius": "16px",
+            "padding": "7px 16px",
+            "width": "auto",
+            "height": "auto",
+            "horizontal_spacing": "0px",
+            "vertical_spacing": "0px",
+            "horizontal_align": "left",
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "div",
+                "width": "auto",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "继续查看",
+                  "text_size": "cus-body",
+                  "text_color": "cus-btn-text",
+                  "text_align": "left",
+                  "lines": 1
+                }
+              }
+            ],
+            "behaviors": [],
+            "disabled": true,
+            "disabled_tips": {
+              "tag": "plain_text",
+              "content": "暂不可选"
+            }
+          },
+          {
+            "tag": "interactive_container",
+            "direction": "vertical",
+            "background_style": "cus-group",
+            "corner_radius": "16px",
+            "padding": "7px 16px",
+            "width": "auto",
+            "height": "auto",
+            "horizontal_spacing": "0px",
+            "vertical_spacing": "0px",
+            "horizontal_align": "left",
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "div",
+                "width": "auto",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "先这样",
+                  "text_size": "cus-body",
+                  "text_color": "default",
+                  "text_align": "left",
+                  "lines": 1
+                }
+              }
+            ],
+            "behaviors": [],
+            "disabled": true,
+            "disabled_tips": {
+              "tag": "plain_text",
+              "content": "暂不可选"
+            }
+          }
+        ],
+        "behaviors": []
+      }
+    ]
+  }
+}

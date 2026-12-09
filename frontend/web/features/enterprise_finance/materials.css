@@ -1,0 +1,5 @@
+.finance-materials { display: grid; gap: .75rem; }
+.finance-materials button { cursor: pointer; }
+.finance-materials section, .finance-cell { display: grid; gap: .5rem; }
+.finance-cell { border-top: 1px solid #ccc; padding: .75rem 0; }
+.finance-cell textarea { min-height: 5rem; width: 100%; box-sizing: border-box; }

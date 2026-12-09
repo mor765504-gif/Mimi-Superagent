@@ -1,0 +1,369 @@
+// SEAM-04: Dual-Preset Capability Catalog, Honesty Engine & Auth Coordination.
+// Mirrors deploy/mimi_cli/capabilities.py and adapters/ui26_connections.py invariants:
+// 1. Only two directory presets ('cn' and 'global'); entries declare 'cn', 'global', or 'both'.
+// 2. Domestic ('cn') prioritizes mature Tencent services ahead of selectable alternatives.
+// 3. Unverified or disabled providers NEVER resolve to 'READY'.
+// 4. Shared auth merges ONLY for officially supported providers ('google': gmail + calendar)
+//    while preserving independent per-consumer receipts and manual fallback URLs.
+
+export const CATALOG_PRESETS = Object.freeze(['cn', 'global']);
+export const ENTRY_PRESETS = Object.freeze(['cn', 'global', 'both']);
+export const AUTH_MODES = Object.freeze([
+  'oauth', 'api_key', 'browser_handoff', 'native_cli', 'manual', 'native_app', 'none',
+]);
+export const AVAILABILITY_STATES = Object.freeze([
+  'UNVERIFIED', 'AUTH_REQUIRED', 'READY', 'DISABLED',
+]);
+export const CONNECTION_STATES = Object.freeze([
+  'UNCONFIGURED', 'AUTH_REQUIRED', 'AUTHORIZED', 'EXPIRED', 'REVOKED', 'ERROR', 'DISABLED',
+]);
+
+export const OFFICIAL_SHARED_AUTH_PROVIDERS = Object.freeze({
+  google: Object.freeze(['gmail', 'calendar']),
+});
+
+export const MANUAL_FALLBACK_URLS = Object.freeze({
+  wecom: 'mimi://settings/connections/wecom',
+  tencent_docs: 'mimi://settings/connections/tencent_docs',
+  tencent_cos: 'mimi://settings/connections/tencent_cos',
+  bilibili: 'mimi://settings/connections/bilibili',
+  feishu: 'mimi://settings/connections/feishu',
+  gmail: 'mimi://settings/connections/google',
+  calendar: 'mimi://settings/connections/google',
+  github: 'mimi://settings/connections/github',
+  youtube: 'mimi://settings/connections/youtube',
+  zotero: 'mimi://settings/connections/zotero',
+  web_search: 'mimi://settings/connections/web_search',
+});
+
+const TENCENT_IDS = new Set(['wecom', 'tencent_docs', 'tencent_cos']);
+
+export const DEFAULT_CAPABILITY_CATALOG = Object.freeze([
+  // Domestic ('cn'): Tencent mature offerings prioritized first, alternatives retained.
+  Object.freeze({
+    id: 'wecom',
+    name: 'WeCom (Tencent)',
+    name_zh: '企业微信（腾讯）',
+    category: 'messaging',
+    preset: 'cn',
+    official_mcp_verified: false,
+    priority_rank: 1,
+    alternatives: Object.freeze(['feishu']),
+    auth_mode: 'native_cli',
+    shared_auth_provider: null,
+    enabled: true,
+    availability: 'UNVERIFIED',
+  }),
+  Object.freeze({
+    id: 'tencent_docs',
+    name: 'Tencent Docs',
+    name_zh: '腾讯文档',
+    category: 'docs',
+    preset: 'cn',
+    official_mcp_verified: false,
+    priority_rank: 2,
+    alternatives: Object.freeze(['feishu']),
+    auth_mode: 'oauth',
+    shared_auth_provider: null,
+    enabled: true,
+    availability: 'UNVERIFIED',
+  }),
+  Object.freeze({
+    id: 'tencent_cos',
+    name: 'Tencent COS',
+    name_zh: '腾讯云对象存储',
+    category: 'storage',
+    preset: 'cn',
+    official_mcp_verified: false,
+    priority_rank: 3,
+    alternatives: Object.freeze([]),
+    auth_mode: 'api_key',
+    shared_auth_provider: null,
+    enabled: true,
+    availability: 'UNVERIFIED',
+  }),
+  Object.freeze({
+    id: 'bilibili',
+    name: 'Bilibili',
+    name_zh: '哔哩哔哩',
+    category: 'media',
+    preset: 'cn',
+    official_mcp_verified: false,
+    priority_rank: 4,
+    alternatives: Object.freeze(['youtube']),
+    auth_mode: 'browser_handoff',
+    shared_auth_provider: null,
+    enabled: true,
+    availability: 'UNVERIFIED',
+  }),
+  Object.freeze({
+    id: 'feishu',
+    name: 'Feishu / Lark',
+    name_zh: '飞书 / Lark',
+    category: 'messaging',
+    preset: 'cn',
+    official_mcp_verified: false,
+    priority_rank: 10,
+    alternatives: Object.freeze(['wecom', 'tencent_docs']),
+    auth_mode: 'oauth',
+    shared_auth_provider: null,
+    enabled: true,
+    availability: 'UNVERIFIED',
+  }),
+  // International ('global')
+  Object.freeze({
+    id: 'gmail',
+    name: 'Gmail',
+    name_zh: 'Gmail 邮箱',
+    category: 'mail',
+    preset: 'global',
+    official_mcp_verified: false,
+    priority_rank: 1,
+    alternatives: Object.freeze(['wecom']),
+    auth_mode: 'oauth',
+    shared_auth_provider: 'google',
+    enabled: true,
+    availability: 'UNVERIFIED',
+  }),
+  Object.freeze({
+    id: 'calendar',
+    name: 'Google Calendar',
+    name_zh: 'Google 日历',
+    category: 'calendar',
+    preset: 'global',
+    official_mcp_verified: false,
+    priority_rank: 2,
+    alternatives: Object.freeze([]),
+    auth_mode: 'oauth',
+    shared_auth_provider: 'google',
+    enabled: true,
+    availability: 'UNVERIFIED',
+  }),
+  Object.freeze({
+    id: 'github',
+    name: 'GitHub',
+    name_zh: 'GitHub',
+    category: 'code',
+    preset: 'global',
+    official_mcp_verified: false,
+    priority_rank: 3,
+    alternatives: Object.freeze([]),
+    auth_mode: 'oauth',
+    shared_auth_provider: null,
+    enabled: true,
+    availability: 'UNVERIFIED',
+  }),
+  Object.freeze({
+    id: 'youtube',
+    name: 'YouTube',
+    name_zh: 'YouTube',
+    category: 'media',
+    preset: 'global',
+    official_mcp_verified: false,
+    priority_rank: 4,
+    alternatives: Object.freeze(['bilibili']),
+    auth_mode: 'api_key',
+    shared_auth_provider: null,
+    enabled: true,
+    availability: 'UNVERIFIED',
+  }),
+  // Shared across both ('both')
+  Object.freeze({
+    id: 'zotero',
+    name: 'Zotero',
+    name_zh: 'Zotero 文献库',
+    category: 'research',
+    preset: 'both',
+    official_mcp_verified: false,
+    priority_rank: 5,
+    alternatives: Object.freeze([]),
+    auth_mode: 'manual',
+    shared_auth_provider: null,
+    enabled: true,
+    availability: 'UNVERIFIED',
+  }),
+  Object.freeze({
+    id: 'web_search',
+    name: 'Web Search',
+    name_zh: '网页搜索',
+    category: 'search',
+    preset: 'both',
+    official_mcp_verified: false,
+    priority_rank: 6,
+    alternatives: Object.freeze([]),
+    auth_mode: 'api_key',
+    shared_auth_provider: null,
+    enabled: true,
+    availability: 'UNVERIFIED',
+  }),
+]);
+
+export function resolveProviderAvailability({ enabled, official_mcp_verified, auth_state }) {
+  if (!enabled) return 'DISABLED';
+  if (official_mcp_verified !== true) return 'UNVERIFIED';
+  if (auth_state !== 'AUTHORIZED') return 'AUTH_REQUIRED';
+  return 'READY';
+}
+
+export function queryConnectionStatus(
+  providerId,
+  {
+    authStatuses = {},
+    disabled = false,
+    sharedAuthProvider = null,
+    manualFallbackUrl = null,
+  } = {},
+) {
+  const fallback = manualFallbackUrl || MANUAL_FALLBACK_URLS[providerId] || `mimi://settings/connections/${providerId}`;
+  const own = authStatuses && typeof authStatuses[providerId] === 'object' ? authStatuses[providerId] : {};
+  let receiptRef = typeof own.receipt_ref === 'string' && own.receipt_ref.trim() ? own.receipt_ref : null;
+  const lastVerifiedAt = own.last_verified_at ?? null;
+
+  if (disabled) {
+    return {
+      provider_id: providerId,
+      state: 'DISABLED',
+      receipt_ref: receiptRef,
+      manual_fallback_url: fallback,
+      last_verified_at: lastVerifiedAt,
+    };
+  }
+
+  let state = CONNECTION_STATES.includes(own.state) ? own.state : 'UNCONFIGURED';
+
+  // Official-only shared auth merge: never merge non-official providers, always keep distinct receipts.
+  const allowedShared = sharedAuthProvider && OFFICIAL_SHARED_AUTH_PROVIDERS[sharedAuthProvider];
+  if (
+    (state === 'UNCONFIGURED' || state === 'AUTH_REQUIRED') &&
+    Array.isArray(allowedShared) &&
+    allowedShared.includes(providerId)
+  ) {
+    const upstream = authStatuses[sharedAuthProvider];
+    if (upstream && upstream.official_shared_auth === true) {
+      if (['AUTHORIZED', 'EXPIRED', 'REVOKED'].includes(upstream.state)) {
+        state = upstream.state;
+        if (!receiptRef && typeof upstream.receipt_ref === 'string' && upstream.receipt_ref.trim()) {
+          receiptRef = `${providerId}:${upstream.receipt_ref}`;
+        }
+      }
+    }
+  }
+
+  return {
+    provider_id: providerId,
+    state,
+    receipt_ref: receiptRef,
+    manual_fallback_url: own.manual_fallback_url || fallback,
+    last_verified_at: lastVerifiedAt,
+    reason: own.reason || null,
+  };
+}
+
+export function buildCapabilityCatalog(
+  preset,
+  {
+    runtimeVerifications = {},
+    authStatuses = {},
+    disabledIds = new Set(),
+    customEntries = null,
+  } = {},
+) {
+  if (!CATALOG_PRESETS.includes(preset)) {
+    throw new Error(`Invalid catalog preset: ${preset}`);
+  }
+  const disabledSet = disabledIds instanceof Set ? disabledIds : new Set(disabledIds || []);
+  const sourceEntries = Array.isArray(customEntries) ? customEntries : DEFAULT_CAPABILITY_CATALOG;
+  const out = [];
+
+  for (const raw of sourceEntries) {
+    if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id.trim()) continue;
+    const entryPreset = ENTRY_PRESETS.includes(raw.preset) ? raw.preset : 'both';
+    if (entryPreset !== preset && entryPreset !== 'both') continue;
+
+    const id = raw.id.trim();
+    const enabled = raw.enabled !== false && !disabledSet.has(id);
+    // Static catalog cannot self-verify: runtime verification must be explicitly true.
+    const verified = typeof runtimeVerifications[id] === 'boolean'
+      ? runtimeVerifications[id]
+      : (Array.isArray(customEntries) ? raw.official_mcp_verified === true : false);
+
+    const conn = queryConnectionStatus(id, {
+      authStatuses,
+      disabled: !enabled,
+      sharedAuthProvider: raw.shared_auth_provider || null,
+      manualFallbackUrl: raw.manual_fallback_url || null,
+    });
+
+    const availability = resolveProviderAvailability({
+      enabled,
+      official_mcp_verified: verified,
+      auth_state: conn.state,
+    });
+
+    // Hard honesty invariant guard: never allow unverified or disabled to become READY.
+    if ((!verified || !enabled) && availability === 'READY') {
+      throw new Error(`Honesty invariant violation for provider: ${id}`);
+    }
+
+    const defaultMatch = DEFAULT_CAPABILITY_CATALOG.find(d => d.id === id);
+    out.push({
+      id,
+      name: String(raw.name || defaultMatch?.name || id),
+      name_zh: String(raw.name_zh || defaultMatch?.name_zh || raw.name || id),
+      category: String(raw.category || defaultMatch?.category || 'general'),
+      preset: entryPreset,
+      official_mcp_verified: verified,
+      priority_rank: Number.isInteger(raw.priority_rank) ? raw.priority_rank : 99,
+      alternatives: Array.isArray(raw.alternatives) ? [...raw.alternatives] : [],
+      auth_mode: AUTH_MODES.includes(raw.auth_mode) ? raw.auth_mode : 'manual',
+      shared_auth_provider: raw.shared_auth_provider || null,
+      enabled,
+      availability,
+      tencent_prioritized: preset === 'cn' && TENCENT_IDS.has(id),
+      connection: conn,
+    });
+  }
+
+  out.sort((a, b) => (a.priority_rank - b.priority_rank) || a.id.localeCompare(b.id));
+  return out;
+}
+
+export function buildAuthQueue(allEntriesById, selectedIds, authRequiredIds, authStatuses = {}, disabledIds = new Set()) {
+  const orderedIds = [...new Set([...(authRequiredIds || []), ...(selectedIds || [])])];
+  const queue = [];
+  for (const id of orderedIds) {
+    const base = allEntriesById.get(id) || DEFAULT_CAPABILITY_CATALOG.find(e => e.id === id);
+    if (!base) continue;
+    const disabled = disabledIds.has(id) || base.enabled === false;
+    const conn = queryConnectionStatus(id, {
+      authStatuses,
+      disabled,
+      sharedAuthProvider: base.shared_auth_provider || null,
+    });
+    const verified = base.official_mcp_verified === true;
+    const availability = resolveProviderAvailability({
+      enabled: !disabled,
+      official_mcp_verified: verified,
+      auth_state: conn.state,
+    });
+    const sharedGroup = base.shared_auth_provider &&
+      OFFICIAL_SHARED_AUTH_PROVIDERS[base.shared_auth_provider]?.includes(id)
+      ? base.shared_auth_provider
+      : null;
+
+    queue.push({
+      id,
+      name: base.name,
+      name_zh: base.name_zh || base.name,
+      auth_mode: base.auth_mode,
+      official_mcp_verified: verified,
+      availability,
+      state: conn.state,
+      receipt_ref: conn.receipt_ref,
+      manual_fallback_url: conn.manual_fallback_url,
+      reason: conn.reason,
+      shared_auth_provider: sharedGroup,
+    });
+  }
+  return queue;
+}

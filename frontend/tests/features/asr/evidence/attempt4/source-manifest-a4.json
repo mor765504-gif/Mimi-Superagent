@@ -1,0 +1,99 @@
+{
+  "supplied_fixed_inputs": {
+    "lab": "2e704aa245d23d25c54804867b82530e01e5c188",
+    "backend": "0e37b7b9b7e244f05446a0d788fca940a1579ee1"
+  },
+  "git_verification": "NOT_RUN; prohibited; scoped candidate identified by SHA-256",
+  "scoped_files": {
+    ".local/backend/adapters/secretary_school/turn_auth.py": "3eece18e1f53bf2b27b25750e14399ee4aed7094c23d1dc27d962aad1697f542",
+    ".local/backend/deploy/mimi_cli/ui26_asr_authority.py": "29a6ae12ef9f9ed9aa7153728fbaede3660f5efcc090ed266f1633367aa47b8b",
+    ".local/backend/tests/ui26/asr/test_native_scopes.py": "c77ecd8f00555904fc9a6f2db2a917473684dbb49cad7f5c282da31739d1f5c7",
+    "tests/features/asr/check_attempt4.py": "3e8209fc2392d5e84c8e5fc5131e5ea0f45f64b26ff6af7244150c945678eb41",
+    "tests/features/asr/INTEGRATION-a4.md": "30fb17b4fc3a3cf5e8447d51e395c1bf1cb3cb024f965d4dc47cc3659548c758",
+    "tests/features/asr/U10-a4.md": "6ca5ee6beff546f6415c125d4afeba1fba9ddcb0c8c0a3cfb4fbaee6131e4eed"
+  },
+  "baseline_checks": {
+    "/home/mimi/Documents/Codex/ui26/U10/.local/backend/adapters/secretary_school/turn_auth.py": {
+      "tested_sha256": "3eece18e1f53bf2b27b25750e14399ee4aed7094c23d1dc27d962aad1697f542",
+      "final_sha256": "3eece18e1f53bf2b27b25750e14399ee4aed7094c23d1dc27d962aad1697f542",
+      "same": true
+    },
+    "/home/mimi/Documents/Codex/ui26/U10/.local/backend/deploy/mimi_cli/ui26_asr_authority.py": {
+      "tested_sha256": "29a6ae12ef9f9ed9aa7153728fbaede3660f5efcc090ed266f1633367aa47b8b",
+      "final_sha256": "29a6ae12ef9f9ed9aa7153728fbaede3660f5efcc090ed266f1633367aa47b8b",
+      "same": true
+    },
+    "/home/mimi/Documents/Codex/ui26/U10/.local/backend/core/assisthub_core/material_authority.py": {
+      "tested_sha256": "a895fe7bd5cdffad28ed538b76c63af6e63d2c12489eec2fbba1342cee0b7b3e",
+      "final_sha256": "a895fe7bd5cdffad28ed538b76c63af6e63d2c12489eec2fbba1342cee0b7b3e",
+      "same": true
+    },
+    "/home/mimi/Documents/Codex/ui26/U10/.local/backend/core/assisthub_core/ui26_material_authority.py": {
+      "tested_sha256": "91dcae3a5eb1b36539382e0eb480f76048dd1a60fb0d078bdc6f890192b50dfe",
+      "final_sha256": "91dcae3a5eb1b36539382e0eb480f76048dd1a60fb0d078bdc6f890192b50dfe",
+      "same": true
+    },
+    "/home/mimi/Documents/Codex/ui26/U10/.local/backend/core/assisthub_core/processing_authority.py": {
+      "tested_sha256": "a78ab54093775d6bead2f7c5260cd377665c70a6bfbc9eabf7b9189cf9e43f8a",
+      "final_sha256": "a78ab54093775d6bead2f7c5260cd377665c70a6bfbc9eabf7b9189cf9e43f8a",
+      "same": true
+    },
+    "/home/mimi/Documents/Codex/ui26/U10/.local/backend/adapters/multimodal/ui26_asr.py": {
+      "tested_sha256": "b4000f5084ef54b7f95d1c0040d6ccc4d94b4d7aadc342532af4132367f836a9",
+      "final_sha256": "b4000f5084ef54b7f95d1c0040d6ccc4d94b4d7aadc342532af4132367f836a9",
+      "same": true
+    },
+    "/home/mimi/Documents/Codex/ui26/U10/.local/backend/tests/ui26/asr/test_native_authority.py": {
+      "tested_sha256": "b3c3f11125a1b8c0044096b1699ca4eace122c862954bf7fbd645ad316e9343b",
+      "final_sha256": "b3c3f11125a1b8c0044096b1699ca4eace122c862954bf7fbd645ad316e9343b",
+      "same": true
+    },
+    "/home/mimi/Documents/Codex/ui26/U10/.local/backend/tests/ui26/asr/test_native_scopes.py": {
+      "tested_sha256": "1744129662cd022afd484912233f2afe1910260900f3fcafec77bce54bed8cd2",
+      "final_sha256": "c77ecd8f00555904fc9a6f2db2a917473684dbb49cad7f5c282da31739d1f5c7",
+      "same": false
+    },
+    "/home/mimi/Documents/Codex/ui26/U10/server/features/asr/feature.py": {
+      "tested_sha256": "f01cbea334637f27d5f46d4f7c5de7afece2af0f925afbd7ffdb582d669aa28d",
+      "final_sha256": "f01cbea334637f27d5f46d4f7c5de7afece2af0f925afbd7ffdb582d669aa28d",
+      "same": true
+    },
+    "/home/mimi/Documents/Codex/ui26/I0/.local/backend/deploy/mimi_cli/ui26_host.py": {
+      "tested_sha256": "9977a7cc2da379f8a8fc4bc756c3da2597bc4a9c18a14fe8664f7c15526e2231",
+      "final_sha256": "9977a7cc2da379f8a8fc4bc756c3da2597bc4a9c18a14fe8664f7c15526e2231",
+      "same": true
+    },
+    "/home/mimi/Documents/Codex/ui26/U09/server/features/attachments/feature.py": {
+      "tested_sha256": "0ee35614ab59726db14ea92e2b01b4bd38752716d59a581a5fc43100e7664e4e",
+      "final_sha256": "0ee35614ab59726db14ea92e2b01b4bd38752716d59a581a5fc43100e7664e4e",
+      "same": true
+    },
+    "/home/mimi/Documents/Codex/ui26/U09/server/shared/materials.py": {
+      "tested_sha256": "5fbaccef7e48d68f1d58d6d731f17536ba68f381056d15542916c26aae45e8af",
+      "final_sha256": "5fbaccef7e48d68f1d58d6d731f17536ba68f381056d15542916c26aae45e8af",
+      "same": true
+    },
+    "/home/mimi/Documents/Codex/ui26/U09/.local/backend/adapters/multimodal/ui26_materials.py": {
+      "tested_sha256": "e8289f455e5be456720846149f5172b80083a50cec0ec3071389ff048ce79d19",
+      "final_sha256": "e8289f455e5be456720846149f5172b80083a50cec0ec3071389ff048ce79d19",
+      "same": true
+    }
+  },
+  "prior_a3_owned_preserved": {
+    ".local/backend/core/assisthub_core/material_authority.py": true,
+    ".local/backend/core/assisthub_core/ui26_material_authority.py": true,
+    ".local/backend/adapters/multimodal/ui26_asr.py": true,
+    ".local/backend/tests/ui26/asr/test_native_authority.py": true,
+    "tests/features/asr/check_attempt3.py": true,
+    "tests/features/asr/INTEGRATION-a3.md": true,
+    "tests/features/asr/U10-a3.md": true
+  },
+  "unchanged_core_runtime": {
+    ".local/backend/core/assisthub_core/ui26_material_authority.py": "91dcae3a5eb1b36539382e0eb480f76048dd1a60fb0d078bdc6f890192b50dfe",
+    ".local/backend/core/assisthub_core/material_authority.py": "a895fe7bd5cdffad28ed538b76c63af6e63d2c12489eec2fbba1342cee0b7b3e",
+    ".local/backend/core/assisthub_core/processing_authority.py": "a78ab54093775d6bead2f7c5260cd377665c70a6bfbc9eabf7b9189cf9e43f8a",
+    ".local/backend/tests/ui26/asr/test_native_authority.py": "b3c3f11125a1b8c0044096b1699ca4eace122c862954bf7fbd645ad316e9343b"
+  },
+  "independent_luna_high": "NOT_RUN; C0-owned; no recursive agents",
+  "final_real_candidate": "NOT_RUN; C0/I0-owned"
+}

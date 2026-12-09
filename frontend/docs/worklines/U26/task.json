@@ -1,0 +1,90 @@
+{
+  "line": 26,
+  "feature_id": "gu_injection",
+  "name": "生成式 UI 提示注入、目录导出与示例",
+  "original_group": "新增一条注入建设线",
+  "owner": "U26 负责人",
+  "branch": "feat/ui26-u26-gu_injection",
+  "worktree": "../ui26-worktrees/u26-gu_injection",
+  "bounded_deliverable": "仅新增真实模型的 UI 能力提示注入、从 canonical catalog 自动导出精简说明、合法示例与能力/渠道上下文；通过 Hermes 可信 profile/system prompt 或 ephemeral_system_prompt 接口送入。",
+  "proposed_owned_paths": [
+    "server/features/gu_injection/",
+    "tests/features/gu_injection/",
+    "prompts/genui/",
+    "tests/fixtures/genui-injection/",
+    "tools/export-genui-catalog.mjs"
+  ],
+  "minimum_acceptance": "同一 catalog 版本能确定性生成相同目录摘要；一次真实模型回合收到所声明版本/能力并产出可由U13处理的合法块；不支持UI渠道得到约定纯文；示例不包含越权或未支持标签。",
+  "implementation_start_condition": "先与U13固定 catalog/块协议、与U14固定 action语义；以现有16标签和prompt捕获fixture开发注入，无需另写renderer。",
+  "live_acceptance_condition": "Hermes可信 prompt 构建接点、真实模型通道、宿主宣告的客户端能力及U13/U14校验/动作接线可用。",
+  "parallel_start": true,
+  "minimal_contract": {
+    "owns": [
+      "system capability block模板",
+      "catalog自动导出脚本与生成摘要",
+      "2–3个合法示例及反例解释",
+      "channel/locale/capability/version上下文拼装"
+    ],
+    "does_not_own": [
+      "canonical catalog: U13",
+      "renderer/stream解析: U13",
+      "Button/App/纯文降级: U14",
+      "宿主业务权限:既有可信入口"
+    ],
+    "rule": "提示负责生成约束，不授予权限；从唯一目录导出，不手维护第二份目录。"
+  },
+  "line_id": "U26",
+  "cross_feature_final_acceptance": [
+    "gu_renderer",
+    "gu_actions",
+    "target_role"
+  ],
+  "dependency_note": "上列是共享契约/最终联调交点，不要求先等另一条前端完成或ACCEPTED；本线可直接调用既有后端原语，并以冻结契约fixture同期开工。",
+  "lab_adapter_scope": "server/features仅写浏览器到既有/同线新增后端的适配、身份绑定和状态投影；不在lab成为新的领域状态权威。",
+  "backend_evidence": [
+    {
+      "repo": "NousResearch/hermes-agent",
+      "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+      "path": "gateway/platforms/api_server.py",
+      "symbol": "APIServerAdapter._create_agent(ephemeral_system_prompt) / _run_agent(ephemeral_system_prompt)；session chat读取system_message/instructions后写run_kwargs",
+      "reuse": "只复用可信prompt注入接点，不声称已有mimi-ui注入器。",
+      "url": "https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/platforms/api_server.py#L2170",
+      "local_line_evidence": [
+        2170,
+        2225,
+        3108,
+        3142,
+        3912,
+        3959
+      ]
+    },
+    {
+      "repo": "mor765504-gif/research-agent-v2",
+      "ref": "6f53951dc4fe13293dab06bc362a692050f548e8",
+      "path": "docs/ui/workshop-panel.html",
+      "symbol": "GU_CAT / GU_EX",
+      "reuse": "16标签目录与现有合法示例作为导出输入，不再实现renderer。"
+    }
+  ],
+  "same_line_backend_work": {
+    "repo": "mor765504-gif/Mimi-Superagent",
+    "proposed_paths": [
+      "deploy/hermes/（可信UI能力prompt注入接点）"
+    ],
+    "scope_note": "路径含“拟/接点”者是设计落点，需实施时按现有结构确定；仅补缺口，复用现成实现。UI源/官方Hermes不在此设计阶段改写。"
+  },
+  "required_contracts": [
+    "同一canonical catalog导出",
+    "UI capability block",
+    "可信prompt接点",
+    "Node exporter 直接导入 U13 catalog.js；无第二手写目录或自造解析器；附加可信能力而不覆盖 persona/tools。"
+  ],
+  "document_kind": "construction_guidance",
+  "implementation_status_at_preparation": "NOT_IMPLEMENTED_NOT_ACCEPTED",
+  "guide": "docs/worklines/U26/IMPLEMENTATION.md",
+  "start_requires": "U13 catalog/块协议和 U14 action 语义冻结，使用现有16标签及 prompt 捕获 fixture；三线可并行。",
+  "integration_requires": "U13 catalog.js/renderer、U14 action/fallback、U01 消息发送、I0/U07 可信 channel/profile 与 Hermes 接点。",
+  "acceptance_requires": "真实模型通道、可观测的能力版本注入和同候选 U13/U14；完成一次生成→控件→下一轮组合。",
+  "direct_reuse_owned": [],
+  "source_precision_note": "已同步施工指导中的源符号补正；拟新增接口不是现有端点，历史分支引用不代表已合入。"
+}

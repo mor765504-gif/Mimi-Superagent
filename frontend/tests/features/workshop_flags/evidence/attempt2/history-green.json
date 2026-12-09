@@ -1,0 +1,18 @@
+{
+  "command": [
+    "/home/mimi/.local/bin/python3.11",
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    ".local/backend/tests/ui26/workshop_flags",
+    "-p",
+    "test_unresolved_history.py",
+    "-v"
+  ],
+  "exit": 0,
+  "environment_overrides": {
+    "PYTHONPATH": ".local/backend",
+    "PYTHONDONTWRITEBYTECODE": "1"
+  }
+}

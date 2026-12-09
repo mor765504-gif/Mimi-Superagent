@@ -1,0 +1,6 @@
+{
+  ".local/backend/tests/ui26/approval/test_native_call_path.py": "2169588a57e5b61a7dde9214c4f28f38c3e3ae6ff47548f840c4dc966616a281",
+  ".local/backend/tests/ui26/approval/test_native_session.py": "caee383857c522baef1e232bb59205f132856c72035a9688f20f9be626d76d15",
+  ".local/backend/deploy/hermes/patch_hermes_approval.py": "1f550edc35fa72705a0170f8ff2ae9eb481de92a18cb6b2b182d1975fc09450c",
+  "web/features/approval/feature.js": "9b165f2914853c4846f5e283538e2dc1c5b85bf3fd22bdeedf3a85a6b54bb5d6"
+}

@@ -1,0 +1,47 @@
+{
+  "deploy/mimi-bili/bili_job.py": {
+    "before": "d4aaad5ffa00184b104b92c948ff714a52bf74e017cad52298fc96cb2e31f281",
+    "after": "e44f66cee0b33ce4d92f6ba08b5ae8a62444389ce692bc9e6138449c12f26ad7",
+    "changed": true
+  },
+  "deploy/mimi-bili/bili_api.py": {
+    "before": "5552c3a19ca8e65114497efadc7ef6b0a13b558e5b2a42633d2515a33f878fcc",
+    "after": "ecee8c45e784180f9f1345beabcb00944d258c773fdb76bdad43d297632b910e",
+    "changed": true
+  },
+  "deploy/mimi-bili/ui26_preferences.py": {
+    "before": "2de5a7c8d5a86fedc7848a0626c0befef07289d8f2029cf2f7652acec8e2a70b",
+    "after": "81924a43efc46fc68a5b4ccaa62dd0e88c809c3d33886db07306cad620154d07",
+    "changed": true
+  },
+  "deploy/hermes/ui26_proactive.py": {
+    "before": "ae098ed06301fa60c3146302bec51e2aa01dfd808d3c7c7316b09420c4f4276e",
+    "after": "ae098ed06301fa60c3146302bec51e2aa01dfd808d3c7c7316b09420c4f4276e",
+    "changed": false
+  },
+  "deploy/hermes/ui26_proactive_hook.py": {
+    "before": null,
+    "after": "168954e9e9984a2e20c1a253b93d724d24445b90ca42aa9b641098d95f823099",
+    "changed": true
+  },
+  "tests/ui26/preferences/test_consumers.py": {
+    "before": "368e5a112ac5afbd81d1169b800ba8f8f96259487ba6709906a29d9bc541c233",
+    "after": "230033ff044a932d707bfbe7016d2d2920ce9fab3257f2fa25f7dd5e73aeebd3",
+    "changed": true
+  },
+  "tests/ui26/preferences/test_producer_paths.py": {
+    "before": null,
+    "after": "e1ed2b910e14b2e637873ae816c748706097063e0cad81fd2b12693a18da7c42",
+    "changed": true
+  },
+  "tests/ui26/preferences/producer_process.py": {
+    "before": null,
+    "after": "e9100879f5426daf1dcc6413f6ef7f35bab84a71bdb455a3276ed4f8cf32f2c5",
+    "changed": true
+  },
+  "fixed_sources": {
+    "../sources/bili_job-e49f38b.py": "dbfdef0f5ddd57306081baa0268c76bcf68e1f68d4d95121bc165513f86d1c2c",
+    "../sources/bili_api-e49f38b.py": "0cd83fa98879cb1d2d0ae3033d7821af08cb2cc48ec0cefb1261a6f6cac3c539",
+    "../U22/tests/features/routines_guard/repair3/native/cron/scheduler.py": "f59d641fcc5182a83275da4b45340dd6d7d96f3ab7af6cecf801376def6cc426"
+  }
+}

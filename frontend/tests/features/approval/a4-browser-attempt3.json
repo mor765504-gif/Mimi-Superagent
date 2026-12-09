@@ -1,0 +1,674 @@
+{
+  "status": "PASS",
+  "command": "node tests/features/approval/browser-a4.mjs",
+  "evidence_level": "actual normalmode shell + U01 ChatSender/native Session method source + U11/Core/aiohttp loopback + CDP; fake model and explicit ancillary bootstrap doubles",
+  "first": {
+    "status": "PASS",
+    "phase": "first",
+    "checks": [
+      {
+        "status": "PASS",
+        "label": "normalmode starts with empty THREADS"
+      },
+      {
+        "status": "PASS",
+        "label": "approval before projection does not leak to unbound view"
+      },
+      {
+        "status": "PASS",
+        "label": "host-read card mounts with zero chat rows and no ask"
+      },
+      {
+        "status": "PASS",
+        "label": "native mascot remains mounted"
+      },
+      {
+        "status": "PASS",
+        "label": "card has exact native run"
+      },
+      {
+        "status": "PASS",
+        "label": "authorization is not effect completion"
+      },
+      {
+        "status": "PASS",
+        "label": "duplicate UI decisions cause one native decision"
+      },
+      {
+        "status": "PASS",
+        "label": "session switch removes original approval controls"
+      },
+      {
+        "status": "PASS",
+        "label": "return restores original run association"
+      },
+      {
+        "status": "PASS",
+        "label": "real Session path executes one isolated file append"
+      },
+      {
+        "status": "PASS",
+        "label": "native approval after projection mounts through actual U01 chat:event"
+      },
+      {
+        "status": "PASS",
+        "label": "approval does not fabricate canonical chat rows"
+      },
+      {
+        "status": "PASS",
+        "label": "pending cancellation prevents second native effect"
+      }
+    ],
+    "cards": [
+      {
+        "id": "native_8986a5b3db4013799cb33eab94023baf84bad18c9ca641865776dd0957aa9cf0",
+        "run_id": "run_cf2d3d31a77f4ff1a2889f0737776420",
+        "session_id": "native-session",
+        "text": "/home/mimi/.local/bin/python3.11 -c 'from pathlib import Path; p=Path('\"'\"'/var/folders/0q/mbzb046d4y91vmcf3dpmvbm00000gn/T/u11-a3-pfmv4fqs/owned-effect.txt'\"'\"'); p.open(\"a\").write(\"effect\\n\")'期限：10/26/2026, 7:54:59 AM已完成撤销停止刷新状态动作回执：receipt_2ef89aabe0ff40b1ba72ebd380175e13 · succeeded运行：run_cf2d3d31a77f4ff1a2889f0737776420 · 请求：7c229428b95a42759d8f5139d6cb197e"
+      },
+      {
+        "id": "native_4cf7d5e5aabe93ba854240910497d3c05b0fe222774919ba5ec841e9cbd1529a",
+        "run_id": "run_efde16cc159a4171936fe65e3bdca63e",
+        "session_id": "native-session",
+        "text": "/home/mimi/.local/bin/python3.11 -c 'from pathlib import Path; p=Path('\"'\"'/var/folders/0q/mbzb046d4y91vmcf3dpmvbm00000gn/T/u11-a3-pfmv4fqs/owned-effect.txt'\"'\"'); p.open(\"a\").write(\"effect\\n\")'期限：10/26/2026, 7:54:59 AM已撤回，未执行撤销停止刷新状态执行前撤回；执行门已关闭运行：run_efde16cc159a4171936fe65e3bdca63e · 请求：70f15a24f6bc4c1ea73604210465c361"
+      }
+    ],
+    "evidence": {
+      "phase": "after",
+      "effects": 1,
+      "effect_readback": "original\neffect\n",
+      "approvals": [
+        {
+          "approval_id": "native_8986a5b3db4013799cb33eab94023baf84bad18c9ca641865776dd0957aa9cf0",
+          "request_id": "7c229428b95a42759d8f5139d6cb197e",
+          "session_id": "native-session",
+          "run_id": "run_cf2d3d31a77f4ff1a2889f0737776420",
+          "message_id": "ui_card_native_8986a5b3db4013799cb33eab94023baf84bad18c9ca641865776dd0957aa9cf0",
+          "card_correlation_id": "ui_card_native_8986a5b3db4013799cb33eab94023baf84bad18c9ca641865776dd0957aa9cf0",
+          "message_id_source": "ui_only",
+          "native_waiter": true,
+          "summary": "/home/mimi/.local/bin/python3.11 -c 'from pathlib import Path; p=Path('\"'\"'/var/folders/0q/mbzb046d4y91vmcf3dpmvbm00000gn/T/u11-a3-pfmv4fqs/owned-effect.txt'\"'\"'); p.open(\"a\").write(\"effect\\n\")'",
+          "allowed_choices": [
+            "once",
+            "session",
+            "always",
+            "deny"
+          ],
+          "deadline": 1792972499.762516,
+          "status": "succeeded",
+          "version": 7,
+          "receipt": {
+            "receipt_id": "receipt_2ef89aabe0ff40b1ba72ebd380175e13",
+            "status": "succeeded",
+            "native_result": "{\"output\": \"\", \"exit_code\": 0, \"error\": null, \"approval\": \"Command required approval (script execution via -e/-c flag) and was approved by the user.\"}",
+            "native_tool_call_id": "session-tool-call"
+          },
+          "undo": null,
+          "authorization": {
+            "choice": "once",
+            "status": "accepted",
+            "native": {
+              "object": "hermes.run.approval_response",
+              "run_id": "run_cf2d3d31a77f4ff1a2889f0737776420",
+              "choice": "once",
+              "request_id": "7c229428b95a42759d8f5139d6cb197e",
+              "resolved": 1
+            }
+          },
+          "run_status": null,
+          "deadline_source": "native_poll_event",
+          "native_decision": {
+            "resolved": true,
+            "choice": "once",
+            "reason": null
+          },
+          "execution_approval_ids": [
+            "native_8986a5b3db4013799cb33eab94023baf84bad18c9ca641865776dd0957aa9cf0"
+          ]
+        },
+        {
+          "approval_id": "native_4cf7d5e5aabe93ba854240910497d3c05b0fe222774919ba5ec841e9cbd1529a",
+          "request_id": "70f15a24f6bc4c1ea73604210465c361",
+          "session_id": "native-session",
+          "run_id": "run_efde16cc159a4171936fe65e3bdca63e",
+          "message_id": "ui_card_native_4cf7d5e5aabe93ba854240910497d3c05b0fe222774919ba5ec841e9cbd1529a",
+          "card_correlation_id": "ui_card_native_4cf7d5e5aabe93ba854240910497d3c05b0fe222774919ba5ec841e9cbd1529a",
+          "message_id_source": "ui_only",
+          "native_waiter": true,
+          "summary": "/home/mimi/.local/bin/python3.11 -c 'from pathlib import Path; p=Path('\"'\"'/var/folders/0q/mbzb046d4y91vmcf3dpmvbm00000gn/T/u11-a3-pfmv4fqs/owned-effect.txt'\"'\"'); p.open(\"a\").write(\"effect\\n\")'",
+          "allowed_choices": [
+            "once",
+            "session",
+            "always",
+            "deny"
+          ],
+          "deadline": 1792972499.9317336,
+          "status": "cancelled",
+          "version": 5,
+          "receipt": null,
+          "undo": {
+            "status": "cancelled",
+            "detail": "执行前撤回；执行门已关闭"
+          },
+          "authorization": {
+            "choice": "deny",
+            "status": "accepted",
+            "native": {
+              "object": "hermes.run.approval_response",
+              "run_id": "run_efde16cc159a4171936fe65e3bdca63e",
+              "choice": "deny",
+              "request_id": "70f15a24f6bc4c1ea73604210465c361",
+              "resolved": 1
+            }
+          },
+          "run_status": null,
+          "deadline_source": "native_poll_event",
+          "native_decision": {
+            "resolved": true,
+            "choice": "deny",
+            "reason": null
+          }
+        }
+      ],
+      "native_events": [
+        [
+          "run.started",
+          {
+            "user_message": {
+              "role": "user",
+              "content": "isolated file"
+            },
+            "runtime": {},
+            "session_id": "native-session",
+            "run_id": "run_cf2d3d31a77f4ff1a2889f0737776420",
+            "seq": 1,
+            "ts": 1792972379.756177
+          }
+        ],
+        [
+          "message.started",
+          {
+            "message": {
+              "id": "msg_1bbd9f62870c4734844980e9bf3cd41b",
+              "role": "assistant"
+            },
+            "session_id": "native-session",
+            "run_id": "run_cf2d3d31a77f4ff1a2889f0737776420",
+            "seq": 2,
+            "ts": 1792972379.756186
+          }
+        ],
+        [
+          "approval.request",
+          {
+            "command": "/home/mimi/.local/bin/python3.11 -c 'from pathlib import Path; p=Path('\"'\"'/var/folders/0q/mbzb046d4y91vmcf3dpmvbm00000gn/T/u11-a3-pfmv4fqs/owned-effect.txt'\"'\"'); p.open(\"a\").write(\"effect\\n\")'",
+            "pattern_key": "script execution via -e/-c flag",
+            "pattern_keys": [
+              "script execution via -e/-c flag"
+            ],
+            "description": "script execution via -e/-c flag",
+            "allow_permanent": true,
+            "allow_session": true,
+            "request_id": "7c229428b95a42759d8f5139d6cb197e",
+            "run_id": "run_cf2d3d31a77f4ff1a2889f0737776420",
+            "timestamp": 1792972379.762027,
+            "choices": [
+              "once",
+              "session",
+              "always",
+              "deny"
+            ],
+            "approval_id": "native_8986a5b3db4013799cb33eab94023baf84bad18c9ca641865776dd0957aa9cf0",
+            "session_id": "native-session",
+            "message_id": "ui_card_native_8986a5b3db4013799cb33eab94023baf84bad18c9ca641865776dd0957aa9cf0",
+            "message_id_source": "ui_only",
+            "card_correlation_id": "ui_card_native_8986a5b3db4013799cb33eab94023baf84bad18c9ca641865776dd0957aa9cf0",
+            "deadline": 1792972499.7620502,
+            "native_waiter": true,
+            "allowed_choices": [
+              "once",
+              "session",
+              "always",
+              "deny"
+            ],
+            "seq": 3,
+            "ts": 1792972379.762718
+          }
+        ],
+        [
+          "assistant.completed",
+          {
+            "session_id": "native-session",
+            "message_id": "msg_1bbd9f62870c4734844980e9bf3cd41b",
+            "content": "isolated terminal result",
+            "completed": true,
+            "partial": false,
+            "interrupted": false,
+            "runtime": {},
+            "run_id": "run_cf2d3d31a77f4ff1a2889f0737776420",
+            "seq": 4,
+            "ts": 1792972379.902121
+          }
+        ],
+        [
+          "run.completed",
+          {
+            "session_id": "native-session",
+            "message_id": "msg_1bbd9f62870c4734844980e9bf3cd41b",
+            "completed": true,
+            "partial": false,
+            "interrupted": false,
+            "messages": [],
+            "usage": {
+              "input_tokens": 0,
+              "output_tokens": 0,
+              "total_tokens": 0
+            },
+            "runtime": {},
+            "run_id": "run_cf2d3d31a77f4ff1a2889f0737776420",
+            "seq": 5,
+            "ts": 1792972379.902138
+          }
+        ],
+        [
+          "done",
+          {
+            "session_id": "native-session",
+            "run_id": "run_cf2d3d31a77f4ff1a2889f0737776420",
+            "seq": 6,
+            "ts": 1792972379.9021492
+          }
+        ]
+      ],
+      "decisions": [
+        {
+          "path": "/api/features/approval/items/native_8986a5b3db4013799cb33eab94023baf84bad18c9ca641865776dd0957aa9cf0/decision",
+          "body": {
+            "session_id": "native-session",
+            "run_id": "run_cf2d3d31a77f4ff1a2889f0737776420",
+            "request_id": "7c229428b95a42759d8f5139d6cb197e",
+            "expected_version": 2,
+            "request_key": "988b3802-d98c-4216-afe6-780d33083d55",
+            "choice": "once"
+          }
+        },
+        {
+          "path": "/api/features/approval/items/native_4cf7d5e5aabe93ba854240910497d3c05b0fe222774919ba5ec841e9cbd1529a/undo",
+          "body": {
+            "session_id": "native-session",
+            "run_id": "run_efde16cc159a4171936fe65e3bdca63e",
+            "request_id": "70f15a24f6bc4c1ea73604210465c361",
+            "expected_version": 2,
+            "request_key": "c7683b08-19f2-4823-b6a1-4c32711d24af"
+          }
+        }
+      ],
+      "run_statuses": {
+        "native-run": {
+          "status": "running"
+        },
+        "run_cf2d3d31a77f4ff1a2889f0737776420": {
+          "object": "hermes.run",
+          "run_id": "run_cf2d3d31a77f4ff1a2889f0737776420",
+          "status": "completed",
+          "updated_at": 1792972379.902142,
+          "created_at": 1792972379.7560582,
+          "session_id": "native-session",
+          "model": "fake-external-model",
+          "last_event": "run.completed",
+          "output": "isolated terminal result",
+          "usage": {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "total_tokens": 0
+          },
+          "completed": true,
+          "partial": false,
+          "interrupted": false
+        },
+        "run_efde16cc159a4171936fe65e3bdca63e": {
+          "object": "hermes.run",
+          "run_id": "run_efde16cc159a4171936fe65e3bdca63e",
+          "status": "completed",
+          "updated_at": 1792972379.973543,
+          "created_at": 1792972379.928242,
+          "session_id": "native-session",
+          "model": "fake-external-model",
+          "last_event": "run.completed",
+          "output": "isolated terminal result",
+          "usage": {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "total_tokens": 0
+          },
+          "completed": true,
+          "partial": false,
+          "interrupted": false
+        }
+      }
+    }
+  },
+  "reloaded": {
+    "status": "PASS",
+    "phase": "reloaded",
+    "checks": [
+      {
+        "status": "PASS",
+        "label": "normalmode starts with empty THREADS"
+      },
+      {
+        "status": "PASS",
+        "label": "approval before projection does not leak to unbound view"
+      },
+      {
+        "status": "PASS",
+        "label": "host-read card mounts with zero chat rows and no ask"
+      },
+      {
+        "status": "PASS",
+        "label": "native mascot remains mounted"
+      },
+      {
+        "status": "PASS",
+        "label": "card has exact native run"
+      },
+      {
+        "status": "PASS",
+        "label": "page reload reads persisted resolved card"
+      },
+      {
+        "status": "PASS",
+        "label": "page reload preserves actual effect once"
+      }
+    ],
+    "cards": [
+      {
+        "id": "native_8986a5b3db4013799cb33eab94023baf84bad18c9ca641865776dd0957aa9cf0",
+        "run_id": "run_cf2d3d31a77f4ff1a2889f0737776420",
+        "session_id": "native-session",
+        "text": "/home/mimi/.local/bin/python3.11 -c 'from pathlib import Path; p=Path('\"'\"'/var/folders/0q/mbzb046d4y91vmcf3dpmvbm00000gn/T/u11-a3-pfmv4fqs/owned-effect.txt'\"'\"'); p.open(\"a\").write(\"effect\\n\")'期限：10/26/2026, 7:54:59 AM已完成撤销停止刷新状态动作回执：receipt_2ef89aabe0ff40b1ba72ebd380175e13 · succeeded运行：run_cf2d3d31a77f4ff1a2889f0737776420 · 请求：7c229428b95a42759d8f5139d6cb197e"
+      },
+      {
+        "id": "native_4cf7d5e5aabe93ba854240910497d3c05b0fe222774919ba5ec841e9cbd1529a",
+        "run_id": "run_efde16cc159a4171936fe65e3bdca63e",
+        "session_id": "native-session",
+        "text": "/home/mimi/.local/bin/python3.11 -c 'from pathlib import Path; p=Path('\"'\"'/var/folders/0q/mbzb046d4y91vmcf3dpmvbm00000gn/T/u11-a3-pfmv4fqs/owned-effect.txt'\"'\"'); p.open(\"a\").write(\"effect\\n\")'期限：10/26/2026, 7:54:59 AM已撤回，未执行撤销停止刷新状态执行前撤回；执行门已关闭运行：run_efde16cc159a4171936fe65e3bdca63e · 请求：70f15a24f6bc4c1ea73604210465c361"
+      }
+    ],
+    "evidence": {
+      "phase": "after",
+      "effects": 1,
+      "effect_readback": "original\neffect\n",
+      "approvals": [
+        {
+          "approval_id": "native_8986a5b3db4013799cb33eab94023baf84bad18c9ca641865776dd0957aa9cf0",
+          "request_id": "7c229428b95a42759d8f5139d6cb197e",
+          "session_id": "native-session",
+          "run_id": "run_cf2d3d31a77f4ff1a2889f0737776420",
+          "message_id": "ui_card_native_8986a5b3db4013799cb33eab94023baf84bad18c9ca641865776dd0957aa9cf0",
+          "card_correlation_id": "ui_card_native_8986a5b3db4013799cb33eab94023baf84bad18c9ca641865776dd0957aa9cf0",
+          "message_id_source": "ui_only",
+          "native_waiter": true,
+          "summary": "/home/mimi/.local/bin/python3.11 -c 'from pathlib import Path; p=Path('\"'\"'/var/folders/0q/mbzb046d4y91vmcf3dpmvbm00000gn/T/u11-a3-pfmv4fqs/owned-effect.txt'\"'\"'); p.open(\"a\").write(\"effect\\n\")'",
+          "allowed_choices": [
+            "once",
+            "session",
+            "always",
+            "deny"
+          ],
+          "deadline": 1792972499.762516,
+          "status": "succeeded",
+          "version": 7,
+          "receipt": {
+            "receipt_id": "receipt_2ef89aabe0ff40b1ba72ebd380175e13",
+            "status": "succeeded",
+            "native_result": "{\"output\": \"\", \"exit_code\": 0, \"error\": null, \"approval\": \"Command required approval (script execution via -e/-c flag) and was approved by the user.\"}",
+            "native_tool_call_id": "session-tool-call"
+          },
+          "undo": null,
+          "authorization": {
+            "choice": "once",
+            "status": "accepted",
+            "native": {
+              "object": "hermes.run.approval_response",
+              "run_id": "run_cf2d3d31a77f4ff1a2889f0737776420",
+              "choice": "once",
+              "request_id": "7c229428b95a42759d8f5139d6cb197e",
+              "resolved": 1
+            }
+          },
+          "run_status": null,
+          "deadline_source": "native_poll_event",
+          "native_decision": {
+            "resolved": true,
+            "choice": "once",
+            "reason": null
+          },
+          "execution_approval_ids": [
+            "native_8986a5b3db4013799cb33eab94023baf84bad18c9ca641865776dd0957aa9cf0"
+          ]
+        },
+        {
+          "approval_id": "native_4cf7d5e5aabe93ba854240910497d3c05b0fe222774919ba5ec841e9cbd1529a",
+          "request_id": "70f15a24f6bc4c1ea73604210465c361",
+          "session_id": "native-session",
+          "run_id": "run_efde16cc159a4171936fe65e3bdca63e",
+          "message_id": "ui_card_native_4cf7d5e5aabe93ba854240910497d3c05b0fe222774919ba5ec841e9cbd1529a",
+          "card_correlation_id": "ui_card_native_4cf7d5e5aabe93ba854240910497d3c05b0fe222774919ba5ec841e9cbd1529a",
+          "message_id_source": "ui_only",
+          "native_waiter": true,
+          "summary": "/home/mimi/.local/bin/python3.11 -c 'from pathlib import Path; p=Path('\"'\"'/var/folders/0q/mbzb046d4y91vmcf3dpmvbm00000gn/T/u11-a3-pfmv4fqs/owned-effect.txt'\"'\"'); p.open(\"a\").write(\"effect\\n\")'",
+          "allowed_choices": [
+            "once",
+            "session",
+            "always",
+            "deny"
+          ],
+          "deadline": 1792972499.9317336,
+          "status": "cancelled",
+          "version": 5,
+          "receipt": null,
+          "undo": {
+            "status": "cancelled",
+            "detail": "执行前撤回；执行门已关闭"
+          },
+          "authorization": {
+            "choice": "deny",
+            "status": "accepted",
+            "native": {
+              "object": "hermes.run.approval_response",
+              "run_id": "run_efde16cc159a4171936fe65e3bdca63e",
+              "choice": "deny",
+              "request_id": "70f15a24f6bc4c1ea73604210465c361",
+              "resolved": 1
+            }
+          },
+          "run_status": null,
+          "deadline_source": "native_poll_event",
+          "native_decision": {
+            "resolved": true,
+            "choice": "deny",
+            "reason": null
+          }
+        }
+      ],
+      "native_events": [
+        [
+          "run.started",
+          {
+            "user_message": {
+              "role": "user",
+              "content": "isolated file"
+            },
+            "runtime": {},
+            "session_id": "native-session",
+            "run_id": "run_cf2d3d31a77f4ff1a2889f0737776420",
+            "seq": 1,
+            "ts": 1792972379.756177
+          }
+        ],
+        [
+          "message.started",
+          {
+            "message": {
+              "id": "msg_1bbd9f62870c4734844980e9bf3cd41b",
+              "role": "assistant"
+            },
+            "session_id": "native-session",
+            "run_id": "run_cf2d3d31a77f4ff1a2889f0737776420",
+            "seq": 2,
+            "ts": 1792972379.756186
+          }
+        ],
+        [
+          "approval.request",
+          {
+            "command": "/home/mimi/.local/bin/python3.11 -c 'from pathlib import Path; p=Path('\"'\"'/var/folders/0q/mbzb046d4y91vmcf3dpmvbm00000gn/T/u11-a3-pfmv4fqs/owned-effect.txt'\"'\"'); p.open(\"a\").write(\"effect\\n\")'",
+            "pattern_key": "script execution via -e/-c flag",
+            "pattern_keys": [
+              "script execution via -e/-c flag"
+            ],
+            "description": "script execution via -e/-c flag",
+            "allow_permanent": true,
+            "allow_session": true,
+            "request_id": "7c229428b95a42759d8f5139d6cb197e",
+            "run_id": "run_cf2d3d31a77f4ff1a2889f0737776420",
+            "timestamp": 1792972379.762027,
+            "choices": [
+              "once",
+              "session",
+              "always",
+              "deny"
+            ],
+            "approval_id": "native_8986a5b3db4013799cb33eab94023baf84bad18c9ca641865776dd0957aa9cf0",
+            "session_id": "native-session",
+            "message_id": "ui_card_native_8986a5b3db4013799cb33eab94023baf84bad18c9ca641865776dd0957aa9cf0",
+            "message_id_source": "ui_only",
+            "card_correlation_id": "ui_card_native_8986a5b3db4013799cb33eab94023baf84bad18c9ca641865776dd0957aa9cf0",
+            "deadline": 1792972499.7620502,
+            "native_waiter": true,
+            "allowed_choices": [
+              "once",
+              "session",
+              "always",
+              "deny"
+            ],
+            "seq": 3,
+            "ts": 1792972379.762718
+          }
+        ],
+        [
+          "assistant.completed",
+          {
+            "session_id": "native-session",
+            "message_id": "msg_1bbd9f62870c4734844980e9bf3cd41b",
+            "content": "isolated terminal result",
+            "completed": true,
+            "partial": false,
+            "interrupted": false,
+            "runtime": {},
+            "run_id": "run_cf2d3d31a77f4ff1a2889f0737776420",
+            "seq": 4,
+            "ts": 1792972379.902121
+          }
+        ],
+        [
+          "run.completed",
+          {
+            "session_id": "native-session",
+            "message_id": "msg_1bbd9f62870c4734844980e9bf3cd41b",
+            "completed": true,
+            "partial": false,
+            "interrupted": false,
+            "messages": [],
+            "usage": {
+              "input_tokens": 0,
+              "output_tokens": 0,
+              "total_tokens": 0
+            },
+            "runtime": {},
+            "run_id": "run_cf2d3d31a77f4ff1a2889f0737776420",
+            "seq": 5,
+            "ts": 1792972379.902138
+          }
+        ],
+        [
+          "done",
+          {
+            "session_id": "native-session",
+            "run_id": "run_cf2d3d31a77f4ff1a2889f0737776420",
+            "seq": 6,
+            "ts": 1792972379.9021492
+          }
+        ]
+      ],
+      "decisions": [
+        {
+          "path": "/api/features/approval/items/native_8986a5b3db4013799cb33eab94023baf84bad18c9ca641865776dd0957aa9cf0/decision",
+          "body": {
+            "session_id": "native-session",
+            "run_id": "run_cf2d3d31a77f4ff1a2889f0737776420",
+            "request_id": "7c229428b95a42759d8f5139d6cb197e",
+            "expected_version": 2,
+            "request_key": "988b3802-d98c-4216-afe6-780d33083d55",
+            "choice": "once"
+          }
+        },
+        {
+          "path": "/api/features/approval/items/native_4cf7d5e5aabe93ba854240910497d3c05b0fe222774919ba5ec841e9cbd1529a/undo",
+          "body": {
+            "session_id": "native-session",
+            "run_id": "run_efde16cc159a4171936fe65e3bdca63e",
+            "request_id": "70f15a24f6bc4c1ea73604210465c361",
+            "expected_version": 2,
+            "request_key": "c7683b08-19f2-4823-b6a1-4c32711d24af"
+          }
+        }
+      ],
+      "run_statuses": {
+        "native-run": {
+          "status": "running"
+        },
+        "run_cf2d3d31a77f4ff1a2889f0737776420": {
+          "object": "hermes.run",
+          "run_id": "run_cf2d3d31a77f4ff1a2889f0737776420",
+          "status": "completed",
+          "updated_at": 1792972379.902142,
+          "created_at": 1792972379.7560582,
+          "session_id": "native-session",
+          "model": "fake-external-model",
+          "last_event": "run.completed",
+          "output": "isolated terminal result",
+          "usage": {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "total_tokens": 0
+          },
+          "completed": true,
+          "partial": false,
+          "interrupted": false
+        },
+        "run_efde16cc159a4171936fe65e3bdca63e": {
+          "object": "hermes.run",
+          "run_id": "run_efde16cc159a4171936fe65e3bdca63e",
+          "status": "completed",
+          "updated_at": 1792972379.973543,
+          "created_at": 1792972379.928242,
+          "session_id": "native-session",
+          "model": "fake-external-model",
+          "last_event": "run.completed",
+          "output": "isolated terminal result",
+          "usage": {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "total_tokens": 0
+          },
+          "completed": true,
+          "partial": false,
+          "interrupted": false
+        }
+      }
+    }
+  },
+  "exceptions": []
+}

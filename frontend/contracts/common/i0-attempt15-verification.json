@@ -1,0 +1,736 @@
+{
+  "scope": "I0 attempt15 local exact-leaf assembly and one shared generic-materials native/browser replay; NOT global RC",
+  "status": "PASS",
+  "ui_start": "18351e92c0be9fa5a3f0070718f1f1e9f405eb02",
+  "ui_merge_candidate": "86f0453ea8150ec6950678c55ccd83e80d66e3ee",
+  "backend": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146",
+  "working_source_sha256": {
+    "web/features/target_role/feature.js": "e2fe3fc46ec5031dfc0a24e9339160ae352a502c7803e67a922a882bd8de667a",
+    "web/features/target_role/material-presentation.js": "2418999f8312fb68f5215b005eef74db3868995112347c62f4aa7e7f4de43d16",
+    "web/features/attachments/feature.js": "77c1e952ade2bc4b9aa7eb4a61d8fa7ba1afde595dfc9408bb5a6f018370bc95",
+    "web/features/gu_renderer/feature.js": "18ffa43baae365341350fd6894aecf3fdec4d06320747ff0968f45a9830f23e2",
+    "tests/integration/ui26/model_host.py": "cb95cadf95315e9175099e41c90e1b1c65b2cca461a9d95b03bfe131de02ec9d",
+    "tools/run-ui26-model.py": "5301929d3fc5adce0f75654b3c9da2df0d4ddf30debe7ce054768fc3c3245bdf",
+    "tests/integration/ui26/materials-browser.mjs": "94105805198dcb789059f2514d33da750577503e072649a9a2cbee92c67a961a",
+    "tests/integration/ui26/check_materials_a14.py": "74cb9d860082af5f87ee3efa06ac346de95126728b3dd74245b386560adb88da",
+    "tests/integration/ui26/asr_candidate.py": "2b95d73d6c5fccd68344b309320bd0eea97f2c86eddad1b08c28129584843da2",
+    "tools/tests/native/check_asr_a13.py": "ae1d282e0f97cb49e94d6fce14d489371abd9d39a004069259bd51e619fa4d89",
+    "server/shared/materials.py": "5fbaccef7e48d68f1d58d6d731f17536ba68f381056d15542916c26aae45e8af"
+  },
+  "merges": [
+    "86f0453ea8150ec6950678c55ccd83e80d66e3ee 90c41d4fac3c6752e59f9e37dc6d0d9b7f7424a4 265142d331e336b7247957b7cc90a9d9debdfd36",
+    "90c41d4fac3c6752e59f9e37dc6d0d9b7f7424a4 9a76261e64387a75679cd5c09a4a006e1c8cb80a 5da9f8193beb5ef4adc8dd4457633509912e9f52",
+    "9a76261e64387a75679cd5c09a4a006e1c8cb80a 18351e92c0be9fa5a3f0070718f1f1e9f405eb02 e1aa77386ef42cd6102ce8d5646721c4d3ea5a9c"
+  ],
+  "product_changed": [
+    "web/features/attachments/feature.js",
+    "web/features/gu_renderer/feature.js",
+    "web/features/target_role/feature.js",
+    "web/features/target_role/material-presentation.js"
+  ],
+  "ancestry_preflight_note": "Initial read-only ref queries exited 1 selecting zero refs (prefix syntax; backend uses codex/ui26-uNN). Corrected filter verifies all 52. No source changed. Replay driver checked ports/STOP before launch. Source hashes captured after replay; no intervening edits.",
+  "manifest": {
+    "inputs": [
+      {
+        "id": "U01",
+        "lab_head": "e1aa77386ef42cd6102ce8d5646721c4d3ea5a9c",
+        "backend_head": "679dad33c6dbf9c481f721aef30203584ab2e34f"
+      },
+      {
+        "id": "U09",
+        "lab_head": "5da9f8193beb5ef4adc8dd4457633509912e9f52",
+        "backend_head": "d77f3da6a0187a3f7c14cc515b23e3587f74f4ca"
+      },
+      {
+        "id": "U13",
+        "lab_head": "265142d331e336b7247957b7cc90a9d9debdfd36",
+        "backend_head": "c04408dedaee7cace8de8c5bc3eea24a32c2f6e9"
+      }
+    ],
+    "base_ui": "18351e92c0be9fa5a3f0070718f1f1e9f405eb02",
+    "base_backend": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146",
+    "scope": "Exact pending owner leaves; all other current owner heads already ancestors. Dispatch only after joint Luna result accepted.",
+    "acceptance_report": "/home/mimi/.control-plane/lanes/ui26/results/ATTACHMENTS-luna-a1.md"
+  },
+  "local_merges_exit": [
+    0,
+    0,
+    0
+  ],
+  "backend_mutated": false,
+  "main_refs": {
+    "ui": "9ae1cf96d2100e85f8e58ef78d535088d339df36",
+    "backend": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+    "source": "Current local origin/main refs; C0 fetched before dispatch; worker did not fetch"
+  },
+  "commands": {
+    "replay": {
+      "state_parent": "/private/tmp/i0-a14-materials-3hj55xb8",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-s",
+        "/home/mimi/Documents/Codex/ui26/I0/tools/run-ui26-model.py",
+        "--python",
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "--backend",
+        "/home/mimi/Documents/Codex/ui26/I0/.local/backend",
+        "--native",
+        "/private/tmp/i0-a14-materials-3hj55xb8/native-source",
+        "--state-root",
+        "/private/tmp/i0-a14-materials-3hj55xb8/state",
+        "--session-token-output-fd",
+        "4",
+        "--fake-model",
+        "--generic-materials"
+      ],
+      "fixture_sha256": {
+        "synthetic.txt": "04ae7ec5b45978192b8aead6a1536a219c6d1701850188419fa5472cb50a5f99",
+        "synthetic.png": "e6d66889131220f931fddfb05730d647a0992456c63ae0a8154b4ae32ff219ef"
+      },
+      "runner_command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "tests/integration/ui26/check_materials_a14.py",
+        "--candidate",
+        ".",
+        "--backend",
+        ".local/backend",
+        "--native-original",
+        ".local/i0-attempt6/native-original",
+        "--output",
+        ".local/i0-attempt15/materials-native"
+      ],
+      "candidate": "/home/mimi/Documents/Codex/ui26/I0",
+      "backend": "/home/mimi/Documents/Codex/ui26/I0/.local/backend",
+      "native_original": "/home/mimi/Documents/Codex/ui26/I0/.local/i0-attempt6/native-original",
+      "model_boundary": "EXPLICIT_FAKE_MODEL_HTTP",
+      "ui_head": "86f0453ea8150ec6950678c55ccd83e80d66e3ee",
+      "backend_head": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146",
+      "browser_command": [
+        "node",
+        "/home/mimi/Documents/Codex/ui26/I0/tests/integration/ui26/materials-browser.mjs",
+        "/home/mimi/Documents/Codex/ui26/I0/.local/i0-attempt15/materials-native",
+        "3",
+        "/private/tmp/i0-a14-materials-3hj55xb8/synthetic.txt",
+        "/private/tmp/i0-a14-materials-3hj55xb8/synthetic.png",
+        "--model-mode",
+        "EXPLICIT_FAKE_MODEL_HTTP"
+      ],
+      "browser_exit": 0,
+      "host_exit": 0
+    },
+    "replay_exit": 0,
+    "static": [
+      {
+        "command": [
+          "node",
+          "--check",
+          "tests/integration/ui26/materials-browser.mjs"
+        ],
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "command": "ast.parse(check_materials_a14.py)",
+        "exit": 0
+      }
+    ]
+  },
+  "checks": [
+    {
+      "name": "normal bootstrap preserves complete candidate registry",
+      "status": "PASS"
+    },
+    {
+      "name": "actual file inputs privately upload two complete MaterialRefs in A",
+      "status": "PASS"
+    },
+    {
+      "name": "one actual native user message carries exact refs and A identity",
+      "status": "PASS"
+    },
+    {
+      "name": "actual U01 completion commits every upload to original native message",
+      "status": "PASS"
+    },
+    {
+      "name": "reload actual native and attachment history retain exact message/session/refs",
+      "status": "PASS"
+    },
+    {
+      "name": "after reload authenticated actual U09 originals match selected byte hashes",
+      "status": "PASS"
+    },
+    {
+      "name": "original route rejects unauthenticated read",
+      "status": "PASS"
+    },
+    {
+      "name": "reload renders original attachment controls without test invoking renderer",
+      "status": "PASS"
+    },
+    {
+      "name": "cold reload displays exact user prefix without generated materials JSON",
+      "status": "PASS"
+    },
+    {
+      "name": "native API full material envelope remains unchanged after presentation",
+      "status": "PASS"
+    }
+  ],
+  "browser_summary": {
+    "status": "PASS",
+    "boot": {
+      "mounted": [
+        "target_role",
+        "groups",
+        "mimi_today_brief",
+        "mimi_tasks",
+        "mimi_memory",
+        "mimi_feed_source",
+        "connections",
+        "preferences",
+        "attachments",
+        "asr",
+        "approval",
+        "notifications",
+        "gu_renderer",
+        "gu_actions",
+        "org_formal",
+        "org_actual",
+        "workshop_hold_stop",
+        "workshop_redo",
+        "workshop_accept",
+        "workshop_deliver",
+        "workshop_flags",
+        "routines_guard",
+        "mimi_goals",
+        "mimi_feed_state",
+        "chat_feedback"
+      ],
+      "failed": [],
+      "fixture": false
+    },
+    "model_boundary": {
+      "mode": "EXPLICIT_FAKE_MODEL_HTTP",
+      "source": "CALLER_SUPPLIED_NOT_INDEPENDENTLY_ATTESTED"
+    },
+    "readiness_timeout_ms": 120000,
+    "historyDOM": {
+      "buttons": [
+        {
+          "session": "session-a",
+          "key": "8a9239f0-551e-46b2-9013-f6d3302ce1d3",
+          "text": "synthetic.png"
+        },
+        {
+          "session": "session-a",
+          "key": "e0bbc081-2fde-46bd-9f3b-790412356daf",
+          "text": "synthetic.txt"
+        }
+      ],
+      "canonicalNodes": [
+        {
+          "message": "1",
+          "session": "session-a"
+        },
+        {
+          "message": "2",
+          "session": "session-a"
+        },
+        {
+          "message": "2",
+          "session": "session-a"
+        },
+        {
+          "message": "2",
+          "session": "session-a"
+        }
+      ]
+    },
+    "userPresentation": {
+      "text": "U09 a6 synthetic attachment history check. Do not call tools.",
+      "freshDocument": true,
+      "ready": true
+    },
+    "anonymous_status": 401,
+    "exceptions": []
+  },
+  "host_observation": {
+    "boundary": "ISOLATED_SHARED_MATERIALS_WITH_NATIVE_READER",
+    "same_core_store": true,
+    "allowed_mimes": [
+      "image/png",
+      "text/plain"
+    ],
+    "reader_type": "HermesMessageReader",
+    "all_message_rows": [
+      {
+        "id": 1,
+        "session_id": "session-a",
+        "role": "user"
+      },
+      {
+        "id": 2,
+        "session_id": "session-a",
+        "role": "assistant"
+      }
+    ],
+    "agents": [
+      {
+        "type": "model_host.ModelOnlyAgent",
+        "native_AIAgent": true,
+        "toolsets": [],
+        "tools": 0,
+        "memory": "mimi_memory",
+        "model": "gpt-4o-mini",
+        "provider": "custom",
+        "requested_model": null
+      }
+    ],
+    "model_calls": 1
+  },
+  "audit": {
+    "status": "PASS",
+    "owner_ancestors": 52,
+    "exact_joint_relevant_files": 13,
+    "browser_served_hashes_matched": 11,
+    "loaded_python_hashes_matched": 798,
+    "preserved": {
+      "contracts/common/i0-attempt14-results.md": "86d2d4acf6eeb0ec9040ea7822c0bb592c69fb1bb7c3f11b96368d779abc960b",
+      "contracts/common/i0-attempt14-verification.json": "669e80e09be54ae35b1c4e130fdba86a3f73acb1d1a1b038b89ff631aa39473b",
+      "tests/features/target_role/evidence/material-presentation/final-v2/browser-report.json": "731fe286d1c1bf24938102fcebd647dccf45d9fb3e789b98d70abc94e4c8e3ea",
+      "tests/features/attachments/evidence/attempt6/result.json": "1c0eb08ccadc72b109b16f76ba3cdbc45005aadb2adcf93f2a4630017c32514c",
+      "tests/features/attachments/evidence/attempt6/final-bounded/browser-report.json": "f669583091a3b0aaef5e5dce1c2b5eaaeed5c65dcf059c28224d885ab81bbad4"
+    },
+    "host_cli_asr_materials_unchanged": true,
+    "ports_closed": {
+      "18265": true,
+      "18391": true
+    },
+    "stop_clear": true
+  },
+  "native_db_audit": {
+    "status": "PASS",
+    "read_only_immutable": true,
+    "native_db": "/private/tmp/i0-a14-materials-3hj55xb8/state/native-sessions.db",
+    "api_db_content_ids_roles_equal": true,
+    "rows": [
+      {
+        "id": 1,
+        "session_id": "session-a",
+        "role": "user"
+      },
+      {
+        "id": 2,
+        "session_id": "session-a",
+        "role": "assistant"
+      }
+    ]
+  },
+  "core_db_audit": {
+    "status": "PASS",
+    "read_only_immutable": true,
+    "core_db": "/private/tmp/i0-a14-materials-3hj55xb8/state/core.db",
+    "rows": [
+      {
+        "principal": "integration-owner",
+        "profile": "integration-profile",
+        "session_id": "session-a",
+        "request_key": "8a9239f0-551e-46b2-9013-f6d3302ce1d3",
+        "declared_mime": "image/png",
+        "content_sha256": "e6d66889131220f931fddfb05730d647a0992456c63ae0a8154b4ae32ff219ef",
+        "bytes": 75,
+        "status": "bound",
+        "message_id": "1"
+      },
+      {
+        "principal": "integration-owner",
+        "profile": "integration-profile",
+        "session_id": "session-a",
+        "request_key": "e0bbc081-2fde-46bd-9f3b-790412356daf",
+        "declared_mime": "text/plain",
+        "content_sha256": "04ae7ec5b45978192b8aead6a1536a219c6d1701850188419fa5472cb50a5f99",
+        "bytes": 40,
+        "status": "bound",
+        "message_id": "1"
+      }
+    ],
+    "normal_schema_meta": [
+      [
+        "schema_version",
+        "35"
+      ],
+      [
+        "sqlite_version",
+        "3.53.1"
+      ]
+    ]
+  },
+  "all_owner_ancestry": [
+    {
+      "kind": "lab",
+      "branch": "feat/ui26-u01-target_role",
+      "head": "e1aa77386ef42cd6102ce8d5646721c4d3ea5a9c",
+      "ancestor": true
+    },
+    {
+      "kind": "lab",
+      "branch": "feat/ui26-u02-groups",
+      "head": "07e7f68d39ba5429d8c972b1c503debf51a666ba",
+      "ancestor": true
+    },
+    {
+      "kind": "lab",
+      "branch": "feat/ui26-u03-mimi_today_brief",
+      "head": "846001ef0921a7844104a87cd993130b8d8fc92b",
+      "ancestor": true
+    },
+    {
+      "kind": "lab",
+      "branch": "feat/ui26-u04-mimi_tasks",
+      "head": "6da6e2c6cfe40cc12cc1864680a16730342a637a",
+      "ancestor": true
+    },
+    {
+      "kind": "lab",
+      "branch": "feat/ui26-u05-mimi_memory",
+      "head": "bd5e547168b0306da100ec8cf96dc34651469e98",
+      "ancestor": true
+    },
+    {
+      "kind": "lab",
+      "branch": "feat/ui26-u06-mimi_feed_source",
+      "head": "102ab413849c49cc2ad69c3ef96ccf7362646e09",
+      "ancestor": true
+    },
+    {
+      "kind": "lab",
+      "branch": "feat/ui26-u07-connections",
+      "head": "4169249fff6f5bafb13c090a7b2208bb59a2478c",
+      "ancestor": true
+    },
+    {
+      "kind": "lab",
+      "branch": "feat/ui26-u08-preferences",
+      "head": "527e72aac947397d0f7ed2f978d91bd41cc9858b",
+      "ancestor": true
+    },
+    {
+      "kind": "lab",
+      "branch": "feat/ui26-u09-attachments",
+      "head": "5da9f8193beb5ef4adc8dd4457633509912e9f52",
+      "ancestor": true
+    },
+    {
+      "kind": "lab",
+      "branch": "feat/ui26-u10-asr",
+      "head": "2f34ecc95109eab25b81891fe3e74f3a385a7dc5",
+      "ancestor": true
+    },
+    {
+      "kind": "lab",
+      "branch": "feat/ui26-u11-approval",
+      "head": "926bc6f28619ceb3ea47b3b0981fcb20d2a15bfc",
+      "ancestor": true
+    },
+    {
+      "kind": "lab",
+      "branch": "feat/ui26-u12-notifications",
+      "head": "6957865872ed40c6b6d02f233b91aefe71aa64a6",
+      "ancestor": true
+    },
+    {
+      "kind": "lab",
+      "branch": "feat/ui26-u13-gu_renderer",
+      "head": "265142d331e336b7247957b7cc90a9d9debdfd36",
+      "ancestor": true
+    },
+    {
+      "kind": "lab",
+      "branch": "feat/ui26-u14-gu_actions",
+      "head": "039b9fb253666b71f00caf2357bb273de12fc33b",
+      "ancestor": true
+    },
+    {
+      "kind": "lab",
+      "branch": "feat/ui26-u15-org_formal",
+      "head": "812c7eb8b73eb52a1e9dc62cfcba44863fe4696c",
+      "ancestor": true
+    },
+    {
+      "kind": "lab",
+      "branch": "feat/ui26-u16-org_actual",
+      "head": "15b1e2a4386013203c02832cc5ccb1cbfd08c16e",
+      "ancestor": true
+    },
+    {
+      "kind": "lab",
+      "branch": "feat/ui26-u17-workshop_hold_stop",
+      "head": "1e2e34de2f01fd10430912137d494b2781540ade",
+      "ancestor": true
+    },
+    {
+      "kind": "lab",
+      "branch": "feat/ui26-u18-workshop_redo",
+      "head": "284264f161a03368b9b1179aebfb351945801640",
+      "ancestor": true
+    },
+    {
+      "kind": "lab",
+      "branch": "feat/ui26-u19-workshop_accept",
+      "head": "7efcdf8d4391947e48792de5329b4a9f6d439b12",
+      "ancestor": true
+    },
+    {
+      "kind": "lab",
+      "branch": "feat/ui26-u20-workshop_deliver",
+      "head": "0820c4f7e7ecc49733a84074c72d4cb596771bb8",
+      "ancestor": true
+    },
+    {
+      "kind": "lab",
+      "branch": "feat/ui26-u21-workshop_flags",
+      "head": "3c42329064ba421230d51b3f48515b07bf323b80",
+      "ancestor": true
+    },
+    {
+      "kind": "lab",
+      "branch": "feat/ui26-u22-routines_guard",
+      "head": "20e044403ad51e4ddc155c3a0179b4dcbf0ec493",
+      "ancestor": true
+    },
+    {
+      "kind": "lab",
+      "branch": "feat/ui26-u23-mimi_goals",
+      "head": "c9a598358e2632a345897ebf8f34806fde41d7e8",
+      "ancestor": true
+    },
+    {
+      "kind": "lab",
+      "branch": "feat/ui26-u24-mimi_feed_state",
+      "head": "55e246d6cc38dad993855b33813b4fbe444e7a43",
+      "ancestor": true
+    },
+    {
+      "kind": "lab",
+      "branch": "feat/ui26-u25-chat_feedback",
+      "head": "4e409d5cc90cd8138c95ec1e8f0d053bccf07b29",
+      "ancestor": true
+    },
+    {
+      "kind": "lab",
+      "branch": "feat/ui26-u26-gu_injection",
+      "head": "ede34ac717abc332020a27edbec2194d16c2dbfe",
+      "ancestor": true
+    },
+    {
+      "kind": "backend",
+      "branch": "codex/ui26-u01",
+      "head": "679dad33c6dbf9c481f721aef30203584ab2e34f",
+      "ancestor": true
+    },
+    {
+      "kind": "backend",
+      "branch": "codex/ui26-u02",
+      "head": "71a508929e94eaf649b7feb64e579cd94d2a1c2b",
+      "ancestor": true
+    },
+    {
+      "kind": "backend",
+      "branch": "codex/ui26-u03",
+      "head": "29228778ec9a56d65ab446b30df97166ac15d4da",
+      "ancestor": true
+    },
+    {
+      "kind": "backend",
+      "branch": "codex/ui26-u04",
+      "head": "2711a7572ab56ee08a8f92b436d7b38478ca2ada",
+      "ancestor": true
+    },
+    {
+      "kind": "backend",
+      "branch": "codex/ui26-u05",
+      "head": "c64f9c74a24073a6d9695dbaf3458706710c27a8",
+      "ancestor": true
+    },
+    {
+      "kind": "backend",
+      "branch": "codex/ui26-u06",
+      "head": "ed471ba0a4e2466754091b203d9528b3db2d4767",
+      "ancestor": true
+    },
+    {
+      "kind": "backend",
+      "branch": "codex/ui26-u07",
+      "head": "1caa5f2251cbe88cee5d6194fd9d6fa75b2e2444",
+      "ancestor": true
+    },
+    {
+      "kind": "backend",
+      "branch": "codex/ui26-u08",
+      "head": "d84b82efc6b71e23e2ee31a903d1692e731d5bb4",
+      "ancestor": true
+    },
+    {
+      "kind": "backend",
+      "branch": "codex/ui26-u09",
+      "head": "d77f3da6a0187a3f7c14cc515b23e3587f74f4ca",
+      "ancestor": true
+    },
+    {
+      "kind": "backend",
+      "branch": "codex/ui26-u10",
+      "head": "1dfdd015e6db92783e90b3bc0b90e01babf54622",
+      "ancestor": true
+    },
+    {
+      "kind": "backend",
+      "branch": "codex/ui26-u11",
+      "head": "4d91031f4c8151fcea4f13ceb8ba2d2053069bae",
+      "ancestor": true
+    },
+    {
+      "kind": "backend",
+      "branch": "codex/ui26-u12",
+      "head": "30feeb7a471fc83171d628ca0198facc8cd2ff38",
+      "ancestor": true
+    },
+    {
+      "kind": "backend",
+      "branch": "codex/ui26-u13",
+      "head": "c04408dedaee7cace8de8c5bc3eea24a32c2f6e9",
+      "ancestor": true
+    },
+    {
+      "kind": "backend",
+      "branch": "codex/ui26-u14",
+      "head": "102588b0128bf66920cc7c40c865e1ebb7b3ac71",
+      "ancestor": true
+    },
+    {
+      "kind": "backend",
+      "branch": "codex/ui26-u15",
+      "head": "e42b527934ecdf7548ba4a0cde56e50a47466d04",
+      "ancestor": true
+    },
+    {
+      "kind": "backend",
+      "branch": "codex/ui26-u16",
+      "head": "88ae2090e2f487218a361c7158b05a0dce371360",
+      "ancestor": true
+    },
+    {
+      "kind": "backend",
+      "branch": "codex/ui26-u17",
+      "head": "a792bf0c858619a47d514c377f22da65977dc0b2",
+      "ancestor": true
+    },
+    {
+      "kind": "backend",
+      "branch": "codex/ui26-u18",
+      "head": "75492eeecb7d2a85dfe061968f5cbb42f66c138c",
+      "ancestor": true
+    },
+    {
+      "kind": "backend",
+      "branch": "codex/ui26-u19",
+      "head": "64e5ed536a0656a45d8a50dc57b71cf5cc468857",
+      "ancestor": true
+    },
+    {
+      "kind": "backend",
+      "branch": "codex/ui26-u20",
+      "head": "fe52d57f622c58a830537baadfdde4bddce0ea97",
+      "ancestor": true
+    },
+    {
+      "kind": "backend",
+      "branch": "codex/ui26-u21",
+      "head": "89090e7cff99044ad1e1a17d5a4c2121194253e8",
+      "ancestor": true
+    },
+    {
+      "kind": "backend",
+      "branch": "codex/ui26-u22",
+      "head": "64c6e9712dd5d3d51aa168363150a02950fa8b11",
+      "ancestor": true
+    },
+    {
+      "kind": "backend",
+      "branch": "codex/ui26-u23",
+      "head": "b139587bcdcef8917e00fb86d1c67ad30d584529",
+      "ancestor": true
+    },
+    {
+      "kind": "backend",
+      "branch": "codex/ui26-u24",
+      "head": "4867db4e5ff4e773d722e249cd9f49e6ddb831e0",
+      "ancestor": true
+    },
+    {
+      "kind": "backend",
+      "branch": "codex/ui26-u25",
+      "head": "487c06c57e6e81a278b096aa293f5fb6d281202d",
+      "ancestor": true
+    },
+    {
+      "kind": "backend",
+      "branch": "codex/ui26-u26",
+      "head": "607e393841a0c95b84774e0b30cfa3dc587c899d",
+      "ancestor": true
+    }
+  ],
+  "inherited_joint_proof": {
+    "status": "PASS_REUSED_BY_EXACT_LEAF_MATCH",
+    "report": "tests/features/gu_renderer/U13-a5.md",
+    "browser_report": "tests/features/gu_renderer/evidence/attempt5/native-green/browser-report.json",
+    "merge_contract": "tests/features/gu_renderer/evidence/attempt5/I0-merge-contract.json",
+    "scope": "15 owner checks: actual two original clicks, repeat projection, B switch, pagehide/dispose; native assistant GenUI and Core identity from U13 audit. 13 relevant product hashes matched, no rerun."
+  },
+  "model_http_payload_capture": "NOT_RUN; not a new gate",
+  "preserved_prior_failures": [
+    "U09 a6 0/2 button FAIL",
+    "I0 a14 generic and combined 7 PASS / 1 button FAIL",
+    "U01 material-presentation final-v2 reload FAIL"
+  ],
+  "private_paths": {
+    "evidence": "/home/mimi/Documents/Codex/ui26/I0/.local/i0-attempt15",
+    "state": "/private/tmp/i0-a14-materials-3hj55xb8/state",
+    "native": "/private/tmp/i0-a14-materials-3hj55xb8/native-source",
+    "native_input": "/home/mimi/Documents/Codex/ui26/I0/.local/i0-attempt6/native-original",
+    "python": "/private/tmp/ui26-i0-a5-runtime/bin/python",
+    "native_db": "/private/tmp/i0-a14-materials-3hj55xb8/state/native-sessions.db",
+    "core_db": "/private/tmp/i0-a14-materials-3hj55xb8/state/core.db"
+  },
+  "visual_check": {
+    "path": "/home/mimi/Documents/Codex/ui26/I0/.local/i0-attempt15/materials-native/reload.png",
+    "observed": "Exact human prefix, synthetic.png and synthetic.txt controls, assistant Slider/Button/App visible; pre-existing HTTP 503 toast remains outside scope"
+  },
+  "separate_gates": {
+    "actual_selected_model_vps": "NOT_RUN; C0 executes",
+    "wan_120s_readiness": "source support prepared; local boot/reload exercised, WAN NOT_RUN",
+    "public_bili_policy_source_consumer": "Separate C0 gate, not run here",
+    "ci_billing": "Separate existing gate; required CI execution NOT_RUN here",
+    "personal_account_library_org": "C0 declared later setup",
+    "global_rc": "NOT_CLAIMED",
+    "production": "NOT_RUN"
+  },
+  "publication": {
+    "worker_deliverable_commit": false,
+    "push": false,
+    "owner": "C0 collects/pushes",
+    "fixed_tested_baseline": "Merge candidate plus working harness hashes above; later publication commit does not change it"
+  },
+  "rollback": "Scoped normal revert of harness or normal merge revert with first parent; retain all data/evidence"
+}

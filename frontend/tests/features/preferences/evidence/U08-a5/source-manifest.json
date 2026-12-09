@@ -1,0 +1,10 @@
+{
+  "deploy/mimi-bili/ui26_preferences.py": {
+    "before_sha256": "98db9f6e6cf2704884ce8fce0df8f8050fa521c581eb422a7e48152b6d5323f8",
+    "after_sha256": "e021797d5fe12d5a68dc7c5d56179154fa3f880fd615ef045f358e33a2e25aed"
+  },
+  "tests/ui26/preferences/test_scoring_permissions.py": {
+    "before_sha256": null,
+    "after_sha256": "eeaade4ec65a7a684a3789d2ceca7c66306c9d391954685573a67b45a9cc6f25"
+  }
+}

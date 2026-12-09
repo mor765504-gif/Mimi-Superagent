@@ -1,0 +1,12 @@
+{
+  "name": "assisthub-spool-node",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fs-ext": "2.1.1"
+  },
+  "overrides": {
+    "nan": "2.29.0"
+  }
+}

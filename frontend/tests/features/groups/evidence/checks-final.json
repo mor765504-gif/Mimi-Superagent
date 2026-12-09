@@ -1,0 +1,64 @@
+{
+  "status": "FAIL",
+  "stage": "implementation_scoped_checks",
+  "observed_at": "2026-10-25T17:58:59.056857+00:00",
+  "checks": [
+    {
+      "name": "core",
+      "command": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".local/backend/core/tests",
+        "-p",
+        "test_ui26_groups.py",
+        "-v"
+      ],
+      "exit_status": 124,
+      "status": "FAIL",
+      "output": "tests/features/groups/evidence/core.log",
+      "evidence_level": "actual Core temp Store + real App/routes; Hermes fixture"
+    },
+    {
+      "name": "adapter",
+      "command": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests/features/groups",
+        "-p",
+        "test_adapter.py",
+        "-v"
+      ],
+      "exit_status": 0,
+      "status": "PASS",
+      "output": "tests/features/groups/evidence/adapter.log",
+      "evidence_level": "actual Core temp Store + real App/routes; Hermes fixture"
+    },
+    {
+      "name": "consumer",
+      "command": [
+        "python3.11",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests/features/groups",
+        "-p",
+        "test_u01_consumer.py",
+        "-v"
+      ],
+      "exit_status": 0,
+      "status": "PASS",
+      "output": "tests/features/groups/evidence/consumer.log",
+      "evidence_level": "actual Core temp Store + real App/routes; Hermes fixture"
+    }
+  ],
+  "independent_acceptance": "NOT_RUN - C0 must dispatch gpt-6-luna high; this worker cannot recursively delegate",
+  "candidate": "source-manifest-final.json; uncommitted assigned feature baseline 2f1dd8c327c014b67253de7e18afc5fafcb70b1e",
+  "no_git_commands": true
+}

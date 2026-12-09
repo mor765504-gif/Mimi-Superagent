@@ -1,0 +1,106 @@
+{
+  "line": 10,
+  "feature_id": "asr",
+  "name": "录音输入与持久转写任务",
+  "original_group": "必须补代码逻辑",
+  "owner": "U10 负责人",
+  "branch": "feat/ui26-u10-asr",
+  "worktree": "../ui26-worktrees/u10-asr",
+  "bounded_deliverable": "把计时录音替换成实际麦克风采集，提交受支持音频为持久 ASR job；显示处理中/完成/未知和原 attempt 的续查，转写插入草稿。",
+  "proposed_owned_paths": [
+    "web/features/asr/",
+    "server/features/asr/",
+    "tests/features/asr/"
+  ],
+  "minimum_acceptance": "录制真实音频得到对应文字；刷新续查同一job；UNKNOWN不自动重提；为目标浏览器实际输出格式补受支持的采集或转换链，不能以说明不支持替代录音完成；停止录音后停止采集，转写job状态据真实回执显示。",
+  "implementation_start_condition": "以录音 Blob、受支持格式、job_ref/attempt_id 状态契约开始；可用已知音频 fixture 开发。",
+  "live_acceptance_condition": "麦克风权限、受支持格式转换路线、MaterialRef 登记及真实 ASR 提供方可用；不把批量 job 宣称为实时 ASR。",
+  "parallel_start": true,
+  "original_index": 16,
+  "reused_ui": {
+    "objects": [
+      "attached"
+    ],
+    "functions": [
+      "startRec",
+      "stopRec",
+      "renderAttach"
+    ],
+    "actions": [
+      "mic",
+      "stop-rec"
+    ],
+    "source": "https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html"
+  },
+  "existing_gap": "需补实际麦克风采集、受支持格式上传和取消界面，不能把现有批量 job 等同实时流式 ASR。",
+  "backend_evidence": [
+    {
+      "repo": "mor765504-gif/Mimi-Superagent",
+      "path": "adapters/multimodal/asr.py",
+      "symbol": "transcribe_audio / resume_transcription",
+      "api": "短音频与长音频 ASR；material_ref / job_ref / attempt_id",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "branch": "main",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/Mimi-Superagent",
+      "path": "adapters/multimodal/jobs.py",
+      "symbol": "JobRunner",
+      "api": "持久化先于发送；UNKNOWN 不自动重提",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "branch": "main",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/Mimi-Superagent",
+      "path": "adapters/multimodal/job_store.py",
+      "symbol": "ProcessingJobStore",
+      "api": "processing job、attempt、result 持久状态",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "branch": "main",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/Mimi-Superagent",
+      "path": "adapters/multimodal/mcp_server.py",
+      "symbol": "call_tool",
+      "api": "支持原始 wav/mp3/flac/ogg；m4a/aac/webm 与派生音轨返回 unsupported",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "branch": "main",
+      "note": ""
+    }
+  ],
+  "reuse_interpretation": "按以下路径和符号复用既有能力；不表示浏览器接口已存在、宿主已绑定或已部署。",
+  "line_id": "U10",
+  "cross_feature_final_acceptance": [
+    "attachments"
+  ],
+  "dependency_note": "上列是共享契约/最终联调交点，不要求先等另一条前端完成或ACCEPTED；本线可直接调用既有后端原语，并以冻结契约fixture同期开工。",
+  "lab_adapter_scope": "server/features仅写浏览器到既有/同线新增后端的适配、身份绑定和状态投影；不在lab成为新的领域状态权威。",
+  "backend_reuse_rule": "backend_evidence中“不是/不等于”条目是排除误配的邻近证据，不能当成可直接复用实现；生产复用只取其实际存在的子能力。",
+  "same_line_backend_work": {
+    "repo": "mor765504-gif/Mimi-Superagent",
+    "proposed_paths": [
+      "adapters/multimodal/（仅格式处理/缺失接点）"
+    ],
+    "scope_note": "路径含“拟/接点”者是设计落点，需实施时按现有结构确定；仅补缺口，复用现成实现。UI源/官方Hermes不在此设计阶段改写。"
+  },
+  "required_contracts": [
+    "浏览器音频格式",
+    "ASR job_ref/attempt_id",
+    "续查结果"
+  ],
+  "document_kind": "construction_guidance",
+  "implementation_status_at_preparation": "NOT_IMPLEMENTED_NOT_ACCEPTED",
+  "guide": "docs/worklines/U10/IMPLEMENTATION.md",
+  "start_requires": "冻结 Blob/格式、MaterialRef、job/attempt 和草稿归属契约即可用 fixture 开工。",
+  "integration_requires": "U09 的真实登记入口、U01 草稿归属、I0 服务注册及同线格式/宿主 companion PR 可接线。",
+  "acceptance_requires": "麦克风权限、真实处理授权、可用 ASR provider 与持久 store；不要求其他前端先 ACCEPTED。",
+  "direct_reuse_owned": [],
+  "source_precision_note": "已同步施工指导中的源符号补正；拟新增接口不是现有端点，历史分支引用不代表已合入。"
+}

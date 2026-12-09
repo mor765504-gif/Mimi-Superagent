@@ -1,0 +1,185 @@
+{
+  "evidence_level": "real_I0_Core_application_with_external_fixtures",
+  "browser_actions": "five connect then five disconnect clicks observed via CUA",
+  "readback": {
+    "sources": [
+      {
+        "configured": true,
+        "authorized": false,
+        "healthy": false,
+        "target": "private/bot-test",
+        "permissions": [
+          "receive"
+        ],
+        "lifecycle_enabled": false,
+        "observed_at": "2026-10-26T00:00:00+00:00",
+        "reason": "wecom_bot_disconnected",
+        "activation_scope": "hermes_profile_bot",
+        "freshness_s": 0.0,
+        "checked_at": "2026-10-26T00:00:00+00:00",
+        "last_verified": "2026-10-26T00:00:00+00:00",
+        "fresh": true,
+        "source": "wecom",
+        "enabled": false,
+        "version": 2,
+        "binding_target": "private/bot-test",
+        "observed_target": "private/bot-test",
+        "bound": true,
+        "full_ready": false,
+        "executable": false,
+        "actions": [
+          "connect",
+          "disconnect"
+        ],
+        "color": "yellow",
+        "last_action_error": null,
+        "next_action": "在宿主核对当前 profile 的机器人凭据与原有 Hermes 网关，然后重试连接。"
+      },
+      {
+        "configured": true,
+        "authorized": true,
+        "healthy": true,
+        "target": "library:1",
+        "permissions": [
+          "read"
+        ],
+        "lifecycle_enabled": null,
+        "observed_at": "2026-10-26T00:00:00+00:00",
+        "reason": "binding_disabled",
+        "activation_scope": "core_binding",
+        "freshness_s": 0.0,
+        "checked_at": "2026-10-26T00:00:00+00:00",
+        "last_verified": "2026-10-26T00:00:00+00:00",
+        "fresh": true,
+        "source": "zotero",
+        "enabled": false,
+        "version": 2,
+        "binding_target": "library:1",
+        "observed_target": "library:1",
+        "bound": true,
+        "full_ready": false,
+        "executable": false,
+        "actions": [
+          "connect",
+          "disconnect"
+        ],
+        "color": "green",
+        "last_action_error": null,
+        "next_action": "在宿主选择可读的 Zotero 文献库；本入口保持只读，然后回读。"
+      },
+      {
+        "configured": true,
+        "authorized": true,
+        "healthy": true,
+        "target": "42",
+        "permissions": [
+          "read"
+        ],
+        "lifecycle_enabled": false,
+        "observed_at": "2026-10-26T00:00:00+00:00",
+        "reason": "binding_disabled",
+        "activation_scope": "dedicated_host_unit",
+        "consumer_ready": true,
+        "freshness_s": 0.0,
+        "checked_at": "2026-10-26T00:00:00+00:00",
+        "last_verified": "2026-10-26T00:00:00+00:00",
+        "fresh": true,
+        "source": "bilibili",
+        "enabled": false,
+        "version": 2,
+        "binding_target": "42",
+        "observed_target": "42",
+        "bound": true,
+        "full_ready": false,
+        "executable": false,
+        "actions": [
+          "connect",
+          "disconnect"
+        ],
+        "color": "green",
+        "last_action_error": null,
+        "next_action": "在宿主现有登录入口更新账号授权，并绑定此账号独立的 job 控制器，然后重试。"
+      },
+      {
+        "configured": true,
+        "authorized": true,
+        "healthy": true,
+        "target": "test@example.invalid",
+        "permissions": [
+          "read"
+        ],
+        "lifecycle_enabled": null,
+        "observed_at": "2026-10-26T00:00:00+00:00",
+        "reason": "binding_disabled",
+        "activation_scope": "core_binding",
+        "freshness_s": 0.0,
+        "checked_at": "2026-10-26T00:00:00+00:00",
+        "last_verified": "2026-10-26T00:00:00+00:00",
+        "fresh": true,
+        "source": "gmail",
+        "enabled": false,
+        "version": 2,
+        "binding_target": "test@example.invalid",
+        "observed_target": "test@example.invalid",
+        "bound": true,
+        "full_ready": false,
+        "executable": false,
+        "actions": [
+          "connect",
+          "disconnect"
+        ],
+        "color": "green",
+        "last_action_error": null,
+        "next_action": "在宿主既有 Google 授权入口核对当前邮箱读取权限，然后重试；网页不接收凭据。"
+      },
+      {
+        "configured": true,
+        "authorized": true,
+        "healthy": true,
+        "target": "test@example.invalid/test-calendar",
+        "permissions": [
+          "read"
+        ],
+        "lifecycle_enabled": null,
+        "observed_at": "2026-10-26T00:00:00+00:00",
+        "reason": "binding_disabled",
+        "activation_scope": "core_binding",
+        "freshness_s": 0.0,
+        "checked_at": "2026-10-26T00:00:00+00:00",
+        "last_verified": "2026-10-26T00:00:00+00:00",
+        "fresh": true,
+        "source": "calendar",
+        "enabled": false,
+        "version": 2,
+        "binding_target": "test@example.invalid/test-calendar",
+        "observed_target": "test@example.invalid/test-calendar",
+        "bound": true,
+        "full_ready": false,
+        "executable": false,
+        "actions": [
+          "connect",
+          "disconnect"
+        ],
+        "color": "green",
+        "last_action_error": null,
+        "next_action": "在宿主既有 Google 授权入口核对账户、目标日历和权限，然后重试。"
+      }
+    ],
+    "identity": {
+      "principal": "alice",
+      "profile": "private",
+      "allowed_sessions": [
+        "s-1"
+      ],
+      "allowed_seats": [
+        "mimi"
+      ]
+    }
+  },
+  "forged_owner_denial": {
+    "error": {
+      "code": "action_fields_invalid",
+      "message": "action_fields_invalid"
+    }
+  }
+}

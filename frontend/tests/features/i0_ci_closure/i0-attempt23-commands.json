@@ -1,0 +1,941 @@
+{
+  "scope": "LOCAL-FIRST only; original36+U26",
+  "state_read_sha256": "40e7dab87955feab8c221dbd1e0c06dae1b31d07410723e654c9d71c966ed522",
+  "state_heads": [
+    {
+      "owner": "U01",
+      "ui": "e1aa77386ef42cd6102ce8d5646721c4d3ea5a9c",
+      "backend": "679dad33c6dbf9c481f721aef30203584ab2e34f",
+      "ui_ancestor_exit": 0,
+      "backend_ancestor_exit": 0
+    },
+    {
+      "owner": "U02",
+      "ui": "07e7f68d39ba5429d8c972b1c503debf51a666ba",
+      "backend": "71a508929e94eaf649b7feb64e579cd94d2a1c2b",
+      "ui_ancestor_exit": 0,
+      "backend_ancestor_exit": 0
+    },
+    {
+      "owner": "U03",
+      "ui": "846001ef0921a7844104a87cd993130b8d8fc92b",
+      "backend": "29228778ec9a56d65ab446b30df97166ac15d4da",
+      "ui_ancestor_exit": 0,
+      "backend_ancestor_exit": 0
+    },
+    {
+      "owner": "U04",
+      "ui": "e63cbd0fbaf6562b5deef24e4d96d4c45324ba49",
+      "backend": "eb31902ff70dcb01e8d39c48436c214667c3aee6",
+      "ui_ancestor_exit": 0,
+      "backend_ancestor_exit": 0
+    },
+    {
+      "owner": "U05",
+      "ui": "711d10aced416d0e6c7cec181c53123f6b433e2b",
+      "backend": "4a15d71d85447d826874b408eeb480e1aa846e37",
+      "ui_ancestor_exit": 0,
+      "backend_ancestor_exit": 0
+    },
+    {
+      "owner": "U06",
+      "ui": "102ab413849c49cc2ad69c3ef96ccf7362646e09",
+      "backend": "ed471ba0a4e2466754091b203d9528b3db2d4767",
+      "ui_ancestor_exit": 0,
+      "backend_ancestor_exit": 0
+    },
+    {
+      "owner": "U07",
+      "ui": "4169249fff6f5bafb13c090a7b2208bb59a2478c",
+      "backend": "1caa5f2251cbe88cee5d6194fd9d6fa75b2e2444",
+      "ui_ancestor_exit": 0,
+      "backend_ancestor_exit": 0
+    },
+    {
+      "owner": "U08",
+      "ui": "3008d35a4d7623d72e7b25e087fcd41bb96cc9a2",
+      "backend": "6fc770bc0e03b89df7ebb73178980faeab876988",
+      "ui_ancestor_exit": 0,
+      "backend_ancestor_exit": 0
+    },
+    {
+      "owner": "U09",
+      "ui": "5da9f8193beb5ef4adc8dd4457633509912e9f52",
+      "backend": "d77f3da6a0187a3f7c14cc515b23e3587f74f4ca",
+      "ui_ancestor_exit": 0,
+      "backend_ancestor_exit": 0
+    },
+    {
+      "owner": "U10",
+      "ui": "2f34ecc95109eab25b81891fe3e74f3a385a7dc5",
+      "backend": "1dfdd015e6db92783e90b3bc0b90e01babf54622",
+      "ui_ancestor_exit": 0,
+      "backend_ancestor_exit": 0
+    },
+    {
+      "owner": "U11",
+      "ui": "926bc6f28619ceb3ea47b3b0981fcb20d2a15bfc",
+      "backend": "4d91031f4c8151fcea4f13ceb8ba2d2053069bae",
+      "ui_ancestor_exit": 0,
+      "backend_ancestor_exit": 0
+    },
+    {
+      "owner": "U12",
+      "ui": "ac082ef48faad9849d4c4136c8de97936023f4aa",
+      "backend": "b417c43ad01cfffed5229d404ce1c5355c87a9b0",
+      "ui_ancestor_exit": 0,
+      "backend_ancestor_exit": 0
+    },
+    {
+      "owner": "U13",
+      "ui": "f72e80a92623def84405f9e64eb484802484898f",
+      "backend": "f1f577007a972bd27c28b7ad27fe7d3f82cdb042",
+      "ui_ancestor_exit": 0,
+      "backend_ancestor_exit": 0
+    },
+    {
+      "owner": "U14",
+      "ui": "f3464406d0b5cdf7ba74b7331937503200b2a1a4",
+      "backend": "6460318e14d36c3f15f2b974c871a5080f3dc955",
+      "ui_ancestor_exit": 0,
+      "backend_ancestor_exit": 0
+    },
+    {
+      "owner": "U15",
+      "ui": "812c7eb8b73eb52a1e9dc62cfcba44863fe4696c",
+      "backend": "e42b527934ecdf7548ba4a0cde56e50a47466d04",
+      "ui_ancestor_exit": 0,
+      "backend_ancestor_exit": 0
+    },
+    {
+      "owner": "U16",
+      "ui": "15b1e2a4386013203c02832cc5ccb1cbfd08c16e",
+      "backend": "88ae2090e2f487218a361c7158b05a0dce371360",
+      "ui_ancestor_exit": 0,
+      "backend_ancestor_exit": 0
+    },
+    {
+      "owner": "U17",
+      "ui": "1e2e34de2f01fd10430912137d494b2781540ade",
+      "backend": "a792bf0c858619a47d514c377f22da65977dc0b2",
+      "ui_ancestor_exit": 0,
+      "backend_ancestor_exit": 0
+    },
+    {
+      "owner": "U18",
+      "ui": "284264f161a03368b9b1179aebfb351945801640",
+      "backend": "75492eeecb7d2a85dfe061968f5cbb42f66c138c",
+      "ui_ancestor_exit": 0,
+      "backend_ancestor_exit": 0
+    },
+    {
+      "owner": "U19",
+      "ui": "7efcdf8d4391947e48792de5329b4a9f6d439b12",
+      "backend": "64e5ed536a0656a45d8a50dc57b71cf5cc468857",
+      "ui_ancestor_exit": 0,
+      "backend_ancestor_exit": 0
+    },
+    {
+      "owner": "U20",
+      "ui": "0820c4f7e7ecc49733a84074c72d4cb596771bb8",
+      "backend": "fe52d57f622c58a830537baadfdde4bddce0ea97",
+      "ui_ancestor_exit": 0,
+      "backend_ancestor_exit": 0
+    },
+    {
+      "owner": "U21",
+      "ui": "3c42329064ba421230d51b3f48515b07bf323b80",
+      "backend": "89090e7cff99044ad1e1a17d5a4c2121194253e8",
+      "ui_ancestor_exit": 0,
+      "backend_ancestor_exit": 0
+    },
+    {
+      "owner": "U22",
+      "ui": "83d4f20e6a82aff648106bd7ab862eb9716e445a",
+      "backend": "a10520d6c82e4853e4e08a2ebe3755074a2cb5c5",
+      "ui_ancestor_exit": 0,
+      "backend_ancestor_exit": 0
+    },
+    {
+      "owner": "U23",
+      "ui": "ef554eb9787258de222342d864dab05c6868ad41",
+      "backend": "b139587bcdcef8917e00fb86d1c67ad30d584529",
+      "ui_ancestor_exit": 0,
+      "backend_ancestor_exit": 0
+    },
+    {
+      "owner": "U24",
+      "ui": "2a30ddda5de566bba3a6d70447be30c36dd4281e",
+      "backend": "afaf86357053024d6c1dafd4d038a2f2331c3396",
+      "ui_ancestor_exit": 0,
+      "backend_ancestor_exit": 0
+    },
+    {
+      "owner": "U25",
+      "ui": "4e409d5cc90cd8138c95ec1e8f0d053bccf07b29",
+      "backend": "487c06c57e6e81a278b096aa293f5fb6d281202d",
+      "ui_ancestor_exit": 0,
+      "backend_ancestor_exit": 0
+    },
+    {
+      "owner": "U26",
+      "ui": "ede34ac717abc332020a27edbec2194d16c2dbfe",
+      "backend": "607e393841a0c95b84774e0b30cfa3dc587c899d",
+      "ui_ancestor_exit": 0,
+      "backend_ancestor_exit": 0
+    }
+  ],
+  "initial": {
+    "ui": {
+      "branch": "codex/ui26-i0",
+      "head": "82974a8f8ca7b820b3c3c747b48e6d716e3d856d",
+      "status": "?? tests/features/i0_ci_closure/i0-attempt19-logs/\n?? tests/features/i0_ci_closure/i0-attempt20-REPORT.md\n?? tests/features/i0_ci_closure/i0-attempt20-backend.patch\n?? tests/features/i0_ci_closure/i0-attempt20-logs/\n?? tests/features/i0_ci_closure/i0-attempt20-results.json\n?? tests/features/i0_ci_closure/i0-attempt21-logs/\n?? tests/features/i0_ci_closure/i0-attempt22-logs/\n?? tests/features/i0_ci_closure/logs/"
+    },
+    "backend": {
+      "branch": "codex/ui26-i0-backend",
+      "head": "2f9d0c22bd38e89c814f261ad524ff16aad46d72",
+      "status": "?? adapters/spool-node/node_modules\n?? attendance/moodle/node_modules"
+    }
+  },
+  "merges": [
+    {
+      "repo": "ui",
+      "input": "ac082ef48faad9849d4c4136c8de97936023f4aa",
+      "already_ancestor": false,
+      "argv": [
+        "git",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "commit.gpgsign=false",
+        "merge",
+        "--no-ff",
+        "--no-edit",
+        "ac082ef48faad9849d4c4136c8de97936023f4aa"
+      ],
+      "exit": 0,
+      "log": "tests/features/i0_ci_closure/i0-attempt23-logs/merge-ui-ac082ef48faa.log",
+      "result_head": "d429a94ae9e8087e15fa8ad10d9625b1de00d26c",
+      "parents": [
+        "82974a8f8ca7b820b3c3c747b48e6d716e3d856d",
+        "ac082ef48faad9849d4c4136c8de97936023f4aa"
+      ]
+    },
+    {
+      "repo": "ui",
+      "input": "ef554eb9787258de222342d864dab05c6868ad41",
+      "already_ancestor": false,
+      "argv": [
+        "git",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "commit.gpgsign=false",
+        "merge",
+        "--no-ff",
+        "--no-edit",
+        "ef554eb9787258de222342d864dab05c6868ad41"
+      ],
+      "exit": 0,
+      "log": "tests/features/i0_ci_closure/i0-attempt23-logs/merge-ui-ef554eb97872.log",
+      "result_head": "8e0d0f12722d8e83fd3a389c7f1b9881f17d1429",
+      "parents": [
+        "d429a94ae9e8087e15fa8ad10d9625b1de00d26c",
+        "ef554eb9787258de222342d864dab05c6868ad41"
+      ]
+    },
+    {
+      "repo": "ui",
+      "input": "3008d35a4d7623d72e7b25e087fcd41bb96cc9a2",
+      "already_ancestor": false,
+      "argv": [
+        "git",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "commit.gpgsign=false",
+        "merge",
+        "--no-ff",
+        "--no-edit",
+        "3008d35a4d7623d72e7b25e087fcd41bb96cc9a2"
+      ],
+      "exit": 0,
+      "log": "tests/features/i0_ci_closure/i0-attempt23-logs/merge-ui-3008d35a4d76.log",
+      "result_head": "997b4cf3b7f51618b0c9e9682ac5a4ec582ee4d6",
+      "parents": [
+        "8e0d0f12722d8e83fd3a389c7f1b9881f17d1429",
+        "3008d35a4d7623d72e7b25e087fcd41bb96cc9a2"
+      ]
+    },
+    {
+      "repo": "backend",
+      "input": "b417c43ad01cfffed5229d404ce1c5355c87a9b0",
+      "already_ancestor": false,
+      "argv": [
+        "git",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "commit.gpgsign=false",
+        "merge",
+        "--no-ff",
+        "--no-edit",
+        "b417c43ad01cfffed5229d404ce1c5355c87a9b0"
+      ],
+      "exit": 0,
+      "log": "tests/features/i0_ci_closure/i0-attempt23-logs/merge-backend-b417c43ad01c.log",
+      "result_head": "901d2f0117e153fa518125e0681a825e4b1a3d34",
+      "parents": [
+        "2f9d0c22bd38e89c814f261ad524ff16aad46d72",
+        "b417c43ad01cfffed5229d404ce1c5355c87a9b0"
+      ]
+    }
+  ],
+  "candidate": {
+    "ui": "997b4cf3b7f51618b0c9e9682ac5a4ec582ee4d6",
+    "backend": "901d2f0117e153fa518125e0681a825e4b1a3d34"
+  },
+  "setup": {
+    "completed_before_required": true,
+    "offline_local_cache": [
+      {
+        "name": "brotli",
+        "version": "1.2.0",
+        "source": "/home/mimi/.cache/uv/archive-v0/eICQqcxO5-0dY8-3",
+        "copied": [
+          "/private/tmp/ui26-i0-a5-runtime/lib/python3.11/site-packages/brotli.py",
+          "/private/tmp/ui26-i0-a5-runtime/lib/python3.11/site-packages/_brotli.cpython-311-darwin.so",
+          "/private/tmp/ui26-i0-a5-runtime/lib/python3.11/site-packages/brotli-1.2.0.dist-info"
+        ],
+        "preserved": []
+      },
+      {
+        "name": "certifi",
+        "version": "2026.7.22",
+        "source": "/home/mimi/.cache/uv/archive-v0/H9VZYUXCC28VtfBg",
+        "copied": [
+          "/private/tmp/ui26-i0-a5-runtime/lib/python3.11/site-packages/certifi",
+          "/private/tmp/ui26-i0-a5-runtime/lib/python3.11/site-packages/certifi-2026.7.22.dist-info"
+        ],
+        "preserved": [
+          "/private/tmp/ui26-i0-a5-runtime/i0-attempt23-preserved/certifi",
+          "/private/tmp/ui26-i0-a5-runtime/i0-attempt23-preserved/certifi-2026.10.23.dist-info"
+        ]
+      },
+      {
+        "name": "gallery-dl",
+        "version": "1.32.16",
+        "source": "/home/mimi/.cache/uv/archive-v0/XOl4wtMwkLaQmnU-",
+        "copied": [
+          "/private/tmp/ui26-i0-a5-runtime/lib/python3.11/site-packages/gallery_dl-1.32.16.dist-info",
+          "/private/tmp/ui26-i0-a5-runtime/lib/python3.11/site-packages/gallery_dl-1.32.16.data",
+          "/private/tmp/ui26-i0-a5-runtime/lib/python3.11/site-packages/gallery_dl"
+        ],
+        "preserved": []
+      },
+      {
+        "name": "mutagen",
+        "version": "1.48.1",
+        "source": "/home/mimi/.cache/uv/archive-v0/9pjrfw0TzkZlsvzE",
+        "copied": [
+          "/private/tmp/ui26-i0-a5-runtime/lib/python3.11/site-packages/mutagen-1.48.1.data",
+          "/private/tmp/ui26-i0-a5-runtime/lib/python3.11/site-packages/mutagen",
+          "/private/tmp/ui26-i0-a5-runtime/lib/python3.11/site-packages/mutagen-1.48.1.dist-info"
+        ],
+        "preserved": []
+      },
+      {
+        "name": "pycparser",
+        "version": "3.11",
+        "source": "/home/mimi/.cache/uv/archive-v0/9j3GZCqjX2NyDyfM",
+        "copied": [
+          "/private/tmp/ui26-i0-a5-runtime/lib/python3.11/site-packages/pycparser",
+          "/private/tmp/ui26-i0-a5-runtime/lib/python3.11/site-packages/pycparser-3.11.dist-info"
+        ],
+        "preserved": [
+          "/private/tmp/ui26-i0-a5-runtime/i0-attempt23-preserved/pycparser",
+          "/private/tmp/ui26-i0-a5-runtime/i0-attempt23-preserved/pycparser-3.12.dist-info"
+        ]
+      },
+      {
+        "name": "pycryptodomex",
+        "version": "3.24.1",
+        "source": "/home/mimi/.cache/uv/archive-v0/94JxNdUUVd4YvkdL",
+        "copied": [
+          "/private/tmp/ui26-i0-a5-runtime/lib/python3.11/site-packages/pycryptodomex-3.24.1.dist-info",
+          "/private/tmp/ui26-i0-a5-runtime/lib/python3.11/site-packages/Cryptodome"
+        ],
+        "preserved": []
+      },
+      {
+        "name": "websockets",
+        "version": "17.2",
+        "source": "/home/mimi/.cache/uv/archive-v0/sxtvjw_aiDTFwvzg",
+        "copied": [
+          "/private/tmp/ui26-i0-a5-runtime/lib/python3.11/site-packages/websockets-17.2.dist-info",
+          "/private/tmp/ui26-i0-a5-runtime/lib/python3.11/site-packages/websockets"
+        ],
+        "preserved": []
+      },
+      {
+        "name": "yt-dlp-ejs",
+        "version": "0.8.0",
+        "source": "/home/mimi/.cache/uv/archive-v0/3bOZ6oncEcIXEA1B",
+        "copied": [
+          "/private/tmp/ui26-i0-a5-runtime/lib/python3.11/site-packages/yt_dlp_ejs-0.8.0.dist-info",
+          "/private/tmp/ui26-i0-a5-runtime/lib/python3.11/site-packages/yt_dlp_ejs"
+        ],
+        "preserved": []
+      }
+    ]
+  },
+  "runs": [
+    {
+      "name": "pinned-python-readiness",
+      "argv": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-c",
+        "\nimport importlib, importlib.metadata as md, json, platform, sqlite3, sys\nfrom pathlib import Path\nfiles=['adapters/secretary_school/requirements.txt','adapters/ebook_acquire/requirements.txt',\n 'adapters/share_intake/requirements.txt','adapters/link_intake/requirements-media.txt',\n '.github/requirements-ci.txt','adapters/link_intake/requirements-content.txt']\nrows=[]\nfor f in files:\n for line in Path(f).read_text().splitlines():\n  line=line.strip()\n  if not line or line.startswith('#') or '==' not in line: continue\n  name,version=line.split('=='); name=name.split('[')[0]; actual=md.version(name)\n  rows.append(dict(file=f,name=name,expected=version,actual=actual)); assert actual==version,(name,actual,version)\nfor name in ['pypdf','markitdown','pdfminer.high_level','pdfplumber','lxml.etree','httpx',\n 'curl_cffi','brotli','gallery_dl','mutagen','Cryptodome.Cipher.AES','websockets','yt_dlp','yt_dlp_ejs','yaml']:\n importlib.import_module(name)\nprint(json.dumps(dict(python=sys.version,sqlite=sqlite3.sqlite_version,platform=platform.platform(),pins=rows,imports='PASS'),indent=2))\n"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/I0/.local/backend",
+      "environment": {
+        "PATH": "/private/tmp/ui26-i0-a5-runtime/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        "HOME": "/private/tmp/ui26-i0-attempt21/home",
+        "TMPDIR": "/private/tmp/ui26-i0-attempt21",
+        "LANG": "en_US.UTF-8",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": "/home/mimi/Documents/Codex/ui26/I0/.local/backend:/home/mimi/Documents/Codex/ui26/I0/.local/backend/core",
+        "UI26_LAB_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+        "UI26_U13_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+        "UI26_I0_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+        "NO_PROXY": "127.0.0.1,localhost",
+        "HERMES_TELEMETRY_ENABLED": "false",
+        "PIP_NO_INDEX": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+        "npm_config_update_notifier": "false",
+        "npm_config_offline": "true"
+      },
+      "umask": "0022",
+      "exit": 0,
+      "seconds": 5.973,
+      "log": "tests/features/i0_ci_closure/i0-attempt23-logs/pinned-python-readiness.log",
+      "log_sha256": "2973876ae4f17d7f846d0b1c6c34199bf716902a4535023138e93fc99616f16b",
+      "stop_requested_after": false
+    },
+    {
+      "name": "both-fs-ext-readiness",
+      "argv": [
+        "node",
+        "--input-type=commonjs",
+        "-e",
+        "\nconst fs = require('node:fs'), os = require('node:os'), path = require('node:path');\nconst {createRequire}=require('node:module');\nconsole.log(JSON.stringify({node:process.version,execPath:process.execPath}));\nconst tmp=fs.mkdtempSync(path.join(os.tmpdir(),'i0-a23-flock-'));\ntry {\n for (const source of ['adapters/spool-node/spool.mjs','attendance/moodle/lean_spool.mjs']) {\n  const req=createRequire(path.resolve(source));\n  const component=path.dirname(source);\n  const lock=JSON.parse(fs.readFileSync(path.join(component,'package-lock.json')));\n  let count=0;\n  for (const [name,want] of Object.entries(lock.packages)) {\n   if (!name || !name.startsWith('node_modules/')) continue;\n   const got=JSON.parse(fs.readFileSync(path.join(component,name,'package.json')));\n   if(got.version!==want.version) throw Error(`${name}: ${got.version} != ${want.version}`);\n   count++;\n  }\n  const pkg=req('fs-ext/package.json'); if(pkg.version!=='2.1.1') throw Error('wrong fs-ext');\n  const {flockSync}=req('fs-ext');\n  const fd=fs.openSync(path.join(tmp,path.basename(component)+'.lock'),'w');\n  try{flockSync(fd,'exnb');flockSync(fd,'un');}finally{fs.closeSync(fd);}\n  console.log(JSON.stringify({source,resolved:req.resolve('fs-ext'),version:pkg.version,locked_packages:count,load_lock_unlock:'PASS'}));\n }\n} finally {fs.rmSync(tmp,{recursive:true,force:true});}\n"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/I0/.local/backend",
+      "environment": {
+        "PATH": "/private/tmp/ui26-i0-a5-runtime/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        "HOME": "/private/tmp/ui26-i0-attempt21/home",
+        "TMPDIR": "/private/tmp/ui26-i0-attempt21",
+        "LANG": "en_US.UTF-8",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": "/home/mimi/Documents/Codex/ui26/I0/.local/backend:/home/mimi/Documents/Codex/ui26/I0/.local/backend/core",
+        "UI26_LAB_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+        "UI26_U13_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+        "UI26_I0_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+        "NO_PROXY": "127.0.0.1,localhost",
+        "HERMES_TELEMETRY_ENABLED": "false",
+        "PIP_NO_INDEX": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+        "npm_config_update_notifier": "false",
+        "npm_config_offline": "true"
+      },
+      "umask": "0022",
+      "exit": 0,
+      "seconds": 0.232,
+      "log": "tests/features/i0_ci_closure/i0-attempt23-logs/both-fs-ext-readiness.log",
+      "log_sha256": "13f40f9d3a5dbfab56943b6d510a34cb6efb2c55ceeeb70284abed4d05f41f6d",
+      "stop_requested_after": false
+    },
+    {
+      "name": "trusted-probe-metadata",
+      "argv": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-B",
+        "adapters/secretary_school/tests/trusted_probe_fixture.py"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/I0/.local/backend",
+      "environment": {
+        "PATH": "/private/tmp/ui26-i0-a5-runtime/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        "HOME": "/private/tmp/ui26-i0-attempt21/home",
+        "TMPDIR": "/private/tmp/ui26-i0-attempt21",
+        "LANG": "en_US.UTF-8",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": "/home/mimi/Documents/Codex/ui26/I0/.local/backend:/home/mimi/Documents/Codex/ui26/I0/.local/backend/core",
+        "UI26_LAB_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+        "UI26_U13_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+        "UI26_I0_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+        "NO_PROXY": "127.0.0.1,localhost",
+        "HERMES_TELEMETRY_ENABLED": "false",
+        "PIP_NO_INDEX": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+        "npm_config_update_notifier": "false",
+        "npm_config_offline": "true"
+      },
+      "umask": "0022",
+      "exit": 0,
+      "seconds": 0.143,
+      "log": "tests/features/i0_ci_closure/i0-attempt23-logs/trusted-probe-metadata.log",
+      "log_sha256": "1515c4f2b3086ae139d56cc526a16cb923df7e0b96758591760d0ab86ebca65f",
+      "stop_requested_after": false
+    },
+    {
+      "name": "required",
+      "argv": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        ".github/scripts/run_required_tests.py"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/I0/.local/backend",
+      "environment": {
+        "PATH": "/private/tmp/ui26-i0-a5-runtime/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        "HOME": "/private/tmp/ui26-i0-attempt21/home",
+        "TMPDIR": "/private/tmp/ui26-i0-attempt21",
+        "LANG": "en_US.UTF-8",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": "/home/mimi/Documents/Codex/ui26/I0/.local/backend:/home/mimi/Documents/Codex/ui26/I0/.local/backend/core",
+        "UI26_LAB_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+        "UI26_U13_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+        "UI26_I0_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+        "NO_PROXY": "127.0.0.1,localhost",
+        "HERMES_TELEMETRY_ENABLED": "false",
+        "PIP_NO_INDEX": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+        "npm_config_update_notifier": "false",
+        "npm_config_offline": "true"
+      },
+      "umask": "0022",
+      "exit": 1,
+      "seconds": 778.998,
+      "log": "tests/features/i0_ci_closure/i0-attempt23-logs/required.log",
+      "log_sha256": "1f5431407637ca3480d1d39c89c997f63e8c48b1d7bb939c0cf737d0f0638f95",
+      "stop_requested_after": false
+    }
+  ],
+  "platform": "macOS-15.3.1-arm64-arm-64bit",
+  "python": "3.11.16 (main, Sep  1 2026, 14:08:22) [Clang 22.1.3 ]",
+  "environment_recipe": {
+    "path": ".local/i0-attempt21/run.py",
+    "sha256": "6cb1c0682439ffb1de4c2d922e05a53a898e3e40bafbb3ed0c80442b254196fe"
+  },
+  "required_runner_sha256": "8ce8104ea794d1691278dc5d86baf11bd24f9b58a3f348c4834a6481f899d00f",
+  "post_merge_local_check": {
+    "ui": {
+      "branch": "codex/ui26-i0",
+      "head": "997b4cf3b7f51618b0c9e9682ac5a4ec582ee4d6",
+      "main": "9ae1cf96d2100e85f8e58ef78d535088d339df36",
+      "origin_main_local_ref": "9ae1cf96d2100e85f8e58ef78d535088d339df36",
+      "diff_check_exit": 0,
+      "changed_paths_from_start": [
+        "tests/features/mimi_goals/U23-a2.md",
+        "tests/features/mimi_goals/check_goal_split.py",
+        "tests/features/mimi_goals/evidence/a2-local-05/model-request-proof.json",
+        "tests/features/mimi_goals/evidence/a2-split-01/split-report.json",
+        "tests/features/mimi_goals/goal-native-browser.mjs",
+        "tests/features/mimi_goals/goal_model_leaf.py",
+        "tests/features/mimi_goals/request_observer.py",
+        "tests/features/mimi_goals/run_goal_native.py",
+        "tests/features/notifications/ci-p34-ack/REPORT.md",
+        "tests/features/notifications/ci-p34-ack/backend.patch",
+        "tests/features/notifications/ci-p34-ack/boundaries.json",
+        "tests/features/notifications/ci-p34-ack/green.json",
+        "tests/features/notifications/ci-p34-ack/inputs.json",
+        "tests/features/notifications/ci-p34-ack/original-failures.json",
+        "tests/features/notifications/ci-p34-ack/red.json",
+        "tests/features/notifications/ci-p34-ack/repro.py",
+        "tests/features/notifications/ci-p34-ack/verification.json",
+        "tests/features/preferences/U08-a7.md",
+        "tests/features/preferences/c0_native_host/.gitignore",
+        "tests/features/preferences/c0_native_host/README.md",
+        "tests/features/preferences/c0_native_host/evidence/attempts.md",
+        "tests/features/preferences/c0_native_host/evidence/commands.json",
+        "tests/features/preferences/c0_native_host/evidence/final-local-audit.json",
+        "tests/features/preferences/c0_native_host/evidence/synthetic-01-manifest.json",
+        "tests/features/preferences/c0_native_host/evidence/synthetic-01-result.json",
+        "tests/features/preferences/c0_native_host/evidence/synthetic-02-manifest.json",
+        "tests/features/preferences/c0_native_host/evidence/synthetic-02-result.json",
+        "tests/features/preferences/c0_native_host/evidence/synthetic-guards-01-result.json",
+        "tests/features/preferences/c0_native_host/evidence/synthetic-guards-02-manifest.json",
+        "tests/features/preferences/c0_native_host/evidence/synthetic-guards-02-result.json",
+        "tests/features/preferences/c0_native_host/host_factory.py",
+        "tests/features/preferences/c0_native_host/verify_guards.py",
+        "tests/features/preferences/c0_native_host/verify_loopback.py"
+      ],
+      "status": "?? tests/features/i0_ci_closure/i0-attempt19-logs/\n?? tests/features/i0_ci_closure/i0-attempt20-REPORT.md\n?? tests/features/i0_ci_closure/i0-attempt20-backend.patch\n?? tests/features/i0_ci_closure/i0-attempt20-logs/\n?? tests/features/i0_ci_closure/i0-attempt20-results.json\n?? tests/features/i0_ci_closure/i0-attempt21-logs/\n?? tests/features/i0_ci_closure/i0-attempt22-logs/\n?? tests/features/i0_ci_closure/i0-attempt23-commands.json\n?? tests/features/i0_ci_closure/i0-attempt23-logs/\n?? tests/features/i0_ci_closure/logs/"
+    },
+    "backend": {
+      "branch": "codex/ui26-i0-backend",
+      "head": "901d2f0117e153fa518125e0681a825e4b1a3d34",
+      "main": "5d3501d35730dd6f6ef0b19f592b4f57747aed7e",
+      "origin_main_local_ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "diff_check_exit": 0,
+      "changed_paths_from_start": [
+        "adapters/p34_host/tests/test_g2_identity_boundary.py"
+      ],
+      "status": "?? adapters/spool-node/node_modules\n?? attendance/moodle/node_modules"
+    }
+  },
+  "baseline_failures_preserved": {
+    "tests/features/i0_ci_closure/i0-attempt21-logs/required.log": "c3cea15bd2f3e8b3403ee9bc4f7cb70f269be3d9a324e4f2ecd57ab2e660e680",
+    "tests/features/i0_ci_closure/i0-attempt21-logs/affected-migrations-and-core-env.log": "b3042239557f29015d8e2386fea35483deb484316211a781028b478a392bb85c",
+    "tests/features/i0_ci_closure/i0-attempt22-logs/red.log": "a260061f40024d52a921516b6813b5392ad30acd0ddc9780d1f320da016c9bee"
+  },
+  "accepted_review": {
+    "path": "~/.control-plane/lanes/ui26/results/FINAL-LOCAL-luna-a1.md",
+    "observed_header_from_C0": "gpt-6-luna high/session01a17926-38b0-7a40-8f25-21925cbd0c7a",
+    "scope": "terminal PASS A-D local source/evidence; no RC claim"
+  },
+  "host_boot_diagnostic": {
+    "argv": [
+      "/usr/sbin/sysctl",
+      "-n",
+      "kern.bootsessionuuid"
+    ],
+    "cwd": "/home/mimi/Documents/Codex/ui26/I0",
+    "environment": {
+      "PATH": "/private/tmp/ui26-i0-a5-runtime/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+      "HOME": "/private/tmp/ui26-i0-attempt21/home",
+      "TMPDIR": "/private/tmp/ui26-i0-attempt21",
+      "LANG": "en_US.UTF-8",
+      "PYTHONDONTWRITEBYTECODE": "1",
+      "PYTHONPATH": "/home/mimi/Documents/Codex/ui26/I0/.local/backend:/home/mimi/Documents/Codex/ui26/I0/.local/backend/core",
+      "UI26_LAB_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+      "UI26_U13_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+      "UI26_I0_ROOT": "/home/mimi/Documents/Codex/ui26/I0",
+      "NO_PROXY": "127.0.0.1,localhost",
+      "HERMES_TELEMETRY_ENABLED": "false",
+      "PIP_NO_INDEX": "1",
+      "GIT_TERMINAL_PROMPT": "0",
+      "npm_config_update_notifier": "false",
+      "npm_config_offline": "true"
+    },
+    "exit": 0,
+    "stderr": "",
+    "stdout_nonempty": true,
+    "scope": "read-only host primitive diagnostic; no UUID value retained"
+  },
+  "host_boot_exact_clean_env_diagnostic": {
+    "argv": [
+      "/usr/sbin/sysctl",
+      "-n",
+      "kern.bootsessionuuid"
+    ],
+    "environment": {
+      "PATH": "/bin:/usr/bin",
+      "LC_ALL": "C"
+    },
+    "stdin": "DEVNULL",
+    "timeout": 2,
+    "exit": 0,
+    "stderr": "",
+    "stdout_nonempty": true
+  },
+  "observed_failure_classification": {
+    "class": "ENVIRONMENT",
+    "root": "Darwin host boot identity sysctl permission denial in required suite subprocesses",
+    "count": 49,
+    "affected": {
+      "U17 core fixture": 3,
+      "engineering parallel_control host tests": 46
+    },
+    "owner": "C0 host/test execution; U17 owns 3 fixture tests; remaining engineering repair assignment belongs to C0",
+    "standalone_full_and_exact_clean_env_exits": [
+      0,
+      0
+    ],
+    "process_context_difference": "not established",
+    "product_defect": "not established by setup/runtime initialization failures",
+    "repair": "none; no source edits, new skips, or rerun"
+  },
+  "final_checks": {
+    "ui": {
+      "head": "997b4cf3b7f51618b0c9e9682ac5a4ec582ee4d6",
+      "branch": "codex/ui26-i0",
+      "tracked_clean": true,
+      "status": "?? tests/features/i0_ci_closure/i0-attempt19-logs/\n?? tests/features/i0_ci_closure/i0-attempt20-REPORT.md\n?? tests/features/i0_ci_closure/i0-attempt20-backend.patch\n?? tests/features/i0_ci_closure/i0-attempt20-logs/\n?? tests/features/i0_ci_closure/i0-attempt20-results.json\n?? tests/features/i0_ci_closure/i0-attempt21-logs/\n?? tests/features/i0_ci_closure/i0-attempt22-logs/\n?? tests/features/i0_ci_closure/i0-attempt23-REPORT.md\n?? tests/features/i0_ci_closure/i0-attempt23-commands.json\n?? tests/features/i0_ci_closure/i0-attempt23-logs/\n?? tests/features/i0_ci_closure/i0-attempt23-results.json\n?? tests/features/i0_ci_closure/logs/",
+      "diff_check_exit": 0,
+      "main": "9ae1cf96d2100e85f8e58ef78d535088d339df36",
+      "origin_main_local_ref": "9ae1cf96d2100e85f8e58ef78d535088d339df36"
+    },
+    "backend": {
+      "head": "901d2f0117e153fa518125e0681a825e4b1a3d34",
+      "branch": "codex/ui26-i0-backend",
+      "tracked_clean": true,
+      "status": "?? adapters/spool-node/node_modules\n?? attendance/moodle/node_modules",
+      "diff_check_exit": 0,
+      "main": "5d3501d35730dd6f6ef0b19f592b4f57747aed7e",
+      "origin_main_local_ref": "6c09ec925395ead87fd97c95198a6c34b3db872d"
+    }
+  },
+  "final_state_read_sha256": "bfa230b1f4de793ff4f791bda91e525ba3b60e1ef473d105fa33362d8b4790c8",
+  "final_ancestry_recheck": {
+    "pairs": 26,
+    "ancestor_exit_zero": 52,
+    "heads_unchanged": true
+  },
+  "shutdown_gate": {
+    "mode": "evaluate(lane=ui26,hook=True), read-only/no GitHub/no record",
+    "rows": [
+      {
+        "lane": "ui26",
+        "package": "I0",
+        "parallel_state": "RUNNING",
+        "verdict": "OK",
+        "worker": "ui26-i0-a23",
+        "note": "pid=60843",
+        "ci": ""
+      },
+      {
+        "lane": "ui26",
+        "package": "U01",
+        "parallel_state": "IN_PR",
+        "verdict": "OK",
+        "worker": "ui26-u01-a5",
+        "note": "hook \u4e0d\u73b0\u67e5 GitHub",
+        "ci": ""
+      },
+      {
+        "lane": "ui26",
+        "package": "U02",
+        "parallel_state": "IN_PR",
+        "verdict": "OK",
+        "worker": "ui26-u02-a1",
+        "note": "hook \u4e0d\u73b0\u67e5 GitHub",
+        "ci": ""
+      },
+      {
+        "lane": "ui26",
+        "package": "U03",
+        "parallel_state": "IN_PR",
+        "verdict": "OK",
+        "worker": "ui26-u03-a2",
+        "note": "hook \u4e0d\u73b0\u67e5 GitHub",
+        "ci": ""
+      },
+      {
+        "lane": "ui26",
+        "package": "U04",
+        "parallel_state": "IN_PR",
+        "verdict": "OK",
+        "worker": "ui26-u04-a2",
+        "note": "hook \u4e0d\u73b0\u67e5 GitHub",
+        "ci": ""
+      },
+      {
+        "lane": "ui26",
+        "package": "U05",
+        "parallel_state": "IN_PR",
+        "verdict": "OK",
+        "worker": "ui26-u05-a3",
+        "note": "hook \u4e0d\u73b0\u67e5 GitHub",
+        "ci": ""
+      },
+      {
+        "lane": "ui26",
+        "package": "U06",
+        "parallel_state": "IN_PR",
+        "verdict": "OK",
+        "worker": "ui26-u06-a3",
+        "note": "hook \u4e0d\u73b0\u67e5 GitHub",
+        "ci": ""
+      },
+      {
+        "lane": "ui26",
+        "package": "U07",
+        "parallel_state": "IN_PR",
+        "verdict": "OK",
+        "worker": "ui26-u07-a6",
+        "note": "hook \u4e0d\u73b0\u67e5 GitHub",
+        "ci": ""
+      },
+      {
+        "lane": "ui26",
+        "package": "U08",
+        "parallel_state": "IN_PR",
+        "verdict": "OK",
+        "worker": "ui26-u08-a7",
+        "note": "hook \u4e0d\u73b0\u67e5 GitHub",
+        "ci": ""
+      },
+      {
+        "lane": "ui26",
+        "package": "U09",
+        "parallel_state": "IN_PR",
+        "verdict": "OK",
+        "worker": "ui26-u09-a7",
+        "note": "hook \u4e0d\u73b0\u67e5 GitHub",
+        "ci": ""
+      },
+      {
+        "lane": "ui26",
+        "package": "U10",
+        "parallel_state": "IN_PR",
+        "verdict": "OK",
+        "worker": "ui26-u10-a5",
+        "note": "hook \u4e0d\u73b0\u67e5 GitHub",
+        "ci": ""
+      },
+      {
+        "lane": "ui26",
+        "package": "U11",
+        "parallel_state": "IN_PR",
+        "verdict": "OK",
+        "worker": "ui26-u11-a5",
+        "note": "hook \u4e0d\u73b0\u67e5 GitHub",
+        "ci": ""
+      },
+      {
+        "lane": "ui26",
+        "package": "U12",
+        "parallel_state": "IN_PR",
+        "verdict": "OK",
+        "worker": "ui26-u12-a6",
+        "note": "hook \u4e0d\u73b0\u67e5 GitHub",
+        "ci": ""
+      },
+      {
+        "lane": "ui26",
+        "package": "U13",
+        "parallel_state": "IN_PR",
+        "verdict": "OK",
+        "worker": "ui26-u13-a6",
+        "note": "hook \u4e0d\u73b0\u67e5 GitHub",
+        "ci": ""
+      },
+      {
+        "lane": "ui26",
+        "package": "U14",
+        "parallel_state": "IN_PR",
+        "verdict": "OK",
+        "worker": "ui26-u14-a3",
+        "note": "hook \u4e0d\u73b0\u67e5 GitHub",
+        "ci": ""
+      },
+      {
+        "lane": "ui26",
+        "package": "U15",
+        "parallel_state": "IN_PR",
+        "verdict": "OK",
+        "worker": "ui26-u15-a2",
+        "note": "hook \u4e0d\u73b0\u67e5 GitHub",
+        "ci": ""
+      },
+      {
+        "lane": "ui26",
+        "package": "U16",
+        "parallel_state": "IN_PR",
+        "verdict": "OK",
+        "worker": "ui26-u16-a1",
+        "note": "hook \u4e0d\u73b0\u67e5 GitHub",
+        "ci": ""
+      },
+      {
+        "lane": "ui26",
+        "package": "U17",
+        "parallel_state": "IN_PR",
+        "verdict": "OK",
+        "worker": "ui26-u17-a2",
+        "note": "hook \u4e0d\u73b0\u67e5 GitHub",
+        "ci": ""
+      },
+      {
+        "lane": "ui26",
+        "package": "U18",
+        "parallel_state": "IN_PR",
+        "verdict": "OK",
+        "worker": "ui26-u18-a2",
+        "note": "hook \u4e0d\u73b0\u67e5 GitHub",
+        "ci": ""
+      },
+      {
+        "lane": "ui26",
+        "package": "U19",
+        "parallel_state": "IN_PR",
+        "verdict": "OK",
+        "worker": "ui26-u19-a1",
+        "note": "hook \u4e0d\u73b0\u67e5 GitHub",
+        "ci": ""
+      },
+      {
+        "lane": "ui26",
+        "package": "U20",
+        "parallel_state": "IN_PR",
+        "verdict": "OK",
+        "worker": "ui26-u20-a2",
+        "note": "hook \u4e0d\u73b0\u67e5 GitHub",
+        "ci": ""
+      },
+      {
+        "lane": "ui26",
+        "package": "U21",
+        "parallel_state": "IN_PR",
+        "verdict": "OK",
+        "worker": "ui26-u21-a2",
+        "note": "hook \u4e0d\u73b0\u67e5 GitHub",
+        "ci": ""
+      },
+      {
+        "lane": "ui26",
+        "package": "U22",
+        "parallel_state": "IN_PR",
+        "verdict": "OK",
+        "worker": "ui26-u22-a5",
+        "note": "hook \u4e0d\u73b0\u67e5 GitHub",
+        "ci": ""
+      },
+      {
+        "lane": "ui26",
+        "package": "U23",
+        "parallel_state": "IN_PR",
+        "verdict": "OK",
+        "worker": "ui26-u23-a2",
+        "note": "hook \u4e0d\u73b0\u67e5 GitHub",
+        "ci": ""
+      },
+      {
+        "lane": "ui26",
+        "package": "U24",
+        "parallel_state": "IN_PR",
+        "verdict": "OK",
+        "worker": "ui26-u24-a2",
+        "note": "hook \u4e0d\u73b0\u67e5 GitHub",
+        "ci": ""
+      },
+      {
+        "lane": "ui26",
+        "package": "U25",
+        "parallel_state": "IN_PR",
+        "verdict": "OK",
+        "worker": "ui26-u25-a1",
+        "note": "hook \u4e0d\u73b0\u67e5 GitHub",
+        "ci": ""
+      },
+      {
+        "lane": "ui26",
+        "package": "U26",
+        "parallel_state": "IN_PR",
+        "verdict": "OK",
+        "worker": "ui26-u26-a1",
+        "note": "hook \u4e0d\u73b0\u67e5 GitHub",
+        "ci": ""
+      }
+    ]
+  },
+  "stop_requested_final": false,
+  "launcher": {
+    "path": ".local/i0-attempt23/run.py",
+    "sha256": "c3a38755631ba45d1e6c4a9b66a0c8509db67a6d4872694d1c9e6649965fa7fe",
+    "start_new_session": true,
+    "umask": "0022",
+    "stdin": "inherited headless executor stdin; no interactive input supplied",
+    "stdout_stderr": "merged to exclusive-create log file",
+    "note": "start_new_session is launcher process context; no claim that it caused the sysctl denial"
+  }
+}

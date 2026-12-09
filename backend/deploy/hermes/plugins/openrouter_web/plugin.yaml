@@ -1,0 +1,7 @@
+name: openrouter_web
+version: 0.1.0
+description: "Web search through OpenRouter's web plugin (Exa + Perplexity engines, merged). Uses OPENROUTER_API_KEY."
+author: assisthub
+kind: backend
+provides_web_providers:
+  - openrouter_web

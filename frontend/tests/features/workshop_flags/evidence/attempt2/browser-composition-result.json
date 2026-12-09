@@ -1,0 +1,153 @@
+{
+  "status": "PASS",
+  "level": "isolated-browser-Core-U18",
+  "ref": "decision-aa6932b4cbe042d1901e543ebc33da6f",
+  "requests": [
+    {
+      "path": "/api/features/workshop_flags/corrections",
+      "body": {
+        "request_key": "5492c052-ad11-4370-aa2d-71ba024bc781",
+        "incident_id": "incident-1",
+        "expected_version": 1,
+        "supersedes": "decision-aa6932b4cbe042d1901e543ebc33da6f",
+        "reason": "用户撤销决定"
+      }
+    },
+    {
+      "path": "/api/features/workshop_flags/decisions",
+      "body": {
+        "request_key": "0c8f88e3-2e7a-486b-ad2d-50f87c530247",
+        "incident_id": "incident-1",
+        "expected_version": 2,
+        "action": "redo"
+      }
+    },
+    {
+      "path": "/api/features/workshop_flags/redo",
+      "body": {
+        "decision_ref": "decision-aa6932b4cbe042d1901e543ebc33da6f"
+      }
+    }
+  ],
+  "errors": [
+    {
+      "message": "先按原决定查询或继续重派：decision-aa6932b4cbe042d1901e543ebc33da6f",
+      "code": "REDO_UNRESOLVED",
+      "status": 409
+    }
+  ],
+  "projection": {
+    "incident_id": "incident-1",
+    "version": 2,
+    "current": {
+      "action": "correct",
+      "attempt_id": null,
+      "author_ref": "c0",
+      "author_source": "host-control-channel",
+      "created_at": 1792958737.364005,
+      "decision_ref": "decision-f43864a5ac8145d98c580ddf1f502f14",
+      "evidence_refs": [
+        "e-incident-1"
+      ],
+      "incident_id": "incident-1",
+      "reason": "用户撤销决定",
+      "related_op_ref": null,
+      "request_key": "5492c052-ad11-4370-aa2d-71ba024bc781",
+      "supersedes": "decision-aa6932b4cbe042d1901e543ebc33da6f",
+      "task_id": "task-real",
+      "version": 2
+    },
+    "history": [
+      {
+        "action": "redo",
+        "attempt_id": null,
+        "author_ref": "c0",
+        "author_source": "host-control-channel",
+        "created_at": 1792958733.329022,
+        "decision_ref": "decision-aa6932b4cbe042d1901e543ebc33da6f",
+        "evidence_refs": [
+          "e-incident-1"
+        ],
+        "incident_id": "incident-1",
+        "reason": null,
+        "related_op_ref": null,
+        "request_key": "browser-real",
+        "supersedes": null,
+        "task_id": "task-real",
+        "version": 1
+      },
+      {
+        "action": "correct",
+        "attempt_id": null,
+        "author_ref": "c0",
+        "author_source": "host-control-channel",
+        "created_at": 1792958737.364005,
+        "decision_ref": "decision-f43864a5ac8145d98c580ddf1f502f14",
+        "evidence_refs": [
+          "e-incident-1"
+        ],
+        "incident_id": "incident-1",
+        "reason": "用户撤销决定",
+        "related_op_ref": null,
+        "request_key": "5492c052-ad11-4370-aa2d-71ba024bc781",
+        "supersedes": "decision-aa6932b4cbe042d1901e543ebc33da6f",
+        "task_id": "task-real",
+        "version": 2
+      }
+    ],
+    "effects": {
+      "decision-aa6932b4cbe042d1901e543ebc33da6f": {
+        "decision_ref": "decision-aa6932b4cbe042d1901e543ebc33da6f",
+        "new_attempt_id": "attempt-b7cd6ef4d8664d4cbe5eeb49988c437e",
+        "producer_receipt": {
+          "attempt_id": "attempt-b7cd6ef4d8664d4cbe5eeb49988c437e",
+          "generation": 1,
+          "linked": true,
+          "old_attempt_id": null,
+          "process_ref": {
+            "boot_identity": "5EC043EA-A188-4D65-93E8-238CCFDE87E3",
+            "pid": 71097,
+            "runner_ref": "runner",
+            "start_identity": "1792958733:734951",
+            "start_token": "f0221c8ade234ff0b136ee959ab16f3a"
+          },
+          "revision": 11,
+          "source_task_id": "task-real",
+          "status": "started",
+          "task_id": "redo-1b213aa58b52a405f59f58444b20928ad3af2980"
+        },
+        "reason": "redo outcome requires authoritative lookup",
+        "request_key": "redo:decision-aa6932b4cbe042d1901e543ebc33da6f",
+        "status": "accepted",
+        "u18_payload": {
+          "attempt_id": null,
+          "expected_version": 6,
+          "request_key": "redo:decision-aa6932b4cbe042d1901e543ebc33da6f",
+          "runner_ref": "runner",
+          "task_id": "task-real",
+          "task_spec": {
+            "acceptance_refs": [],
+            "assumption_status": "unverified",
+            "auth_refs": [],
+            "base_sha": "candidate",
+            "budget_ref": null,
+            "decision_refs": [
+              "decision-aa6932b4cbe042d1901e543ebc33da6f"
+            ],
+            "dependencies": [],
+            "dependency_versions": [],
+            "goal": "goal",
+            "lane": "ordinary",
+            "priority_class": "normal",
+            "read_set": [],
+            "repo_id": "r",
+            "resource_claims": [],
+            "task_id": "task-real",
+            "write_set": []
+          }
+        },
+        "u18_principal": "c0"
+      }
+    }
+  }
+}

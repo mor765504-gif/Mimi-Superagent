@@ -1,0 +1,101 @@
+{
+  "cwd": "/home/mimi/Documents/Codex/ui26/U05",
+  "commands": [
+    {
+      "command": "PYTHONPATH=.local/backend/core python3.11 -m unittest discover -s .local/backend/core/tests -p test_ui26_mimi_memory.py -v",
+      "exit": 0,
+      "result": "4 passed; original U05 currentness/CAS/quarantine assertions",
+      "log": "tests/features/mimi_memory/attempt2-provider.log"
+    },
+    {
+      "command": "node --test tests/features/mimi_memory/retry-flow.test.mjs",
+      "exit": 1,
+      "result": "1 passed / 1 test-observation failure: final catch toast contained raw timeout; panel retained unknown status",
+      "log": "tests/features/mimi_memory/attempt2-retry-flow.log"
+    },
+    {
+      "command": "node --test tests/features/mimi_memory/retry-flow.test.mjs",
+      "exit": 0,
+      "result": "2 passed; Core/HTTP response-loss remember + withdrawal through actual UI/adapter/MemoryService",
+      "log": "tests/features/mimi_memory/attempt2-retry-flow-final.log"
+    },
+    {
+      "command": "node --input-type=module -e \"import('./tests/features/mimi_memory/feature.test.mjs')\"",
+      "exit": 0,
+      "result": "9 passed; original frontend checks unchanged",
+      "log": "tests/features/mimi_memory/attempt2-browser-actions.log"
+    },
+    {
+      "command": "python3.11 -m unittest discover -s tests/features/mimi_memory -p 'test_*.py' -v",
+      "exit": 1,
+      "result": "7 passed / 1 import error: new full-request test needs installed Hermes httpx dependency",
+      "log": "tests/features/mimi_memory/attempt2-adapter-socket-full.log"
+    },
+    {
+      "command": "PYTHONPATH=.local/backend/core:.local/backend:.local/backend/deploy/hermes/plugins:/home/mimi/.hermes/hermes-agent python3.11 -m unittest discover -s .local/backend/deploy/hermes/plugins/mimi_memory/tests -p 'test_*.py' -v",
+      "exit": 1,
+      "result": "55 passed / 2 import errors: httpx missing in standalone Python",
+      "log": "tests/features/mimi_memory/attempt2-provider-regression.log"
+    },
+    {
+      "command": "python3.11 -m unittest discover -s tests/features/mimi_memory -p test_full_request.py -v",
+      "exit": 1,
+      "result": "1 import error: httpx missing",
+      "log": "tests/features/mimi_memory/attempt2-full-request.log"
+    },
+    {
+      "command": "/home/mimi/.hermes/hermes-agent/venv/bin/python -m unittest discover -s tests/features/mimi_memory -p test_full_request.py -v",
+      "exit": 0,
+      "result": "1 passed; actual patched source/runtime complete request capture",
+      "log": "tests/features/mimi_memory/attempt2-full-request-final.log"
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 /home/mimi/.hermes/hermes-agent/venv/bin/python -m unittest discover -s tests/features/mimi_memory -p test_full_request.py -v",
+      "exit": 0,
+      "result": "1 passed after explicitly isolating HOME/HERMES_HOME throughout the probe",
+      "log": "tests/features/mimi_memory/attempt2-full-request-isolated-home.log"
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.local/backend/core:.local/backend:.local/backend/deploy/hermes/plugins:/home/mimi/.hermes/hermes-agent:.local/backend/deploy/hermes/plugins/mimi_memory/tests /home/mimi/.hermes/hermes-agent/venv/bin/python -m unittest test_transport.NativeTransportTests.test_two_primary_sessions_forget_removes_cached_complete_request test_transport.RequestAssemblyTests.test_two_primary_sessions_refresh_full_request_and_fail_closed -v",
+      "exit": 1,
+      "result": "1 passed / 1 failure: native initial request contained revision 0 and no expected sentinel. No assertion weakened.",
+      "log": "tests/features/mimi_memory/attempt2-upstream-full-request-final.log"
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.local/backend/core:.local/backend:.local/backend/deploy/hermes/plugins:/home/mimi/.hermes/hermes-agent:.local/backend/deploy/hermes/plugins/mimi_memory/tests /home/mimi/.hermes/hermes-agent/venv/bin/python -m unittest test_transport.NativeTransportTests.test_two_primary_sessions_forget_removes_cached_complete_request -v",
+      "exit": 0,
+      "result": "1 passed; added first-write applied assertion, all original full-request/restart assertions retained",
+      "log": "tests/features/mimi_memory/attempt2-upstream-native-diagnostic.log"
+    },
+    {
+      "command": "PYTHONPATH=.local/backend/core python3.11 -m unittest discover -s .local/backend/core/tests -p 'test_memory_transport.py' -v",
+      "exit": 1,
+      "result": "import error: core package root missing",
+      "log": "tests/features/mimi_memory/attempt2-memory-transport.log"
+    },
+    {
+      "command": "PYTHONPATH=.local/backend/core:.local/backend python3.11 -m unittest discover -s .local/backend/core/tests -p 'test_memory_transport.py' -v",
+      "exit": 1,
+      "result": "61 passed / 1 CLI readiness failure in process replay test",
+      "log": "tests/features/mimi_memory/attempt2-memory-transport-final.log"
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.local/backend/core:.local/backend:.local/backend/core/tests python3.11 -m unittest test_memory_transport.MemoryReplayProcessTests.test_replay_after_process_restart_later_correction_and_withdrawal -v",
+      "exit": 1,
+      "result": "CLI readiness failure at restart after withdrawal",
+      "log": "tests/features/mimi_memory/attempt2-replay-process-final.log"
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 python3.11 tests/features/mimi_memory/probe_replay_startup.py",
+      "exit": 1,
+      "result": "CLI readiness failure at initial startup; stopped child stdout/stderr empty; original deadline/assertions unchanged",
+      "log": "tests/features/mimi_memory/attempt2-replay-process-diagnostic.log"
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.local/backend/core:.local/backend:.local/backend/core/tests /home/mimi/.hermes/hermes-agent/venv/bin/python -m unittest test_memory_transport.MemoryReplayProcessTests.test_replay_after_process_restart_later_correction_and_withdrawal -v",
+      "exit": 0,
+      "result": "1 passed; unchanged original process-restart replay/CAS/withdrawal assertions and 8-second readiness deadline",
+      "log": "tests/features/mimi_memory/attempt2-replay-process-venv.log"
+    }
+  ]
+}

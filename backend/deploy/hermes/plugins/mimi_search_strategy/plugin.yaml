@@ -1,0 +1,5 @@
+name: mimi_search_strategy
+version: "0.1.0"
+description: "Task-local query, reading, follow-up and Chinese-source guidance for native Hermes web tools."
+provides_hooks:
+  - pre_llm_call

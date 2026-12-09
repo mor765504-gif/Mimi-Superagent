@@ -1,0 +1,45 @@
+{
+  "records": [
+    {
+      "origin_session_id": "original",
+      "session_id": "original",
+      "message_id": "2",
+      "stream_message_id": "msg_3ec0630b2e1b4c9e8e226e262a7d29ab",
+      "native_identity": "verified",
+      "presentation_key": "[\"original\",[\"run_e645ef995798403c9ed0d8ef2cc8e4c5\",\"msg_3ec0630b2e1b4c9e8e226e262a7d29ab\"]]",
+      "run_id": "run_e645ef995798403c9ed0d8ef2cc8e4c5",
+      "content": "before\n```mimi-ui\n<Card><Slider name=\"h\" value=\"2\"/><Actions><Button turn=\"Read {h} hours\">Continue</Button></Actions></Card>\n```\nafter",
+      "text": "before\nafter",
+      "blocks": [
+        {
+          "block_id": "ui_0",
+          "raw_markup": "<Card><Slider name=\"h\" value=\"2\"/><Actions><Button turn=\"Read {h} hours\">Continue</Button></Actions></Card>\n",
+          "closed": true,
+          "session_id": "original",
+          "message_id": "2",
+          "run_id": "run_e645ef995798403c9ed0d8ef2cc8e4c5",
+          "stream_message_id": "msg_3ec0630b2e1b4c9e8e226e262a7d29ab",
+          "native_identity": "verified",
+          "presentation_key": "[\"original\",[\"run_e645ef995798403c9ed0d8ef2cc8e4c5\",\"msg_3ec0630b2e1b4c9e8e226e262a7d29ab\"]]",
+          "catalog_version": "mimi-ui/1",
+          "status": "interrupted",
+          "state_revision": 0,
+          "state": {
+            "__cl": {},
+            "h": 2
+          },
+          "valid": true,
+          "actions_enabled": false,
+          "diagnostics": [],
+          "html": "<div class=\"gu-err\" role=\"status\">\u6d88\u606f\u6d41\u5df2\u4e2d\u65ad\uff0c\u52a8\u4f5c\u672a\u542f\u7528</div><div class=\"gu\" data-gu=\"[&quot;[\\&quot;original\\&quot;,[\\&quot;run_e645ef995798403c9ed0d8ef2cc8e4c5\\&quot;,\\&quot;msg_3ec0630b2e1b4c9e8e226e262a7d29ab\\&quot;]]&quot;,&quot;ui_0&quot;]\"><section class=\"gu-card\" data-k=\"k.0\" data-tone=\"plain\"><label class=\"gu-slider\" data-k=\"k.0.0\"><span>h</span><input type=\"range\" min=\"0\" max=\"10\" step=\"1\" value=\"2\" data-gu-slider data-mid=\"[&quot;[\\&quot;original\\&quot;,[\\&quot;run_e645ef995798403c9ed0d8ef2cc8e4c5\\&quot;,\\&quot;msg_3ec0630b2e1b4c9e8e226e262a7d29ab\\&quot;]]&quot;,&quot;ui_0&quot;]\" data-session-id=\"original\" data-message-id=\"2\" data-block-id=\"ui_0\" data-state-revision=\"0\" data-name=\"h\" aria-label=\"h\" disabled><output>2</output></label><div class=\"gu-acts\" data-k=\"k.0.1\"><button type=\"button\" class=\"gu-btn\" data-k=\"k.0.1.0\" data-act=\"gu-btn\" data-mid=\"[&quot;[\\&quot;original\\&quot;,[\\&quot;run_e645ef995798403c9ed0d8ef2cc8e4c5\\&quot;,\\&quot;msg_3ec0630b2e1b4c9e8e226e262a7d29ab\\&quot;]]&quot;,&quot;ui_0&quot;]\" data-session-id=\"original\" data-message-id=\"2\" data-block-id=\"ui_0\" data-state-revision=\"0\" disabled>Continue</button></div></section><div class=\"gu-pend\" data-k=\"k.p\" aria-hidden=\"true\"></div></div>",
+          "plain_text": "****\nh\uff1a2\n\u53ef\u4ee5\u56de\u6211\uff1a\u300cContinue\u300d\n\n\uff08\u5728\u9762\u677f\u91cc\u6253\u5f00\u53ef\u4ee5\u76f4\u63a5\u70b9\uff09",
+          "actions": {}
+        }
+      ],
+      "final_received": true,
+      "terminal": "interrupted",
+      "failure": "interrupted",
+      "last_seq": 4
+    }
+  ]
+}

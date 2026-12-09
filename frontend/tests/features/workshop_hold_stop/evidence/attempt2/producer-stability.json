@@ -1,0 +1,13 @@
+{
+  "/home/mimi/Documents/Codex/ui26/U17/.local/backend/engineering/parallel_control/ui26_workshop_hold.py": true,
+  "/home/mimi/Documents/Codex/ui26/U18/.local/backend/engineering/parallel_control/ui26_workshop_redo.py": true,
+  "/home/mimi/Documents/Codex/ui26/U18/server/features/workshop_redo/feature.py": true,
+  "/home/mimi/Documents/Codex/ui26/U19/.local/backend/engineering/parallel_control/ui26_workshop_accept.py": true,
+  "/home/mimi/Documents/Codex/ui26/U19/server/features/workshop_accept/feature.py": true,
+  "/home/mimi/Documents/Codex/ui26/U20/.local/backend/engineering/parallel_control/ui26_workshop_deliver.py": true,
+  "/home/mimi/Documents/Codex/ui26/U20/server/features/workshop_deliver/feature.py": true,
+  "/home/mimi/Documents/Codex/ui26/U21/.local/backend/engineering/parallel_control/ui26_workshop_flags.py": true,
+  "/home/mimi/Documents/Codex/ui26/U21/server/features/workshop_flags/feature.py": true,
+  "/home/mimi/Documents/Codex/ui26/I0/.local/backend/engineering/parallel_control/ui26_host.py": true,
+  "/home/mimi/Documents/Codex/ui26/I0/server/app.py": true
+}

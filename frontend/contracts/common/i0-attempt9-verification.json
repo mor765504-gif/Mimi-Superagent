@@ -1,0 +1,578 @@
+{
+  "scope": "Actual Mac isolated native/Core/Chrome affected verification; no real provider request",
+  "commands": [
+    {
+      "name": "u13-u14-focused",
+      "command": [
+        "node",
+        "--test",
+        "--test-skip-pattern=C0 producer probe",
+        "tests/features/gu_renderer/restore-consumer.test.mjs",
+        "tests/features/gu_actions/await-control.test.mjs",
+        "tests/features/gu_actions/actions.test.mjs"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/I0",
+      "exit": 0,
+      "started_at": 1792976598.8984451,
+      "ended_at": 1792976599.082502,
+      "stdout": ".local/i0-attempt9/logs/u13-u14-focused.log",
+      "stdout_sha256": "51d021984f26aebdb8c16d0ab4ae022a48dd7d5b378d1891d7cbd53d8aa268b8"
+    },
+    {
+      "name": "fd-external",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-s",
+        "tests/integration/ui26/credential_handle_check.py"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/I0",
+      "exit": 0,
+      "started_at": 1792976599.122323,
+      "ended_at": 1792976646.1107001,
+      "stdout": ".local/i0-attempt9/logs/fd-external.log",
+      "stdout_sha256": "e2279aad5d0962a3936bc0804408a35880694baa485d72834a87103825efeec2"
+    },
+    {
+      "name": "original-native-browser",
+      "command": [
+        "node",
+        ".local/i0-attempt9/original-native-browser.mjs"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/I0",
+      "exit": 0,
+      "started_at": 1792976657.442944,
+      "ended_at": 1792976698.220293,
+      "stdout": ".local/i0-attempt9/logs/original-native-browser.log",
+      "stdout_sha256": "f37913c623c6f211c1490bc85af5a796febfe3bf572444297e8d7453988d725e"
+    },
+    {
+      "name": "fd-external-open-pipe",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-s",
+        "tests/integration/ui26/credential_handle_check.py"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/I0",
+      "exit": 0,
+      "started_at": 1792976712.412352,
+      "ended_at": 1792976758.4599218,
+      "stdout": ".local/i0-attempt9/logs/fd-external-open-pipe.log",
+      "stdout_sha256": "2cdb7688ebc8408f202564c16b534f18a99d40eeb52653455450d15da7aa4d4d"
+    },
+    {
+      "name": "queue-native-browser",
+      "command": [
+        "node",
+        ".local/i0-attempt9/queue-native-browser.mjs"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/I0",
+      "exit": 0,
+      "started_at": 1792976768.4425678,
+      "ended_at": 1792976808.9484959,
+      "stdout": ".local/i0-attempt9/logs/queue-native-browser.log",
+      "stdout_sha256": "23391461a209d16b2ab70aaa3a37074266c097ded2d0095d35d7a108214a0934"
+    },
+    {
+      "name": "queue-persistence",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-s",
+        "tests/features/gu_actions/check-native-persistence.py",
+        ".local/i0-attempt9/queue-native-browser/report.json"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/I0",
+      "exit": 0,
+      "started_at": 1792976819.275357,
+      "ended_at": 1792976819.298998,
+      "stdout": ".local/i0-attempt9/logs/queue-persistence.log",
+      "stdout_sha256": "8787bcde3f3377d8cb9852cf75bbd37b6832d98f3acb62b4b7b53e069419d053"
+    },
+    {
+      "name": "final-parallel-gate",
+      "command": [
+        "python3",
+        "/home/mimi/.control-plane/bin/parallel_gate.py",
+        "--lane",
+        "ui26"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/I0",
+      "exit": 1,
+      "started_at": 1792976797.1748538,
+      "ended_at": 1792976848.3386319,
+      "stdout": ".local/i0-attempt9/logs/final-parallel-gate.log",
+      "stdout_sha256": "1f24309f75d78b66f35089824407da3f019a2c6eeb2813c544de51631787856e"
+    },
+    {
+      "name": "default-native-browser",
+      "command": [
+        "node",
+        "tests/integration/ui26/native-browser-check.mjs"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/I0",
+      "exit": 0,
+      "started_at": 1792976819.35552,
+      "ended_at": 1792976859.674923,
+      "stdout": ".local/i0-attempt9/logs/default-native-browser.log",
+      "stdout_sha256": "15b1c773908a9af3f29cad18acca0c2916952199f96891804ac11f4624b31b98"
+    },
+    {
+      "name": "fd-external-final",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-s",
+        "tests/integration/ui26/credential_handle_check.py"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/I0",
+      "exit": 0,
+      "started_at": 1792976880.507127,
+      "ended_at": 1792976926.4983308,
+      "stdout": ".local/i0-attempt9/logs/fd-external-final.log",
+      "stdout_sha256": "0aede76b1d0893939e2cc5c6e14d9b452b9434b74cd64ae7df3dcfc859fdf582"
+    },
+    {
+      "name": "invocation-syntax",
+      "command": [
+        "bash",
+        "-n",
+        ".local/i0-attempt9/c0-linux-ssh-browser.sh"
+      ],
+      "cwd": "/home/mimi/Documents/Codex/ui26/I0",
+      "exit": 0,
+      "started_at": 1792976949.513191,
+      "ended_at": 1792976949.515415,
+      "stdout": ".local/i0-attempt9/logs/invocation-syntax.log",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "browser_reports": {
+    "original-native-browser": {
+      "path": ".local/i0-attempt9/original-native-browser/report.json",
+      "sha256": "d1c63be237f1bd29aa7e9177edb1549266995837cf44497ee9d4a2888c031b90",
+      "boundary": "FULL_NATIVE_HOST_WITH_LOCAL_MODEL_HTTP_LEAF",
+      "checks": [
+        {
+          "name": "all 25 features mount on full-native host",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "native generation binds canonical row to live U13 controls",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "unchanged nested-button assertion",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "slider retains App browsing context",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "state PUT persisted on original canonical message",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "U14 clicked native next turn includes chosen state",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "App continuity across actual next native turn",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "canonical assistant feedback saves through U25",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "iPad native layout remains in viewport",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "native history restores persisted control",
+          "status": "PASS",
+          "actual": true
+        }
+      ],
+      "exceptions": [],
+      "console_error_count": 0,
+      "failure": null,
+      "sourceBefore": {
+        "lab": {
+          "head": "c0292baf378f05780d2ce9385f9c70b0a1cf50ed",
+          "files": {
+            "tests/integration/ui26/credential_handle_check.py": "8de98c201ec43f96586d76257530b32f873f7497e57b51b461a5ca2f6bff3712",
+            "tests/integration/ui26/model_journey.py": "c6f4596f5e05c5cd3f13e40a86c54edafe6b0614d35dfec000473bbb631e5bd3",
+            "tests/integration/ui26/native-browser-check.mjs": "225ee3b4e56a6dc42495fbd1c6f7baa1e56af7091d4473192568e15a2cefd0ff",
+            "tools/run-ui26-model.py": "f527ad5411dd43dd49ad74df9b12356f4a539d734748bf3a98c1e12df912c85a"
+          }
+        },
+        "backend": {
+          "head": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146",
+          "files": {}
+        }
+      },
+      "sourceAfter": {
+        "lab": {
+          "head": "c0292baf378f05780d2ce9385f9c70b0a1cf50ed",
+          "files": {
+            "tests/integration/ui26/credential_handle_check.py": "8de98c201ec43f96586d76257530b32f873f7497e57b51b461a5ca2f6bff3712",
+            "tests/integration/ui26/model_journey.py": "c6f4596f5e05c5cd3f13e40a86c54edafe6b0614d35dfec000473bbb631e5bd3",
+            "tests/integration/ui26/native-browser-check.mjs": "225ee3b4e56a6dc42495fbd1c6f7baa1e56af7091d4473192568e15a2cefd0ff",
+            "tools/run-ui26-model.py": "f527ad5411dd43dd49ad74df9b12356f4a539d734748bf3a98c1e12df912c85a"
+          }
+        },
+        "backend": {
+          "head": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146",
+          "files": {}
+        }
+      }
+    },
+    "queue-native-browser": {
+      "path": ".local/i0-attempt9/queue-native-browser/report.json",
+      "sha256": "91fd6ae35d32648a0083ac7548573f8876612fe3d0afda3c760f09dff9d23388",
+      "boundary": "FULL_NATIVE_HOST_WITH_LOCAL_MODEL_HTTP_LEAF",
+      "checks": [
+        {
+          "name": "all 25 features mount on full-native host",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "native generation binds canonical row to live U13 controls",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "unchanged nested-button assertion",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "delayed real Core readback holds first control and queued turn",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "second real PUT uses acknowledged revision 1 and still holds turn",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "both real PUTs return after trusted readback and duplicate turn claims once at revision 2",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "U13 projects real Core revision 2 without duplicate block or App",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "slider retains App browsing context",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "state PUT persisted on original canonical message",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "U14 clicked native next turn includes chosen state",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "App continuity across actual next native turn",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "canonical assistant feedback saves through U25",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "iPad native layout remains in viewport",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "native history restores persisted control",
+          "status": "PASS",
+          "actual": true
+        }
+      ],
+      "exceptions": [],
+      "console_error_count": 0,
+      "failure": null,
+      "sourceBefore": {
+        "lab": {
+          "head": "c0292baf378f05780d2ce9385f9c70b0a1cf50ed",
+          "files": {
+            "tests/integration/ui26/credential_handle_check.py": "a84f3e4d6ab4aaa2bd942027359c34dc6ce53f753e2438ed1d97cda006119c24",
+            "tests/integration/ui26/model_journey.py": "c6f4596f5e05c5cd3f13e40a86c54edafe6b0614d35dfec000473bbb631e5bd3",
+            "tests/integration/ui26/native-browser-check.mjs": "c55d034cea9f5d57ad2b7f596d65421911c03179e36d637a4aef1f825d439e59",
+            "tools/run-ui26-model.py": "f527ad5411dd43dd49ad74df9b12356f4a539d734748bf3a98c1e12df912c85a"
+          }
+        },
+        "backend": {
+          "head": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146",
+          "files": {}
+        }
+      },
+      "sourceAfter": {
+        "lab": {
+          "head": "c0292baf378f05780d2ce9385f9c70b0a1cf50ed",
+          "files": {
+            "tests/integration/ui26/credential_handle_check.py": "a84f3e4d6ab4aaa2bd942027359c34dc6ce53f753e2438ed1d97cda006119c24",
+            "tests/integration/ui26/model_journey.py": "c6f4596f5e05c5cd3f13e40a86c54edafe6b0614d35dfec000473bbb631e5bd3",
+            "tests/integration/ui26/native-browser-check.mjs": "c55d034cea9f5d57ad2b7f596d65421911c03179e36d637a4aef1f825d439e59",
+            "tools/run-ui26-model.py": "f527ad5411dd43dd49ad74df9b12356f4a539d734748bf3a98c1e12df912c85a"
+          }
+        },
+        "backend": {
+          "head": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146",
+          "files": {}
+        }
+      }
+    },
+    "default-native-browser": {
+      "path": ".local/i0-attempt9/default-native-browser/report.json",
+      "sha256": "88d65a6941a3844673005385e728f0004c08744caa3c406aa074df225a19171e",
+      "boundary": "FULL_NATIVE_HOST_WITH_LOCAL_MODEL_HTTP_LEAF",
+      "checks": [
+        {
+          "name": "all 25 features mount on full-native host",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "native generation binds canonical row to live U13 controls",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "unchanged nested-button assertion",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "slider retains App browsing context",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "state PUT persisted on original canonical message",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "U14 clicked native next turn includes chosen state",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "App continuity across actual next native turn",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "canonical assistant feedback saves through U25",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "iPad native layout remains in viewport",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "native history restores persisted control",
+          "status": "PASS",
+          "actual": true
+        }
+      ],
+      "exceptions": [],
+      "console_error_count": 0,
+      "failure": null,
+      "sourceBefore": {
+        "lab": {
+          "head": "c0292baf378f05780d2ce9385f9c70b0a1cf50ed",
+          "files": {
+            "tests/integration/ui26/credential_handle_check.py": "a84f3e4d6ab4aaa2bd942027359c34dc6ce53f753e2438ed1d97cda006119c24",
+            "tests/integration/ui26/model_journey.py": "c6f4596f5e05c5cd3f13e40a86c54edafe6b0614d35dfec000473bbb631e5bd3",
+            "tests/integration/ui26/native-browser-check.mjs": "c55d034cea9f5d57ad2b7f596d65421911c03179e36d637a4aef1f825d439e59",
+            "tools/run-ui26-model.py": "f527ad5411dd43dd49ad74df9b12356f4a539d734748bf3a98c1e12df912c85a"
+          }
+        },
+        "backend": {
+          "head": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146",
+          "files": {}
+        }
+      },
+      "sourceAfter": {
+        "lab": {
+          "head": "c0292baf378f05780d2ce9385f9c70b0a1cf50ed",
+          "files": {
+            "tests/integration/ui26/credential_handle_check.py": "a84f3e4d6ab4aaa2bd942027359c34dc6ce53f753e2438ed1d97cda006119c24",
+            "tests/integration/ui26/model_journey.py": "c6f4596f5e05c5cd3f13e40a86c54edafe6b0614d35dfec000473bbb631e5bd3",
+            "tests/integration/ui26/native-browser-check.mjs": "c55d034cea9f5d57ad2b7f596d65421911c03179e36d637a4aef1f825d439e59",
+            "tools/run-ui26-model.py": "f527ad5411dd43dd49ad74df9b12356f4a539d734748bf3a98c1e12df912c85a"
+          }
+        },
+        "backend": {
+          "head": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146",
+          "files": {}
+        }
+      }
+    },
+    "fd-external-final": {
+      "path": ".local/i0-attempt9/fd-external-final/report.json",
+      "sha256": "a4d714cc4bd069de8c79907d6e69ca10ad1eaed7deab27a6b6f0ba8337a3fe72",
+      "boundary": "FULL_NATIVE_EXTERNAL_SERVER_PROVIDER_UNVERIFIED",
+      "checks": [
+        {
+          "name": "all 25 features mount on full-native host",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "external cookie is host-bound HTTP-only session cookie",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "native generation binds canonical row to live U13 controls",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "unchanged nested-button assertion",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "slider retains App browsing context",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "state PUT persisted on original canonical message",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "U14 clicked native next turn includes chosen state",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "App continuity across actual next native turn",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "canonical assistant feedback saves through U25",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "iPad native layout remains in viewport",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "native history restores persisted control",
+          "status": "PASS",
+          "actual": true
+        }
+      ],
+      "exceptions": [],
+      "console_error_count": 0,
+      "failure": null,
+      "sourceBefore": {
+        "localHarness": {
+          "head": null,
+          "files": {
+            "tools/run-ui26-model.py": "f527ad5411dd43dd49ad74df9b12356f4a539d734748bf3a98c1e12df912c85a",
+            "tests/integration/ui26/native-browser-check.mjs": "26450f467948f661adcb7c0d153bbcd0b562c026bd35c5c329561d8dd0f85f4a",
+            "tests/integration/ui26/credential_handle_check.py": "99fad44bae9b1d65b861a91a49b88fc0b5f26b35626e336b23b8bd2d9d258211",
+            "tests/integration/ui26/model_journey.py": "c6f4596f5e05c5cd3f13e40a86c54edafe6b0614d35dfec000473bbb631e5bd3"
+          }
+        }
+      },
+      "sourceAfter": {
+        "localHarness": {
+          "head": null,
+          "files": {
+            "tools/run-ui26-model.py": "f527ad5411dd43dd49ad74df9b12356f4a539d734748bf3a98c1e12df912c85a",
+            "tests/integration/ui26/native-browser-check.mjs": "26450f467948f661adcb7c0d153bbcd0b562c026bd35c5c329561d8dd0f85f4a",
+            "tests/integration/ui26/credential_handle_check.py": "99fad44bae9b1d65b861a91a49b88fc0b5f26b35626e336b23b8bd2d9d258211",
+            "tests/integration/ui26/model_journey.py": "c6f4596f5e05c5cd3f13e40a86c54edafe6b0614d35dfec000473bbb631e5bd3"
+          }
+        }
+      }
+    }
+  },
+  "queue_trace": {
+    "path": ".local/i0-attempt9/queue-native-browser/queue-trace.json",
+    "sha256": "a0c8d325f832038e656d14c9749aedfb417ff1d3ba056e5ce8272036602d5c13",
+    "expected_versions": [
+      0,
+      1
+    ],
+    "read_versions": [
+      1,
+      2
+    ],
+    "final_revision": 2,
+    "native_next_command_rows": 1,
+    "native_role_counts": {
+      "assistant": 2,
+      "user": 2
+    },
+    "canonical_message_id": "2",
+    "turn_claims": [
+      {
+        "state_revision": 2,
+        "status": "accepted"
+      }
+    ]
+  },
+  "external_adapter": {
+    "output_token_fd_separate_from_credential_fd": true,
+    "open_token_writer_during_entire_browser_test": true,
+    "browser_root_has_no_git_or_backend": true,
+    "browser_started_backend_or_model": false,
+    "incognito_cookie_database_rows": 0,
+    "max_tokens": 4096,
+    "max_iterations": 4,
+    "calls": {
+      "API_journey": 3,
+      "external_browser": 2
+    },
+    "provider_IO": "LOCAL_SYNTHETIC_HTTP_ONLY"
+  },
+  "coordination_gate": {
+    "exit": 1,
+    "I0": "RUNNING / OK",
+    "READY_IDLE": 0,
+    "reason": "C0 receipt U14 remains RESULT_UNCOLLECTED; some GitHub reads unverified; not a product test failure"
+  },
+  "not_run": [
+    "selected VPS real-model conversation",
+    "independent focused/four-group final ACCEPTANCE",
+    "required hosted CI execution",
+    "real ASR provider and account/channel sends",
+    "production acceptance"
+  ]
+}

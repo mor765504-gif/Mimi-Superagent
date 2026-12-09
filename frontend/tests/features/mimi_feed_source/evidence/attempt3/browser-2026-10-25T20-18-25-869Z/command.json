@@ -1,0 +1,416 @@
+{
+  "profile": "/private/tmp/ui26-u06-chrome-a3-fy1eAF",
+  "ports": {
+    "server": 18369,
+    "cdp": 18360
+  },
+  "evidence": "/home/mimi/Documents/Codex/ui26/U06/tests/features/mimi_feed_source/evidence/attempt3/browser-2026-10-25T20-18-25-869Z",
+  "page": {
+    "status": "PASS",
+    "evidence_level": "actual U06/U24 modules and U24 HTTP/Core with temp SQLite; saved synthetic RSS, delayed actual responses and test-only auth loss; no deployed/live claim",
+    "checks": [
+      {
+        "name": "U24 initial decoration is unset while actual Core response is withheld",
+        "pass": true
+      },
+      {
+        "name": "initial pending: explicit visible unknown, no read/unread marker",
+        "pass": true
+      },
+      {
+        "name": "initial pending: accessible unknown status",
+        "pass": true
+      },
+      {
+        "name": "initial pending: visible status has layout",
+        "pass": true
+      },
+      {
+        "name": "actual Core initial get response is null read_at",
+        "pass": true
+      },
+      {
+        "name": "successful hydration renders known unread",
+        "pass": true
+      },
+      {
+        "name": "actual Core read receipt confirmed",
+        "pass": true
+      },
+      {
+        "name": "known false remains read",
+        "pass": true
+      },
+      {
+        "name": "new source item remains undecorated until U24 accepts get",
+        "pass": true
+      },
+      {
+        "name": "existing item remains read during new-item hydration",
+        "pass": true
+      },
+      {
+        "name": "new item pending: explicit visible unknown, no read/unread marker",
+        "pass": true
+      },
+      {
+        "name": "new item pending: accessible unknown status",
+        "pass": true
+      },
+      {
+        "name": "new item pending: visible status has layout",
+        "pass": true
+      },
+      {
+        "name": "new item successful hydration renders unread",
+        "pass": true
+      },
+      {
+        "name": "stable IDs survive hydration and refresh",
+        "pass": true
+      },
+      {
+        "name": "failure pending: explicit visible unknown, no read/unread marker",
+        "pass": true
+      },
+      {
+        "name": "failure pending: accessible unknown status",
+        "pass": true
+      },
+      {
+        "name": "failure pending: visible status has layout",
+        "pass": true
+      },
+      {
+        "name": "failure is actual host HTTP 401, no success receipt",
+        "pass": true
+      },
+      {
+        "name": "failed hydration: explicit visible unknown, no read/unread marker",
+        "pass": true
+      },
+      {
+        "name": "failed hydration: accessible unknown status",
+        "pass": true
+      },
+      {
+        "name": "failed hydration: visible status has layout",
+        "pass": true
+      },
+      {
+        "name": "known read survives unrelated hydration failure",
+        "pass": true
+      },
+      {
+        "name": "known unread survives unrelated hydration failure",
+        "pass": true
+      },
+      {
+        "name": "U24 failure remains visible and controls remain available",
+        "pass": true
+      },
+      {
+        "name": "failed unknown is not guessed or changed",
+        "pass": true
+      },
+      {
+        "name": "nonboolean undefined stays unknown",
+        "pass": true
+      },
+      {
+        "name": "nonboolean null stays unknown",
+        "pass": true
+      },
+      {
+        "name": "nonboolean 0 stays unknown",
+        "pass": true
+      },
+      {
+        "name": "nonboolean false stays unknown",
+        "pass": true
+      }
+    ],
+    "responses": [
+      {
+        "path": "/api/features/mimi_feed_state/get",
+        "status": 200,
+        "request": {
+          "content_ids": [
+            "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx"
+          ]
+        },
+        "result": {
+          "content_ids": [
+            "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx"
+          ],
+          "states": [
+            {
+              "content_id": "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx",
+              "read_at": null,
+              "rating": null,
+              "version": 0,
+              "updated_at": null
+            }
+          ],
+          "unread_count": 1,
+          "scope": "explicit_content_ids"
+        }
+      },
+      {
+        "path": "/api/features/mimi_feed_state/read",
+        "status": 200,
+        "request": {
+          "content_ids": [
+            "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx"
+          ],
+          "expected_versions": {
+            "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx": 0
+          },
+          "request_key": "2fa5e817-b331-4a28-a87e-b87cb6e61dda"
+        },
+        "result": {
+          "applied": true,
+          "reason": null,
+          "request_key": "2fa5e817-b331-4a28-a87e-b87cb6e61dda",
+          "replayed": false,
+          "content_ids": [
+            "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx"
+          ],
+          "states": [
+            {
+              "content_id": "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx",
+              "read_at": "2026-10-25T20:18:28.289201+00:00",
+              "rating": null,
+              "version": 1,
+              "updated_at": "2026-10-25T20:18:28.289201+00:00"
+            }
+          ],
+          "unread_count": 0,
+          "scope": "explicit_content_ids"
+        }
+      },
+      {
+        "path": "/api/features/mimi_feed_state/get",
+        "status": 200,
+        "request": {
+          "content_ids": [
+            "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx",
+            "feed:ai_daily:https%3A%2F%2Fexample.com%2Fprice"
+          ]
+        },
+        "result": {
+          "content_ids": [
+            "feed:ai_daily:https%3A%2F%2Fexample.com%2Fprice",
+            "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx"
+          ],
+          "states": [
+            {
+              "content_id": "feed:ai_daily:https%3A%2F%2Fexample.com%2Fprice",
+              "read_at": null,
+              "rating": null,
+              "version": 0,
+              "updated_at": null
+            },
+            {
+              "content_id": "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx",
+              "read_at": "2026-10-25T20:18:28.289201+00:00",
+              "rating": null,
+              "version": 1,
+              "updated_at": "2026-10-25T20:18:28.289201+00:00"
+            }
+          ],
+          "unread_count": 1,
+          "scope": "explicit_content_ids"
+        }
+      },
+      {
+        "path": "/api/features/mimi_feed_state/get",
+        "status": 401,
+        "request": {
+          "content_ids": [
+            "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx",
+            "feed:ai_daily:https%3A%2F%2Fexample.com%2Fprice",
+            "feed:ai_daily:https%3A%2F%2Fexample.com%2Ftool"
+          ]
+        },
+        "result": {
+          "error": {
+            "code": "AUTH_REQUIRED",
+            "message": "Trusted host identity is not connected"
+          }
+        }
+      }
+    ],
+    "snapshots": [
+      {
+        "phase": "initial-before-hydration",
+        "html": "<section data-feed-source=\"\"><div class=\"label\"><span>来源内容</span><span><button data-act=\"feed-refresh\">刷新</button><button data-act=\"mark-read\">全部已读</button></span></div><p class=\"d-meta\" data-source=\"ai_daily\">AI 日报 · 新鲜度未知 · 2026-10-25T16:55:35.409189+00:00</p><p class=\"d-meta\" data-source=\"bilibili\">B站 · 来源不可用 · 采集时间未知</p><button class=\"item\" data-act=\"feed\" data-id=\"feed:ai_daily:https%3A%2F%2Fexample.com%2Fx\"><span class=\"t\"><b>示例公司发布 Model-X [预览版]</b><span>AI 日报 · 作者未知</span><span>新鲜度未知 · 2026-10-25T16:55:35.409189+00:00</span><span data-read-state=\"unknown\" role=\"img\" aria-label=\"已读状态未知\">已读状态未知</span></span><span class=\"time\">未知</span></button></section>",
+        "values": [
+          {
+            "content_id": "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx",
+            "unread": null
+          }
+        ]
+      },
+      {
+        "phase": "new-before-hydration",
+        "html": "<section data-feed-source=\"\"><div class=\"label\"><span>来源内容</span><span><button data-act=\"feed-refresh\">刷新</button><button data-act=\"mark-read\">全部已读</button></span></div><p class=\"d-meta\" data-source=\"ai_daily\">AI 日报 · 新鲜度未知 · 2026-10-25T16:55:35.409189+00:00</p><p class=\"d-meta\" data-source=\"bilibili\">B站 · 来源不可用 · 采集时间未知</p><button class=\"item\" data-act=\"feed\" data-id=\"feed:ai_daily:https%3A%2F%2Fexample.com%2Fx\"><i class=\"unread read\" role=\"img\" aria-label=\"已读\"></i><span class=\"t\"><b>示例公司发布 Model-X [预览版]</b><span>AI 日报 · 作者未知</span><span>新鲜度未知 · 2026-10-25T16:55:35.409189+00:00</span></span><span class=\"time\">未知</span></button><button class=\"item\" data-act=\"feed\" data-id=\"feed:ai_daily:https%3A%2F%2Fexample.com%2Fprice\"><span class=\"t\"><b>另一家公司下调 API 价格</b><span>AI 日报 · 作者未知</span><span>新鲜度未知 · 2026-10-25T16:55:35.409189+00:00</span><span data-read-state=\"unknown\" role=\"img\" aria-label=\"已读状态未知\">已读状态未知</span></span><span class=\"time\">未知</span></button></section>",
+        "values": [
+          {
+            "content_id": "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx",
+            "unread": false
+          },
+          {
+            "content_id": "feed:ai_daily:https%3A%2F%2Fexample.com%2Fprice",
+            "unread": null
+          }
+        ]
+      },
+      {
+        "phase": "failed-hydration",
+        "html": "<section data-feed-source=\"\"><div class=\"label\"><span>来源内容</span><span><button data-act=\"feed-refresh\">刷新</button><button data-act=\"mark-read\">全部已读</button></span></div><p class=\"d-meta\" data-source=\"ai_daily\">AI 日报 · 新鲜度未知 · 2026-10-25T16:55:35.409189+00:00</p><p class=\"d-meta\" data-source=\"bilibili\">B站 · 来源不可用 · 采集时间未知</p><button class=\"item\" data-act=\"feed\" data-id=\"feed:ai_daily:https%3A%2F%2Fexample.com%2Fx\"><i class=\"unread read\" role=\"img\" aria-label=\"已读\"></i><span class=\"t\"><b>示例公司发布 Model-X [预览版]</b><span>AI 日报 · 作者未知</span><span>新鲜度未知 · 2026-10-25T16:55:35.409189+00:00</span></span><span class=\"time\">未知</span></button><button class=\"item\" data-act=\"feed\" data-id=\"feed:ai_daily:https%3A%2F%2Fexample.com%2Fprice\"><i class=\"unread\" role=\"img\" aria-label=\"未读\"></i><span class=\"t\"><b>另一家公司下调 API 价格</b><span>AI 日报 · 作者未知</span><span>新鲜度未知 · 2026-10-25T16:55:35.409189+00:00</span></span><span class=\"time\">未知</span></button><button class=\"item\" data-act=\"feed\" data-id=\"feed:ai_daily:https%3A%2F%2Fexample.com%2Ftool\"><span class=\"t\"><b>某编程工具开源 v0.1</b><span>AI 日报 · 作者未知</span><span>新鲜度未知 · 2026-10-25T16:55:35.409189+00:00</span><span data-read-state=\"unknown\" role=\"img\" aria-label=\"已读状态未知\">已读状态未知</span></span><span class=\"time\">未知</span></button></section>",
+        "values": [
+          {
+            "content_id": "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx",
+            "unread": false
+          },
+          {
+            "content_id": "feed:ai_daily:https%3A%2F%2Fexample.com%2Fprice",
+            "unread": true
+          },
+          {
+            "content_id": "feed:ai_daily:https%3A%2F%2Fexample.com%2Ftool",
+            "unread": null
+          }
+        ]
+      }
+    ],
+    "events": [
+      {
+        "content_ids": [
+          "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx"
+        ],
+        "states": [],
+        "unread_count": null,
+        "known": false,
+        "scope": "explicit_content_ids"
+      },
+      {
+        "content_ids": [
+          "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx"
+        ],
+        "states": [
+          {
+            "content_id": "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx",
+            "read_at": null,
+            "rating": null,
+            "version": 0,
+            "updated_at": null
+          }
+        ],
+        "unread_count": 1,
+        "known": true,
+        "scope": "explicit_content_ids"
+      },
+      {
+        "content_ids": [
+          "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx"
+        ],
+        "states": [
+          {
+            "content_id": "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx",
+            "read_at": "2026-10-25T20:18:28.289201+00:00",
+            "rating": null,
+            "version": 1,
+            "updated_at": "2026-10-25T20:18:28.289201+00:00"
+          }
+        ],
+        "unread_count": 0,
+        "known": true,
+        "scope": "explicit_content_ids"
+      },
+      {
+        "content_ids": [
+          "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx",
+          "feed:ai_daily:https%3A%2F%2Fexample.com%2Fprice"
+        ],
+        "states": [
+          {
+            "content_id": "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx",
+            "read_at": "2026-10-25T20:18:28.289201+00:00",
+            "rating": null,
+            "version": 1,
+            "updated_at": "2026-10-25T20:18:28.289201+00:00"
+          }
+        ],
+        "unread_count": null,
+        "known": false,
+        "scope": "explicit_content_ids"
+      },
+      {
+        "content_ids": [
+          "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx",
+          "feed:ai_daily:https%3A%2F%2Fexample.com%2Fprice"
+        ],
+        "states": [
+          {
+            "content_id": "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx",
+            "read_at": "2026-10-25T20:18:28.289201+00:00",
+            "rating": null,
+            "version": 1,
+            "updated_at": "2026-10-25T20:18:28.289201+00:00"
+          },
+          {
+            "content_id": "feed:ai_daily:https%3A%2F%2Fexample.com%2Fprice",
+            "read_at": null,
+            "rating": null,
+            "version": 0,
+            "updated_at": null
+          }
+        ],
+        "unread_count": 1,
+        "known": true,
+        "scope": "explicit_content_ids"
+      },
+      {
+        "content_ids": [
+          "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx",
+          "feed:ai_daily:https%3A%2F%2Fexample.com%2Fprice",
+          "feed:ai_daily:https%3A%2F%2Fexample.com%2Ftool"
+        ],
+        "states": [
+          {
+            "content_id": "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx",
+            "read_at": "2026-10-25T20:18:28.289201+00:00",
+            "rating": null,
+            "version": 1,
+            "updated_at": "2026-10-25T20:18:28.289201+00:00"
+          },
+          {
+            "content_id": "feed:ai_daily:https%3A%2F%2Fexample.com%2Fprice",
+            "read_at": null,
+            "rating": null,
+            "version": 0,
+            "updated_at": null
+          }
+        ],
+        "unread_count": null,
+        "known": false,
+        "scope": "explicit_content_ids"
+      }
+    ],
+    "toasts": [
+      "Feed 状态操作失败，可重试：Trusted host identity is not connected"
+    ]
+  },
+  "blocked_non_loopback": [],
+  "chrome_exit": {
+    "code": 0,
+    "signal": null
+  },
+  "server_exit": {
+    "code": 0,
+    "signal": null
+  },
+  "status": "PASS"
+}

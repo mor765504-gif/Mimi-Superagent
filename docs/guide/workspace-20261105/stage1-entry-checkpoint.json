@@ -1,0 +1,82 @@
+{
+  "source_commit": "6b3306c7b1242b273c6777e92af34849a0e11afe",
+  "kernel_commit": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+  "manual_approvals": "manual",
+  "pdf_dependencies": {
+    "pdfplumber": "0.11.10",
+    "pypdf": "6.21.4"
+  },
+  "first_finance_commit": {
+    "status": 409,
+    "cause": "unknown; response body not captured"
+  },
+  "service": {
+    "port": 18280,
+    "start_verified": true,
+    "previous_service_missing_on_entry": true,
+    "previous_restart_error": "native_turn_endpoint_exists",
+    "recovery": "owned refused sockets moved to private quarantine"
+  },
+  "launcher": {
+    "identity_mismatch_start": "rejected",
+    "identity_mismatch_stop": "rejected without signal",
+    "active_start": "verified process start identity, command and listener",
+    "stop": "not exercised on running service"
+  },
+  "observations": {
+    "checks": [
+      {
+        "name": "saved task visible",
+        "pass": true
+      },
+      {
+        "name": "narrow width",
+        "width": 390,
+        "scrollWidth": 390
+      },
+      {
+        "name": "preferences read",
+        "status": 500,
+        "code": "INTERNAL_ERROR",
+        "message": "Feature request failed"
+      }
+    ],
+    "http": [
+      {
+        "path": "/favicon.ico",
+        "status": 404
+      },
+      {
+        "path": "/api/features/target_role/targets",
+        "status": 503
+      },
+      {
+        "path": "/api/features/org_formal/registry",
+        "status": 503
+      },
+      {
+        "path": "/api/features/preferences",
+        "status": 500
+      }
+    ],
+    "errors": [],
+    "failure": null
+  },
+  "previous_combined_bounded": {
+    "chat_search_extract": "observed",
+    "managed_task_file_read": "verified",
+    "approval_child_result": "unverified WAIT_INPUT",
+    "child_approval": "approve once observed",
+    "parent_approval": "approve and deny observed",
+    "finance_synthetic_two_documents": "passed after dependency installation",
+    "language_inflight": "draft and session preservation passed; model did not return exact requested marker",
+    "incremental_stream_timing": "not asserted"
+  },
+  "evidence": [
+    "entry-desktop.png",
+    "entry-narrow.png",
+    "entry-capture.json",
+    "launcher-negative-start.txt",
+    "launcher-negative-stop.txt"
+  ]
+}

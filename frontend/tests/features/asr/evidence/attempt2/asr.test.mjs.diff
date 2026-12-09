@@ -1,0 +1,12 @@
+--- fixed/tests/features/asr/asr.test.mjs
++++ a2/tests/features/asr/asr.test.mjs
+@@ -51,7 +51,8 @@
+     upload:async p=>({session_id:p.session_id,request_key:p.request_key,status:'registered',material_ref:{blob_ref:'blob:1'}}),
+     lookup:async()=>{throw Error('not found');},cancel:async()=>({status:'cancelled'})};
+   const capture={start:async()=>{},stop:async()=>({blob:encodeWav([new Float32Array([.2])],48000),duration_s:1}),cancel:async()=>{}};
+-  const api=createASRController(ctx,{...overrides,client,materials:overrides.materials??materials,capture:overrides.capture??capture,key:()=> 'req1',pollInterval:0});
++  const data=new Map(),storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
++  const api=createASRController(ctx,{storage,...overrides,client,materials:overrides.materials??materials,capture:overrides.capture??capture,key:()=> 'req1',pollInterval:0});
+   return {api,ctx,events,input,rows,statuses,stats:()=>({submits,resumes,insertions}),switchSession:()=>{session='s2';draft='d2';revision=1;},edit:()=>revision++};
+ }
+ 

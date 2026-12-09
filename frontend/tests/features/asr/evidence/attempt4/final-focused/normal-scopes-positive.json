@@ -1,0 +1,51 @@
+{
+  "scopes": [
+    {
+      "profile": "daily",
+      "chat": "native-one",
+      "task": "ui26-asr-task-63ff7674bdbc42c9b199f56e9c93655f",
+      "attempt": "ui26-asr-826bd185d794413d89908bce69039fa3",
+      "material_ref": {
+        "blob_ref": "blob:ui26-attachments/55b9dff48d85493b8d344ddf0f54711f914b6ddfcd78f1bd916312883f053a0a",
+        "fetched_at": "2026-10-26T00:24:29.920626+00:00",
+        "kind": "original",
+        "locators": [],
+        "mime": "audio/wav",
+        "original_name": "recording.wav",
+        "revision": "audio",
+        "sha256": "c728baf7e972b49a74497b00531f4f192ddac7b63eadb3fc4fdb643a060624ad",
+        "source_ref": {
+          "request_key": "audio",
+          "session_id": "native-one",
+          "surface": "ui26-attachments"
+        }
+      }
+    },
+    {
+      "profile": "daily",
+      "chat": "native-two",
+      "task": "ui26-asr-task-087074e46cac49688c9d99bb8814d2b3",
+      "attempt": "ui26-asr-2d82fce76df94ab581a0425498c94114",
+      "material_ref": {
+        "blob_ref": "blob:ui26-attachments/f527b235a9857da4c9217ee3dc95157487ae0167f70af79625bcfbb01d8f2e70",
+        "fetched_at": "2026-10-26T00:24:29.924089+00:00",
+        "kind": "original",
+        "locators": [],
+        "mime": "audio/wav",
+        "original_name": "recording.wav",
+        "revision": "audio",
+        "sha256": "c728baf7e972b49a74497b00531f4f192ddac7b63eadb3fc4fdb643a060624ad",
+        "source_ref": {
+          "request_key": "audio",
+          "session_id": "native-two",
+          "surface": "ui26-attachments"
+        }
+      }
+    }
+  ],
+  "provider_calls": 2,
+  "bytes": 1004,
+  "sha256": "c728baf7e972b49a74497b00531f4f192ddac7b63eadb3fc4fdb643a060624ad",
+  "profile_relabelled": false,
+  "evidence_level": "mounted U09/U10/native MM/Core verifier; synthetic identities/audio; fake provider"
+}

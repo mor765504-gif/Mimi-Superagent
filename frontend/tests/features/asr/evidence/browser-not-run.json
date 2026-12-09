@@ -1,0 +1,18 @@
+{
+  "status": "NOT_RUN",
+  "stage": "target_browser_microphone",
+  "expected": "real target browser microphone capture, stopped tracks, WAV registration and original-job refresh",
+  "actual": "Chrome new-tab calls twice timed out (30000 ms); inventory was readable; no microphone permission or recording observation obtained",
+  "evidence": [
+    "cua_repl createBrowserTab chrome timeout",
+    "cua_repl getState inventory",
+    "cua_repl createBrowserTab browser 1 timeout"
+  ],
+  "suspected_class": "ENVIRONMENT",
+  "reproducibility": "two tab-creation attempts, no repeated retry",
+  "downstream_impact": [
+    "target browser audio format acceptance",
+    "real audio/text correspondence",
+    "Luna independent acceptance"
+  ]
+}

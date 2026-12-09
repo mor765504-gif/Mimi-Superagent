@@ -1,0 +1,57 @@
+{
+  "package": "U11",
+  "attempt": 5,
+  "status": "bounded repair implemented; local verification only",
+  "files": {
+    ".local/backend/tests/ui26/approval/test_native_call_path.py": "c31267fba6d838a9652cc658183845a038ca848f2e86eef23d7aa4b020e6e091",
+    "tests/features/approval/I0-INTEGRATION-a5.md": "e94c17cd441abb21b69c5936c4eb71120cb580ab2d0ce943e13de0f3fa0ea546",
+    "tests/features/approval/LUNA-a5-BRIEF.md": "dffdd1528d035290925ab297baf69c808d5a771032b5b1b396f42aa002697f95",
+    "tests/features/approval/U11-a5.md": "d5724335a2a4ce21b4258e7cc1dbe0abb992622f640333f3e1548e4ccb8aaf9d",
+    "tests/features/approval/a5-frontend.txt": "f75c22a16544e15d115f1bb14ede55a0a266de464cee34651a6f04ede2fdcae1",
+    "tests/features/approval/a5-i0-wrapper-command.txt": "a5e58603d040106f2b2e893f9e4188221fdf08f0d69e6a8e02cc94a6871ae41d",
+    "tests/features/approval/a5-i0-wrapper-py312/checks.txt": "41efa4aa798cde86cbfd463afc79769d79d2959c6c2556d5d89be0c77eb2ad01",
+    "tests/features/approval/a5-i0-wrapper-py312/i0-relocation/relocated-test.py": "94609df6f2426f15ab8b5ed601e0121fa967de5c5c5c0cd348275704005b265a",
+    "tests/features/approval/a5-i0-wrapper-py312/receipt.json": "c6002c53be95f93dd0bb116ad91fdc9d9ce72871d778d0d8a5773cd74376963d",
+    "tests/features/approval/a5-input-manifest.json": "ff2038fa78c0b9493d36a2588ac1b0761037126694def0644e8356272eff93ae",
+    "tests/features/approval/a5-original-forced/checks.txt": "af49fe501f5e4a07ca39cfd9c893bdc615c34064490a38dffe7b1fa27f16064b",
+    "tests/features/approval/a5-original-forced/receipt.json": "fb9508b7d8d0e3651493fcb02d673c90ad5d47dfd9b5f5b8e52a0688f3617648",
+    "tests/features/approval/a5-original-native-call-path.py.txt": "2169588a57e5b61a7dde9214c4f28f38c3e3ae6ff47548f840c4dc966616a281",
+    "tests/features/approval/a5-portable-py312-natural/checks.txt": "a5bb3a7b382c7c3c76df5e89f367c54eb216df6a3e3beb205a35166deee1c6a0",
+    "tests/features/approval/a5-portable-py312-natural/receipt.json": "32707f798a8dd57a9c509beb03f8a793b9ca237d904ae2b459a46b7e94cd8092",
+    "tests/features/approval/a5-py312-original-forced/checks.txt": "ef6f97e246e24048006c8848998ef137e2c1f2f9eca0fcb6bfd6d5a3d920701a",
+    "tests/features/approval/a5-py312-original-forced/receipt.json": "0ab662764d4343df5765178975818925f81bdbcd3e1c085bc406144f07fae4f2",
+    "tests/features/approval/a5-py312-repaired-forced/checks.txt": "654327a645d83b67304b62b9521f2273c0a98e99d76061da203eca1e67459110",
+    "tests/features/approval/a5-py312-repaired-forced/receipt.json": "6e4ed73422cfb7a47901b9005bde3958e4bebcdf69415d2e6970f3febcaf5567",
+    "tests/features/approval/a5-repair.diff": "97939c82a1075fceb992a9f8dc4607e2d6024c50d9e20996bcc13d778aade0a1",
+    "tests/features/approval/a5-repaired-forced/checks.txt": "2f84f4ab342052857fc5a4d8613c7795f4adb1243967fb943016a36f4cbfee46",
+    "tests/features/approval/a5-repaired-forced/receipt.json": "04389a34328f07c31193bc1942a8f3e850c768a0fc77189fafe7077ec0a94e1a",
+    "tests/features/approval/a5-repaired-forced-repeat/checks.txt": "a9395b3de42537d3b94b2aa2a2ac4268a351cccb985b7b8e31472802e9b148dc",
+    "tests/features/approval/a5-repaired-forced-repeat/receipt.json": "b99300902bc0b0a13712ad4be99f8257ce6cfbb928d9fa1ccffb79f1000cffc8",
+    "tests/features/approval/a5-scope-review.json": "67f3e2ee6bada5121b74aa92d6f71dacbf42bd2f44d36dc9aba6e63f5c58d541",
+    "tests/features/approval/approval.test.mjs": "ec3f86c06e9162ae44f3dd1f094d6a5b95c1a8a133663e99b6c5079a833643cd",
+    "tests/features/approval/verify-a5.py": "bb359986f8801be33a623942ede37b36cfc4c8ab529497794a0f251e2ec93b4d"
+  },
+  "supplied_readonly_failure_evidence": {
+    "path": "/home/mimi/.control-plane/lanes/ui26/results/private/vps-a6-failure-excerpts.log",
+    "sha256": "0805eb2c30dcaa3facbbcfd246b5af76b6818a31612fe21c30715217f8ed2ff3"
+  },
+  "backend_collection": {
+    "from": ".local/backend/tests/ui26/approval/test_native_call_path.py",
+    "to": "tests/ui26/approval/test_native_call_path.py"
+  },
+  "preserved_product_sha256": {
+    ".local/backend/tests/ui26/approval/test_native_session.py": "caee383857c522baef1e232bb59205f132856c72035a9688f20f9be626d76d15",
+    ".local/backend/deploy/hermes/patch_hermes_approval.py": "1f550edc35fa72705a0170f8ff2ae9eb481de92a18cb6b2b182d1975fc09450c",
+    "web/features/approval/feature.js": "9b165f2914853c4846f5e283538e2dc1c5b85bf3fd22bdeedf3a85a6b54bb5d6"
+  },
+  "gates": {
+    "independent_luna": "NOT_RUN",
+    "fixed_linux_candidate": "NOT_RUN",
+    "final_i0_real_candidate": "NOT_RUN"
+  },
+  "designated_result": "C0 records final result at ~/.control-plane/lanes/ui26/results/U11-a5.md; outside worker writable roots",
+  "no_git_commands": true,
+  "no_state_edits": true,
+  "no_recursive_or_native_agents": true,
+  "stop_requested": false
+}

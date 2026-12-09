@@ -1,0 +1,6 @@
+{
+  "status": "FAIL",
+  "checks": [],
+  "error": "Error: Acceptance panel did not mount\n    at load (file:///home/mimi/Documents/Codex/ui26/U19/tests/features/workshop_accept/journey.mjs:40:11)\n    at async file:///home/mimi/Documents/Codex/ui26/U19/tests/features/workshop_accept/journey.mjs:43:3",
+  "errors": []
+}

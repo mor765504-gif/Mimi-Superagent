@@ -1,0 +1,41 @@
+{
+  "cwd": "/home/mimi/Documents/Codex/ui26/U07",
+  "runs": [
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 /home/mimi/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/bin/python3.11 -m unittest discover -s tests/features/connections -p 'test_*a4.py' -v",
+      "exit": 0,
+      "evidence": "python-a4-first.log",
+      "actual": "11 new focused tests passed; peer-close diagnostic noise preserved; bridge response drain hardened afterwards"
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 /home/mimi/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/bin/python3.11 tests/features/connections/verify_native_candidate_a4.py --output tests/features/connections/a4-isolated-macos --lab-head e57db9d1c7ae414970c26ade009e134c391dd739 --backend-head 97b14a138cdee6c55a8a351946f6124a32b3eb9f",
+      "exit": 0,
+      "evidence": "a4-isolated-macos/receipt.json",
+      "actual": "42 passed; this receipt precedes final Linux proof script edits"
+    },
+    {
+      "command": "bash -n tests/features/connections/stage_cross_uid_linux_a4.sh",
+      "exit": 0,
+      "evidence": "syntax-a4.log",
+      "actual": "shell syntax only, no execution of staging"
+    },
+    {
+      "command": "python3 - <<'PY'\nfrom pathlib import Path\nfor path in ['tests/features/connections/verify_cross_uid_linux_a4.py', 'tests/features/connections/verify_native_candidate_a4.py', '.local/backend/deploy/hermes/ui26_connections_bridge.py', '.local/backend/adapters/ui26_connections.py']:\n    compile(Path(path).read_text(), path, 'exec')\nprint('PASS: Python compile and bash -n (no bytecode written)')\nPY",
+      "exit": 0,
+      "evidence": "syntax-a4.log",
+      "actual": "Python syntax compile, no bytecode or target Linux execution"
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 /home/mimi/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/bin/python3.11 tests/features/connections/verify_cross_uid_linux_a4.py --stage /tmp/not-executed --bridge /tmp/not-executed/bridge.py --hermes-user not-used --core-user not-used",
+      "exit": 1,
+      "evidence": "linux-a4-not-run.log",
+      "actual": "NOT_RUN: requires actual Linux SO_PEERCRED; no staging or identity lookup executed"
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 /home/mimi/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/bin/python3.11 tests/features/connections/verify_native_candidate_a4.py --output tests/features/connections/a4-final-macos --lab-head e57db9d1c7ae414970c26ade009e134c391dd739 --backend-head 97b14a138cdee6c55a8a351946f6124a32b3eb9f",
+      "exit": 0,
+      "evidence": "a4-final-macos/receipt.json",
+      "actual": "42 tests passed, no skips; all recorded candidate/test/producer hashes unchanged during run"
+    }
+  ]
+}

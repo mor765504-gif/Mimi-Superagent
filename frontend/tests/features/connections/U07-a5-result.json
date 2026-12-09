@@ -1,0 +1,91 @@
+{
+  "package": "U07",
+  "attempt": 5,
+  "status": "PASS",
+  "stage": "bounded_local_test_harness_repair",
+  "evidence_level": "macOS metadata fixtures and syntax only; not Linux/runtime/provider acceptance",
+  "fixed_inputs": {
+    "lab": "336f59208180da5a3a29b1defdef2101dd0f799c",
+    "backend": "9696186e806775b7ca03746ff00e36e13dcccbb6",
+    "source": "C0 supplied labels; no Git verification",
+    "pr": "https://github.com/mor765504-gif/Mimi-Superagent/pull/6"
+  },
+  "environment": {
+    "python": "3.11.16 (main, Sep  1 2026, 14:08:22) [Clang 22.1.3 ]",
+    "system": "Darwin",
+    "release": "24.3.0",
+    "machine": "arm64"
+  },
+  "modified_existing_paths": [
+    "tests/features/connections/stage_cross_uid_linux_a4.sh",
+    "tests/features/connections/verify_cross_uid_linux_a4.py"
+  ],
+  "backend_product_delta": false,
+  "tests": {
+    "status": "PASS",
+    "count": 15,
+    "exit": 0,
+    "log": "tests/features/connections/identity-a5-final.log"
+  },
+  "shell_syntax": {
+    "status": "PASS",
+    "exit": 0,
+    "log": "tests/features/connections/syntax-a5-shell.log"
+  },
+  "python_syntax": {
+    "status": "PASS",
+    "exit": 0,
+    "log": "tests/features/connections/syntax-a5-python.log"
+  },
+  "linux_platform_guard": {
+    "status": "NOT_RUN",
+    "exit": 1,
+    "log": "tests/features/connections/linux-a5-not-run.log"
+  },
+  "preservation": {
+    "status": "PASS",
+    "exit": 0,
+    "baseline": "tests/features/connections/a5-baseline/input-sha256.json",
+    "log": "tests/features/connections/preservation-a5.log"
+  },
+  "command_evidence": "tests/features/connections/commands-a5.json",
+  "input_sha256": {
+    "tests/features/connections/stage_cross_uid_linux_a4.sh": "8981627f2d87d20a9eea632a47b7b97ea375a5aa023a48a5f1f005903b605549",
+    "tests/features/connections/verify_cross_uid_linux_a4.py": "b3bde6fa67fc0d21419e30f854c2035e4968f0efb281c30b434ccc2624966bbc",
+    "tests/features/connections/test_runtime_identity_a5.py": "3a4227c0166c4b05e1bdd0b212d2067fe4c5aa28ce945b3df1d32e615c98ac65",
+    "tests/features/connections/verify_preservation_a5.py": "268c4be7ea4835fb89ef0c2258876c9f8e72e8614c3f176139ba0574eedf12d9",
+    "tests/features/connections/harness-a5.diff": "ab0ea66ad44c44a644c595354df2271b1a1408b51f0c168c201179632ed230a2",
+    "tests/features/connections/I0-cross-uid-harness-a5.md": "f22a37e7608d345daa618a83620a43f3214a1504289b19c638f8d93119c8458b",
+    "tests/features/connections/U07-a5-luna-brief.md": "78878c4ea55f4f60e0d80dd2ec2b0b7589e8a220923f2a044782f7ddbee8a58a",
+    "tests/features/connections/U07-a5.md": "ea02e7eae8bf67008f6e0762dbc756e8c7d805c363b60e098576319e23820cc8",
+    "tests/features/connections/commands-a5.json": "34cb0fac8f4192ba9cdfcc259b35ea49720a92629085bcd588967a89e74d2979",
+    ".local/backend/deploy/hermes/ui26_connections_bridge.py": "b06741b1e02b5c94aaa6d7e0e91748b777eeac64dc3af3badf865fd4fb1d6d1d"
+  },
+  "original_failure_evidence": "C0 private a4 Linux preflight log remains private and unchanged; no product failure relabeling",
+  "prior_product_tests": "42 unchanged a4 checks not rerun; retained at their original fixed baseline",
+  "stop_requested_at_handoff": false,
+  "implementation_routing": "requested gpt-6.1-sol high; worker does not independently attest routing",
+  "remaining_gates": [
+    {
+      "gate": "focused independent gpt-6-luna high",
+      "status": "NOT_RUN",
+      "owner": "C0",
+      "brief": "tests/features/connections/U07-a5-luna-brief.md"
+    },
+    {
+      "gate": "genuine Linux cross-UID run using selected existing units",
+      "status": "NOT_RUN",
+      "owner": "C0"
+    },
+    {
+      "gate": "I0 final real candidate/native lifecycle/current grants/readback",
+      "status": "NOT_RUN",
+      "owner": "I0/C0"
+    }
+  ],
+  "integration_contract": "tests/features/connections/I0-cross-uid-harness-a5.md",
+  "result_report": "tests/features/connections/U07-a5.md",
+  "rollback": "Scoped restore of two harness scripts from a5-baseline or inverse harness-a5.diff; preserve all data, prior failures and reports",
+  "final_acceptance_claimed": false,
+  "prohibited_actions_performed": []
+}

@@ -1,0 +1,16 @@
+{
+  "command": [
+    "/private/tmp/ui26-i0-a5-runtime/bin/python",
+    "-B",
+    "/home/mimi/Documents/Codex/ui26/U12/tests/features/notifications/ci-40315115754/run_tests.py"
+  ],
+  "cwd": "/private/tmp/ui26-u12-ci-40315115754-12znebct/backend",
+  "environment": {
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "PYTHONPATH": "/private/tmp/ui26-u12-ci-40315115754-12znebct/backend:/private/tmp/ui26-u12-ci-40315115754-12znebct/backend/core",
+    "UI26_LAB_ROOT": "/private/tmp/ui26-u12-ci-40315115754-12znebct/ui"
+  },
+  "exit": 0,
+  "log_sha256": "7a086dabca10011c5f4042078aaecef52e9b58aeea30c109cc0ff0b6ac55e343",
+  "python_realpath": "/home/mimi/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/bin/python3.11"
+}

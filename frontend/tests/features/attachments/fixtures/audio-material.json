@@ -1,0 +1,19 @@
+{
+  "evidence_level": "isolated-Core-generated-fixture",
+  "material_ref": {
+    "blob_ref": "blob:ui26-attachments/b1e1f73e6429aee238f7ea199be920cd49dcebfc7c623e3f4e746897580a53a6",
+    "fetched_at": "2026-10-25T17:26:23.080932+00:00",
+    "kind": "original",
+    "locators": [],
+    "mime": "audio/wav",
+    "original_name": "audio.wav",
+    "revision": "fixture-u10-audio",
+    "sha256": "60c0b6c740c791f5d9c1b7d688aa4e6719b93c8f4e7c4b7919ab86ad78b74068",
+    "source_ref": {
+      "request_key": "fixture-u10-audio",
+      "session_id": "fixture-session",
+      "surface": "ui26-attachments"
+    }
+  },
+  "content_base64": "UklGRsQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YaAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+}

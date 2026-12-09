@@ -1,0 +1,245 @@
+{
+  "package": "U13 attempt4",
+  "scope": "original-owner repair candidate; no final acceptance",
+  "fixed_input_refs_from_user": {
+    "lab": "6d0f1b65a7c6e46cc59cfec7ddbbeb932be1cc1f",
+    "backend": "c04408dedaee7cace8de8c5bc3eea24a32c2f6e9"
+  },
+  "refs_verification": "User/I0 manifest supplied, no Git commands; actual tested bytes bound by hashes",
+  "product_sha256": "8b8942f67c602e55720b4b545c79477888d6576262e9f2c8042ae812f19fa97e",
+  "checks": [
+    {
+      "stage": "original_full_native_browser_before",
+      "status": "FAIL",
+      "exit": 1,
+      "actual": "7 PASS / 3 FAIL; original failure reproduced",
+      "evidence": "native-red/report.json"
+    },
+    {
+      "stage": "original_full_native_browser_after",
+      "status": "PASS",
+      "exit": 0,
+      "actual": "10 PASS / 0 FAIL; unchanged assertion/operation body; no uncaught exceptions",
+      "evidence": "native-green/report.json"
+    },
+    {
+      "stage": "restore_consumer_guards",
+      "status": "PASS",
+      "exit": 0,
+      "actual": "6 test cases pass; includes a separately labelled FAIL compatibility probe",
+      "evidence": "green-unit.log"
+    },
+    {
+      "stage": "unchanged_U14_queue_compatibility",
+      "status": "FAIL",
+      "exit": 0,
+      "actual": "Original U14 releases queue before pending authenticated read; consecutive PUT expected_versions [0,0], second conflicts with acknowledged revision 1. Protocol fixture; not live Core. Probe test passes by exposing the failure.",
+      "evidence": "green-unit.log"
+    },
+    {
+      "stage": "existing_direct_consumers",
+      "status": "PASS",
+      "exit": 0,
+      "actual": "34 pass / 0 fail / 0 skipped; actual U01/U14/U26 modules; bounded composition",
+      "evidence": "composed-final.log"
+    },
+    {
+      "stage": "Core_identity_boundary",
+      "status": "PASS",
+      "exit": 0,
+      "actual": "6 pass; real isolated Core SQLite/native membership verifier and U13/host routes; native-history protocol fixture",
+      "evidence": "core-boundary.log"
+    },
+    {
+      "stage": "independent_gpt_6_luna_high",
+      "status": "NOT_RUN",
+      "actual": "C0 responsibility; no recursive/native agent started"
+    },
+    {
+      "stage": "final_real_candidate",
+      "status": "NOT_RUN",
+      "actual": "C0 explicit next manifest, U14 queue synchronization, final external model leaf and candidate acceptance required"
+    }
+  ],
+  "commands": [
+    {
+      "command": "node --test tests/features/gu_renderer/restore-consumer.test.mjs",
+      "exit": 1,
+      "log": "red-unit-harness-error.log",
+      "meaning": "module not assembled: missing owned-external U14 action module"
+    },
+    {
+      "command": "node --test tests/features/gu_renderer/restore-consumer.test.mjs",
+      "exit": 1,
+      "log": "green-unit-harness-error.log",
+      "meaning": "same assembly error before composer added"
+    },
+    {
+      "command": "node tests/features/gu_renderer/run-restore-consumer.mjs red",
+      "exit": 1,
+      "log": "red-unit.log",
+      "meaning": "baseline consumer fails 3 of original 4 new cases; fixed inputs hashed in log"
+    },
+    {
+      "command": "node tests/features/gu_renderer/run-restore-consumer.mjs green",
+      "exit": 0,
+      "log": "before-awaitable-api-green-unit.log",
+      "meaning": "initial 4 cases pass"
+    },
+    {
+      "command": "node tests/features/gu_renderer/run-restore-consumer.mjs green",
+      "exit": 0,
+      "log": "green-unit.log",
+      "meaning": "final 6 cases including U14 compatibility failure probe"
+    },
+    {
+      "command": "UI26_U01_ROOT=/tmp/u13-a4-candidate-iox0xygq UI26_U14_ROOT=/tmp/u13-a4-candidate-iox0xygq UI26_U26_ROOT=/tmp/u13-a4-candidate-iox0xygq node tests/features/gu_renderer/run-composed.mjs",
+      "exit": 1,
+      "log": "composed-first-harness-error.log",
+      "meaning": "snapshot excludes U14 original test; no product assertions ran"
+    },
+    {
+      "command": "UI26_U01_ROOT=/home/mimi/Documents/Codex/ui26/I0 UI26_U14_ROOT=/home/mimi/Documents/Codex/ui26/I0 UI26_U26_ROOT=/home/mimi/Documents/Codex/ui26/I0 node tests/features/gu_renderer/run-composed.mjs",
+      "exit": 0,
+      "log": "composed.log",
+      "meaning": "before awaitable action API; producer hashes checked unchanged during run"
+    },
+    {
+      "command": "UI26_U01_ROOT=/home/mimi/Documents/Codex/ui26/I0 UI26_U14_ROOT=/home/mimi/Documents/Codex/ui26/I0 UI26_U26_ROOT=/home/mimi/Documents/Codex/ui26/I0 node tests/features/gu_renderer/run-composed.mjs",
+      "exit": 0,
+      "log": "composed-final.log",
+      "meaning": "final action API; producer hashes checked unchanged during run"
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 UI26_U14_ROOT=/home/mimi/Documents/Codex/ui26/I0 UI26_U25_ROOT=/home/mimi/Documents/Codex/ui26/I0 python3 -m unittest discover -s tests/features/gu_renderer -p test_identity_boundary.py -v",
+      "exit": 0,
+      "log": "core-boundary.log",
+      "meaning": "unchanged Core implementation; direct identity boundary"
+    },
+    {
+      "command": [
+        "node",
+        "tests/integration/ui26/native-browser-check.mjs"
+      ],
+      "cwd": "/tmp/u13-a4-candidate-y92jgbxz",
+      "environment": {
+        "PATH": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path:/home/mimi/.local/bin:/home/mimi/.local/node/bin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/home/mimi/.codex/tmp/arg0-macos/codex-arg087A4ld:/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path:/home/mimi/.control-plane/lanes/ui26/bin:/home/mimi/.local/bin:/home/mimi/.local/node/bin:/home/mimi/.codex/tmp/arg0-macos/codex-arg03ZGzbQ:/home/mimi/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override:/home/mimi/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback:/Applications/ChatGPT.app/Contents/Resources:/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TMPDIR": "/var/folders/0q/mbzb046d4y91vmcf3dpmvbm00000gn/T/",
+        "UI26_NATIVE_ROOT": "/tmp/u13-a4-candidate-y92jgbxz/native",
+        "UI26_EVIDENCE_DIR": "/home/mimi/Documents/Codex/ui26/U13/tests/features/gu_renderer/evidence/attempt4/native-red"
+      },
+      "exit": 1,
+      "product_overlay_sha256": "8e8aedee16f40179318c44672f5e7045a83679cbf1dc3e6df0e6c64fcb0bc58a",
+      "evidence": "/home/mimi/Documents/Codex/ui26/U13/tests/features/gu_renderer/evidence/attempt4/native-red",
+      "launcher_command": "python3 tests/features/gu_renderer/run-native-restore.py red",
+      "log": "first-harness-error-native-red.log"
+    },
+    {
+      "command": [
+        "node",
+        "tests/integration/ui26/native-browser-check.mjs"
+      ],
+      "cwd": "/tmp/u13-a4-candidate-y92jgbxz",
+      "environment": {
+        "PATH": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path:/home/mimi/.local/bin:/home/mimi/.local/node/bin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/home/mimi/.codex/tmp/arg0-macos/codex-arg087A4ld:/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path:/home/mimi/.control-plane/lanes/ui26/bin:/home/mimi/.local/bin:/home/mimi/.local/node/bin:/home/mimi/.codex/tmp/arg0-macos/codex-arg03ZGzbQ:/home/mimi/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override:/home/mimi/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback:/Applications/ChatGPT.app/Contents/Resources:/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TMPDIR": "/var/folders/0q/mbzb046d4y91vmcf3dpmvbm00000gn/T/",
+        "UI26_NATIVE_ROOT": "/tmp/u13-a4-candidate-y92jgbxz/native",
+        "UI26_EVIDENCE_DIR": "/home/mimi/Documents/Codex/ui26/U13/tests/features/gu_renderer/evidence/attempt4/native-green"
+      },
+      "exit": 1,
+      "product_overlay_sha256": "75979ddca2e4aadc4b6348baaa66577254a4957f614fe0d9ea7506b35b2df5b0",
+      "evidence": "/home/mimi/Documents/Codex/ui26/U13/tests/features/gu_renderer/evidence/attempt4/native-green",
+      "launcher_command": "python3 tests/features/gu_renderer/run-native-restore.py green",
+      "log": "first-harness-error-native-green.log"
+    },
+    {
+      "command": [
+        "node",
+        "tests/integration/ui26/native-browser-check.mjs"
+      ],
+      "cwd": "/tmp/u13-a4-candidate-iox0xygq",
+      "environment": {
+        "PATH": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path:/home/mimi/.local/bin:/home/mimi/.local/node/bin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/home/mimi/.codex/tmp/arg0-macos/codex-arg087A4ld:/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path:/home/mimi/.control-plane/lanes/ui26/bin:/home/mimi/.local/bin:/home/mimi/.local/node/bin:/home/mimi/.codex/tmp/arg0-macos/codex-arg03ZGzbQ:/home/mimi/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override:/home/mimi/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback:/Applications/ChatGPT.app/Contents/Resources:/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TMPDIR": "/var/folders/0q/mbzb046d4y91vmcf3dpmvbm00000gn/T/",
+        "UI26_NATIVE_ROOT": "/tmp/u13-a4-candidate-iox0xygq/native",
+        "UI26_EVIDENCE_DIR": "/home/mimi/Documents/Codex/ui26/U13/tests/features/gu_renderer/evidence/attempt4/native-red"
+      },
+      "exit": 1,
+      "product_overlay_sha256": "8e8aedee16f40179318c44672f5e7045a83679cbf1dc3e6df0e6c64fcb0bc58a",
+      "evidence": "/home/mimi/Documents/Codex/ui26/U13/tests/features/gu_renderer/evidence/attempt4/native-red",
+      "launcher_command": "python3 tests/features/gu_renderer/run-native-restore.py red",
+      "log": "native-red.log"
+    },
+    {
+      "command": [
+        "node",
+        "tests/integration/ui26/native-browser-check.mjs"
+      ],
+      "cwd": "/tmp/u13-a4-candidate-iox0xygq",
+      "environment": {
+        "PATH": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path:/home/mimi/.local/bin:/home/mimi/.local/node/bin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/home/mimi/.codex/tmp/arg0-macos/codex-arg087A4ld:/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path:/home/mimi/.control-plane/lanes/ui26/bin:/home/mimi/.local/bin:/home/mimi/.local/node/bin:/home/mimi/.codex/tmp/arg0-macos/codex-arg03ZGzbQ:/home/mimi/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override:/home/mimi/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback:/Applications/ChatGPT.app/Contents/Resources:/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TMPDIR": "/var/folders/0q/mbzb046d4y91vmcf3dpmvbm00000gn/T/",
+        "UI26_NATIVE_ROOT": "/tmp/u13-a4-candidate-iox0xygq/native",
+        "UI26_EVIDENCE_DIR": "/home/mimi/Documents/Codex/ui26/U13/tests/features/gu_renderer/evidence/attempt4/native-green"
+      },
+      "exit": 1,
+      "product_overlay_sha256": "75979ddca2e4aadc4b6348baaa66577254a4957f614fe0d9ea7506b35b2df5b0",
+      "evidence": "/home/mimi/Documents/Codex/ui26/U13/tests/features/gu_renderer/evidence/attempt4/native-green",
+      "launcher_command": "python3 tests/features/gu_renderer/run-native-restore.py green",
+      "log": "cdp-startup-error-native-green.log"
+    },
+    {
+      "command": [
+        "node",
+        "tests/integration/ui26/native-browser-check.mjs"
+      ],
+      "cwd": "/tmp/u13-a4-candidate-iox0xygq",
+      "environment": {
+        "PATH": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path:/home/mimi/.local/bin:/home/mimi/.local/node/bin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/home/mimi/.codex/tmp/arg0-macos/codex-arg087A4ld:/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path:/home/mimi/.control-plane/lanes/ui26/bin:/home/mimi/.local/bin:/home/mimi/.local/node/bin:/home/mimi/.codex/tmp/arg0-macos/codex-arg03ZGzbQ:/home/mimi/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override:/home/mimi/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback:/Applications/ChatGPT.app/Contents/Resources:/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TMPDIR": "/var/folders/0q/mbzb046d4y91vmcf3dpmvbm00000gn/T/",
+        "UI26_NATIVE_ROOT": "/tmp/u13-a4-candidate-iox0xygq/native",
+        "UI26_EVIDENCE_DIR": "/home/mimi/Documents/Codex/ui26/U13/tests/features/gu_renderer/evidence/attempt4/native-green"
+      },
+      "exit": 0,
+      "product_overlay_sha256": "75979ddca2e4aadc4b6348baaa66577254a4957f614fe0d9ea7506b35b2df5b0",
+      "evidence": "/home/mimi/Documents/Codex/ui26/U13/tests/features/gu_renderer/evidence/attempt4/native-green",
+      "launcher_command": "python3 tests/features/gu_renderer/run-native-restore.py green",
+      "log": "before-awaitable-api-native-green.log"
+    },
+    {
+      "command": [
+        "node",
+        "tests/integration/ui26/native-browser-check.mjs"
+      ],
+      "cwd": "/tmp/u13-a4-candidate-iox0xygq",
+      "environment": {
+        "PATH": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path:/home/mimi/.local/bin:/home/mimi/.local/node/bin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/home/mimi/.codex/tmp/arg0-macos/codex-arg087A4ld:/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path:/home/mimi/.control-plane/lanes/ui26/bin:/home/mimi/.local/bin:/home/mimi/.local/node/bin:/home/mimi/.codex/tmp/arg0-macos/codex-arg03ZGzbQ:/home/mimi/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override:/home/mimi/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback:/Applications/ChatGPT.app/Contents/Resources:/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TMPDIR": "/var/folders/0q/mbzb046d4y91vmcf3dpmvbm00000gn/T/",
+        "UI26_NATIVE_ROOT": "/tmp/u13-a4-candidate-iox0xygq/native",
+        "UI26_EVIDENCE_DIR": "/home/mimi/Documents/Codex/ui26/U13/tests/features/gu_renderer/evidence/attempt4/native-green"
+      },
+      "exit": 0,
+      "product_overlay_sha256": "8b8942f67c602e55720b4b545c79477888d6576262e9f2c8042ae812f19fa97e",
+      "evidence": "/home/mimi/Documents/Codex/ui26/U13/tests/features/gu_renderer/evidence/attempt4/native-green",
+      "launcher_command": "python3 tests/features/gu_renderer/run-native-restore.py green",
+      "log": "native-green.log"
+    }
+  ],
+  "cwd": "/home/mimi/Documents/Codex/ui26/U13",
+  "rollback": "C0 scoped revert of feature.delta.patch only; preserve Core/native data and all prior reports/evidence",
+  "external_model_leaf": "NOT_RUN; local model_leaf.py only",
+  "C0_contract": "../../U13-a4-I0-contract.md",
+  "STOP_REQUESTED": "absent at major steps"
+}

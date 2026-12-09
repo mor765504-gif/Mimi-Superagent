@@ -1,0 +1,12 @@
+{
+  "command": [
+    "/home/mimi/.local/node/bin/node",
+    "--test",
+    "tests/features/workshop_flags/actions.test.mjs"
+  ],
+  "exit": 0,
+  "environment_overrides": {
+    "PYTHONPATH": ".local/backend",
+    "PYTHONDONTWRITEBYTECODE": "1"
+  }
+}

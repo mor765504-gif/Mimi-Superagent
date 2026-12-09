@@ -1,0 +1,48 @@
+{
+  "observed_at": "2026-10-25T20:06:43.714724+00:00",
+  "supplied_lab_candidate": "db703a1c4f28d1356b046a296f79b1dd6057234b",
+  "supplied_backend_candidate": "be03b64ce089399d31adf7679c4ceb04d2b33e8b",
+  "git_checked": false,
+  "current_candidate": "uncommitted scoped repair; C0 owns collection",
+  "python": "3.11.16 (main, Sep  1 2026, 14:08:22) [Clang 22.1.3 ]",
+  "node": "v24.16.0",
+  "sha256": {
+    "web/features/workshop_flags/feature.js": "0526793326ee06e6037b67d32ce98851dddc663cb56dfcd6ac6105c800aec61d",
+    "server/features/workshop_flags/feature.py": "fc798e9017229e23948aa58d0432a326699072d27de0c9e55156001dc0ee0131",
+    "tests/features/workshop_flags/actions.test.mjs": "8e56fe1aae27a02df34b35ef348ba61ee383e0d76b993953fadca0b5d5e1676d",
+    "tests/features/workshop_flags/test_contract.py": "7e5b435463617ff3dab50d97e57ea49f854a5b608de5d226f6831c380ddd0afa",
+    "tests/features/workshop_flags/browser-composition.py": "09b98fcd6b25349945987338cb0484877a6bccf77802371e85e7ecc007674bfb",
+    "tests/features/workshop_flags/browser-cdp.mjs": "a208c7de209bcb7e8ef0c49c0ce9bcc8c823a41a35370a464f00521c7910b7c4",
+    ".local/backend/engineering/parallel_control/ui26_workshop_flags.py": "1bf72d8ef0a0ae0d63762411f98ca44b0ef0598333f88051f98462c28f7872d6",
+    ".local/backend/core/assisthub_core/ui26_schema_workshop_flags.sql": "1611788714f362fc6c32b7a42fe813f1ca3e08b2fab8cb3d663a83de86f93883",
+    ".local/backend/core/tests/test_ui26_workshop_flags.py": "25f90ae8be64c7870354110a160f16e6faf25041a0ae4978427a9ecc7ba6f2d7",
+    ".local/backend/tests/ui26/workshop_flags/test_u18_integration.py": "4d874f19393c4e7d6c6139fe9a338b042e943c22745243cdc28194452424774a",
+    ".local/backend/tests/ui26/workshop_flags/test_unresolved_history.py": "e772f7a6da8a6bf62f7055506bd2c7a66ce9422e9e02ae7cf11dfcb925a0b398"
+  },
+  "dependencies": {
+    "U18 producer": {
+      "path": "/home/mimi/Documents/Codex/ui26/U18/.local/backend/engineering/parallel_control/ui26_workshop_redo.py",
+      "sha256": "8286d9d73ec95130178ee1f16dd28c5c115d4c90f7db099f49333b06c2392327"
+    },
+    "I0 App": {
+      "path": "/home/mimi/Documents/Codex/ui26/I0/server/app.py",
+      "sha256": "38d774c8fbdc80fff2ea25e6ca05faf19c87caeb740c4cfdfa4f0bf50aeb7573"
+    },
+    "I0 prototype": {
+      "path": "/home/mimi/Documents/Codex/ui26/I0/web/shell/prototype.js",
+      "sha256": "f0e7cdf08e3155b377e5c9043ee702b0068a935ab19ba71c4009e3ddcf9cdcf7"
+    },
+    "I0 HTTP": {
+      "path": "/home/mimi/Documents/Codex/ui26/I0/web/shared/http.js",
+      "sha256": "d651386ddc7b8324fcda10c3d1ed1ebf68de7c4e5f32cdcf9c964798dd72bcc2"
+    },
+    "I0 index": {
+      "path": "/home/mimi/Documents/Codex/ui26/I0/index.html",
+      "sha256": "8a4c4d8310c7eea75835213524fc9cc09f5b89969b66a0351efd06b82814b828"
+    },
+    "I0 styles": {
+      "path": "/home/mimi/Documents/Codex/ui26/I0/web/styles/base.css",
+      "sha256": "aa8bfbc3e3f296a65122227eb6e64253d01108b027d98f473a0a4fde81e3d279"
+    }
+  }
+}

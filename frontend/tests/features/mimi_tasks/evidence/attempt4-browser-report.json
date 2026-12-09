@@ -1,0 +1,59 @@
+{
+  "status": "FAIL",
+  "checks": [
+    {
+      "name": "actual I0 + U03 + U04 mounts without sample fallback",
+      "status": "PASS"
+    },
+    {
+      "name": "collapsed list keeps native first-three projection",
+      "status": "PASS"
+    },
+    {
+      "name": "expand shows all four domain types",
+      "status": "PASS"
+    },
+    {
+      "name": "task checkbox waits for Core receipt and fresh read",
+      "status": "PASS"
+    },
+    {
+      "name": "waiting checkbox waits for Core receipt and fresh read",
+      "status": "PASS"
+    },
+    {
+      "name": "event checkbox waits for Core receipt and fresh read",
+      "status": "PASS"
+    },
+    {
+      "name": "subscription checkbox waits for Core receipt and fresh read",
+      "status": "PASS"
+    },
+    {
+      "name": "full page reload reads persisted domain state",
+      "status": "PASS"
+    },
+    {
+      "name": "task completion survives reload",
+      "status": "PASS"
+    },
+    {
+      "name": "task undo persists through real domain command",
+      "status": "PASS"
+    },
+    {
+      "name": "waiting completion survives reload",
+      "status": "PASS"
+    },
+    {
+      "name": "waiting undo persists through real domain command",
+      "status": "PASS"
+    },
+    {
+      "name": "event completion survives reload",
+      "status": "PASS"
+    }
+  ],
+  "exceptions": [],
+  "error": "Error: DOM check failed: event undo persists through real domain command\n    at until (file:///home/mimi/Documents/Codex/ui26/U04/tests/features/mimi_tasks/browser.test.mjs:23:158)\n    at async file:///home/mimi/Documents/Codex/ui26/U04/tests/features/mimi_tasks/browser.test.mjs:56:3"
+}

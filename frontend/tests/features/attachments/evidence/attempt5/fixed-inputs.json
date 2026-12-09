@@ -1,0 +1,24 @@
+{
+  "package": "U09",
+  "attempt": 5,
+  "operator_baselines": {
+    "lab": "ab3660746b9d4d3b31382a09038d2444dd022b17",
+    "backend": "d77f3da6a0187a3f7c14cc515b23e3587f74f4ca"
+  },
+  "archive": {
+    "lab": "b6b28fc35e035b56656332f2ba93baf89ccf1b31",
+    "backend": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146"
+  },
+  "identity_source": ".local/rc-a10/inputs.json",
+  "identity_source_sha256": "3ba84a35b1bbe53565144d19ee3a1f66b3e379def3f127372d021b0ac632464d",
+  "candidate_root": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0",
+  "backend_root": "/home/mimi/Documents/Codex/ui26/U09/.local/rc-a10/I0/.local/backend",
+  "harness": {
+    "isolated_host.py": "caeec992792beadd40d107cc314e8d6215618374acf50d9431747dd65f2960c6",
+    "isolated_links_host.py": "56aa09be4f131532ad666e83fed619b349af633abc83dbabf3df9c08d0d8cccb",
+    "browser-links-check.mjs": "621c76e6be640ce058bfa4e8f29b616fcd8e2d120849d849c410dee931d311ff"
+  },
+  "bootstrap": "candidate App(fixture=False); legacy leaf App(fixture=True)",
+  "synthetic_boundaries": "auth, fixed source page, fixed analysis, fixed clock, in-memory senders",
+  "scope": "existing boot plus seven link checks only; no schema/unit/other product suites"
+}

@@ -1,0 +1,18 @@
+{
+  "command": [
+    "node",
+    "tests/integration/ui26/native-browser-check.mjs"
+  ],
+  "cwd": "/tmp/u13-a4-candidate-y92jgbxz",
+  "environment": {
+    "PATH": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path:/home/mimi/.local/bin:/home/mimi/.local/node/bin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/home/mimi/.codex/tmp/arg0-macos/codex-arg087A4ld:/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path:/home/mimi/.control-plane/lanes/ui26/bin:/home/mimi/.local/bin:/home/mimi/.local/node/bin:/home/mimi/.codex/tmp/arg0-macos/codex-arg03ZGzbQ:/home/mimi/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override:/home/mimi/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback:/Applications/ChatGPT.app/Contents/Resources:/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS",
+    "LANG": "C.UTF-8",
+    "LC_ALL": "C.UTF-8",
+    "TMPDIR": "/var/folders/0q/mbzb046d4y91vmcf3dpmvbm00000gn/T/",
+    "UI26_NATIVE_ROOT": "/tmp/u13-a4-candidate-y92jgbxz/native",
+    "UI26_EVIDENCE_DIR": "/home/mimi/Documents/Codex/ui26/U13/tests/features/gu_renderer/evidence/attempt4/native-red"
+  },
+  "exit": 1,
+  "product_overlay_sha256": "8e8aedee16f40179318c44672f5e7045a83679cbf1dc3e6df0e6c64fcb0bc58a",
+  "evidence": "/home/mimi/Documents/Codex/ui26/U13/tests/features/gu_renderer/evidence/attempt4/native-red"
+}

@@ -1,0 +1,104 @@
+"""Host-bound search/evidence tools; no ambient credentials or network fallback."""
+import asyncio
+from adapters.capability_contracts import CapabilityResult, MaterialRef
+from adapters.grounding.mcp_server import (
+    _reply, bound, env_context, project, serve, tool, unavailable, validate_arguments)
+from . import service, extract, evidence
+from .providers.ddg_html import DDGHTMLProvider
+from .providers.openalex import OpenAlexProvider
+from .providers.crossref import CrossrefProvider
+from .providers.native_http import NativeHTTP
+from .occurrence import CONTINUATION_FIELDS
+from .providers.direct_stub import DirectStubProvider
+
+
+def default_providers(host_ctx):
+    providers = [DDGHTMLProvider(host_ctx.get('ddg_http')),
+                 OpenAlexProvider(host_ctx['openalex_http'] if 'openalex_http' in host_ctx
+                                  else NativeHTTP('openalex')),
+                 CrossrefProvider(host_ctx['crossref_http'] if 'crossref_http' in host_ctx
+                                  else NativeHTTP('crossref'))]
+    providers.extend(DirectStubProvider(name) for name in host_ctx.get('direct_provider_names', ()))
+    return tuple(providers)
+
+
+def tools_list():
+    return [tool('search_sources', 'Discover candidate public sources with a requested freshness; discovery does not read their bodies.',
+                 {'query': {'type': 'string'}, 'freshness': {'type': ['string', 'object', 'null']},
+                  'mode': {'type': 'string', 'enum': ['lookup', 'coverage']},
+                  'continuation': {'type': ['object', 'null'], 'additionalProperties': False,
+                                   'required': sorted(CONTINUATION_FIELDS),
+                                   'properties': {
+                                       'query_digest': {'type': 'string'},
+                                       'mode': {'type': 'string', 'enum': ['lookup', 'coverage']},
+                                       'provider_index': {'type': 'integer', 'minimum': 0},
+                                       'provider': {'type': 'string'},
+                                       'cursor': {'type': ['string', 'null']}}}}, ['query']),
+            tool('read_source', 'Read an authorized source into located evidence, preserving its snapshot and coverage gaps.',
+                 {'ref': {'type': ['string', 'object']}, 'objective': {'type': ['string', 'null']}}, ['ref']),
+            tool('build_evidence', 'Build an evidence pack from explicitly selected host-held candidate references.',
+                 {'task_ref': {'type': 'string', 'description': 'Must match the current authenticated task.'},
+                  'candidate_refs': {'type': 'array', 'items': {'type': 'string'}}}, ['candidate_refs'])]
+
+
+def call_tool(name, arguments, *, host_ctx=None):
+    specs = {t['name']: t for t in tools_list()}
+    if name not in specs:
+        raise ValueError('unknown_tool')
+    ctx = env_context() if host_ctx is None else dict(host_ctx)
+    # Shared grounding rejects arbitrary provider routing. This exact resume
+    # selector is response provenance only; service validates it before any call.
+    continuation = None
+    validation_args = arguments
+    if name == 'search_sources' and isinstance(arguments, dict) and 'continuation' in arguments:
+        continuation = arguments['continuation']
+        if continuation is not None:
+            if not isinstance(continuation, dict) or set(continuation) != CONTINUATION_FIELDS:
+                raise ValueError('invalid_continuation')
+            if (not isinstance(continuation['provider'], str)
+                    or not isinstance(continuation['query_digest'], str)
+                    or continuation['mode'] not in ('lookup', 'coverage')
+                    or type(continuation['provider_index']) is not int
+                    or (continuation['cursor'] is not None and not isinstance(continuation['cursor'], str))):
+                raise ValueError('invalid_continuation')
+        validation_args = {k: v for k, v in arguments.items() if k != 'continuation'}
+    args = validate_arguments(validation_args, specs[name]['inputSchema'], ctx)
+    if not bound(ctx):
+        return project(unavailable())
+    try:
+        if name == 'search_sources':
+            if not ctx.get('providers'):
+                ctx['providers'] = default_providers(ctx)
+            if not ctx.get('scope') or not ctx.get('budget'):
+                return project(unavailable('search_host_policy_unconfigured'))
+            result = asyncio.run(service.search(args['query'], None, args.get('freshness'), None, host_ctx=ctx, mode=args.get('mode', 'lookup'),
+                                                continuation=continuation))
+        elif name == 'read_source':
+            if ctx.get('fetch_port') is None or not ctx.get('budget'):
+                return project(unavailable('source_fetch_unconfigured'))
+            ref = args['ref']
+            if isinstance(ref, dict) and 'blob_ref' in ref:
+                ref = MaterialRef.from_dict(ref)
+            result = asyncio.run(extract.read(ref, args.get('objective'), None,
+                                             host_ctx=ctx, fetch_port=ctx['fetch_port']))
+        else:
+            if not callable(ctx.get('resolve_candidate')) or not ctx.get('evidence_policy'):
+                return project(unavailable('evidence_resolver_unconfigured'))
+            candidates = [ctx['resolve_candidate'](ref) for ref in args['candidate_refs']]
+            pack = evidence.build_evidence_pack(ctx['task_ref'], candidates, ctx['evidence_policy'], host_ctx=ctx)
+            result = CapabilityResult('ok' if pack.coverage['status'] == 'complete' else 'partial',
+                                      pack.to_dict(), tuple(i.evidence_id for i in pack.items),
+                                      tuple(pack.missing_items), (), None)
+    except PermissionError:
+        result = CapabilityResult('needs_authorization', None, (), ('source_access_denied',), (), None)
+    except Exception:
+        result = unavailable('search_host_capability_failed')
+    return project(result)
+
+
+def main():
+    serve('search-evidence', tools_list, call_tool)
+
+
+if __name__ == '__main__':
+    main()

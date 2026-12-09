@@ -1,0 +1,2 @@
+.mimi-progress:empty{display:none}.mimi-progress{padding:.6rem .8rem;border:1px solid var(--border, #ccc);border-radius:.6rem;font-size:.85rem;display:grid;gap:.35rem}.mimi-progress-row{overflow-wrap:anywhere}.mimi-progress button{justify-self:start}
+.mimi-progress[hidden]{display:none}.mimi-progress pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
