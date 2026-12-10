@@ -12,7 +12,7 @@ from urllib.parse import urlsplit,parse_qsl
 from lxml import html as dom
 from .contracts import safe_url
 from .wechat_content import validate_asset_paths,_clean_body
-from .vendor.wechat.html2text import HTML2Text
+from .html_markdown import html_to_markdown
 
 MAX_INPUT=2*1024*1024
 MAX_OUTPUT=4*1024*1024
@@ -361,9 +361,8 @@ def _body(parsed,*,deadline=None,node_binary=None):
     return tree,unknown
 
 def to_markdown(parsed,*,deadline=None,node_binary=None):
-    converter=HTML2Text();converter.body_width=0;converter.unicode_snob=True
     tree,_=_body(parsed,deadline=deadline,node_binary=node_binary)
-    md=converter.handle(dom.tostring(tree,encoding='unicode'))
+    md=html_to_markdown(tree)
     return re.sub(r'<(?=[/!?A-Za-z])','&lt;',md)
 
 def original_completeness(raw,source_id):

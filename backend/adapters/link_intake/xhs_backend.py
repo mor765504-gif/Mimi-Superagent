@@ -1,7 +1,7 @@
-"""Validated adapter to actual pinned XHS-Downloader pure media modules.
+"""First-party XHS SSR note & pure media parser (zero third-party GPL code).
 
-No upstream network request module is imported. The source envelope/identity
-remains the existing bounded JSON parser; only media selection is delegated.
+The source envelope/identity remains the bounded JSON parser; image/video/live
+resource selection uses pure first-party field resolution.
 """
 from datetime import datetime,timezone
 import hashlib
@@ -9,15 +9,11 @@ from html import escape
 import ipaddress
 from urllib.parse import urlsplit
 from .contracts import safe_url
-from .vendor.xhs.image import Image
-from .vendor.xhs.video import Video
-from .vendor.xhs.namespace import Namespace
 from .wechat_content import validate_asset_paths
 import os
 from .fetch import SecureFetcher
 from .contracts import Candidate
 
-REFERENCE_COMMIT='3261312721f0b37c705ba6515885bc7f34349f2f'
 _MIMES={'.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.gif':'image/gif','.webp':'image/webp','.mp4':'video/mp4'}
 
 def probe_image(fetcher,url,expires,*,max_bytes=None):
@@ -79,6 +75,48 @@ def media_schema_issues(note):
         issues.append('video_schema_unrecognized')
     return issues
 
+def _clean_media_url(value):
+    if not isinstance(value,str) or not value:return None
+    cleaned=value
+    if '\\u' in cleaned or '\\U' in cleaned:
+        try:cleaned=bytes(cleaned,'utf-8').decode('unicode_escape')
+        except Exception:cleaned=value
+    return safe_media(cleaned)
+
+
+def _extract_xhs_live_url(stream):
+    if not isinstance(stream,dict):return None
+    for entries in stream.values():
+        if not isinstance(entries,list) or not entries:continue
+        first=entries[0]
+        if not isinstance(first,dict):continue
+        backups=first.get('backupUrls')
+        candidate=(backups[0] if isinstance(backups,list) and backups else None) or first.get('masterUrl')
+        cleaned=_clean_media_url(candidate)
+        if cleaned:return cleaned
+    return None
+
+
+def _extract_xhs_video_url(note):
+    video=note.get('video')
+    if not isinstance(video,dict):return None
+    consumer=video.get('consumer')
+    if isinstance(consumer,dict) and isinstance(consumer.get('originVideoKey'),str) and consumer['originVideoKey']:
+        return _clean_media_url(f"https://sns-video-bd.xhscdn.com/{consumer['originVideoKey']}")
+    media=video.get('media')
+    stream=media.get('stream') if isinstance(media,dict) else None
+    if not isinstance(stream,dict):return None
+    items=[]
+    for entries in stream.values():
+        if isinstance(entries,list):
+            items.extend(e for e in entries if isinstance(e,dict))
+    if not items:return None
+    items.sort(key=lambda x:int(x.get('height') or 0))
+    top=items[-1]
+    backups=top.get('backupUrls')
+    return _clean_media_url((backups[0] if isinstance(backups,list) and backups else None) or top.get('masterUrl'))
+
+
 def media_assets(note):
     """One logical image per source position; preserve missing and LivePhoto rows."""
     result=[];images=note.get('imageList') if isinstance(note.get('imageList'),list) else []
@@ -87,38 +125,28 @@ def media_assets(note):
         asset_id=f'image-{index:03d}';original=None;live=None
         row=row if isinstance(row,dict) else {}
         raw=safe_media(row.get('urlDefault') or row.get('url'))
-        # Upstream AUTO token recipe is grounded only for the source Webpic
-        # transform shape. Other direct originals retain their source URL.
+        # Resolve webpic transform URLs to original sns-img-bd CDN paths while keeping direct URLs unchanged.
         if raw and urlsplit(raw).hostname in ('sns-webpic-qc.xhscdn.com','sns-webpic-bd.xhscdn.com'):
             path=urlsplit(raw).path.split('!',1)[0].lstrip('/').split('/')
             if len(path)>=3 and all(path):
-                prepared={**row,'urlDefault':raw,'stream':row.get('stream') or {}}
-                try:
-                    links,lives=Image.get_image_link(Namespace({'imageList':[prepared]}),'auto')
-                    original=safe_media(links[0]);live=safe_media(lives[0])
-                except (ValueError,TypeError,AttributeError,IndexError):pass
+                token='/'.join(path[2:])
+                original=_clean_media_url(f'https://sns-img-bd.xhscdn.com/{token}')
+                live=_extract_xhs_live_url(row.get('stream'))
             elif media_mime(raw):original=raw
         else:
             original=raw
-            # Reuse upstream live selection even when the still is direct.
             if isinstance(row.get('stream'),dict) and row['stream']:
-                try:
-                    prepared={**row,'urlDefault':'https://sns-webpic-qc.xhscdn.com/a/b/placeholder','stream':row['stream']}
-                    _,lives=Image.get_image_link(Namespace({'imageList':[prepared]}),'auto');live=safe_media(lives[0])
-                except (ValueError,TypeError,AttributeError,IndexError):pass
+                live=_extract_xhs_live_url(row.get('stream'))
         role='cover' if note_type=='video' else 'content'
         result.append(dict(asset_id=asset_id,candidate_id=asset_id,position=index,kind='image',role=role,url=original,mime=media_mime(original)))
         if row.get('stream'):
             result.append(dict(asset_id=f'live-{index:03d}',candidate_id=f'live-{index:03d}',position=index,kind='video',role='content',url=live,mime='video/mp4' if live else None))
     video=note.get('video')
     if note_type=='video' or isinstance(video,dict) and video:
-        original=None
-        try:
-            urls=Video.deal_video_link(Namespace(note));original=safe_media(urls[0]) if urls else None
-            if original and urlsplit(original).hostname=='sns-video-bd.xhscdn.com':
-                path=urlsplit(original).path
-                if not path.strip('/') or any(c in path for c in '\\?#') or '..' in path.split('/'):original=None
-        except (ValueError,TypeError,AttributeError,IndexError):pass
+        original=_extract_xhs_video_url(note)
+        if original and urlsplit(original).hostname=='sns-video-bd.xhscdn.com':
+            path=urlsplit(original).path
+            if not path.strip('/') or any(c in path for c in '\\?#') or '..' in path.split('/'):original=None
         result.append(dict(asset_id='video-original',candidate_id='video-original',position=1,kind='video',role='content',url=original,mime='video/mp4' if original else None))
     return result
 
@@ -135,7 +163,7 @@ def parse_original(raw,source_id):
     return dict(source='xiaohongshu',source_id=source_id,title=note.get('title') if isinstance(note.get('title'),str) else None,
         description=note.get('desc') if isinstance(note.get('desc'),str) else '',author=user.get('nickname') or user.get('nickName'),
         published_at=published,note_type=note.get('type'),assets=media_assets(note),media_schema_issues=media_schema_issues(note),
-        source_snapshot_sha256=hashlib.sha256(raw).hexdigest(),reference_commit=REFERENCE_COMMIT)
+        source_snapshot_sha256=hashlib.sha256(raw).hexdigest())
 
 def to_markdown(parsed):
     parts=['# '+parsed['title']] if parsed.get('title') else []

@@ -1,11 +1,10 @@
-"""Anonymous XHS SSR notes and pinned upstream pure media selection.
+"""Anonymous XHS SSR notes and first-party pure media selection.
 
 Grammar evidence and synthetic-fixture limits: ../tests/fixtures/xiaohongshu/README.md.
 No signed API, cookies, account lookup, JS execution or inferred error codes.
 The host-only capture path transfers actual HTML/image inspection stages; all
 originals remain subject to host gates and Core binary verification. Pure content
 helpers export derived Markdown/offline HTML, never manufactured remote originals.
-Pinned XHS-Downloader Image/Video/Namespace code runs without its network module.
 """
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone

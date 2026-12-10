@@ -1,0 +1,11 @@
+{
+  "name": "mimi-pi-ai-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "Thin Mimi Harness bridge to @earendil-works/pi-ai (MIT upstream dependency, with reserved google-ai-ultra slot).",
+  "dependencies": {
+    "@earendil-works/pi-ai": "^1.9.0"
+  }
+}

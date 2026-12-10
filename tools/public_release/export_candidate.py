@@ -202,7 +202,7 @@ def private_path(name):
     return p.name.upper() == "AGENTS.MD" or bool(set(p.parts) & PRIVATE_PARTS)
 
 
-REVIEWED_ATTRIBUTION = {"backend/adapters/link_intake/vendor/wechat/html2text/AUTHORS.rst": "5327676a982cd6f4c56b28534f68698d52aadbb1383121d1bdef9ab97c3698a5"}
+REVIEWED_ATTRIBUTION: dict[str, str] = {}
 
 PORTABLE_VPS = frozenset('vps/opt-assisthub/' + p for p in (
     'app/assisthub_api.py', 'app/ai_transport.py', 'collector/Dockerfile',
