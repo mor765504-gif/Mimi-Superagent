@@ -18,7 +18,10 @@ from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
+import subprocess
+import time
 from typing import Any, Callable, Iterator, Mapping, Optional, Sequence
 
 
@@ -107,6 +110,29 @@ def load_codex_oauth_route(
     base_url: str = "https://chatgpt.com/backend-api/codex/responses",
 ) -> Optional[ProviderRoute]:
     """Read local Codex CLI OAuth credentials in-memory without ever logging secrets."""
+    cred = read_codex_oauth_credential(auth_path=auth_path)
+    if cred is None:
+        return None
+    extra_headers: dict[str, str] = {"Accept": "text/event-stream"}
+    account_id = cred.get("accountId")
+    if isinstance(account_id, str) and account_id.strip():
+        extra_headers["chatgpt-account-id"] = account_id.strip()
+    return ProviderRoute(
+        provider_id="openai-codex",
+        protocol="codex_responses",
+        base_url=base_url.rstrip("/"),
+        model_id=model_id,
+        api_key=cred["access"],
+        reasoning_effort=reasoning_effort,
+        extra_headers=extra_headers,
+    )
+
+
+def read_codex_oauth_credential(
+    *,
+    auth_path: Optional[str | Path] = None,
+) -> Optional[dict[str, Any]]:
+    """Read local Codex OAuth tokens in-memory in `@earendil-works/pi-ai` OAuthCredential shape."""
     if auth_path is not None:
         path = Path(auth_path).expanduser()
     elif os.environ.get("CODEX_HOME"):
@@ -130,6 +156,7 @@ def load_codex_oauth_route(
         access_tok = access_tok.strip()
     if not access_tok:
         return None
+    refresh_tok = tokens.get("refresh_token") if isinstance(tokens, dict) else None
     id_tok = tokens.get("id_token") if isinstance(tokens, dict) else None
     claims = _decode_jwt_claims_nonsecret(access_tok)
     id_claims = _decode_jwt_claims_nonsecret(id_tok or "")
@@ -142,17 +169,30 @@ def load_codex_oauth_route(
         (tokens.get("account_id") if isinstance(tokens, dict) else None)
         or auth_claims.get("chatgpt_account_id")
     )
-    extra_headers: dict[str, str] = {"Accept": "text/event-stream"}
+    exp = claims.get("exp") or id_claims.get("exp")
+    expires_ms = int(float(exp) * 1000) if isinstance(exp, (int, float)) else int((time.time() + 3600) * 1000)
+    out: dict[str, Any] = {
+        "access": access_tok,
+        "refresh": str(refresh_tok or ""),
+        "expires": expires_ms,
+    }
     if isinstance(account_id, str) and account_id.strip():
-        extra_headers["chatgpt-account-id"] = account_id.strip()
+        out["accountId"] = account_id.strip()
+    return out
+
+
+def build_google_ai_ultra_route(
+    *,
+    model_id: str = "gemini-4-hydrogen",
+    reasoning_effort: Optional[str] = "medium",
+) -> ProviderRoute:
+    """Construct the reserved Mimi route targeting Pi AI SDK's `google-ai-ultra` provider."""
     return ProviderRoute(
-        provider_id="openai-codex",
-        protocol="codex_responses",
-        base_url=base_url.rstrip("/"),
+        provider_id="google-ai-ultra",
+        protocol="google_ai_ultra",
+        base_url="https://generativelanguage.googleapis.com/v1beta",
         model_id=model_id,
-        api_key=access_tok,
         reasoning_effort=reasoning_effort,
-        extra_headers=extra_headers,
     )
 
 
@@ -317,6 +357,30 @@ def build_wire_request(
             body["generationConfig"] = gen_cfg
         return url, headers, body
 
+    if proto in ("pi_sdk", "google_ai_ultra"):
+        url = f"pi-ai://{route.provider_id}/{route.model_id}"
+        body = {
+            "op": "stream_turn",
+            "provider_id": "google-ai-ultra" if proto == "google_ai_ultra" else route.provider_id,
+            "model_id": route.model_id,
+            "instructions": instructions,
+            "messages": [dict(m) for m in messages],
+            "tools": [
+                {
+                    "name": t["name"],
+                    "description": t.get("description", ""),
+                    "parameters": t.get("parameters", {"type": "object", "properties": {}}),
+                }
+                for t in tools
+            ],
+            "reasoning_effort": effort,
+            "max_output_tokens": max_output_tokens,
+            "user_agent": "Mimi/1.0",
+        }
+        if route.extra_headers:
+            body["extra_headers"] = dict(route.extra_headers)
+        return url, headers, body
+
     raise ValueError(f"unsupported_provider_protocol:{proto}")
 
 
@@ -359,6 +423,10 @@ class UnifiedProviderClient:
 
         if self._stream_transport is not None:
             yield from self._stream_transport(route, body)
+            return
+
+        if route.protocol in ("pi_sdk", "google_ai_ultra"):
+            yield from PiAiSdkTransport(timeout_seconds=self.timeout_seconds)(route, body)
             return
 
         import httpx  # Lazy import so offline tests work even without httpx
@@ -473,3 +541,138 @@ class UnifiedProviderClient:
             yield ProviderChunk(kind="completed", finish_reason="stop")
         else:
             yield ProviderChunk(kind="interrupted", error="upstream_stream_ended_without_terminal_signal")
+
+
+class PiAiSdkTransport:
+    """Thin streaming transport bridging Mimi Harness to upstream `@earendil-works/pi-ai` (MIT).
+
+    Keeps Mimi UnifiedAgentLoop, PrivacyGateway, and CredentialStore authoritative.
+    Supports both offline verification (`faux` provider / `inspect`) and live providers
+    including reserved `google-ai-ultra` when OAuth Desktop client credentials are configured.
+    """
+
+    def __init__(
+        self,
+        *,
+        bridge_script: Optional[str | Path] = None,
+        credential_store_path: Optional[str | Path] = None,
+        google_ultra_client: Optional[Mapping[str, str]] = None,
+        oauth_credential: Optional[Mapping[str, Any]] = None,
+        faux_reply: Optional[str] = None,
+        faux_tool_call: Optional[Mapping[str, Any]] = None,
+        on_wire_payload: Optional[Callable[[dict[str, Any]], None]] = None,
+        timeout_seconds: float = 90.0,
+    ) -> None:
+        self.bridge_script = (
+            Path(bridge_script).expanduser().resolve()
+            if bridge_script
+            else Path(__file__).resolve().parent / "pi_bridge" / "bridge.mjs"
+        )
+        self.credential_store_path = Path(credential_store_path).expanduser().resolve() if credential_store_path else None
+        self.google_ultra_client = dict(google_ultra_client) if google_ultra_client else None
+        self.oauth_credential = dict(oauth_credential) if oauth_credential else None
+        self.faux_reply = faux_reply
+        self.faux_tool_call = dict(faux_tool_call) if faux_tool_call else None
+        self.on_wire_payload = on_wire_payload
+        self.timeout_seconds = timeout_seconds
+
+    def is_available(self) -> bool:
+        node_bin = shutil.which("node")
+        if not node_bin or not self.bridge_script.is_file():
+            return False
+        pkg_dir = self.bridge_script.parent / "node_modules" / "@earendil-works" / "pi-ai"
+        return pkg_dir.is_dir()
+
+    def _run_bridge_json(self, req: Mapping[str, Any]) -> Iterator[dict[str, Any]]:
+        node_bin = shutil.which("node") or "node"
+        proc = subprocess.Popen(
+            [node_bin, str(self.bridge_script)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            cwd=str(self.bridge_script.parent),
+        )
+        try:
+            assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+            proc.stdin.write(json.dumps(req, ensure_ascii=False))
+            proc.stdin.close()
+            for raw_line in proc.stdout:
+                line = raw_line.strip()
+                if not line:
+                    continue
+                try:
+                    yield json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+            err = proc.stderr.read().strip()
+            rc = proc.wait(timeout=self.timeout_seconds)
+            if rc != 0 and err:
+                yield {"kind": "error", "error": f"pi_bridge_exit_{rc}: {err[:400]}"}
+        finally:
+            if proc.stdout is not None and not proc.stdout.closed:
+                proc.stdout.close()
+            if proc.stderr is not None and not proc.stderr.closed:
+                proc.stderr.close()
+            if proc.poll() is None:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=2.0)
+                except Exception:
+                    pass
+
+    def inspect(self) -> dict[str, Any]:
+        req: dict[str, Any] = {"op": "inspect", "user_agent": "Mimi/1.0"}
+        if self.credential_store_path is not None:
+            req["credential_store_path"] = str(self.credential_store_path)
+        if self.google_ultra_client is not None:
+            req["google_ultra_client"] = dict(self.google_ultra_client)
+        for ev in self._run_bridge_json(req):
+            if ev.get("kind") == "inspect_result":
+                return ev
+            if ev.get("kind") == "error":
+                raise RuntimeError(str(ev.get("error")))
+        raise RuntimeError("pi_bridge_inspect_returned_no_result")
+
+    def __call__(self, route: ProviderRoute, body: Mapping[str, Any]) -> Iterator[ProviderChunk]:
+        req = dict(body)
+        req["op"] = "stream_turn"
+        req.setdefault("provider_id", route.provider_id)
+        req.setdefault("model_id", route.model_id)
+        if self.credential_store_path is not None:
+            req["credential_store_path"] = str(self.credential_store_path)
+        if self.google_ultra_client is not None:
+            req["google_ultra_client"] = dict(self.google_ultra_client)
+        if self.oauth_credential is not None:
+            req["oauth_credential"] = dict(self.oauth_credential)
+        elif route.api_key:
+            req["api_key"] = route.api_key
+        if self.faux_reply is not None and req.get("provider_id") == "faux":
+            req["faux_reply"] = self.faux_reply
+        if self.faux_tool_call is not None and req.get("provider_id") == "faux":
+            req["faux_tool_call"] = dict(self.faux_tool_call)
+
+        completed = False
+        for ev in self._run_bridge_json(req):
+            kind = str(ev.get("kind") or "")
+            if kind == "wire_payload":
+                if self.on_wire_payload is not None and isinstance(ev.get("payload"), dict):
+                    self.on_wire_payload(ev["payload"])
+            elif kind == "text_delta":
+                yield ProviderChunk(kind="text_delta", text=str(ev.get("text") or ""))
+            elif kind == "tool_call" and isinstance(ev.get("tool_call"), dict):
+                yield ProviderChunk(kind="tool_call", tool_call=dict(ev["tool_call"]))
+            elif kind == "usage" and isinstance(ev.get("usage"), dict):
+                yield ProviderChunk(kind="usage", usage=dict(ev["usage"]))
+            elif kind == "completed":
+                completed = True
+                yield ProviderChunk(kind="completed", finish_reason=str(ev.get("finish_reason") or "stop"))
+                return
+            elif kind == "interrupted":
+                yield ProviderChunk(kind="interrupted", error=str(ev.get("error") or "pi_interrupted"))
+                return
+            elif kind == "error":
+                yield ProviderChunk(kind="error", error=str(ev.get("error") or "pi_error"))
+                return
+        if not completed:
+            yield ProviderChunk(kind="interrupted", error="pi_bridge_ended_without_terminal_event")

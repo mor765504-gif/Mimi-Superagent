@@ -1,2 +1,2 @@
-# Pure parsing only. html2text 2025.4.15 and XHS modules are vendored with notices.
+# Pure first-party HTML/JSON parsing only (zero GPL dependencies).
 lxml==6.1.1

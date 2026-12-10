@@ -1,4 +1,4 @@
-"""Single-post gallery-dl integration with explicitly synthetic network bytes."""
+"""Single-post first-party TikTok media integration with explicitly synthetic network bytes."""
 import importlib
 import importlib.util
 import io
@@ -94,7 +94,7 @@ class TikTokMediaTests(unittest.TestCase):
 
 
 class TikTokReviewTests(unittest.TestCase):
-    """Real gallery-dl/PNG path; audio probe/decode are explicit protocol fakes.
+    """First-party TikTok rehydration parser + PNG path; audio probe/decode are explicit protocol fakes.
 
     These tests do not claim real MP3 decoding or a live TikTok music download.
     """
@@ -193,5 +193,39 @@ class TikTokReviewTests(unittest.TestCase):
         self.assertIn('music_unavailable',result['captured_manifest']['missing_reasons']['media'])
         self.assertEqual(result['captured_manifest']['media_counts']['images']['observed'],1)
         self.assertEqual(result['captured_manifest']['media_counts']['music'],{'expected':1,'observed':0})
+
+    def test_clean_room_rehydration_parser_handles_images_music_and_challenge(self):
+        from adapters.link_intake import tiktok_media as media
+        post_ok = {
+            'id': '123',
+            'author': {'uniqueId': 'test'},
+            'createTime': 1700000000,
+            'desc': 'desc',
+            'imagePost': {'images': [{'imageURL': {'urlList': ['https://cdn.test/one.png']}}]},
+            'music': {'id': 'm1', 'playUrl': 'https://cdn.test/m.mp3', 'duration': 42},
+        }
+        html_ok = (
+            '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">'
+            + json.dumps({'__DEFAULT_SCOPE__': {'webapp.video-detail': {'statusCode': 0, 'itemInfo': {'itemStruct': post_ok}}}})
+            + '</script>'
+        )
+        post, resources, err = media._extract_tiktok_rehydration(html_ok)
+        self.assertIsNone(err)
+        self.assertEqual(post['user'], 'test')
+        self.assertEqual(len(resources), 2)
+        self.assertEqual(resources[1][1]['duration'], 42)
+
+        post_bad_music = dict(post_ok, music={'id': 'm1', 'duration': 42})
+        html_bad = (
+            '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">'
+            + json.dumps({'__DEFAULT_SCOPE__': {'webapp.video-detail': {'statusCode': 0, 'itemInfo': {'itemStruct': post_bad_music}}}})
+            + '</script>'
+        )
+        _, _, err_bad = media._extract_tiktok_rehydration(html_bad)
+        self.assertEqual(err_bad, 'source_fields_incomplete')
+
+        with self.assertRaisesRegex(media.MediaError, 'challenge_required'):
+            media._extract_tiktok_rehydration('<html><div id="cs">challenge</div></html>')
+
 
 if __name__=='__main__':unittest.main()

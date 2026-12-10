@@ -1,4 +1,9 @@
-// Built-in Lucide-compatible minimal SVG icon set (MIT, zero network fetches).
+// Built-in Lucide-compatible minimal SVG icon set (zero network fetches).
+// Licensed under ISC License (Copyright (c) Lucide Contributors); Feather-derived
+// icons (check, x, alert-triangle, info, search, clock, calendar, star, lock, globe,
+// terminal, cpu, database, layers, send, chevron-right, play, pause, navigation,
+// compass, folder) are also subject to the MIT License (Copyright (c) 2013-present Cole Bemis).
+// See NOTICE.md and ios/Mimi/MobileIcons-Licenses.txt for full license texts.
 // Used by <Icon name="..." size="..." tone="..."/> across Web, Desktop, and iOS.
 
 export const LUCIDE_ICON_PATHS = Object.freeze({

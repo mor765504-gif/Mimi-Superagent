@@ -1,8 +1,8 @@
 """Pure full-body extraction and offline rendering; never performs network IO.
 
 js_content is the WeChat source boundary. lxml handles ordinary HTML optional
-end tags; vendored html2text preserves Markdown structure rather than flattening
-the article into a title. Asset IDs preserve source positions, including missing
+end tags; the first-party html_markdown serializer preserves Markdown structure
+rather than flattening the article into a title. Asset IDs preserve source positions, including missing
 and repeated images. Completeness describes the snapshot, not adopted binaries.
 """
 from copy import deepcopy
@@ -14,7 +14,7 @@ import re
 from urllib.parse import urlsplit, parse_qsl
 from lxml import html as dom
 from .contracts import safe_url
-from .vendor.wechat.html2text import HTML2Text
+from .html_markdown import html_to_markdown
 
 _TAGS=frozenset('div section span p h1 h2 h3 h4 h5 h6 a img br hr pre code ul ol li blockquote table thead tbody tfoot tr th td strong b em i u s figure figcaption sup sub'.split())
 _DROP=frozenset(('script','style','noscript','template','form','input','button','select','textarea','svg','math','object','embed','iframe','video','audio','source'))
@@ -115,7 +115,6 @@ def parse_original(raw,source_id):
     except (UnicodeError,RecursionError) as exc:raise ValueError('wechat_snapshot_invalid') from exc
 
 def to_markdown(parsed):
-    converter=HTML2Text();converter.body_width=0;converter.unicode_snob=True;converter.ignore_images=False;converter.inline_links=True
     title=('# '+parsed['title']+'\n\n') if parsed.get('title') else ''
     body=dom.fragment_fromstring(parsed['body_html']);tables={}
     # Markdown grids cannot retain merged cells. Keep sanitized native tables,
@@ -124,7 +123,7 @@ def to_markdown(parsed):
         marker='AHTABLE'+parsed['source_snapshot_sha256']+str(index)+'END'
         tables[marker]=dom.tostring(table,encoding='unicode',method='html',with_tail=False)
         replacement=dom.Element('p');replacement.text=marker;replacement.tail=table.tail;table.getparent().replace(table,replacement)
-    markdown=title+converter.handle(dom.tostring(body,encoding='unicode',method='html'))
+    markdown=title+html_to_markdown(body)
     for marker,table in tables.items():markdown=markdown.replace(marker,table)
     return markdown
 

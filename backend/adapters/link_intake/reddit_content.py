@@ -1,4 +1,4 @@
-"""Readable Reddit Listing snapshots; gallery selection is an isolated GPL slice.
+"""Readable Reddit Listing snapshots; clean-room first-party gallery & comment parser.
 
 No PRAW, OAuth, account configuration, morechildren expansion or network client.
 Comments retain exactly the loaded tree/ranges and never become full by deletion
@@ -9,8 +9,6 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import subprocess
-import sys
 import time
 from .wechat_content import validate_asset_paths
 
@@ -27,16 +25,26 @@ def _unique(pairs):
 def _gallery_urls(source,*,deadline=None):
     payload=json.dumps(source).encode()
     if len(payload)>MAX_INPUT:raise ValueError('gallery_input_limit')
-    timeout=3.0 if deadline is None else min(3.0,deadline-time.monotonic())
-    if timeout<=0:raise ValueError('gallery_deadline')
-    try:
-        result=subprocess.run([sys.executable,str(Path(__file__).parent/'vendor/reddit/driver.py')],input=payload,
-            stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout,check=False)
-        if result.returncode or len(result.stdout)>MAX_INPUT:raise ValueError('gallery_selection_failed')
-        urls=json.loads(result.stdout)
-        if not isinstance(urls,list) or any(not isinstance(u,str) for u in urls):raise ValueError('gallery_output_invalid')
-        return urls
-    except (OSError,subprocess.TimeoutExpired,json.JSONDecodeError) as exc:raise ValueError('gallery_selection_failed') from exc
+    if deadline is not None and deadline-time.monotonic()<=0:raise ValueError('gallery_deadline')
+    gallery=source.get('gallery_data') if isinstance(source,dict) else None
+    meta=source.get('media_metadata') if isinstance(source,dict) else None
+    if not isinstance(gallery,dict) or not isinstance(meta,dict):
+        return []
+    urls=[]
+    for item in gallery.get('items') or ():
+        if not isinstance(item,dict):
+            continue
+        mid=item.get('media_id')
+        data=meta.get(mid)
+        if not isinstance(data,dict) or data.get('status')!='valid':
+            continue
+        src=data.get('s')
+        if not isinstance(src,dict):
+            continue
+        url=src.get('u') or src.get('gif') or src.get('mp4')
+        if isinstance(url,str) and url:
+            urls.append(url.partition('?')[0].replace('/preview.','/i.',1))
+    return urls
 
 def _assets(post,*,deadline=None):
     from .providers.reddit import _image_mime,_media_url

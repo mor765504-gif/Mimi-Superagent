@@ -1,5 +1,6 @@
 // Pure D3-compatible linear scale, Wilkinson/Heckbert nice ticks, and accessible multi-hue palette.
 // Zero DOM dependencies so Web, Desktop, and iOS JSContext can share the exact same scale math.
+// tickStep (E10 / E5 / E2) follows d3-array (ISC License, Copyright (c) 2010-2023 Mike Bostock).
 
 export const MIMI_CHART_PALETTE = Object.freeze([
   '#2563EB', // Cobalt Blue

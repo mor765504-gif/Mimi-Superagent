@@ -1,8 +1,7 @@
-"""Single-public-post yt-dlp video + gallery-dl original image/music adapter.
+"""Single-public-post yt-dlp video + first-party TikTok image/music adapter.
 
-Uses gallery-dl 1.32.16 TiktokPostExtractor.items (GPL-2.0-only) directly; no
-extractor copied. Never initializes gallery-dl config, sessions or downloader.
-https://github.com/mikf/gallery-dl/blob/v1.32.16/gallery_dl/extractor/tiktok.py
+Clean-room public page __UNIVERSAL_DATA_FOR_REHYDRATION__ parser (zero GPL code).
+Never uses gallery-dl or any third-party GPL extractor.
 """
 import copy
 import hashlib
@@ -33,26 +32,77 @@ def can_handle(url):
     except (ValueError,TypeError):return False
 
 
+_REHYDRATION_RE = re.compile(
+    r'<script[^>]*\bid=["\']__UNIVERSAL_DATA_FOR_REHYDRATION__["\'][^>]*>(.*?)</script>',
+    re.DOTALL | re.IGNORECASE,
+)
+
+
+def _extract_tiktok_rehydration(html: str):
+    """First-party public post extraction from TikTok SSR rehydration JSON."""
+    m = _REHYDRATION_RE.search(html or "")
+    if not m:
+        low = (html or "").lower()
+        if 'id="cs"' in low or "id='cs'" in low or "challenge" in low:
+            raise MediaError("challenge_required")
+        raise MediaError("unavailable")
+    try:
+        blob = json.loads(m.group(1))
+    except Exception as exc:
+        raise MediaError("source_fields_incomplete", str(exc)) from exc
+    scope = blob.get("__DEFAULT_SCOPE__") if isinstance(blob, dict) else None
+    detail = scope.get("webapp.video-detail") if isinstance(scope, dict) else None
+    if not isinstance(detail, dict):
+        raise MediaError("unavailable")
+    status = detail.get("statusCode", 0)
+    if status != 0:
+        if status in (10216, 10222):
+            raise MediaError("login_required")
+        if status == 10231:
+            raise MediaError("geo_restricted")
+        raise MediaError("unavailable")
+    item_info = detail.get("itemInfo") if isinstance(detail.get("itemInfo"), dict) else None
+    item = item_info.get("itemStruct") if isinstance(item_info, dict) else None
+    if not isinstance(item, dict):
+        raise MediaError("unavailable")
+    author = item.get("author") if isinstance(item.get("author"), dict) else {}
+    post = {
+        "id": item.get("id"),
+        "user": author.get("uniqueId"),
+        "desc": item.get("desc") or "",
+        "createTime": item.get("createTime"),
+    }
+    if isinstance(item.get("imagePost"), dict):
+        post["imagePost"] = item["imagePost"]
+    resources = []
+    parse_error = None
+    images = (post.get("imagePost") or {}).get("images") if isinstance(post.get("imagePost"), dict) else None
+    if isinstance(images, list):
+        for idx, img in enumerate(images, 1):
+            url_list = ((img.get("imageURL") or {}).get("urlList")) if isinstance(img, dict) else None
+            if isinstance(url_list, list) and url_list and isinstance(url_list[0], str):
+                resources.append((url_list[0], {"type": "image", "num": idx}))
+    if "music" in item:
+        music = item.get("music")
+        post["music"] = music
+        if music is not None:
+            play_url = music.get("playUrl") if isinstance(music, dict) else None
+            if isinstance(play_url, str) and play_url:
+                resources.append((play_url, {"type": "audio", "num": 0, "duration": music.get("duration")}))
+            else:
+                parse_error = "source_fields_incomplete"
+    return post, resources, parse_error
+
+
 def acquire(url, task, policy, *, ffmpeg, ffprobe):
     """Host-private result; metadata/manifest never expose signed CDN URLs."""
     if not can_handle(url):raise MediaError('unsupported_platform')
-    from gallery_dl.extractor.tiktok import TiktokPostExtractor
-    from gallery_dl.extractor.message import Message
     from yt_dlp.networking.common import Request
     from yt_dlp.networking.impersonate import ImpersonateTarget
-    task=Path(task);phases=[];snapshots=[];last_error=[]
+    task=Path(task);phases=[];snapshots=[]
     YDL=secure_ydl_class(policy)
     opts=ydl_options(task,'tiktok',policy.max_bytes,ffmpeg)
     opts['impersonate']=ImpersonateTarget(client='chrome')
-
-    class Logger:
-        def debug(self,*args):pass
-        def info(self,*args):pass
-        def warning(self,*args):pass
-        def error(self,*args):pass
-        def traceback(self,*args):
-            error=sys.exc_info()[1]
-            if error is not None:last_error.append(error)
 
     with YDL(opts) as ydl:
         def request(url,method='GET',**kwargs):
@@ -75,46 +125,14 @@ def acquire(url, task, policy, *, ffmpeg, ffprobe):
             if not can_handle(url) or not _POST.fullmatch(urlsplit(url).path):
                 raise MediaError('unavailable')
 
-        class GuardedPost(TiktokPostExtractor):
-            def config(self,key,default=None):
-                return {'photos':True,'audio':True,'videos':False,'covers':False,
-                        'subtitles':False,'tiktok-range':''}.get(key,default)
-            def request(self,url,method='GET',**kwargs):return request(url,method,**kwargs)
-            def _extract_audio(self,post):
-                # Explicit null declares no music. Other malformed fields still
-                # reach the upstream extractor and retain its partial error.
-                if 'music' in post and post['music'] is None:return None
-                return super()._extract_audio(post)
-            def _solve_challenge(self,html):raise MediaError('challenge_required')
-            def sleep(self,*args):raise MediaError('retry_not_allowed')
-            def _check_status_code(self,detail,url,type_of_url):
-                status=detail.get('statusCode')
-                if status!=0:
-                    if status in (10216,10222):raise MediaError('login_required')
-                    if status==10231:raise MediaError('geo_restricted')
-                    raise MediaError('unavailable')
-                return True
-
-        match=re.match(TiktokPostExtractor.pattern,url)
-        if match is None:raise MediaError('unsupported_platform')
-        extractor=GuardedPost(match);extractor.log=Logger();extractor._retries=0;extractor._timeout=0
-        extractor._init()  # deliberately bypass initialize/_init_session/_init_cookies
-        post=None;resources=[]
-        for message,locator,metadata in extractor.items():
-            if message==Message.Directory:post=copy.deepcopy(metadata)
-            elif message==Message.Url:resources.append((locator,copy.deepcopy(metadata)))
-        parse_error=None
-        if last_error:
-            error=next((e for e in last_error if isinstance(e,MediaError)),last_error[-1])
-            if isinstance(error,MediaError):raise error
-            if post is None:raise MediaError(failure_reason(error),str(error))
-            parse_error='source_fields_incomplete'
-        if post is None:raise MediaError('unavailable')
         shape=_POST.fullmatch(urlsplit(url).path)
+        page_url=f'https://www.tiktok.com/@{shape[1]}/video/{shape[3]}'
+        page=request(page_url)
+        post,resources,parse_error=_extract_tiktok_rehydration(page.text)
         if str(post.get('id'))!=shape[3] or post.get('user')!=shape[1]:
             raise MediaError('source_identity_mismatch')
         canonical=f'https://www.tiktok.com/@{post["user"]}/{"photo" if "imagePost" in post else "video"}/{post["id"]}'
-        phases.append(dict(backend='gallery-dl',phase='extract',status='ok'))
+        phases.append(dict(backend='mimi-tiktok',phase='extract',status='ok'))
         if 'imagePost' not in post:
             from .media_backend import _video_worker
             result=_video_worker(canonical,'tiktok',task,policy.max_bytes,policy.deadline,ffmpeg,ffprobe)
@@ -173,13 +191,13 @@ def acquire(url, task, policy, *, ffmpeg, ffprobe):
                 path.rename(task/name)
                 artifact.update(axis='media',role='original',filename=name,ordinal=num)
                 manifest['artifacts'].append(artifact)
-                phases.append(dict(backend='gallery-dl',phase='validate',status='ok',filename=name))
+                phases.append(dict(backend='mimi-tiktok',phase='validate',status='ok',filename=name))
                 checkpoint()
             except Exception as exc:
                 path.unlink(missing_ok=True)
                 reason=exc.reason if isinstance(exc,MediaError) else str(exc) if exc.__class__.__name__=='MediaValidationError' else failure_reason(exc)
                 manifest['missing_reasons']['media'].append(f'{kind}_{num}_{reason}')
-                phases.append(dict(backend='gallery-dl',phase='download',status='failed',reason=reason))
+                phases.append(dict(backend='mimi-tiktok',phase='download',status='failed',reason=reason))
                 if reason=='timeout':break
         manifest['artifacts'].append(metadata_artifact)
         enough=expected_music is not None and sum(a['axis']=='media' for a in manifest['artifacts'])==manifest['expected']['media'] and not manifest['missing_reasons']['media']
