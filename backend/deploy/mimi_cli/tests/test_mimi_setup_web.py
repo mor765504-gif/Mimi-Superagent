@@ -35,7 +35,7 @@ def test_actual_cli_setup_http_and_persistence(tmp_path):
     (tmp_path / 'mimi-setup.json').write_text('{}')
     cfg = tmp_path / 'config.json'; cfg.write_text(json.dumps(dict(version=1, model='', provider='', provider_key_file='', workspace=''))); cfg.chmod(0o600)
     workspace = tmp_path / 'workspace'; workspace.mkdir()
-    env = dict(os.environ, PYTHONPATH=str(BACKEND) + os.pathsep + str(BACKEND / 'core'))
+    env = dict(os.environ, PYTHONPATH=str(BACKEND) + os.pathsep + str(BACKEND / 'core'), MIMI_HARNESS_BACKEND='hermes')
     process = subprocess.Popen([sys.executable, '-m', 'deploy.mimi_cli.mimi_harness', 'start', '--state-root', str(tmp_path), '--frontend-root', str(FRONTEND), '--config', str(cfg), '--port', '18264'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, text=True)
     try:
         for _ in range(100):
@@ -73,6 +73,7 @@ def test_actual_cli_setup_http_and_persistence(tmp_path):
 
 
 def test_configured_runtime_seam_and_cleanup(tmp_path, monkeypatch):
+    monkeypatch.setenv('MIMI_HARNESS_BACKEND', 'hermes')
     import types
     from deploy.mimi_cli import mimi_harness
     from server import app as server_app

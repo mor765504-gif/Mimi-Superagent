@@ -28,11 +28,11 @@ SUPPORTED_PROVIDERS = frozenset(PROVIDER_KEYS) | OAUTH_PROVIDERS
 LOCAL_CONTINUOUS_LEARNING_DEFER_MODES = frozenset({'auto', 'never'})
 DEFAULT_SKILL_CREATION_NUDGE_INTERVAL = 10
 VALID_HARNESS_BACKENDS = frozenset({'hermes', 'unified'})
-DEFAULT_HARNESS_BACKEND = 'hermes'
+DEFAULT_HARNESS_BACKEND = 'unified'
 
 
 def resolve_harness_backend(config=None, env=None):
-    """Resolve active runtime harness backend ('hermes' default until live verification completes)."""
+    """Resolve active runtime harness backend ('unified' default; 'hermes' opt-in rollback)."""
     env_map = os.environ if env is None else env
     raw_env = str(env_map.get('MIMI_HARNESS_BACKEND') or '').strip().lower()
     if raw_env:

@@ -13,11 +13,11 @@ import time
 from typing import Any, Callable, Mapping, Optional
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
+BACKEND_DIR = REPO_ROOT / "backend"
 FRONTEND_DIR = Path(__file__).resolve().parents[1]
-if str(FRONTEND_DIR) not in sys.path:
-    sys.path.insert(0, str(FRONTEND_DIR))
+for p in (BACKEND_DIR, REPO_ROOT, FRONTEND_DIR):
+    if p.is_dir() and str(p) not in sys.path:
+        sys.path.insert(0, str(p))
 
 from runtime.mimi_harness.computer.cua_desktop import (  # noqa: E402
     CuaBrowserRuntimeBridge,
@@ -26,12 +26,23 @@ from runtime.mimi_harness.computer.cua_desktop import (  # noqa: E402
     VncTakeoverSession,
 )
 from runtime.mimi_harness.computer.profile_importer import ProfileImporter  # noqa: E402
+from runtime.mimi_harness.computer.tools import mount_computer_tools  # noqa: E402
+from runtime.mimi_harness.computer.web_runtime import WebRuntime  # noqa: E402
+from runtime.mimi_harness.context_tracker import ContextTracker  # noqa: E402
 from runtime.mimi_harness.effects import ToolExecutor, ToolRegistry  # noqa: E402
 from runtime.mimi_harness.loop import UnifiedAgentLoop  # noqa: E402
 from runtime.mimi_harness.metering import UniversalUsageLedger  # noqa: E402
 from runtime.mimi_harness.privacy.detectors import AstrlinkOnnxDetector, ExplicitAssetAndRegexDetector  # noqa: E402
 from runtime.mimi_harness.privacy.gateway import PrivacyGateway  # noqa: E402
-from runtime.mimi_harness.providers import PiAiSdkTransport, ProviderRoute, UnifiedProviderClient  # noqa: E402
+from runtime.mimi_harness.providers import (  # noqa: E402
+    PiAiSdkTransport,
+    ProviderRoute,
+    UnifiedProviderClient,
+    load_codex_oauth_route,
+    load_role_route_from_providers_store,
+)
+from runtime.mimi_harness.search.index import IsolatedSearchIndexes  # noqa: E402
+from runtime.mimi_harness.search.runtime import SearchRuntime, mount_search_tools  # noqa: E402
 from runtime.mimi_harness.server import MimiHarnessServer  # noqa: E402
 
 from server.app import App  # noqa: E402
@@ -77,6 +88,8 @@ def build_unified_application(
     auth_provider: Optional[Callable[[Any], Optional[dict[str, Any]]]] = None,
     include_enterprise: bool = False,
     codex_auth_path: Optional[str | Path] = None,
+    config_path: Optional[str | Path] = None,
+    remote_config: Optional[Any] = None,
     usage_ledger: Optional[UniversalUsageLedger] = None,
     extra_services: Optional[Mapping[str, Any]] = None,
 ) -> tuple[App, Callable[[], None]]:
@@ -85,6 +98,18 @@ def build_unified_application(
     state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     frontend_root = Path(root).expanduser().resolve()
 
+    loaded_cfg: dict[str, Any] = {}
+    if config_path is not None:
+        cfg_file = Path(config_path).expanduser()
+        if cfg_file.is_file():
+            try:
+                parsed_cfg = json.loads(cfg_file.read_text(encoding="utf-8"))
+                if isinstance(parsed_cfg, dict):
+                    loaded_cfg = parsed_cfg
+            except Exception:
+                loaded_cfg = {}
+
+    resolved_codex: Optional[Path] = None
     if providers_store is None:
         if codex_auth_path is not None:
             resolved_codex = Path(codex_auth_path)
@@ -93,6 +118,8 @@ def build_unified_application(
             resolved_codex = Path(codex_path_env) if codex_path_env else None
         inspector = CodexAuthInspector(auth_path=resolved_codex)
         providers_store = ProvidersStore(state_dir, codex_inspector=inspector)
+    else:
+        resolved_codex = getattr(getattr(providers_store, "codex", None), "auth_path", None)
 
     if explicit_detector is None:
         explicit_detector = ExplicitAssetAndRegexDetector()
@@ -108,27 +135,81 @@ def build_unified_application(
     owned_harness: Optional[MimiHarnessServer] = None
     token = bearer_token or (harness_server.bearer_token if harness_server is not None else secrets.token_hex(24))
 
+    def _hydrate_route(
+        provider_id: str,
+        model_id: str,
+        protocol: str,
+        base_url: str,
+        effort: str,
+        api_key: Optional[str] = None,
+    ) -> ProviderRoute:
+        if provider_id == "openai-codex":
+            codex_route = load_codex_oauth_route(
+                model_id=model_id or "gpt-6.2-sol",
+                reasoning_effort=effort,
+                auth_path=resolved_codex,
+                base_url=base_url or "https://chatgpt.com/backend-api/codex/responses",
+            )
+            if codex_route is not None:
+                return codex_route
+        store_route = load_role_route_from_providers_store(
+            state_dir,
+            "coordinator",
+            override_provider=provider_id,
+            override_model=model_id,
+            override_effort=effort,
+        )
+        if store_route is not None:
+            return store_route
+        return ProviderRoute(
+            provider_id=provider_id,
+            protocol=protocol,
+            base_url=base_url,
+            model_id=model_id,
+            api_key=api_key,
+            reasoning_effort=effort,
+        )
+
     def _route_resolver(body: Mapping[str, Any]) -> ProviderRoute:
         if default_route is not None:
             resolved_base = default_route
         else:
             try:
                 raw = providers_store.resolve_route("coordinator", allow_fallback=True)
-                resolved_base = ProviderRoute(
-                    provider_id=str(raw.get("provider_id") or "openai-codex"),
-                    protocol=str(raw.get("protocol") or "codex_responses"),
-                    base_url=str(raw.get("base_url") or "https://chatgpt.com/backend-api/codex/responses"),
-                    model_id=str(raw.get("model_id") or "gpt-6.2-sol"),
-                    api_key=raw.get("api_key"),
-                    reasoning_effort=str(raw.get("reasoning_effort") or "medium"),
+                resolved_base = _hydrate_route(
+                    str(raw.get("provider_id") or "openai-codex"),
+                    str(raw.get("model_id") or "gpt-6.2-sol"),
+                    str(raw.get("protocol") or "codex_responses"),
+                    str(raw.get("base_url") or "https://chatgpt.com/backend-api/codex/responses"),
+                    str(raw.get("reasoning_effort") or "medium"),
                 )
             except Exception:
-                resolved_base = ProviderRoute(
-                    provider_id="openai-codex",
-                    protocol="codex_responses",
-                    base_url="https://chatgpt.com/backend-api/codex/responses",
-                    model_id="gpt-6.2-sol",
-                    reasoning_effort="medium",
+                cfg_prov = str(loaded_cfg.get("provider") or "openai-codex").strip() or "openai-codex"
+                cfg_model = str(loaded_cfg.get("model") or "gpt-6.2-sol").strip() or "gpt-6.2-sol"
+                cfg_key: Optional[str] = None
+                key_path_str = str(loaded_cfg.get("provider_key_file") or "").strip()
+                if key_path_str:
+                    kp = Path(key_path_str).expanduser()
+                    if kp.is_file():
+                        cfg_key = kp.read_text(encoding="utf-8").strip() or None
+                proto_map = {
+                    "openai-codex": ("codex_responses", "https://chatgpt.com/backend-api/codex/responses"),
+                    "openai": ("openai_responses", "https://api.openai.com/v1"),
+                    "anthropic": ("anthropic_messages", "https://api.anthropic.com/v1"),
+                    "google": ("gemini_generate", "https://generativelanguage.googleapis.com/v1beta"),
+                    "deepseek": ("openai_chat", "https://api.deepseek.com/v1"),
+                }
+                fallback_proto, fallback_url = proto_map.get(
+                    cfg_prov,
+                    ("codex_responses", "https://chatgpt.com/backend-api/codex/responses"),
+                )
+                resolved_base = _hydrate_route(
+                    cfg_prov,
+                    cfg_model,
+                    fallback_proto,
+                    fallback_url,
+                    "medium",
+                    api_key=cfg_key,
                 )
         opts = body.get("model_options") if isinstance(body, Mapping) else {}
         effort = resolved_base.reasoning_effort
@@ -155,18 +236,21 @@ def build_unified_application(
         usage_ledger = UniversalUsageLedger(state_dir / "usage_ledger.sqlite3")
         owned_usage_ledger = True
 
+    owned_search_indexes: Optional[IsolatedSearchIndexes] = None
     if harness_origin is None:
         if harness_server is None:
             client_kwargs: dict[str, Any] = {}
             if provider_transport is not None:
                 client_kwargs["stream_transport"] = provider_transport
-            else:
-                transport = PiAiSdkTransport()
-                if transport.is_available():
-                    client_kwargs["stream_transport"] = transport
+            tool_registry = ToolRegistry()
+            owned_search_indexes = IsolatedSearchIndexes(state_dir / "search_index")
+            search_runtime = SearchRuntime(indexes=owned_search_indexes)
+            mount_search_tools(tool_registry, search_runtime, ContextTracker())
+            web_runtime = WebRuntime()
+            mount_computer_tools(tool_registry, web_runtime=web_runtime, desktop=cua_desktop)
             loop = UnifiedAgentLoop(
                 provider_client=UnifiedProviderClient(**client_kwargs),
-                tool_executor=ToolExecutor(ToolRegistry(), privacy_gateway=privacy_gateway),
+                tool_executor=ToolExecutor(tool_registry, privacy_gateway=privacy_gateway),
                 privacy_gateway=privacy_gateway,
                 usage_ledger=usage_ledger,
                 subsystem="main_agent",
@@ -742,9 +826,12 @@ def build_unified_application(
             "roles": lambda: {},
         },
         "genui_flags": {
-            "incremental_rendering": True,
-            "local_streaming_interaction": True,
-            "motion": True,
+            key: (
+                loaded_cfg.get("genui_flags", {}).get(key) is True
+                if isinstance(loaded_cfg.get("genui_flags"), Mapping)
+                else True
+            )
+            for key in ("incremental_rendering", "local_streaming_interaction", "motion")
         },
     }
     if owned_harness is not None:
@@ -752,35 +839,12 @@ def build_unified_application(
     if extra_services:
         services.update(extra_services)
 
-    app = App(root=frontend_root, fixture=False, services=services)
-
-    if auth_provider is not None:
-        app.set_auth_provider(auth_provider)
-    else:
+    pending_auth_provider = auth_provider
+    if pending_auth_provider is None:
         browser_secret = auth_cookie_token or secrets.token_urlsafe(32)
         services["local_login"] = lambda password: isinstance(password, str) and secrets.compare_digest(password, browser_secret)
 
-        def _verify_unified_auth(request: Any) -> dict[str, Any]:
-            if auth_cookie_token is None and not request.headers.get("Cookie") and not request.headers.get("Authorization"):
-                # Default loopback trusted owner session when caller did not supply an explicit cookie gate.
-                with grants_lock:
-                    allowed = sorted(granted_sessions)
-                return {
-                    "authenticated": True,
-                    "principal": principal,
-                    "profile": profile,
-                    "allowed_sessions": allowed,
-                    "allowed_seats": [],
-                }
-            cookie = SimpleCookie()
-            cookie.load(request.headers.get("Cookie", ""))
-            item = cookie.get("ui26_session")
-            hdr = request.headers.get("Authorization", "")
-            matched = bool(item and secrets.compare_digest(item.value, browser_secret)) or (
-                hdr.startswith("Bearer ") and secrets.compare_digest(hdr[7:].strip(), browser_secret)
-            )
-            if not matched:
-                return {"authenticated": False, "principal": None, "profile": None, "allowed_sessions": [], "allowed_seats": []}
+        def _owner_identity() -> dict[str, Any]:
             with grants_lock:
                 allowed = sorted(granted_sessions)
             return {
@@ -791,7 +855,28 @@ def build_unified_application(
                 "allowed_seats": [],
             }
 
-        app.set_auth_provider(_verify_unified_auth)
+        services.setdefault("remote_principal", lambda _password=None: _owner_identity())
+        services.setdefault("remote_identity_for", lambda _principal, _profile=None: _owner_identity())
+
+        def _verify_unified_auth(request: Any) -> dict[str, Any]:
+            if auth_cookie_token is None and not request.headers.get("Cookie") and not request.headers.get("Authorization"):
+                # Default loopback trusted owner session when caller did not supply an explicit cookie gate.
+                return _owner_identity()
+            cookie = SimpleCookie()
+            cookie.load(request.headers.get("Cookie", ""))
+            item = cookie.get("ui26_session")
+            hdr = request.headers.get("Authorization", "")
+            matched = bool(item and secrets.compare_digest(item.value, browser_secret)) or (
+                hdr.startswith("Bearer ") and secrets.compare_digest(hdr[7:].strip(), browser_secret)
+            )
+            if not matched:
+                return {"authenticated": False, "principal": None, "profile": None, "allowed_sessions": [], "allowed_seats": []}
+            return _owner_identity()
+
+        pending_auth_provider = _verify_unified_auth
+
+    app = App(root=frontend_root, fixture=False, services=services, remote_config=remote_config)
+    app.set_auth_provider(pending_auth_provider)
 
     app.register_features()
     if not include_enterprise:

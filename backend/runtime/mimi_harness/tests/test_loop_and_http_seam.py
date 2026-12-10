@@ -231,8 +231,9 @@ class TestLoopAndHttpSeam(unittest.TestCase):
         svc_boundary = ChatService({"privacy_boundary": "harness", "privacy_mode": "required"})
         self.assertIsNone(svc_boundary._privacy_controller())
 
-        # Onboarding default remains 'hermes' until explicitly opted in
-        self.assertEqual(resolve_harness_backend({}, env={}), "hermes")
+        # Onboarding defaults to 'unified' after live Zero-Hermes verification; 'hermes' rollback remains supported
+        self.assertEqual(resolve_harness_backend({}, env={}), "unified")
+        self.assertEqual(resolve_harness_backend({}, env={"MIMI_HARNESS_BACKEND": "hermes"}), "hermes")
         self.assertEqual(resolve_harness_backend({}, env={"MIMI_HARNESS_BACKEND": "unified"}), "unified")
         roles = normalize_model_roles_projection(
             {"coordinator": {"provider_id": "openai", "model_id": "gpt-6.2-sol", "reasoning_effort": "high"}},

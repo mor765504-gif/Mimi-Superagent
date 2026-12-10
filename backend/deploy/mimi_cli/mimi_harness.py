@@ -169,18 +169,60 @@ def start(state_root, frontend_root, config_path, port, *, remote_config=None):
             os.close(lock)
     if str(frontend) not in sys.path:
         sys.path.insert(0, str(frontend))
-    from .mimi_onboarding import Onboarding
-    configured = Onboarding(root, config).status()['configured']
-    if remote_config is not None and remote_config.enabled and not configured:
-        raise ValueError('remote_https_requires_configured_product_runtime')
+    repo_candidate = Path(__file__).resolve().parents[2]
+    for path_item in (repo_candidate, repo_candidate / 'backend'):
+        if path_item.is_dir() and str(path_item) not in sys.path:
+            sys.path.insert(0, str(path_item))
+    from .mimi_onboarding import Onboarding, resolve_harness_backend
+    cfg_data = {}
+    if config.is_file():
+        try:
+            loaded_cfg = json.loads(config.read_text(encoding='utf-8'))
+            if isinstance(loaded_cfg, dict):
+                cfg_data = loaded_cfg
+        except (OSError, ValueError):
+            cfg_data = {}
+    harness_backend = resolve_harness_backend(cfg_data)
+    configured = False
+    if harness_backend != 'unified':
+        configured = Onboarding(root, config).status()['configured']
+        if remote_config is not None and remote_config.enabled and not configured:
+            raise ValueError('remote_https_requires_configured_product_runtime')
     runtime = None
+    unified_cleanup = None
     server = None
     old_handler = signal.getsignal(signal.SIGTERM)
     def stop(signum, frame):
         raise KeyboardInterrupt
     try:
         signal.signal(signal.SIGTERM, stop)
-        if configured:
+        if harness_backend == 'unified':
+            from server.app import create_server
+            from server.unified_factory import build_unified_application
+            pw_path = root / 'authority' / 'local-password'
+            pw_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if not pw_path.is_file():
+                _write_private(pw_path, secrets.token_urlsafe(48))
+            local_password = pw_path.read_text(encoding='utf-8').strip()
+            app, unified_cleanup = build_unified_application(
+                frontend,
+                root,
+                config_path=config,
+                remote_config=remote_config,
+                auth_cookie_token=local_password,
+                include_enterprise=False,
+            )
+            if remote_config is not None and remote_config.enabled:
+                if not all(callable(app.services.get(name)) for name in ('local_login', 'remote_principal', 'remote_identity_for')):
+                    raise ValueError('remote_https_requires_trusted_owner_services')
+                server = create_server(app, port, remote_config=remote_config)
+                host = remote_config.bind_host
+                authority = '[' + host + ']' if ':' in host else host
+                print('Mimi runtime: https://' + authority + ':' + str(server.server_port), flush=True)
+            else:
+                server = create_server(app, port)
+                print('Mimi runtime: http://127.0.0.1:' + str(server.server_port), flush=True)
+        elif configured:
             from .mimi_product_runtime import ProductRuntime
             from server.app import create_server
             runtime = ProductRuntime(state_root=root, frontend_root=frontend, config_path=config)
@@ -206,6 +248,8 @@ def start(state_root, frontend_root, config_path, port, *, remote_config=None):
     finally:
         if server is not None:
             server.server_close()
+        if unified_cleanup is not None:
+            unified_cleanup()
         if runtime is not None:
             runtime.close()
         signal.signal(signal.SIGTERM, old_handler)
