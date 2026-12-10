@@ -2072,6 +2072,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
     }
 
     private func makeNativeChromeBackdropView() -> NSView {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView(frame: .zero)
             glass.translatesAutoresizingMaskIntoConstraints = false
@@ -2080,23 +2081,27 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
             glass.tintColor = themeState.frostedTintColor
             glass.isHidden = effectiveReduceTransparency
             return glass
-        } else {
-            let vfx = NSVisualEffectView(frame: .zero)
-            vfx.translatesAutoresizingMaskIntoConstraints = false
-            vfx.material = themeState.isDark ? .underWindowBackground : .sidebar
-            vfx.blendingMode = .behindWindow
-            vfx.state = .followsWindowActiveState
-            vfx.isHidden = effectiveReduceTransparency
-            return vfx
         }
+        #endif
+        let vfx = NSVisualEffectView(frame: .zero)
+        vfx.translatesAutoresizingMaskIntoConstraints = false
+        vfx.material = themeState.isDark ? .underWindowBackground : .sidebar
+        vfx.blendingMode = .behindWindow
+        vfx.state = .followsWindowActiveState
+        vfx.isHidden = effectiveReduceTransparency
+        return vfx
     }
 
     private func updateNativeChromeBackdropAppearance() {
         guard let chrome = nativeChromeBackdropView else { return }
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *), let glass = chrome as? NSGlassEffectView {
             glass.tintColor = themeState.frostedTintColor
             glass.isHidden = effectiveReduceTransparency
-        } else if let vfx = chrome as? NSVisualEffectView {
+            return
+        }
+        #endif
+        if let vfx = chrome as? NSVisualEffectView {
             vfx.material = themeState.isDark ? .underWindowBackground : .sidebar
             vfx.isHidden = effectiveReduceTransparency
         }
@@ -4914,11 +4919,15 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
                                 "top_flow_ok": true
                             ]
                             let glassChromeActive: Bool
+                            #if compiler(>=6.2)
                             if #available(macOS 26.0, *) {
                                 glassChromeActive = self.nativeChromeBackdropView is NSGlassEffectView
                             } else {
                                 glassChromeActive = false
                             }
+                            #else
+                            glassChromeActive = false
+                            #endif
                             telemetry["native_apis"] = [
                                 "NSWindow": true,
                                 "WKWebView": true,
