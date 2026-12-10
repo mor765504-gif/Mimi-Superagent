@@ -22,6 +22,7 @@ import {createActivityPanel, setActivityRenderer, getActivityPanel, FALLBACK_ACT
 import {mountPluginAppContainer, PLUGIN_APPS_STYLESHEET_PATH} from '../plugin_apps/index.js';
 import {mountMultiAgentCard} from '../../shared/chat/multi-agent-card.js';
 import {compileBlock} from '../../shared/genui/blocks.js';
+import {markdownToHTML} from '../../shared/genui/markdown.js';
 import {LIFE_TOOL_TEMPLATE_ID, mapToolResultToTemplate} from '../../shared/genui/templates/mappers.js';
 import {MAP_ROUTE_TEMPLATE_ID, renderMapRouteBlock} from '../../shared/genui/templates/map-route.js';
 export {setActivityRenderer, getActivityPanel};
@@ -265,6 +266,60 @@ export function extractResultCapsule(rawVal) {
     ? capsule.checks.map(c => typeof c === 'string' ? c : [c?.name || c?.command, c?.status || c?.outcome].filter(Boolean).join(': ')).filter(Boolean)
     : [];
   return { status, summary, runtime, execution_id: executionId, artifacts, checks };
+}
+function syncMessageTextContent(node, textEl, displayText, { isAssistant = false, isStreaming = false } = {}) {
+  if (!textEl) return;
+  if (!isAssistant) {
+    if (node?.dataset) delete node.dataset.streaming;
+    if (textEl.dataset) delete textEl.dataset.streaming;
+    if (textEl.textContent !== displayText) textEl.textContent = displayText;
+    return;
+  }
+  if (node?.dataset) node.dataset.streaming = isStreaming ? 'true' : 'false';
+  if (textEl.dataset) textEl.dataset.streaming = isStreaming ? 'true' : 'false';
+  const prev = textEl.__mimiRenderedState;
+  if (prev && prev.text === displayText && prev.streaming === isStreaming) {
+    return;
+  }
+  const doc = textEl.ownerDocument || node?.ownerDocument;
+  if (!displayText) {
+    textEl.replaceChildren?.();
+    if (textEl.textContent) textEl.textContent = '';
+    textEl.__mimiRenderedState = { text: '', streaming: isStreaming };
+    return;
+  }
+  if (!doc?.createElement) {
+    if (textEl.textContent !== displayText) textEl.textContent = displayText;
+    textEl.__mimiRenderedState = { text: displayText, streaming: isStreaming };
+    return;
+  }
+  const staging = doc.createElement('div');
+  staging.innerHTML = markdownToHTML(displayText, { streaming: isStreaming });
+  const nextChildren = [...staging.children];
+  if (!nextChildren.length) {
+    if (textEl.textContent !== displayText) textEl.textContent = displayText;
+    textEl.__mimiRenderedState = { text: displayText, streaming: isStreaming };
+    return;
+  }
+  const prevChildren = [...textEl.children];
+  // Remove any trailing excess nodes
+  for (let idx = prevChildren.length - 1; idx >= nextChildren.length; idx -= 1) {
+    prevChildren[idx].remove();
+  }
+  for (let idx = 0; idx < nextChildren.length; idx += 1) {
+    const nextNode = nextChildren[idx];
+    const existing = textEl.children[idx];
+    const isLastBlock = idx === nextChildren.length - 1;
+    const shouldReveal = isStreaming && isLastBlock;
+    if (existing && existing.tagName === nextNode.tagName && existing.innerHTML === nextNode.innerHTML) {
+      existing.classList?.toggle?.('mimi-stream-reveal', shouldReveal);
+      continue;
+    }
+    if (shouldReveal) nextNode.classList?.add?.('mimi-stream-reveal');
+    if (existing) existing.replaceWith(nextNode);
+    else textEl.append(nextNode);
+  }
+  textEl.__mimiRenderedState = { text: displayText, streaming: isStreaming };
 }
 function toolActivity(node,message,rows) {
   const calls=Array.isArray(message.tool_calls)?message.tool_calls:[];
@@ -695,10 +750,21 @@ function project(ctx, session, redraw = false) {
       else { zhTitle=`${wdZh}深夜 · 秘秘仍在线守候`; enTitle=`${wdEn} late night · Mimi is here`; zhSub='夜深请注意休息；若有临时灵感或待办，发一句话就能先记下。'; enSub='Take it easy tonight — jot down a quick thought whenever needed.'; }
       hero.innerHTML=`<b>${en?enTitle:zhTitle}</b><span>${en?enSub:zhSub}</span>`;
     }
+    const effectiveStatus = s.sender.isStopping(session) ? 'stopping' : session.status;
+    let lastAssistantIdx = -1;
+    for (let idx = projected.length - 1; idx >= 0; idx -= 1) {
+      if (projected[idx]?.role === 'assistant') { lastAssistantIdx = idx; break; }
+    }
     const nodes = [...(thread?.querySelectorAll('.mine,.grp .bub') || [])];
     const materialPresentations=[];
     projected.forEach((m,i) => {
       const node=nodes[i];if(!node)return;
+      const isAssistant = m.role === 'assistant';
+      const isStreaming = isAssistant && (
+        m.status === 'streaming'
+        || m.status === 'running'
+        || (i === lastAssistantIdx && (effectiveStatus === 'streaming' || effectiveStatus === 'running'))
+      );
       node.dataset.sessionId=session.session_id;if(m.message_id!=null)node.dataset.messageId=m.message_id;else delete node.dataset.messageId;
       node.dataset.presentationKey=m.presentation_key;node.dataset.nativeIdentity=m.native_identity;
       if(m.run_id)node.dataset.runId=m.run_id;
@@ -720,6 +786,12 @@ function project(ctx, session, redraw = false) {
       });
       // U13 owns its markup, but native tool activity remains U01's responsibility.
       if(m.ui?.record){
+        const recordStillStreaming = Boolean(
+          isStreaming
+          && m.ui.record.terminal === null
+          && !m.ui.record.final_received
+        );
+        if (node?.dataset) node.dataset.streaming = recordStillStreaming ? 'true' : 'false';
         node.querySelector(':scope > [data-chat-text]')?.remove();
         toolActivity(node,m,session.messages);
         if(m.role==='assistant' && !(typeof m.content==='string' && m.content.trim()) && !(m.ui.record.blocks?.length))node.querySelector('.macts')?.remove();
@@ -730,8 +802,7 @@ function project(ctx, session, redraw = false) {
       const native=session.messages.find(x=>x.presentation_key===m.presentation_key);
       const content=m.ui?.record?.text ?? native.content;
       const displayText=content==null?'':typeof content==='string'?content:JSON.stringify(content);
-      // Even an equal textContent assignment replaces the selected Text child.
-      if(text.textContent!==displayText)text.textContent=displayText;
+      syncMessageTextContent(node, text, displayText, { isAssistant, isStreaming });
       toolActivity(node,m,session.messages);
       if(m.role==='assistant' && !text.textContent.trim() && !m.ui?.record)node.querySelector('.macts')?.remove();
       materialPresentations.push({node,text,message:m,content,session_id:session.session_id,current:()=>{
@@ -741,7 +812,6 @@ function project(ctx, session, redraw = false) {
           current?.message_id===m.message_id&&current?.content===content&&!current?.ui?.record;
       }});
     });
-    const effectiveStatus = s.sender.isStopping(session) ? 'stopping' : session.status;
     let mapsUpdated=false;
     projected.forEach((message,i)=>{
       if(nodes[i] && syncChatToolCards(nodes[i],message,session.messages))mapsUpdated=true;

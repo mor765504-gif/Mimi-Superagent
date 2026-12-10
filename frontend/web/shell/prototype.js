@@ -272,7 +272,7 @@ function applyCalm(){
 function showPanelWide(){
  if(!isWide()){ openPanel(); return; }
  manualBackstageByView.set(view,'expanded');
- if(isMimiView()&&!panelSub) mimiOpen=true;
+ if(isMimiView()&&!panelSub&&!isMimiVmOnlyRightRail()) mimiOpen=true;
  setLayout('no-panel',false);
  $('#app')?.classList?.remove('calm');
  openPanel();
@@ -1310,6 +1310,14 @@ const fmt=s=>esc(s).replace(/@([一-龥A-Za-z]+)/g,'<span class="mention">@$1</s
 let patchMessage=()=>false,releaseMessage=()=>false;
 const nativeMessageNodes=new Map();
 function unloadNativeMessages(){for(const [key,row]of nativeMessageNodes){releaseMessage(key);row.container.remove();}nativeMessageNodes.clear();}
+const isSoloMimiReply=m=>isMimiView()&&(!m?.who||m.who==='mimi');
+const isMimiVmOnlyRightRail=()=>{
+ if(!isMimiView()) return false;
+ const plat=document.documentElement?.dataset?.mimiPlatform||'';
+ if(plat==='macos-desktop'||plat==='desktop-tauri') return true;
+ const hf=Array.isArray(ctx.hostFeatures)?ctx.hostFeatures:[];
+ return hf.includes('browser_runtime')&&!hf.some(f=>f==='enterprise_finance'||f==='enterprise_meetings'||f==='enterprise_access');
+};
  function reconcileThreadMessages(messages){
  if(view==='a2'&&!messages.some(m=>!m.stamp)){ thread.innerHTML=libraryEmptyHTML(); syncHelperModeBarVisibility(); applyCalm(); return; }
  threadScroll.beforeChange();
@@ -1322,17 +1330,28 @@ function unloadNativeMessages(){for(const [key,row]of nativeMessageNodes){releas
    const container=doc.createElement('div');
    if(m.me){container.className='mine'+(m.img?' img':'');container.innerHTML=m.img?`<img src="${esc(m.img)}" alt="${esc(m.name||'图片')}">`:`${m.quote?`<span class="qline">${esc(m.quote)}</span>`:''}<span data-chat-text></span>`;row={container,bubble:container};}
    else{
-    container.className='grp';container.innerHTML=whoLine(bot(m.who),m.t||'');
+    const solo=isSoloMimiReply(m);
+    container.className=solo?'grp mimi-solo-reply':'grp';
+    if(!solo) container.innerHTML=whoLine(bot(m.who),m.t||'');
     const bubble=doc.createElement('div');bubble.className='bub'+(isMimiView()?' mb':'');bubble.dataset.mid=m.id;
     bubble.innerHTML=`<span data-chat-text></span><span class="macts"><button data-act="m-src" data-id="${esc(m.id)}" aria-label="看源码" hidden>${ic('info','ico s')}</button><button data-act="m-quote" data-id="${esc(m.id)}" aria-label="引用">${ic('quote','ico s')}</button><button data-act="m-copy" data-id="${esc(m.id)}" aria-label="复制">${ic('copy','ico s')}</button><button data-act="m-rate" data-id="${esc(m.id)}" data-v="up" aria-label="有用">${ic('up','ico s')}</button><button data-act="m-rate" data-id="${esc(m.id)}" data-v="down" aria-label="没用">${ic('down','ico s')}</button></span>`;
     container.append(bubble);row={container,bubble,who:m.who};
    }
    container.dataset.messageRowKey=key;nativeMessageNodes.set(key,row);
-  }else if(!m.me && row.who!==m.who){
-   const tmp=doc.createElement('div');tmp.innerHTML=whoLine(bot(m.who),m.t||'');
-   const oldWho=row.container.querySelector(':scope > .who'),nextWho=tmp.firstElementChild;
-   if(oldWho&&nextWho) oldWho.replaceWith(nextWho);
-   row.who=m.who;
+  }else if(!m.me){
+   const solo=isSoloMimiReply(m);
+   row.container.classList.toggle('mimi-solo-reply',solo);
+   const oldWho=row.container.querySelector(':scope > .who');
+   if(solo){
+    oldWho?.remove();
+    row.who=m.who;
+   }else if(row.who!==m.who||!oldWho){
+    const tmp=doc.createElement('div');tmp.innerHTML=whoLine(bot(m.who),m.t||'');
+    const nextWho=tmp.firstElementChild;
+    if(oldWho&&nextWho) oldWho.replaceWith(nextWho);
+    else if(nextWho) row.container.prepend(nextWho);
+    row.who=m.who;
+   }
   }
   row.bubble.dataset.presentationKey=key;row.bubble.dataset.mid=m.id;
   const source=row.bubble.querySelector('[data-act="m-src"]');if(source){source.hidden=!m.ui?.done;source.setAttribute('aria-pressed',String(!!m.ui?.show));}
@@ -1520,12 +1539,15 @@ function renderThread(){
   if(m.handoff){ h+=`<div class="handoff"><span class="h">${ic('swap')}${esc(bot(m.from).name)} → ${esc(bot(m.to).name)} · 来自另一个助手，不带你的权限</span>${esc(m.text)}</div>`; last=null; return }
   if(m.guard){ h+=`<div class="guard" id="${m.id}">${m.state?`<span class="k" style="color:var(--ink-3)">花费守卫</span><div class="after"><span>${esc(m.state)}</span><button data-act="guard-undo" data-id="${m.id}">撤销</button></div>`:`<span class="k">花费守卫</span><b>${esc(m.title)}</b><p>还要继续吗？不理的话，明天这个时候会自动暂停。</p><div class="three"><button data-act="guard" data-id="${m.id}" data-v="pause">暂停</button><button data-act="guard" data-id="${m.id}" data-v="snooze">静音 30 天</button><button class="primary" data-act="guard" data-id="${m.id}" data-v="keep">继续跑</button></div>`}</div>`; last=null; return }
   if(m.working){ h+=`<div class="working" style="color:var(--ink-3)"><span>${esc(bot(m.who).name)} ${esc(m.text)}</span><i></i><i></i><i></i></div>`; last=null; return }
-  const b=bot(m.who); if(last!==m.who){ h+=(last?'</div>':'')+`<div class="grp">${whoLine(b,m.t)}`; last=m.who } else {}
+  const solo=isSoloMimiReply(m);
+  const b=bot(m.who);
+  if(solo){ h+=(last?'</div>':'')+'<div class="grp mimi-solo-reply">'; last='__solo__'; }
+  else if(last!==m.who){ h+=(last?'</div>':'')+`<div class="grp">${whoLine(b,m.t)}`; last=m.who; }
   let body=m.ui?.record?'':fmt(m.text); if(m.ui) body+=guBlock(m); if(m.mapHtml) body+=m.mapHtml;
   if(m.ask) body+=m.ask.state?`<div class="after">${m.ask.state==='yes'?`<span class="okdot">${ic('check')}</span>`:''}<span>${esc(m.ask.state==='yes'?m.ask.doneYes:m.ask.doneNo)}</span><button data-act="undo" data-id="${m.id}">撤销</button></div>`:`<div class="decide"><button class="no" data-act="decide" data-id="${m.id}" data-v="no">${esc(m.ask.no)}</button><button class="yes" data-act="decide" data-id="${m.id}" data-v="yes">${esc(m.ask.yes)}</button></div>`;
   if(m.links) body+=`<span class="links">${m.links.map(id=>{ const f=FEED.find(x=>x.id===id); return `<button class="lk" data-act="feed" data-id="${f.id}">${esc(f.title)}</button>` }).join('')}</span>`;
   h+=isMimiView()?`<div class="bub mb${m.ui?' gu-bub':''}" data-mid="${m.id}">${body}<span class="macts">${m.ui&&m.ui.done?`<button data-act="m-src" data-id="${m.id}" aria-pressed="${!!m.ui.show}" aria-label="看源码和企业微信里的样子">${ic('info','ico s')}</button>`:''}<button data-act="m-quote" data-id="${m.id}" aria-label="引用">${ic('quote','ico s')}</button><button data-act="m-copy" data-id="${m.id}" aria-label="复制">${ic('copy','ico s')}</button><button data-act="m-rate" data-id="${m.id}" data-v="up" aria-pressed="${rated[m.id]==='up'}" aria-label="有用">${ic('up','ico s')}</button><button data-act="m-rate" data-id="${m.id}" data-v="down" aria-pressed="${rated[m.id]==='down'}" aria-label="没用">${ic('down','ico s')}</button></span></div>`:`<div class="bub${m.ui?' gu-bub':''}">${body}</div>`;
-  const next=ms[ms.indexOf(m)+1]; if(!next||next.who!==m.who||next.me||next.stamp||next.handoff||next.guard||next.working){ h+='</div>'; last=null }
+  const next=ms[ms.indexOf(m)+1]; if(!next||solo||isSoloMimiReply(next)||next.who!==m.who||next.me||next.stamp||next.handoff||next.guard||next.working){ h+='</div>'; last=null }
  });
  thread.innerHTML=h; decorateExpandableGenUI(); syncHelperModeBarVisibility(); applyCalm(); bottom();
 }
@@ -1928,6 +1950,11 @@ function renderPanel(){
   panelSub=null;
  }
  if(isMimiView()){
+  if(isMimiVmOnlyRightRail()&&!panelSub){
+   $('#p-title').textContent=document.documentElement.lang.toLowerCase().startsWith('en')?'VM':'虚拟机';
+   B.replaceChildren?.();
+   animateSub(); finishPanel(); return;
+  }
   if(!mimiOpen&&!panelSub&&(hasActiveBackstageTasks()||!ctx.fixture)&&!isSmall()){
    const runs=ctx.fixture?'':runsHTML(['c0','mimi']);
    $('#p-title').textContent=document.documentElement.lang.toLowerCase().startsWith('en')?(ctx.fixture?'Workshop tasks':'Tasks'):(ctx.fixture?'工坊任务':'任务');
@@ -2578,7 +2605,7 @@ async function handleAction(e){
  const b=e.target.closest('[data-act]'); if(!b){ if(!menu.contains(e.target)) closeMenu(); return }
  const a=b.dataset.act, id=b.dataset.id; if(!['mention-menu','new-group','quote','desktop-more','mobile-more','brand-more','panel','desktop-helper-mode','desktop-model-picker','desktop-env-picker','menu-back-add'].includes(a)&&!menu.contains(b)) closeMenu();
  if(a==='panel'&&isSmall()&&b?.id==='pbtn'&&!menu.contains(b)){ openMobileMoreMenu(b); return; }
- if(!DESKTOP_SHELL_ACTIONS.has(a) && await ctx.route(a,{id,value:b.dataset.v,element:b,event:e,dataset:{...b.dataset}})) return;
+ if(!DESKTOP_SHELL_ACTIONS.has(a) && !(a==='panel'&&isMimiVmOnlyRightRail()) && await ctx.route(a,{id,value:b.dataset.v,element:b,event:e,dataset:{...b.dataset}})) return;
  switch(a){
   case 'browser-viewport-toggle': { closeMenu(); ctx.emit?.('browser:toggle',{}); queueMicrotask(()=>{ const surf=$('.enterprise-surface:not([hidden])'); const brw=surf?.querySelector?.('.brw-preview-root'); if(surf && brw && brw.dataset?.brwState==='closed' && typeof brw.__mimiBrowserOpen==='function') void brw.__mimiBrowserOpen(); }); break; }
   case 'mobile-new-chat': {
@@ -2837,6 +2864,12 @@ async function handleAction(e){
   case 'panel': {
    if(isSmall()&&b?.id==='pbtn'&&!menu.contains(b)){ openMobileMoreMenu(b); break; }
    closeMenu();
+   if(!isSmall()&&isMimiVmOnlyRightRail()){
+    mimiOpen=false; panelSub=null;
+    ctx.emit?.('browser:toggle');
+    renderList();
+    break;
+   }
    if(!isSmall()){
     const appEl=$('#app');
     const currentlyOpen=isWide()?(!appEl.classList.contains('no-panel')&&!appEl.classList.contains('calm')):appEl.classList.contains('today-open');
@@ -3765,6 +3798,7 @@ seat:()=>seat,
 side:()=>side,
 isSide:()=>isSide,
 isMimiView:()=>isMimiView,
+isMimiVmOnlyRightRail:()=>isMimiVmOnlyRightRail,
 dango:()=>dango,
 ic:()=>ic,
 esc:()=>esc,

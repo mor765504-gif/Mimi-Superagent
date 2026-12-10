@@ -17,6 +17,10 @@ export async function mount(ctx) {
     if (state.disposed || !isMimi()) return;
     const sub = ctx.prototype.get('panelSub');
     if (sub && !sub.startsWith('today:')) return;
+    if (!sub && ctx.prototype.get('isMimiVmOnlyRightRail')?.()) {
+      body()?.replaceChildren?.();
+      return;
+    }
     const target = body();
     if (!target) return;
     let html = todayHTML(state.model, state, ctx.prototype.get('ring'));

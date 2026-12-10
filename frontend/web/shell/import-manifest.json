@@ -531,6 +531,7 @@
       "../../shared/chat/session.js",
       "../../shared/chat/turn-context.js",
       "../../shared/genui/blocks.js",
+      "../../shared/genui/markdown.js",
       "../../shared/genui/templates/map-route.js",
       "../../shared/genui/templates/mappers.js",
       "../plugin_apps/index.js",

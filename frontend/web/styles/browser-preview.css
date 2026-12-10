@@ -1,7 +1,8 @@
 /* WP-1E: Simplified Right Browser Panel Layout (preserves root.children[0..10] DOM order) */
 
 .enterprise-surface [data-enterprise-feature="browser_runtime"] {
-  gap: 8px;
+  gap: 10px;
+  padding: 6px 4px;
 }
 
 .enterprise-surface [data-enterprise-feature="browser_runtime"] > h2 {

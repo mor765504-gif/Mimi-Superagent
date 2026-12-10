@@ -864,6 +864,8 @@ export default {
     let slot=node.querySelector('[data-genui-slot]');
     if(!slot){slot=node.ownerDocument.createElement('div');slot.dataset.genuiSlot='';node.querySelector('[data-chat-text]')?.remove();node.prepend(slot);}
     const record=m.ui.record,event_ids=(received.get(key)||[]).filter(id=>record.render_event_cursor===undefined||id<=record.render_event_cursor);
+    const isRecordStreaming=Boolean(record.terminal===null&&!record.final_received);
+    if(node.dataset)node.dataset.streaming=isRecordStreaming?'true':'false';
     const correlation={presentation_key:key,content_generation:record.content_generation,event_ids,raf_timestamp:currentRafTimestamp,through_event_id:record.render_event_cursor??0,prefix_end_utf16:record.content.length};
     if(!activeJob)activeJob=++jobId;
     observe({phase:'patch_start',at:performance.now(),...correlation});

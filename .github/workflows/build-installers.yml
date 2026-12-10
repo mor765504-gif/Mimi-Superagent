@@ -86,8 +86,8 @@ jobs:
           python3 mac/release.py prepare \
             --source "$STAGE" \
             --output "$OUT" \
-            --dmg "$DIST/Mimi-0.1.18-1810-macOS-arm64.dmg" \
-            --zip "$DIST/Mimi-0.1.18-1810-macOS-arm64.zip"
+            --dmg "$DIST/Mimi-0.1.18-1811-macOS-arm64.dmg" \
+            --zip "$DIST/Mimi-0.1.18-1811-macOS-arm64.zip"
           ls -lh "$DIST"
 
       - name: Upload macOS installer artifact

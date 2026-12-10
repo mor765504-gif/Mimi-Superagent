@@ -3,18 +3,21 @@ export function createEnterpriseSurface(ctx,{open=()=>{},close=()=>{}}={}) {
  const body=ctx.slots['p-body'],panel=ctx.slots.panel,doc=ctx.root.ownerDocument,header=panel.querySelector('.t-head');
  const hostFeatures=Array.isArray(ctx.hostFeatures)?ctx.hostFeatures:[];
  const hasEnterpriseFeatures=hostFeatures.length===0||hostFeatures.some(f=>f==='enterprise_finance'||f==='enterprise_meetings'||f==='enterprise_access');
+ const plat=String(doc.documentElement?.dataset?.mimiPlatform||'').toLowerCase();
+ const isDesktopShell=plat==='macos-desktop'||plat==='desktop-tauri';
+ const vmOnlySurface=isDesktopShell||(hostFeatures.includes('browser_runtime')&&!hasEnterpriseFeatures);
  const button=doc.createElement('button');button.type='button';button.className='ghost enterprise-nav';button.textContent='企业';button.setAttribute('aria-pressed','false');
- if(!hasEnterpriseFeatures)button.hidden=true;
+ if(!hasEnterpriseFeatures||isDesktopShell)button.hidden=true;
  const browserButton=doc.createElement('button');browserButton.type='button';browserButton.className='ghost browser-nav';browserButton.innerHTML='<svg class="ico" aria-hidden="true"><use href="#i-globe"/></svg>';browserButton.setAttribute('aria-pressed','false');browserButton.setAttribute('aria-label','浏览器视口');browserButton.setAttribute('title','浏览器视口 (⌘⇧B)');
  const surface=doc.createElement('div');surface.className='enterprise-surface';surface.hidden=true;surface.setAttribute('aria-label','企业服务');
- const nav=doc.createElement('nav');nav.setAttribute('aria-label','企业领域');nav.hidden=true;let current='enterprise_finance',shown=false,directBrowserMode=false,disposed=false,savedPanelTitle=null;
+ const nav=doc.createElement('nav');nav.setAttribute('aria-label','企业领域');nav.hidden=true;let current='enterprise_finance',shown=false,directBrowserMode=false,disposed=false,savedPanelTitle=null,justToggledBrowser=false;
  const panelTitleEl=()=>panel.querySelector?.('#p-title')||doc.getElementById?.('p-title');
  const updatePanelTitle=()=>{
   const el=panelTitleEl();if(!el)return;
   if(shown){
    if(savedPanelTitle===null)savedPanelTitle=el.textContent;
    const en=isEn();
-   el.textContent=current==='browser_runtime'?(en?'Browser Viewport':'浏览器视口'):(en?'Enterprise':'企业服务');
+   el.textContent=current==='browser_runtime'?(en?(vmOnlySurface?'VM':'Browser Viewport'):(vmOnlySurface?'虚拟机':'浏览器视口')):(en?'Enterprise':'企业服务');
   }else if(savedPanelTitle!==null){
    el.textContent=savedPanelTitle;
    savedPanelTitle=null;
@@ -87,6 +90,8 @@ export function createEnterpriseSurface(ctx,{open=()=>{},close=()=>{}}={}) {
   if(surface.dataset)surface.dataset.panelKeepalive='true';
   if(ctx.prototype?.action){
    void ctx.prototype.action('panel-close',{});
+  }else if(ctx.dispatch){
+   void ctx.dispatch('panel-close',{});
   }else{
    ctx.prototype?.call?.('closePanel');
   }
@@ -119,6 +124,8 @@ export function createEnterpriseSurface(ctx,{open=()=>{},close=()=>{}}={}) {
  }
  function toggleBrowser(){
   if(disposed)return;
+  justToggledBrowser=true;
+  queueMicrotask(()=>{justToggledBrowser=false;});
   if(shown&&current==='browser_runtime'){
    if(isPanelVisuallyCollapsed()){
     if(surface.dataset)delete surface.dataset.panelKeepalive;
@@ -132,6 +139,9 @@ export function createEnterpriseSurface(ctx,{open=()=>{},close=()=>{}}={}) {
     return;
    }
    hide();
+   if(ctx.prototype?.action) void ctx.prototype.action('panel-close',{});
+   else if(ctx.dispatch) void ctx.dispatch('panel-close',{});
+   else ctx.prototype?.call?.('closePanel');
    return;
   }
   activate('browser_runtime',{direct:true});
@@ -168,6 +178,7 @@ export function createEnterpriseSurface(ctx,{open=()=>{},close=()=>{}}={}) {
   if(!action)return;
   if(['settings','memory','feed','goal','new-goal','workers','view','nav-today','desktop-tracking','mobile-panel','tdetail','art'].includes(action)){hide();return;}
   if(['panel-close','scrim','panel'].includes(action)){
+   if(action==='panel'&&(justToggledBrowser||vmOnlySurface||ctx.prototype?.get?.('isMimiVmOnlyRightRail')?.()))return;
    if(shown&&current==='browser_runtime'&&hasLiveBrowserStream()&&action!=='panel'){
     queueMicrotask(()=>{
      if(disposed||!shown||current!=='browser_runtime')return;

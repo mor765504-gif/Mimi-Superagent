@@ -921,6 +921,33 @@ a.act-source-link:hover {
   max-width: 100%;
 }
 
+.cwr-root[data-state="running"] .cwr-label,
+.cwr-root[data-state="stopping"] .cwr-label,
+.cwr-root[data-state="working"] .cwr-label {
+  background: linear-gradient(
+    90deg,
+    var(--act-ink-3) 0%,
+    var(--act-ink-2) 32%,
+    var(--act-ink) 50%,
+    var(--act-ink-2) 68%,
+    var(--act-ink-3) 100%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: cwr-shimmer 1.8s linear infinite;
+}
+
+@keyframes cwr-shimmer {
+  0% {
+    background-position: 120% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
 .cwr-swap-in {
   animation: cwr-swap 110ms ease-out both;
 }
@@ -1108,10 +1135,21 @@ a.act-source-link:hover {
   .cwr-dot,
   .cwr-swap-in,
   .cwr-fade-in,
+  .cwr-root[data-state="running"] .cwr-label,
+  .cwr-root[data-state="stopping"] .cwr-label,
+  .cwr-root[data-state="working"] .cwr-label,
   .cwr-root[data-state="collapsing"] {
     animation: none !important;
     transition: none !important;
     transform: none !important;
+  }
+  .cwr-root[data-state="running"] .cwr-label,
+  .cwr-root[data-state="stopping"] .cwr-label,
+  .cwr-root[data-state="working"] .cwr-label {
+    background: none !important;
+    -webkit-background-clip: border-box !important;
+    background-clip: border-box !important;
+    color: var(--act-ink-2) !important;
   }
   .cwr-dot {
     opacity: 0.65 !important;

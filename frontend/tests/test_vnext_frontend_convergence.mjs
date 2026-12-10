@@ -438,8 +438,10 @@ test('Phase 4: Frozen Design System compliance across GenUI tokens, R2 composer/
   assert.match(
     rebuildCss,
     /\.app\s*>\s*\.today\s*>\s*\.today-in\s*>\s*\.t-head\s*>\s*\.enterprise-nav\[hidden\],\s*[\s\S]{0,80}\.browser-nav\s*\{\s*display:\s*none\s*!important;/,
-    'mimi-rebuild.css must keep R2 single-layer header rules hiding .browser-nav and hidden .enterprise-nav',
+    'mimi-rebuild.css must keep R2 single-layer header rules hiding .browser-nav and hidden/desktop .enterprise-nav',
   );
+  assert.ok(rebuildCss.includes(':root[data-mimi-platform="macos-desktop"] .app > .today > .today-in > .t-head > .enterprise-nav'), 'mimi-rebuild.css must hide .enterprise-nav on macos-desktop');
+  assert.ok(rebuildCss.includes(':root[data-mimi-platform="desktop-tauri"] .app > .today > .today-in > .t-head > .enterprise-nav'), 'mimi-rebuild.css must hide .enterprise-nav on desktop-tauri');
 
   const catalogPy = fs.readFileSync(path.join(FRONTEND_DIR, 'server/features/providers_env/catalog.py'), 'utf8');
   const stateJs = fs.readFileSync(path.join(FRONTEND_DIR, 'web/features/settings_center/state.js'), 'utf8');
@@ -479,4 +481,8 @@ test('Phase 4: Frozen Design System compliance across GenUI tokens, R2 composer/
   assert.ok(brwCss.includes(':has(.brw-preview-root) .brw-vnc-head'), 'browser-preview.css must hide duplicate takeover header when mountBrowser is active');
   const targetRoleJs = fs.readFileSync(path.join(FRONTEND_DIR, 'web/features/target_role/feature.js'), 'utf8');
   assert.ok(targetRoleJs.includes('s.sender?.api?.create'), 'target_role/feature.js must auto-create session on first send in home view');
+  assert.ok(targetRoleJs.includes('markdownToHTML') && targetRoleJs.includes('mimi-stream-reveal'), 'target_role/feature.js must render Markdown and streaming reveal animations');
+  const activityCss = fs.readFileSync(path.join(FRONTEND_DIR, 'web/shared/activity/activity.css'), 'utf8');
+  assert.ok(activityCss.includes('@keyframes cwr-shimmer') && activityCss.includes('.cwr-root[data-state="working"] .cwr-label'), 'activity.css must provide live shimmer animation for working tool state');
+  assert.ok(protoJs.includes('isSoloMimiReply') && protoJs.includes('isMimiVmOnlyRightRail'), 'prototype.js must omit repeating 秘秘 header in 1:1 chat and open only VM right rail');
 });
