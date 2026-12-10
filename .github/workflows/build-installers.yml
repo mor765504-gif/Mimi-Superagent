@@ -111,6 +111,7 @@ jobs:
       - name: Generate checksums and publish Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
           shopt -s nullglob
@@ -121,10 +122,11 @@ jobs:
           fi
           (cd release-assets && sha256sum */* > SHA256SUMS.txt)
           cat release-assets/SHA256SUMS.txt
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${ASSETS[@]}" release-assets/SHA256SUMS.txt --clobber
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${ASSETS[@]}" release-assets/SHA256SUMS.txt --repo "$GH_REPO" --clobber
           else
             gh release create "$TAG" "${ASSETS[@]}" release-assets/SHA256SUMS.txt \
+              --repo "$GH_REPO" \
               --title "Mimi $TAG" \
               --notes "Desktop installers for Windows x64 (.exe / .msi) and macOS Apple Silicon arm64 (.dmg / .zip)." \
               --latest
