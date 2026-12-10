@@ -1,5 +1,16 @@
 // Native parser, restricted evaluator, renderer and DOM patch extracted from the fixed Mimi source.
-import { GU_CAT } from './catalog.js';
+import { GU_CAT, V2_GENUI_TAGS, GENUI_BUDGETS } from './catalog.js';
+import { niceLinearScale, formatTickValue, colorForSeries } from './d3-scale-axis.js';
+import { renderLucideIconSvg } from './lucide-icons.js';
+const DEFAULT_CAT = Object.freeze({ ...V2_GENUI_TAGS, ...GU_CAT });
+const FORBIDDEN_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
+const catCache = new WeakMap();
+function resolveCat(customCatalog) {
+ if (!customCatalog || customCatalog === GU_CAT || customCatalog === DEFAULT_CAT) return DEFAULT_CAT;
+ let merged = catCache.get(customCatalog);
+ if (!merged) { merged = Object.freeze({ ...V2_GENUI_TAGS, ...GU_CAT, ...customCatalog }); catCache.set(customCatalog, merged); }
+ return merged;
+}
 export const esc = v => String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ic = name => `<svg class="ico"><use href="#i-${esc(name)}"/></svg>`;
 const GU_FN={ceil:Math.ceil,floor:Math.floor,round:(x,d=0)=>Math.round(x*10**d)/10**d,min:Math.min,max:Math.max,abs:Math.abs};
@@ -8,11 +19,33 @@ const workCounts={parse_chars:0,check_nodes:0,init_nodes:0,render_nodes:0,plain_
 export const guWorkCounters=()=>({...workCounts});
 export const guCountWork=(kind,count=1)=>{workCounts[kind]=(workCounts[kind]||0)+count;};
 const drain=iterator=>{let step;do{step=iterator.next();}while(!step.done);return step.value;};
-const own=(o,k)=>o!=null&&typeof o==='object'&&Object.prototype.hasOwnProperty.call(o,k);
+const own=(o,k)=>o!=null&&typeof o==='object'&&!FORBIDDEN_KEYS.has(k)&&Object.prototype.hasOwnProperty.call(o,k);
+
+function _evalPredicate(item, expr) {
+ if (item == null || typeof item !== 'object') return false;
+ try { return Boolean(guEval(String(expr), item)); } catch { return false; }
+}
+const GU_V2_FN = {
+ ...GU_FN,
+ sum: arr => Array.isArray(arr) ? arr.reduce((a, b) => a + (Number(b) || 0), 0) : (Number(arr) || 0),
+ avg: arr => Array.isArray(arr) && arr.length ? arr.reduce((a, b) => a + (Number(b) || 0), 0) / arr.length : 0,
+ len: v => Array.isArray(v) || typeof v === 'string' ? v.length : 0,
+ count: (arr, pred) => !Array.isArray(arr) ? 0 : (pred == null ? arr.length : arr.filter(x => _evalPredicate(x, pred)).length),
+ filter: (arr, pred) => Array.isArray(arr) ? arr.filter(x => _evalPredicate(x, pred)) : [],
+ pluck: (arr, key) => Array.isArray(arr) && typeof key === 'string' && !FORBIDDEN_KEYS.has(key) ? arr.map(x => own(x, key) ? x[key] : undefined).filter(v => v !== undefined) : [],
+ join: (arr, sep = ', ') => Array.isArray(arr) ? arr.join(String(sep)) : String(arr ?? ''),
+ fmtNum: (n, d = 0) => Number.isFinite(Number(n)) ? Number(n).toFixed(Math.max(0, Math.min(6, Number(d) || 0))) : '0',
+ pct: (num, den, d = 0) => { const denom = Number(den); if (!denom) return '0%'; const r = (Number(num) / denom) * 100; return `${d > 0 ? r.toFixed(Math.min(4, d)) : Math.round(r)}%`; },
+ clamp: (v, lo, hi) => Math.max(Number(lo), Math.min(Number(hi), Number(v))),
+ upper: s => String(s ?? '').toUpperCase(),
+ lower: s => String(s ?? '').toLowerCase(),
+ trim: s => String(s ?? '').trim(),
+};
 
 function guEval(src,S){
+ if(typeof src!=='string'||src.length>GENUI_BUDGETS.maxExprLength) throw 0;
  const T=src.match(/\d+(?:\.\d+)?|[A-Za-z_][\w.]*|>=|<=|==|!=|&&|\|\||"[^"]*"|'[^']*'|[-+*/%()<>,!?:]/g)||[];
- if(T.join('').replace(/\s+/g,'')!==src.replace(/\s+/g,'')||!T.length) throw 0;
+ if(T.length>GENUI_BUDGETS.maxExprTokens||T.join('').replace(/\s+/g,'')!==src.replace(/\s+/g,'')||!T.length) throw 0;
  let p=0; const pk=()=>T[p], nx=()=>T[p++];
  const prim=()=>{ const t=nx(); if(t==null) throw 0;
   if(t==='('){ const v=tern(); if(nx()!==')') throw 0; return v }
@@ -20,8 +53,12 @@ function guEval(src,S){
   if(t[0]==='"'||t[0]==="'") return t.slice(1,-1);
   if(t==='true'||t==='false') return t==='true';
   if(/^[A-Za-z_]/.test(t)){
-   if(pk()==='('){ nx(); if(!own(GU_FN,t)) throw 0; const args=[]; if(pk()!==')'){ args.push(tern()); while(pk()===','){ nx(); args.push(tern()) } } if(nx()!==')') throw 0; return GU_FN[t](...args) }
-   const v=t.split('.').reduce((o,k)=>own(o,k)?o[k]:undefined,S); if(v===undefined||typeof v==='object') throw 0; return v }
+   if(pk()==='('){ nx(); if(!own(GU_V2_FN,t)) throw 0; const args=[]; if(pk()!==')'){ args.push(tern()); while(pk()===','){ nx(); args.push(tern()) } } if(nx()!==')') throw 0; return GU_V2_FN[t](...args) }
+   const parts=t.split('.');
+   if(parts.some(k=>FORBIDDEN_KEYS.has(k))) throw 0;
+   const v=parts.reduce((o,k)=>{ if(o==null) return undefined; if(Array.isArray(o)&&/^\d+$/.test(k)) return o[+k]; return own(o,k)?o[k]:undefined; },S);
+   if(v===undefined) throw 0;
+   return v }
   throw 0 };
  const un=()=>{ if(pk()==='-'){ nx(); return -un() } if(pk()==='!'){ nx(); return !un() } return prim() };
  const mul=()=>{ let v=un(); while(['*','/','%'].includes(pk())){ const o=nx(), r=un(); v=o==='*'?v*r:o==='/'?v/r:v%r } return v };
@@ -30,11 +67,47 @@ function guEval(src,S){
  const and=()=>{ let v=cmp(); while(pk()==='&&'){ nx(); const r=cmp(); v=v&&r } return v };
  const or=()=>{ let v=and(); while(pk()==='||'){ nx(); const r=and(); v=v||r } return v };
  const tern=()=>{ const c=or(); if(pk()==='?'){ nx(); const a=tern(); if(nx()!==':') throw 0; const b=tern(); return c?a:b } return c };
- const v=tern(); if(p<T.length) throw 0; if(typeof v==='number'&&!isFinite(v)) throw 0; return v }
+ const v=tern(); if(p<T.length) throw 0; if(typeof v==='number'&&!isFinite(v)) throw 0; if(v!==null&&typeof v==='object'&&!Array.isArray(v)) throw 0; return Array.isArray(v)?v.join(', '):v }
 
-/* 解析：允许半截输入。最后一个没写完的标签丢掉，没闭合的元素标 open */
+/* 解析：支持嵌套花括号属性 */
 function guTagEnd(s,i){ let q=null,d=0; for(let j=i+1;j<s.length;j++){ const c=s[j]; if(q){ if(c===q) q=null; continue } if(c==='"'||c==="'"){ q=c; continue } if(c==='{'){ d++; continue } if(c==='}'){ d--; continue } if(c==='>'&&d<=0) return j } return -1 }
-function guAttrs(s){ const a=Object.create(null), re=/([A-Za-z_][\w-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|\{([^}]*)\}))?/g; let m; while((m=re.exec(s))) a[m[1]]=m[2]!=null?m[2]:m[3]!=null?m[3]:m[4]!=null?{x:m[4]}:true; return a }
+function scanTagAttributes(s){
+ const a=Object.create(null); let i=0, ok=true; const n=s.length;
+ while(i<n){
+  while(i<n && /\s/.test(s[i])) i++;
+  if(i>=n) break;
+  const nameStart=i;
+  if(!/[A-Za-z_]/.test(s[i])){ ok=false; break; }
+  while(i<n && /[\w-]/.test(s[i])) i++;
+  const name=s.slice(nameStart,i);
+  while(i<n && /\s/.test(s[i])) i++;
+  if(i>=n || s[i]!=='='){ a[name]=true; continue; }
+  i++;
+  while(i<n && /\s/.test(s[i])) i++;
+  if(i>=n){ ok=false; break; }
+  const ch=s[i];
+  if(ch==='"'||ch==="'"){
+   const q=ch; i++; const vStart=i;
+   while(i<n && s[i]!==q) i++;
+   if(i>=n){ ok=false; break; }
+   a[name]=s.slice(vStart,i); i++;
+  }else if(ch==='{'){
+   i++; const vStart=i; let depth=1, q=null;
+   while(i<n && depth>0){
+    const c=s[i];
+    if(q){ if(c===q) q=null; }
+    else if(c==='"'||c==="'"){ q=c; }
+    else if(c==='{'){ depth++; }
+    else if(c==='}'){ depth--; if(depth===0) break; }
+    i++;
+   }
+   if(depth!==0){ ok=false; break; }
+   a[name]={x:s.slice(vStart,i)}; i++;
+  }else{ ok=false; break; }
+ }
+ return {attrs:a, ok};
+}
+function guAttrs(s){ return scanTagAttributes(s).attrs; }
 // The full and streaming entries share this lexer. Only an unfinished token is revisited.
 function createMarkupParser(){
  const root={t:'#root',a:{},k:[]}, st=[root], errors=[],parents=new WeakMap();
@@ -50,12 +123,13 @@ function createMarkupParser(){
   src+=delta;workCounts.parse_chars+=delta.length; const pending=[];
   while(i<src.length){
    if(rawNode){
-    const end=src.indexOf('</App>',i);
+    const closeTag=`</${rawNode.t}>`;
+    const end=src.indexOf(closeTag,i);
     if(end<0){
-     const stop=Math.max(i,src.length-5);rawNode.raw+=src.slice(i,stop);parsedChars+=stop-i;i=stop;
+     const stop=Math.max(i,src.length-(closeTag.length-1));rawNode.raw+=src.slice(i,stop);parsedChars+=stop-i;i=stop;
      break;
     }
-    rawNode.raw+=src.slice(i,end);parsedChars+=end+6-i;i=end+6;delete rawNode.open;rawNode=null;continue;
+    rawNode.raw+=src.slice(i,end);parsedChars+=end+closeTag.length-i;i=end+closeTag.length;delete rawNode.open;rawNode=null;continue;
    }
    const lt=src.indexOf('<',i);
    if(lt<0){
@@ -88,10 +162,10 @@ function createMarkupParser(){
     continue;
    }
    const self=raw.endsWith('/'),body=self?raw.slice(0,-1):raw,nm=body.match(/^[A-Za-z]\w*/)[0];
-   const attr=body.slice(nm.length),rest=attr.replace(/([A-Za-z_][\w-]*)(?:\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\}))?/g,'');
-   if(rest.trim())errors.push(`<${nm}> 的属性语法不合法`);
-   const node={t:nm,a:guAttrs(attr),k:[]};parents.set(node,{parent:top(),index:top().k.length});top().k.push(node);
-   if(nm==='App'&&!self){node.raw='';node.open=true;rawNode=node;continue;}
+   const attr=body.slice(nm.length),scannedAttr=scanTagAttributes(attr);
+   if(!scannedAttr.ok)errors.push(`<${nm}> 的属性语法不合法`);
+   const node={t:nm,a:scannedAttr.attrs,k:[]};parents.set(node,{parent:top(),index:top().k.length});top().k.push(node);
+   if((nm==='App'||nm==='Svg'||nm==='Code')&&!self){node.raw='';node.open=true;rawNode=node;continue;}
    if(!self)st.push(node);
   }
   // Open markers are derived each time, leaving closed syntax nodes stable.
@@ -114,18 +188,19 @@ function guParse(src){return createMarkupParser().append(src);}
 
 /* 校验：按目录清洗属性；key 用原始位置，流式变长时保持稳定 */
 const checkedSyntax=new WeakMap(),openChecks=new WeakMap();
-function guCheck(n,D,key){
+function guCheck(n,D,key,customCatalog){
+ const cat=resolveCat(customCatalog);
  if(n.t!=='#root'&&n.t!=='#text'&&!n.open){
-  const cached=checkedSyntax.get(n);if(cached?.key===key){D.push(...cached.diagnostics);return cached.node;}
-  const diagnostics=[],node=guCheckNode(n,diagnostics,key);checkedSyntax.set(n,{key,node,diagnostics});D.push(...diagnostics);return node;
+  const cached=checkedSyntax.get(n);if(cached?.key===key&&cached?.cat===cat){D.push(...cached.diagnostics);return cached.node;}
+  const diagnostics=[],node=guCheckNode(n,diagnostics,key,null,null,cat);checkedSyntax.set(n,{key,cat,node,diagnostics});D.push(...diagnostics);return node;
  }
- const prior=openChecks.get(n);const entry={};const result=guCheckNode(n,D,key,prior,entry);openChecks.set(n,entry);return result;
+ const prior=openChecks.get(n);const entry={cat};const result=guCheckNode(n,D,key,prior?.cat===cat?prior:null,entry,cat);openChecks.set(n,entry);return result;
 }
-function guCheckNode(n,D,key,prior,entry){
+function guCheckNode(n,D,key,prior,entry,cat=DEFAULT_CAT){
  workCounts.check_nodes++;
  const diagnosticStart=D.length;
  if(n.t==='#text') return n;
- const c=n.t==='#root'?{p:{}}:own(GU_CAT,n.t)?GU_CAT[n.t]:null; if(!c){ D.push(`不认识的组件 <${n.t}>，已去掉`); return null }
+ const c=n.t==='#root'?{p:{}}:own(cat,n.t)?cat[n.t]:null; if(!c){ D.push(`不认识的组件 <${n.t}>，已去掉`); return null }
  const a={};
  for(const [p,v] of Object.entries(n.a)){ const ty=own(c.p,p)?c.p[p]:undefined; let out, ok=ty!==undefined;
   if(ok){ if(Array.isArray(ty)){ ok=ty.includes(v); out=v }
@@ -142,7 +217,7 @@ function guCheckNode(n,D,key,prior,entry){
  if(!c.raw){
   const start=prior?Math.max(0,prior.count-(prior.lastMutable?1:0)):0;
   const results=prior?prior.results.slice(0,start):[],diagnostics=prior?prior.diagnostics.slice(0,start):[];
-  for(let i=start;i<n.k.length;i++){const errors=[];results[i]=guCheck(n.k[i],errors,key+'.'+i);diagnostics[i]=errors;}
+  for(let i=start;i<n.k.length;i++){const errors=[];results[i]=guCheck(n.k[i],errors,key+'.'+i,cat);diagnostics[i]=errors;}
   for(const errors of diagnostics)D.push(...errors);
   k=results.filter(Boolean);
   if(entry)Object.assign(entry,{count:n.k.length,lastMutable:n.k.at(-1)?.open||n.k.at(-1)?.t==='#text',results,diagnostics});
@@ -190,8 +265,16 @@ const guKids=(n,X)=>{
 };
 const guOn=(X,e)=>{ const v=guX(X,e); return v!=='…'&&!!v };
 const guAttr=(X,n)=>`data-mid="${X.mid}" data-session-id="${esc(X.identity.session_id||'')}" data-message-id="${esc(X.identity.message_id||'')}" data-presentation-key="${esc(X.identity.presentation_key||'')}" data-stream-message-id="${esc(X.identity.stream_message_id||'')}" data-content-generation="${X.identity.content_generation||0}" data-block-id="${esc(X.identity.block_id||'')}" data-state-revision="${X.identity.state_revision||0}" data-name="${esc(n.a.name)}"`;
+const evalOptStr=(v,X)=>v==null?'':String(guV(v,X));
+const evalOptNum=(v,X)=>{ if(v==null) return undefined; const n=+guV(v,X); return isFinite(n)?n:undefined; };
 const GU_R={
- Card:(n,X)=>`<section class="gu-card" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}" data-tone="${n.a.tone||'plain'}">${n.a.title||n.a.sub?`<header>${n.a.title?`<b>${esc(guV(n.a.title,X))}</b>`:''}${n.a.sub?`<span>${esc(guV(n.a.sub,X))}</span>`:''}</header>`:''}${guKids(n,X)}</section>`,
+ Card:(n,X)=>{
+  const nested=(X.cardDepth||0)>0;
+  X.cardDepth=(X.cardDepth||0)+1;
+  try{
+   return `<section class="gu-card${nested?' gu-card-flat':''}" data-nested="${nested?'true':'false'}" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}" data-tone="${n.a.tone||'plain'}">${n.a.title||n.a.sub?`<header>${n.a.title?`<b>${esc(guV(n.a.title,X))}</b>`:''}${n.a.sub?`<span>${esc(guV(n.a.sub,X))}</span>`:''}</header>`:''}${guKids(n,X)}</section>`;
+  }finally{ X.cardDepth--; }
+ },
  Row:(n,X)=>`<div class="gu-row" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}">${guKids(n,X)}</div>`,
  Stat:(n,X)=>`<div class="gu-stat" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}" data-tone="${n.a.tone||'plain'}"><span>${esc(guV(n.a.label,X))}</span><b>${esc(guV(n.a.value,X))}</b>${n.a.sub?`<small>${esc(guV(n.a.sub,X))}</small>`:''}</div>`,
  Text:(n,X)=>`<p class="gu-text${n.a.muted?' muted':''}" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}">${esc(guI(guTxt(n),X))}</p>`,
@@ -214,7 +297,88 @@ const GU_R={
   return `<button type="button" class="gu-btn${n.a.primary?' primary':''}" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}" data-act="gu-btn" data-mid="${X.mid}" data-session-id="${esc(X.identity.session_id||'')}" data-message-id="${esc(X.identity.message_id||'')}" data-presentation-key="${esc(X.identity.presentation_key||'')}" data-stream-message-id="${esc(X.identity.stream_message_id||'')}" data-content-generation="${X.identity.content_generation||0}" data-block-id="${esc(X.identity.block_id||'')}" data-state-revision="${X.identity.state_revision||0}"${X.live||n.open?' disabled':''}>${esc(guI(guTxt(n),X)||'好')}</button>` },
  App:(n,X)=>{ if(n.open||X.live) return `<div class="gu-app-wait" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}">${X.identity.status&&X.identity.status!=='streaming'?'本轮未成功，小工具未启动':'在写小工具…'}</div>`;
   const h=GU_H[X.mid+n.key]||Math.max(40,Math.min(4000,guN(n.a.height,X,160)));
-  return `<iframe class="gu-app" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}" title="秘秘写的小工具" sandbox="allow-scripts" referrerpolicy="no-referrer" style="height:${h}px" srcdoc="${esc(guDoc(n.raw))}"></iframe>` }};
+  return `<iframe class="gu-app" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}" title="秘秘写的小工具" sandbox="allow-scripts" referrerpolicy="no-referrer" style="height:${h}px" srcdoc="${esc(guDoc(n.raw))}"></iframe>` },
+ Chart:(n,X)=>{
+  const kind=n.a.type||n.a.kind||'bar';
+  const title=evalOptStr(n.a.title,X)||'图表';
+  const sub=evalOptStr(n.a.sub,X);
+  const unit=evalOptStr(n.a.unit,X);
+  const pts=[];
+  for(const ch of n.k||[]){
+   if(ch.t==='Point'||ch.t==='Bar'){
+    const lbl=evalOptStr(ch.a.label??ch.a.x??ch.a.name,X);
+    const val=evalOptNum(ch.a.value??ch.a.y,X);
+    if(val!==undefined) pts.push({label:lbl,value:val,tone:ch.a.tone||'plain'});
+   }
+  }
+  const vals=pts.map(p=>p.value);
+  const lin=niceLinearScale(Math.min(0,...vals),Math.max(1,...vals),{tickCount:5});
+  const [lo,hi]=lin.domain;
+  const W=420,H=192,padL=44,padR=16,padT=22,padB=28,plotW=W-padL-padR,plotH=H-padT-padB;
+  const yOf=v=>+(padT+plotH-((v-lo)/(hi-lo||1))*plotH).toFixed(1);
+  const baseY=yOf(Math.max(lo,Math.min(hi,0)));
+  const grid=lin.ticks.map(gv=>`<line class="gu-chart-grid" x1="${padL}" y1="${yOf(gv)}" x2="${W-padR}" y2="${yOf(gv)}"/><text class="gu-chart-lbl" x="${padL-6}" y="${yOf(gv)+4}" text-anchor="end">${esc(formatTickValue(gv))}</text>`).join('');
+  const slotW=plotW/Math.max(1,pts.length),barW=Math.max(8,Math.min(44,+(slotW*0.64).toFixed(1)));
+  const bars=pts.map((pt,idx)=>{
+   const cx=+(padL+idx*slotW+slotW/2).toFixed(1),y=yOf(pt.value),top=Math.min(y,baseY),bh=Math.max(2,+Math.abs(baseY-y).toFixed(1));
+   return `<g><rect class="gu-chart-bar" fill="${colorForSeries(idx,pt.tone)}" x="${+(cx-barW/2).toFixed(1)}" y="${top}" width="${barW}" height="${bh}" rx="3"><title>${esc(pt.label)}: ${esc(guShow(pt.value)+unit)}</title></rect><text class="gu-chart-lbl" x="${cx}" y="${H-8}" text-anchor="middle">${esc(pt.label.slice(0,10))}</text></g>`;
+  }).join('');
+  return `<figure class="gu-chart" data-chart-type="${esc(kind)}" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}"><figcaption class="gu-chart-h"><b>${esc(title)}</b>${sub?`<span>${esc(sub)}</span>`:''}</figcaption><svg class="gu-chart-svg" role="img" data-scale="d3-nice" aria-label="${esc(title)}" viewBox="0 0 ${W} ${H}">${grid}<line class="gu-chart-axis" x1="${padL}" y1="${baseY}" x2="${W-padR}" y2="${baseY}"/>${bars}</svg></figure>`;
+ },
+ Point:()=>'',
+ Series:()=>'',
+ Icon:(n,X)=>{
+  const name=evalOptStr(n.a.name,X)||'dot', size=evalOptNum(n.a.size,X)||16, tone=n.a.tone||'plain', label=evalOptStr(n.a.label,X);
+  return `<span class="gu-icon" data-tone="${esc(tone)}" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}">${renderLucideIconSvg(name,{size})}${label?`<span>${esc(label)}</span>`:''}</span>`;
+ },
+ Diagram:(n,X)=>{
+  const kind=n.a.kind||'flowchart', dir=n.a.direction||'LR', title=evalOptStr(n.a.title,X);
+  const items=(evalOptStr(n.a.nodes,X)||'Start|Process|Done').split('|').map(s=>s.trim()).filter(Boolean);
+  const horiz=dir==='LR', boxW=112, boxH=34, gap=28;
+  const W=horiz?Math.max(240,items.length*(boxW+gap)+20):260, H=horiz?96:Math.max(120,items.length*(boxH+gap)+24);
+  const nodesSvg=items.map((lbl,i)=>{ const x=horiz?(16+i*(boxW+gap)):74, y=horiz?30:(14+i*(boxH+gap)); return `<g><rect x="${x}" y="${y}" width="${boxW}" height="${boxH}" rx="8" fill="#ffffff" stroke="${colorForSeries(i,'plain')}" stroke-width="1.6"/><text x="${x+boxW/2}" y="${y+21}" text-anchor="middle" font-size="11" fill="#0f172a">${esc(lbl.slice(0,14))}</text></g>`; }).join('');
+  return `<figure class="gu-diagram" data-diagram-kind="${esc(kind)}" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}">${title?`<figcaption><b>${esc(title)}</b></figcaption>`:''}<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(title||kind)}">${nodesSvg}</svg></figure>`;
+ },
+ Svg:(n,X)=>{
+  const vb=evalOptStr(n.a.viewBox,X)||'0 0 240 120', title=evalOptStr(n.a.title,X);
+  const clean=String(n.raw||'').replace(/<script[\s\S]*?<\/script>/gi,'').replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi,'').replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi,'').replace(/(?:xlink:)?href\s*=\s*(?:"javascript:[^"]*"|'javascript:[^']*')/gi,'');
+  return `<figure class="gu-svg" data-sanitized="true" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}">${title?`<figcaption><b>${esc(title)}</b></figcaption>`:''}<svg xmlns="http://www.w3.org/2000/svg" viewBox="${esc(vb)}">${clean}</svg></figure>`;
+ },
+ Math:(n,X)=>{
+  const expr=evalOptStr(n.a.expr,X)||guI(guTxt(n),X), display=Boolean(n.a.display), label=evalOptStr(n.a.label,X), tag=display?'div':'span';
+  return `<${tag} class="gu-math" data-katex-expr="${esc(expr)}" data-display="${display?'block':'inline'}" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}">${label?`<small>${esc(label)}</small> `:''}<code class="gu-math-src">${esc(expr)}</code></${tag}>`;
+ },
+ Code:(n,X)=>{
+  const lang=evalOptStr(n.a.lang,X)||'text', title=evalOptStr(n.a.title,X);
+  return `<div class="gu-code" data-lang="${esc(lang)}" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}">${title?`<header><b>${esc(title)}</b><span>${esc(lang)}</span></header>`:''}<pre><code class="lang-${esc(lang)}">${esc(String(n.raw||'').trim())}</code></pre></div>`;
+ },
+ Map:(n,X)=>{
+  const title=evalOptStr(n.a.title,X)||'地图', lat=evalOptNum(n.a.lat,X)??31.2304, lng=evalOptNum(n.a.lng,X)??121.4737, zoom=evalOptNum(n.a.zoom,X)??12;
+  const height=Math.max(120,Math.min(360,Math.round(evalOptNum(n.a.height,X)||180))), stopKids=(n.k||[]).filter(c=>c.t==='Stop');
+  const markers=stopKids.map(s=>({title:evalOptStr(s.a.title,X)||'Stop',lat:evalOptNum(s.a.lat,X)??lat,lng:evalOptNum(s.a.lng,X)??lng,kind:s.a.kind||'waypoint'}));
+  if(!markers.length) markers.push({title,lat,lng,kind:'origin'});
+  const nativeSpec=JSON.stringify({title,center:{lat,lng},zoom,markers});
+  return `<figure class="gu-map" data-native-map="${esc(nativeSpec)}" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}"><figcaption><b>${renderLucideIconSvg('map-pin',{size:14})} ${esc(title)}</b></figcaption>${stopKids.map(c=>guR(c,X)).join('')}</figure>`;
+ },
+ Stop:(n,X)=>{
+  const title=evalOptStr(n.a.title,X), kind=n.a.kind||'waypoint', status=evalOptStr(n.a.status,X);
+  return `<div class="gu-stop" data-stop-kind="${esc(kind)}" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}">${renderLucideIconSvg(kind==='transit'?'train':'map-pin',{size:16})}<b>${esc(title)}</b>${status?`<span class="gu-badge">${esc(status)}</span>`:''}</div>`;
+ },
+ ActionCard:(n,X)=>{
+  const title=evalOptStr(n.a.title,X), sub=evalOptStr(n.a.sub,X), icon=evalOptStr(n.a.icon,X)||'sparkles', tone=n.a.tone||'plain', promptVal=evalOptStr(n.a.prompt,X), cta=evalOptStr(n.a.cta,X)||'继续';
+  let btnHtml='';
+  if(promptVal){ X.acts[n.key]={turn:promptVal,copy:null}; btnHtml=`<button type="button" class="gu-btn${n.a.primary?' primary':''}" data-act="gu-btn" data-k="${n.key}" data-mid="${X.mid}" data-session-id="${esc(X.identity.session_id||'')}" data-message-id="${esc(X.identity.message_id||'')}" data-block-id="${esc(X.identity.block_id||'')}" data-state-revision="${X.identity.state_revision||0}"${X.live||n.open?' disabled':''}>${esc(cta)}</button>`; }
+  return `<article class="gu-action-card" data-tone="${esc(tone)}" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}"><div class="gu-action-head">${renderLucideIconSvg(icon,{size:18})}<div><b>${esc(title)}</b>${sub?`<small>${esc(sub)}</small>`:''}</div></div>${guKids(n,X)}${btnHtml}</article>`;
+ },
+ ChoiceChips:(n,X)=>{
+  const opts=String(guV(n.a.options,X)).split('|').map(x=>x.trim()).filter(Boolean), cur=X.S[n.a.name], lbl=n.a.label?guV(n.a.label,X):'';
+  return `<div class="gu-chips-wrap" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}">${lbl?`<span>${esc(lbl)}</span>`:''}<div class="gu-chips" role="group">${opts.map(opt=>`<button type="button" class="gu-chip" data-act="gu-pick" ${guAttr(X,n)} data-v="${esc(opt)}" aria-pressed="${opt===cur}"${(X.live&&!X.controls[n.a.name]?.local_interactive)?' disabled':''}>${esc(opt)}</button>`).join('')}</div></div>`;
+ },
+ StepTracker:(n,X)=>{
+  const title=evalOptStr(n.a.title,X), steps=String(guV(n.a.steps,X)).split('|').map(x=>x.trim()).filter(Boolean), current=Math.max(0,Math.min(steps.length,Math.round(evalOptNum(n.a.current,X)??1)));
+  return `<div class="gu-steps" data-current="${current}" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}">${title?`<b>${esc(title)}</b>`:''}<ol>${steps.map((s,i)=>`<li data-state="${i+1<current?'done':i+1===current?'active':'pending'}"><span>${i+1}</span>${esc(s)}</li>`).join('')}</ol></div>`;
+ },
+};
 let fragmentStamp=0,stampChars=0;
 const fragmentStamps=new Map();
 export function clearRenderStamps(){fragmentStamps.clear();stampChars=0;}
@@ -260,7 +424,11 @@ export function* guPrepareRender(root,X){
 function guRenderNode(n,X){
  workCounts.render_nodes++;
  if(n.t==='#text'){ const s=n.v.trim(); return s?`<p class="gu-text">${esc(guI(s,X))}</p>`:'' }
- try{ return GU_R[n.t](n,X) }catch(e){ X.errs.add(`<${n.t}> 没画出来`); return `<div class="gu-err" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}">这一块没画出来</div>` } }
+ if(typeof GU_R[n.t]!=='function'){
+  X.errs.add(`<${n.t}> 没画出来`);
+  return `<div class="gu-err gu-err-isolated" role="status" data-isolated-error="true" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}">这一块没画出来</div>`;
+ }
+ try{ return GU_R[n.t](n,X) }catch(e){ X.errs.add(`<${n.t}> 没画出来`); return `<div class="gu-err gu-err-isolated" role="status" data-isolated-error="true" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}">这一块没画出来</div>` } }
 function guDoc(raw){ const cs=typeof document==='undefined'?{getPropertyValue:()=>''}:getComputedStyle(document.documentElement), vars=['--ink','--ink-2','--ink-3','--sheet','--mist','--mist-2','--line','--font'].map(v=>`${v}:${cs.getPropertyValue(v)}`).join(';');
  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:"><style>:root{${vars}}html,body{margin:0;background:transparent;color:var(--ink);font-family:var(--font)}</style><style>@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}</style></head><body>${raw}<script>new ResizeObserver(()=>parent.postMessage({gu:'h',h:document.documentElement.scrollHeight},'*')).observe(document.documentElement)<\/script></body></html>` }
 
@@ -283,7 +451,7 @@ export function* guPreparePlain(n,X){
 function guBuild(m){
  let built=m.ui.built;
  if(!built){
-  const parsed=m.ui.parsed||guParse(m.ui.src),D=[...parsed.D],root=guCheck(parsed.root,D,'k');guInit(root,m.ui.S);
+  const parsed=m.ui.parsed||guParse(m.ui.src),D=[...parsed.D],root=guCheck(parsed.root,D,'k',m.ui.catalog);guInit(root,m.ui.S);
   built=m.ui.built={root,D};
  }
  const X={mid:esc(m.id),identity:m,S:m.ui.S,scope:guScope(m.ui.S),errs:new Set(),acts:{},live:!m.ui.done,controls:m.ui.controls||{}};

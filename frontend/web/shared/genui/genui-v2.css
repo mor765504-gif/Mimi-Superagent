@@ -1,0 +1,73 @@
+/* Additive GenUI v2 Visual Tokens & Components (apps-sdk-ui aligned, zero baseline CSS mutation) */
+:root {
+  --gu-surface: var(--sheet, #ffffff);
+  --gu-surface-subtle: var(--mist, #f6f7f9);
+  --gu-border: var(--line, rgba(15, 23, 42, 0.1));
+  --gu-ink: var(--ink, #0f172a);
+  --gu-ink-muted: var(--ink-2, #475569);
+  --gu-accent: #2563eb;
+  --gu-ok: #059669;
+  --gu-warn: #d97706;
+  --gu-error: #e11d48;
+  --gu-radius: 14px;
+}
+
+/* Anti card-in-card flattening: nested cards collapse chrome cleanly */
+.gu-card .gu-card,
+.gu-card[data-nested="true"] {
+  border: 0;
+  border-top: 1px solid var(--gu-border);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding-inline: 0;
+}
+
+.gu-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  vertical-align: middle;
+}
+.gu-icon[data-tone="ok"] { color: var(--gu-ok); }
+.gu-icon[data-tone="warn"] { color: var(--gu-warn); }
+.gu-icon[data-tone="error"] { color: var(--gu-error); }
+.gu-icon[data-tone="accent"] { color: var(--gu-accent); }
+
+.gu-diagram,
+.gu-map,
+.gu-code,
+.gu-math,
+.gu-action-card,
+.gu-steps {
+  border: 1px solid var(--gu-border);
+  border-radius: var(--gu-radius);
+  background: var(--gu-surface);
+  padding: 12px 14px;
+}
+
+.gu-stop {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--gu-surface-subtle);
+}
+
+.gu-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.gu-err-isolated {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  background: rgba(225, 29, 72, 0.08);
+  color: var(--gu-error);
+}

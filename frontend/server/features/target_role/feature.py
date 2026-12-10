@@ -1,5 +1,6 @@
 """mount-v1 thin chat/seat adapter; domain authority remains Hermes/P1/Core."""
 import json
+import os
 import re
 import threading
 from copy import deepcopy
@@ -20,6 +21,21 @@ class ChatService:
         self.app=app
         self.locks=set()
         self.guard=threading.RLock()
+
+    def _uses_unified_harness_privacy_boundary(self):
+        cfg = self.config if isinstance(self.config, dict) else {}
+        if cfg.get('privacy_boundary') == 'harness':
+            return True
+        if str(cfg.get('harness_backend') or '').strip().lower() == 'unified':
+            return True
+        return os.environ.get('MIMI_HARNESS_BACKEND', '').strip().lower() == 'unified'
+
+    def _privacy_controller(self):
+        if self._uses_unified_harness_privacy_boundary():
+            return None
+        app = self.app
+        services = app.services if app is not None else {}
+        return services.get('privacy_controller')
 
     def identity(self,request):
         auth=request.auth

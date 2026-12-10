@@ -18,6 +18,49 @@ OFFICIAL_ENDPOINT = 'https://api.deepseek.com/v1'
 PROVIDER_KEYS = {'openrouter': 'OPENROUTER_API_KEY', 'openai': 'OPENAI_API_KEY',
                  'anthropic': 'ANTHROPIC_API_KEY', 'deepseek': 'DEEPSEEK_API_KEY',
                  'google': 'GEMINI_API_KEY'}
+VALID_HARNESS_BACKENDS = frozenset({'hermes', 'unified'})
+DEFAULT_HARNESS_BACKEND = 'hermes'
+
+
+def resolve_harness_backend(config=None, env=None):
+    """Resolve active runtime harness backend ('hermes' default until live verification completes)."""
+    env_map = os.environ if env is None else env
+    raw_env = str(env_map.get('MIMI_HARNESS_BACKEND') or '').strip().lower()
+    if raw_env:
+        if raw_env not in VALID_HARNESS_BACKENDS:
+            raise ValueError('unsupported_harness_backend:' + raw_env)
+        return raw_env
+    if isinstance(config, dict):
+        raw_cfg = str(config.get('harness_backend') or '').strip().lower()
+        if raw_cfg:
+            if raw_cfg not in VALID_HARNESS_BACKENDS:
+                raise ValueError('unsupported_harness_backend:' + raw_cfg)
+            return raw_cfg
+    return DEFAULT_HARNESS_BACKEND
+
+
+def normalize_model_roles_projection(raw_roles, *, fallback_provider=None, fallback_model=None):
+    """Normalize coordinator/auxiliary/worker model_roles mapping for unified harness & Hermes projection."""
+    roles = {}
+    source = raw_roles if isinstance(raw_roles, dict) else {}
+    for role_id in ('coordinator', 'auxiliary', 'worker'):
+        entry = source.get(role_id)
+        if isinstance(entry, dict) and entry.get('provider_id') and entry.get('model_id'):
+            roles[role_id] = {
+                'provider_id': str(entry['provider_id']).strip(),
+                'model_id': str(entry['model_id']).strip(),
+                **(
+                    {'reasoning_effort': str(entry['reasoning_effort']).strip().lower()}
+                    if entry.get('reasoning_effort')
+                    else {}
+                ),
+            }
+        elif role_id == 'coordinator' and fallback_provider and fallback_model:
+            roles[role_id] = {
+                'provider_id': str(fallback_provider).strip(),
+                'model_id': str(fallback_model).strip(),
+            }
+    return roles
 
 
 def route_policy(provider, model):
@@ -351,6 +394,15 @@ class Onboarding:
                 projection['mimi_provider_projection'] = dict(route=desired, env=fingerprints,
                                                               migration=policy.get('migration'),
                                                               pool_fingerprints=pool_fingerprints.get(name, []))
+                backend_mode = resolve_harness_backend(config)
+                if backend_mode != DEFAULT_HARNESS_BACKEND or 'harness_backend' in config:
+                    projection['mimi_provider_projection']['harness_backend'] = backend_mode
+                if isinstance(config.get('model_roles'), dict) and config['model_roles']:
+                    projection['model_roles'] = normalize_model_roles_projection(
+                        config['model_roles'],
+                        fallback_provider=config.get('provider'),
+                        fallback_model=config.get('model'),
+                    )
                 writes.extend([(env_path, env_before, env_text.encode()),
                                (path, prior, (json.dumps(projection, indent=2)+'\n').encode())])
             for path, before, after in writes:
