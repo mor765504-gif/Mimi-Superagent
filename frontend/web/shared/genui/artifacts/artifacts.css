@@ -1,0 +1,520 @@
+/* VNext16 W09 · GenUI Artifacts, GitHub Structured Cards & Static App Sandbox */
+
+.gu-art-card,
+.gu-gh-card,
+.gu-app-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 14px 16px;
+  border-radius: 20px;
+  background: var(--sheet);
+  color: var(--ink);
+  box-shadow: var(--hi), 0 0 0 1px var(--line), var(--shadow-1);
+  white-space: normal;
+  word-break: break-word;
+}
+
+.gu-art-card[data-artifact-verified="false"],
+.gu-gh-card[data-source-verified="false"],
+.gu-app-card.is-summary-only {
+  border-style: dashed;
+  border-width: 1px;
+  border-color: var(--line);
+}
+
+.gu-art-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.gu-art-kind,
+.gu-gh-kind-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 10px;
+  background: var(--mist);
+  color: var(--ink-2);
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .03em;
+  text-transform: uppercase;
+}
+
+.gu-art-kind[data-category="pdf"] {
+  background: rgba(240, 82, 74, .12);
+  color: var(--bad, #d64545);
+}
+
+.gu-art-kind[data-category="image"] {
+  background: rgba(42, 161, 114, .13);
+  color: var(--ok);
+}
+
+.gu-art-kind[data-category="code"],
+.gu-art-kind[data-category="json"],
+.gu-art-kind[data-category="html"] {
+  background: rgba(92, 124, 246, .13);
+  color: var(--gold-ink);
+}
+
+.gu-art-kind[data-category="app"] {
+  background: rgba(224, 138, 30, .14);
+  color: var(--busy);
+}
+
+.gu-art-title-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gu-art-name {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.gu-art-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.gu-art-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--mist);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.gu-art-chip-mono {
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+}
+
+.gu-gh-badges {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* Honest status badges: UNVERIFIED NEVER looks READY/ok */
+.gu-art-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--mist);
+  color: var(--ink-2);
+}
+
+.gu-art-badge[data-tone="ok"] {
+  background: rgba(42, 161, 114, .14);
+  color: var(--ok);
+}
+
+.gu-art-badge[data-tone="busy"] {
+  background: rgba(224, 138, 30, .15);
+  color: var(--busy);
+}
+
+.gu-art-badge[data-tone="bad"] {
+  background: rgba(240, 82, 74, .14);
+  color: var(--bad, #d64545);
+}
+
+.gu-art-badge[data-tone="unverified"] {
+  background: transparent;
+  border: 1px dashed var(--ink-3);
+  color: var(--ink-2);
+}
+
+.gu-art-summary {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.gu-art-note {
+  margin: 0;
+  padding: 8px 11px;
+  border-radius: 12px;
+  background: var(--mist);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.gu-art-note.gu-art-error {
+  background: rgba(240, 82, 74, .12);
+  border: 1px solid rgba(240, 82, 74, .28);
+  color: var(--bad, #d64545);
+  font-weight: 500;
+}
+
+.gu-art-card[data-artifact-status="missing"],
+.gu-art-card[data-artifact-status="integrity_failed"] {
+  box-shadow: var(--hi), 0 0 0 1px rgba(240, 82, 74, .38), var(--shadow-1);
+}
+
+/* ---------- Iterative Artifact Versions (P1) ---------- */
+
+.gu-art-versions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  background: var(--mist);
+}
+
+.gu-art-ver-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.gu-art-ver-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-2);
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background .15s var(--ease), color .15s var(--ease);
+}
+
+.gu-art-ver-pill:hover:not(:disabled) {
+  background: var(--mist-2);
+  color: var(--ink);
+}
+
+.gu-art-ver-pill.is-active {
+  background: var(--sheet);
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+.gu-art-ver-status {
+  margin-left: auto;
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+.gu-art-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.gu-art-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 13px;
+  border-radius: 999px;
+  background: var(--mist);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: background .15s var(--ease), color .15s var(--ease);
+}
+
+.gu-art-btn:hover:not(:disabled) {
+  background: var(--mist-2);
+}
+
+.gu-art-btn.is-active {
+  border-color: var(--steel);
+  color: var(--gold-ink);
+}
+
+.gu-art-btn.primary {
+  background: linear-gradient(180deg, var(--blue-1), var(--blue-2));
+  color: var(--on-accent);
+}
+
+:root[data-theme="dark"] .gu-art-btn.primary {
+  background: linear-gradient(180deg, #F4F5F8, #DADDE3);
+  color: #17191E;
+}
+
+.gu-art-btn.gu-art-btn-sm {
+  min-height: 24px;
+  padding: 0 9px;
+  font-size: 11.5px;
+}
+
+.gu-art-btn.gu-art-btn-ref {
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+
+.gu-art-btn:disabled {
+  opacity: .48;
+  cursor: not-allowed;
+}
+
+.gu-art-btn:focus-visible,
+.gu-gh-shot-btn:focus-visible {
+  outline: 2px solid var(--gold-ink);
+  outline-offset: 2px;
+}
+
+/* ---------- Inline Artifact Preview ---------- */
+
+.gu-art-preview {
+  min-width: 0;
+  max-width: 100%;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+
+.gu-art-pre {
+  margin: 0;
+  padding: 12px 14px;
+  max-height: 320px;
+  overflow: auto;
+  border-radius: 14px;
+  background: var(--mist);
+  color: var(--ink);
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.gu-art-media {
+  display: flex;
+  justify-content: center;
+  padding: 6px;
+  border-radius: 14px;
+  background: var(--mist);
+}
+
+.gu-art-img {
+  display: block;
+  max-width: 100%;
+  max-height: 360px;
+  object-fit: contain;
+  border-radius: 10px;
+}
+
+.gu-art-pdf-frame,
+.gu-art-html-frame {
+  display: block;
+  width: 100%;
+  height: 340px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--mist);
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.gu-art-unsupported {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--mist);
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.gu-art-unsupported p {
+  margin: 0;
+}
+
+/* ---------- GitHub Checks & Screenshot ---------- */
+
+.gu-gh-checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gu-gh-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 12px;
+  background: var(--mist);
+  font-size: 12.5px;
+  min-width: 0;
+}
+
+.gu-gh-check-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--rest);
+}
+
+.gu-gh-check-row[data-tone="ok"] .gu-gh-check-dot { background: var(--ok); }
+.gu-gh-check-row[data-tone="busy"] .gu-gh-check-dot { background: var(--busy); }
+.gu-gh-check-row[data-tone="bad"] .gu-gh-check-dot { background: var(--bad, #d64545); }
+
+.gu-gh-check-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.gu-gh-check-name a {
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.gu-gh-check-name a:hover {
+  text-decoration: underline;
+}
+
+.gu-gh-shot {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gu-gh-shot-btn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--mist);
+  box-shadow: 0 0 0 1px var(--line);
+  cursor: zoom-in;
+}
+
+.gu-gh-shot-btn img {
+  display: block;
+  width: 100%;
+  max-height: 280px;
+  object-fit: cover;
+}
+
+.gu-gh-shot figcaption {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.gu-gh-shot-fallback {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px dashed var(--line);
+  background: var(--mist);
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+/* ---------- App Sandbox Stage ---------- */
+
+.gu-app-stage {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.gu-art-app-frame {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+@media (max-width: 520px) {
+  .gu-art-card,
+  .gu-gh-card,
+  .gu-app-card {
+    padding: 12px;
+    border-radius: 16px;
+  }
+
+  .gu-art-head {
+    flex-wrap: wrap;
+  }
+
+  .gu-gh-badges {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .gu-art-actions {
+    gap: 6px;
+  }
+
+  .gu-art-btn {
+    flex: 1 1 auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gu-art-btn,
+  .gu-art-ver-pill {
+    transition: none;
+  }
+}

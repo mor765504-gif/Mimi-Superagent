@@ -1,63 +1,435 @@
-/* Additive GenUI v2 Visual Tokens & Components (apps-sdk-ui aligned, zero baseline CSS mutation) */
-:root {
-  --gu-surface: var(--sheet, #ffffff);
-  --gu-surface-subtle: var(--mist, #f6f7f9);
-  --gu-border: var(--line, rgba(15, 23, 42, 0.1));
-  --gu-ink: var(--ink, #0f172a);
-  --gu-ink-muted: var(--ink-2, #475569);
-  --gu-accent: #2563eb;
-  --gu-ok: #059669;
-  --gu-warn: #d97706;
-  --gu-error: #e11d48;
-  --gu-radius: 14px;
-}
+/* Additive GenUI v2 Component Styles
+ * Strictly inherits Mimi Design System tokens (--sheet, --mist, --line, --ink, --accent,
+ * --primary-solid, --ok, --busy, --bad) and frozen Variant A rules (20px/16px containers,
+ * content-first flattening inside .gu-card, zero standalone token layer).
+ */
 
-/* Anti card-in-card flattening: nested cards collapse chrome cleanly */
-.gu-card .gu-card,
-.gu-card[data-nested="true"] {
-  border: 0;
-  border-top: 1px solid var(--gu-border);
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  padding-inline: 0;
-}
-
-.gu-icon {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  vertical-align: middle;
-}
-.gu-icon[data-tone="ok"] { color: var(--gu-ok); }
-.gu-icon[data-tone="warn"] { color: var(--gu-warn); }
-.gu-icon[data-tone="error"] { color: var(--gu-error); }
-.gu-icon[data-tone="accent"] { color: var(--gu-accent); }
-
+/* Top-level standalone blocks follow ChatGPT @openai/apps-sdk-ui neutral surface tokens */
 .gu-diagram,
 .gu-map,
 .gu-code,
 .gu-math,
 .gu-action-card,
 .gu-steps {
-  border: 1px solid var(--gu-border);
-  border-radius: var(--gu-radius);
-  background: var(--gu-surface);
-  padding: 12px 14px;
+  border-radius: 16px;
+  padding: 14px 16px;
+  background: var(--sheet);
+  border: 1px solid var(--line);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+  color: var(--ink);
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.gu-map {
+  padding: 0;
+  overflow: hidden;
+  gap: 0;
+}
+
+.gu-map > figcaption {
+  padding: 11px 14px 9px;
+}
+
+.gu-map > svg {
+  padding: 0 12px 12px;
+  box-sizing: border-box;
+}
+
+:root[data-theme="dark"] .gu-diagram,
+:root[data-theme="dark"] .gu-map,
+:root[data-theme="dark"] .gu-code,
+:root[data-theme="dark"] .gu-math,
+:root[data-theme="dark"] .gu-action-card,
+:root[data-theme="dark"] .gu-steps {
+  background: #171719;
+  border-color: rgba(255, 255, 255, 0.10);
+  box-shadow: none;
+}
+
+/* Anti card-in-card flattening: any nested Card or v2 block inside .gu-card collapses outer chrome */
+.gu-card .gu-card,
+.gu-card[data-nested="true"],
+.gu-card :is(.gu-steps, .gu-action-card, .gu-diagram, .gu-map, .gu-code, .gu-math) {
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 12px 0 0;
+}
+
+.gu-card .gu-map > figcaption,
+.gu-card .gu-map > svg {
+  padding: 0;
+}
+
+.gu-card .gu-map {
+  gap: 8px;
+}
+
+.gu-card > .gu-card:first-child,
+.gu-card > header + :is(.gu-card, .gu-steps, .gu-action-card, .gu-diagram, .gu-map, .gu-code, .gu-math) {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.gu-map-stops {
+  border-top: 1px solid var(--line);
+  background: var(--sheet);
+  padding: 10px 14px;
+}
+
+:root[data-theme="dark"] .gu-map-stops {
+  background: #171719;
 }
 
 .gu-stop {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--gu-surface-subtle);
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 
+.gu-stop-ico {
+  flex: none;
+  margin-top: 2px;
+  color: var(--ink-2);
+}
+
+.gu-stop-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-top: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--ink);
+  box-shadow: none;
+}
+
+.gu-stop-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.gu-stop-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.gu-stop-head b,
+.gu-stop-body b {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  letter-spacing: -0.008em;
+  color: var(--ink);
+}
+
+.gu-stop-head time {
+  font-size: 10.5px;
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.gu-stop-body small,
+.gu-stop-body p {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
+
+.gu-card .gu-stop {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 2px 0;
+}
+
+/* Icon */
+.gu-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  vertical-align: middle;
+  color: var(--ink-2);
+}
+.gu-icon[data-tone="ok"] { color: var(--ok); }
+.gu-icon[data-tone="warn"] { color: var(--busy); }
+.gu-icon[data-tone="error"] { color: var(--bad); }
+.gu-icon[data-tone="accent"] { color: var(--ink); }
+
+/* StepTracker — restrained monochrome steps matching ChatGPT */
+.gu-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.gu-steps > b {
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: -0.008em;
+  line-height: 1.4;
+  color: var(--ink);
+}
+.gu-steps > ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.gu-steps > ol > li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+.gu-steps > ol > li > span {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  font-size: 10px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--ink-3);
+}
+.gu-steps > ol > li[data-state="done"] {
+  color: var(--ink-2);
+}
+.gu-steps > ol > li[data-state="done"] > span {
+  background: var(--mist);
+  border-color: var(--line);
+  color: var(--ink-2);
+}
+.gu-steps > ol > li[data-state="active"] {
+  color: var(--ink);
+  font-weight: 500;
+}
+.gu-steps > ol > li[data-state="active"] > span {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--sheet);
+  font-weight: 600;
+}
+
+/* ActionCard — ChatGPT monochrome CTA pill */
+.gu-action-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.gu-action-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+.gu-action-head > svg {
+  flex: none;
+  color: var(--ink-3);
+}
+.gu-action-card[data-tone="ok"] .gu-action-head > svg { color: var(--ok); }
+.gu-action-card[data-tone="warn"] .gu-action-head > svg { color: var(--busy); }
+.gu-action-head > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.gu-action-head b {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: -0.008em;
+  line-height: 1.35;
+  color: var(--ink);
+}
+.gu-action-head small {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
+.gu-action-card > .gu-btn {
+  flex: none;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 400;
+  letter-spacing: -0.005em;
+}
+.gu-action-card > .gu-btn.primary {
+  background: var(--ink);
+  color: var(--sheet);
+  border: 0;
+  box-shadow: none;
+}
+.gu-action-card > .gu-btn.primary:hover {
+  opacity: 0.88;
+}
+
+/* ChoiceChips (inherits base .gu-seg button pill rhythm) */
+.gu-chips-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.gu-chips-wrap > span {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
 .gu-chips {
   display: flex;
   flex-wrap: wrap;
+  gap: 6px;
+}
+.gu-chip {
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--mist);
+  color: var(--ink);
+  font-size: 14px;
+  cursor: pointer;
+  transition: background 0.15s var(--ease, ease), color 0.15s var(--ease, ease);
+}
+.gu-chip:hover:not(:disabled) {
+  background: var(--mist-2);
+}
+.gu-chip[aria-pressed="true"] {
+  background: var(--primary-solid, var(--solid));
+  color: var(--on-primary-solid, var(--on-solid));
+  font-weight: 600;
+}
+
+/* Code & Math */
+.gu-code {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.gu-code > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.gu-code > header > b {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.gu-code > header .gu-code-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.gu-code pre {
+  margin: 0;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--sheet);
+  border: 1px solid var(--line);
+  overflow-x: auto;
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+.gu-math {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.gu-math[data-display="block"] {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+}
+.gu-math small {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.gu-math-src {
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+  font-size: 12px;
+  color: var(--ink);
+}
+
+/* Diagram & Map / Stop */
+.gu-diagram,
+.gu-map {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.gu-diagram > svg,
+.gu-map > svg {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  shape-rendering: geometricPrecision;
+}
+.gu-diagram figcaption .gu-lucide,
+.gu-map figcaption .gu-lucide,
+.gu-svg figcaption .gu-lucide {
+  flex: none;
+  color: var(--ink-3);
+}
+.gu-diagram figcaption b,
+.gu-map figcaption b,
+.gu-svg figcaption b {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: -0.008em;
+  line-height: 1.35;
+  color: var(--ink);
+}
+.gu-map-stops {
+  display: flex;
+  flex-direction: column;
   gap: 8px;
 }
 
@@ -68,6 +440,13 @@
   padding: 4px 10px;
   border-radius: 8px;
   font-size: 12px;
-  background: rgba(225, 29, 72, 0.08);
-  color: var(--gu-error);
+  background: var(--bad-soft, rgba(215, 56, 78, 0.11));
+  color: var(--bad, #D7384E);
+}
+
+@media (max-width: 760px) {
+  .gu-action-card > .gu-btn,
+  .gu-chip {
+    min-height: 44px;
+  }
 }

@@ -32,15 +32,15 @@
 | 来源文件（固定 SHA） | 符号与复用范围 | 来源限制 |
 |---|---|---|
 | [docs/ui/workshop-panel.html](https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html) | `todayHTML / mimiPanel / renderPanel / panel / panel-close / sub-back`；保留现有布局、样式、丸子与交互入口；样例对象不是领域状态权威。 | UI 固定源 |
-| [core/assisthub_core/tools/brief.py](https://github.com/mor765504-gif/Mimi-Superagent) | `tasks_section / waiting_section / schedule_section`；get_brief 聚合：schedule、tasks、waiting、actions、system、ai_cost、revision、notification | main |
-| [core/assisthub_core/tools/registry.py](https://github.com/mor765504-gif/Mimi-Superagent) | `get_brief / _dispatch_get_brief`；Core 工具 get_brief | main |
-| [deploy/hermes/cron/morning-brief.md](https://github.com/mor765504-gif/Mimi-Superagent) | `morning brief instructions`；现有早报 cron prompt；main 指定 07:45 | main |
-| [deploy/hermes/cron/morning-brief.md](https://github.com/mor765504-gif/Mimi-Superagent) | `morning brief instructions`；删除退休源读取的 prompt 修复 | PR 374；open，未合入 main |
-| [core/assisthub_core/events.py](https://github.com/mor765504-gif/Mimi-Superagent) | `record_event / confirm_event / cancel_event`；Core canonical event commands | main |
-| [core/assisthub_core/day_plans.py](https://github.com/mor765504-gif/Mimi-Superagent) | `grouped / move_day_plan / unfinished`；日期与分钟预算计划；不能伪装成固定钟点事件 | main |
-| [core/assisthub_core/tools/registry.py](https://github.com/mor765504-gif/Mimi-Superagent) | `get_schedule / plan_schedule / move_day_plan`；Core schedule 查询与规划工具 | main |
-| [adapters/gcal_projection/google.py](https://github.com/mor765504-gif/Mimi-Superagent) | `CalendarClient.update / CalendarClient.delete / GoogleApi / GooglePreconditionFailed`；日历客户端写入与 If-Match etag / HTTP 412 保护 | main |
-| [adapters/gcal_projection/projection.py](https://github.com/mor765504-gif/Mimi-Superagent) | `desired_events / reconcile / readback_ok`；现有计划到日历的差量投影、身份绑定和写后读回 | Core 固定 main 来源 |
+| [core/assisthub_core/tools/brief.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/tools/brief.py) | `tasks_section / waiting_section / schedule_section`；get_brief 聚合：schedule、tasks、waiting、actions、system、ai_cost、revision、notification | main |
+| [core/assisthub_core/tools/registry.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/tools/registry.py) | `get_brief / _dispatch_get_brief`；Core 工具 get_brief | main |
+| [deploy/hermes/cron/morning-brief.md](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/deploy/hermes/cron/morning-brief.md) | `morning brief instructions`；现有早报 cron prompt；main 指定 07:45 | main |
+| [deploy/hermes/cron/morning-brief.md](https://github.com/mor765504-gif/assisthub/blob/b3cf0b6f4968a3965933b536a1b36d4b7fe37c36/deploy/hermes/cron/morning-brief.md) | `morning brief instructions`；删除退休源读取的 prompt 修复 | PR 374；open，未合入 main |
+| [core/assisthub_core/events.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/events.py) | `record_event / confirm_event / cancel_event`；Core canonical event commands | main |
+| [core/assisthub_core/day_plans.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/day_plans.py) | `grouped / move_day_plan / unfinished`；日期与分钟预算计划；不能伪装成固定钟点事件 | main |
+| [core/assisthub_core/tools/registry.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/tools/registry.py) | `get_schedule / plan_schedule / move_day_plan`；Core schedule 查询与规划工具 | main |
+| [adapters/gcal_projection/google.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/adapters/gcal_projection/google.py) | `CalendarClient.update / CalendarClient.delete / GoogleApi / GooglePreconditionFailed`；日历客户端写入与 If-Match etag / HTTP 412 保护 | main |
+| [adapters/gcal_projection/projection.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/adapters/gcal_projection/projection.py) | `desired_events / reconcile / readback_ok`；现有计划到日历的差量投影、身份绑定和写后读回 | Core 固定 main 来源 |
 
 ## 4. 写集与唯一所有者
 

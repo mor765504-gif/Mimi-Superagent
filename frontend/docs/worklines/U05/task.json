@@ -36,42 +36,42 @@
   "existing_gap": "需绑定宿主 owner/scope 并替换 splice，跨会话下一轮删除可见性的完整修复仍依赖 PR361/368。",
   "backend_evidence": [
     {
-      "repo": "mor765504-gif/Mimi-Superagent",
+      "repo": "mor765504-gif/assisthub",
       "path": "core/assisthub_core/context.py",
       "symbol": "get_context / upsert_context / withdraw_context / get_memory_snapshot",
       "api": "Core context authority；expected_version / expected_scope_revision",
       "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
-      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/context.py",
       "branch": "main",
       "note": ""
     },
     {
-      "repo": "mor765504-gif/Mimi-Superagent",
+      "repo": "mor765504-gif/assisthub",
       "path": "core/assisthub_core/memory_service.py",
       "symbol": "MemoryService.call / call_bound / bound_port",
       "api": "可信分派和校验，调用 context.get_memory_snapshot；owner/scope 与 scope_revision 绑定。",
       "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
-      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/memory_service.py",
       "branch": "main",
       "note": ""
     },
     {
-      "repo": "mor765504-gif/Mimi-Superagent",
+      "repo": "mor765504-gif/assisthub",
       "path": "deploy/hermes/plugins/mimi_memory/provider.py",
       "symbol": "MimiMemoryProvider.handle_tool_call / system_prompt_block（分派 recall/remember/forget 工具）",
       "api": "Hermes memory provider",
       "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
-      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/deploy/hermes/plugins/mimi_memory/provider.py",
       "branch": "main",
       "note": ""
     },
     {
-      "repo": "mor765504-gif/Mimi-Superagent",
+      "repo": "mor765504-gif/assisthub",
       "path": "deploy/hermes/plugins/mimi_memory/provider.py",
       "symbol": "MimiMemoryProvider",
       "api": "下一轮缓存 revision 刷新修复，依赖 PR361",
       "ref": "7d00409af372d72d84f847e8b65a3c150202171c",
-      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/7d00409af372d72d84f847e8b65a3c150202171c/deploy/hermes/plugins/mimi_memory/provider.py",
       "branch": "PR 368；open，未合入 main",
       "note": ""
     }
@@ -86,7 +86,7 @@
   "lab_adapter_scope": "server/features仅写浏览器到既有/同线新增后端的适配、身份绑定和状态投影；不在lab成为新的领域状态权威。",
   "backend_reuse_rule": "backend_evidence中“不是/不等于”条目是排除误配的邻近证据，不能当成可直接复用实现；生产复用只取其实际存在的子能力。",
   "same_line_backend_work": {
-    "repo": "mor765504-gif/Mimi-Superagent",
+    "repo": "mor765504-gif/assisthub",
     "proposed_paths": [
       "deploy/hermes/plugins/mimi_memory/provider.py",
       "core/assisthub_core/context.py"

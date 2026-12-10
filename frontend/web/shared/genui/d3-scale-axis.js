@@ -3,22 +3,22 @@
 // tickStep (E10 / E5 / E2) follows d3-array (ISC License, Copyright (c) 2010-2023 Mike Bostock).
 
 export const MIMI_CHART_PALETTE = Object.freeze([
-  '#2563EB', // Cobalt Blue
+  '#5C7CF6', // Mist Blue
   '#0D9488', // Teal
   '#D97706', // Amber
-  '#7C3AED', // Violet
-  '#E11D48', // Rose
-  '#059669', // Emerald
+  '#72246C', // Quiet Violet
+  '#D7384E', // Red
+  '#1F9D5C', // Emerald
   '#EA580C', // Orange
   '#4F46E5', // Indigo
 ]);
 
 export const MIMI_TONE_COLORS = Object.freeze({
-  plain: '#2563EB',
-  accent: '#4F46E5',
-  ok: '#059669',
-  warn: '#D97706',
-  error: '#E11D48',
+  plain: 'var(--accent, #5C7CF6)',
+  accent: 'var(--primary-solid, var(--accent, #5C7CF6))',
+  ok: 'var(--ok, #1F9D5C)',
+  warn: 'var(--busy, #D97706)',
+  error: 'var(--bad, #D7384E)',
 });
 
 const E10 = Math.sqrt(50);

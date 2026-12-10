@@ -35,7 +35,7 @@ BINDINGS = {'mail-reader': GRANT,
 def message(text='Reflection essay is due 15 October 2026.', mid='m'):
     return {'id': mid, 'threadId': 't', 'internalDate': str(int(NOW.timestamp()*1000)),
             'labelIds': ['INBOX'], 'payload': {'mimeType': 'text/plain',
-            'headers': [{'name': 'From', 'value': 'Synthetic Lecturer <teacher@example.edu>'},
+            'headers': [{'name': 'From', 'value': 'Synthetic Lecturer <teacher@monash.edu>'},
                         {'name': 'Subject', 'value': 'Reflection essay'}],
             'body': {'data': base64.urlsafe_b64encode(text.encode()).decode().rstrip('=')}}}
 

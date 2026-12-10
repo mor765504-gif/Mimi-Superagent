@@ -32,8 +32,8 @@
 | 来源文件（固定 SHA） | 符号与复用范围 | 来源限制 |
 |---|---|---|
 | [docs/ui/workshop-panel.html](https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html) | `crew / renderList / renderPanel / go / create-group / drop-group / manage-members / member`；保留现有布局、样式、丸子与交互入口；样例对象不是领域状态权威。 | UI 固定源 |
-| [deploy/hermes/plugins/wecom_chat_guard/__init__.py](https://github.com/mor765504-gif/Mimi-Superagent) | `pre_tool_call`；可信 dm/group 会话上下文与 public_tools 群权限守卫 | main；群权限保护已实现；不提供 UI 自建群成员 CRUD。 |
-| [deploy/hermes/wecom-office/README.md](https://github.com/mor765504-gif/Mimi-Superagent) | `office profile isolation`；企微 office profile 的会话、记忆与工具隔离约定 | main |
+| [deploy/hermes/plugins/wecom_chat_guard/__init__.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/deploy/hermes/plugins/wecom_chat_guard/__init__.py) | `pre_tool_call`；可信 dm/group 会话上下文与 public_tools 群权限守卫 | main；群权限保护已实现；不提供 UI 自建群成员 CRUD。 |
+| [deploy/hermes/wecom-office/README.md](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/deploy/hermes/wecom-office/README.md) | `office profile isolation`；企微 office profile 的会话、记忆与工具隔离约定 | main |
 | [gateway/platforms/api_server.py](https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/platforms/api_server.py#L2884) | `_handle_create_session / _handle_patch_session / _handle_delete_session / _handle_fork_session`；POST /api/sessions；PATCH/DELETE /api/sessions/{session_id}；POST /api/sessions/{session_id}/fork | 上游固定版本 |
 
 ## 4. 写集与唯一所有者

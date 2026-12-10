@@ -88,7 +88,7 @@ def build_genui_arm_instruction(arm: GenUIArm, renderer: RendererCapabilities) -
         # Visual-first structured output
         return (
             "- GenUI (Arm C — Visual-First): Prefer structured ```mimi-ui components "
-            "(<Card>, <Metric>, <Chart>, <Table>, <Icon>, <Diagram>) whenever presenting data, comparisons, "
+            "(<Card>, <Stat>, <Chart>, <Table>, <Icon>, <Diagram>) whenever presenting data, comparisons, "
             "processes, or multi-step plans; keep prose minimal."
         )
     if arm == "D":

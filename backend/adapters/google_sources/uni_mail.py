@@ -1,6 +1,6 @@
 """University mail -> schedule items, with a model reading the body.
 
-Only mail from university senders is read in full (University addresses and the teaching
+Only mail from university senders is read in full (Monash addresses and the teaching
 platforms that send on its behalf). The model returns dated items; this module checks
 every one of them and drops what it cannot trust: a time without an offset, a deadline
 without a date, an item with nothing quoted from the mail to back it.
@@ -25,14 +25,14 @@ from datetime import date, datetime, timedelta
 from assisthub_core import contracts
 from .llm import ModelError
 
-UNI_SENDER_SUFFIXES = ("example.edu", "edstem.org", "echo360.org", "echo360.net.au", "turnitin.com",
+UNI_SENDER_SUFFIXES = ("monash.edu", "edstem.org", "echo360.org", "echo360.net.au", "turnitin.com",
                        "gradescope.com", "instructure.com")
 BODY_CHARS = 6000
 KINDS = ("deadline", "event", "change", "cancellation")
 FOR_USER = ("yes", "no", "unsure")
 MAX_ITEMS = 10
 
-SYSTEM = """You read one university email for a University University Malaysia student and list every
+SYSTEM = """You read one university email for a Monash University Malaysia student and list every
 dated thing in it that belongs in the student's schedule. Reply with a JSON object:
 {"items": [{"kind": "deadline|event|change|cancellation", "title": str, "course": str|null,
   "due_at": str|null, "starts_at": str|null, "ends_at": str|null, "location": str|null,
@@ -44,9 +44,9 @@ Rules:
 - cancellation: something that will no longer happen; give the time it was at.
 - Every time is ISO-8601 WITH an offset. Times without a zone from Malaysian senders are
   Malaysia time (+08:00); a MUM course announcement counts as Malaysian even when the
-  platform's Date header uses an Australian offset. For an Australian University unit, a time
+  platform's Date header uses an Australian offset. For an Australian Monash unit, a time
   without a zone is Melbourne time (Australia/Melbourne, including daylight saving on the
-  event date) and for_user is "unsure". Do not infer campus from @example.edu alone. Resolve
+  event date) and for_user is "unsure". Do not infer campus from @monash.edu alone. Resolve
   relative dates ("this Friday", "next week") from the email's received date. If there is no day, or
   you would be guessing, leave the item out.
 - course: the unit code (e.g. MGW3681) when the mail names one.
@@ -55,7 +55,7 @@ Rules:
 - Events held at an Australian campus (Clayton, Caulfield, Parkville, Peninsula), or
   addressed to Australian-campus cohorts, are for_user: "no". Apply this per item, not
   to an entire email just because a signature includes a campus address.
-- Other mail from University Australia senders that also gives MYT times, or whose audience
+- Other mail from Monash Australia senders that also gives MYT times, or whose audience
   is ambiguous, is for_user: "unsure". A MYT time alone does not establish eligibility.
 - Narrow exception: a mandatory online exchange session addressed to all exchange students,
   matching the student's exchange context, giving a MYT time and having no Australian-campus
@@ -199,8 +199,8 @@ def clean_items(raw, text=None, received_at=None):
 def prompt(meta, text, my_classes, context=None):
     classes = "; ".join(my_classes) if my_classes else "unknown"
     summaries = "; ".join(" ".join(str(summary).split()) for summary in (context or []) if summary)[:600]
-    return ("Student: University University Malaysia (Sunway campus), time zone +08:00\n"
-            "exchange: Semester (Partner) Exchange Sem 1 2027 via University Abroad Malaysia\n"
+    return ("Student: Monash University Malaysia (Sunway campus), time zone +08:00\n"
+            "exchange: Semester (Partner) Exchange Sem 1 2027 via Monash Abroad Malaysia\n"
             "Student's classes: %s\n%sReceived: %s\nFrom: %s\nSubject: %s\n\n%s"
             % (classes, ("Current context: " + summaries + "\n") if summaries else "",
                meta["received_at"], meta["from"], meta["subject"], text))

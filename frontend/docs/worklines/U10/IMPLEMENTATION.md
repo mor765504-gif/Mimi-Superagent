@@ -28,10 +28,10 @@
 | 固定源文件 | 现存符号/入口 | 版本边界 |
 |---|---|---|
 | [research-agent-v2/docs/ui/workshop-panel.html](https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html) | `startRec / stopRec / renderAttach`；动作 `mic / stop-rec` | UI 固定源；演示行为须替换真实接线 |
-| [assisthub/adapters/multimodal/asr.py](https://github.com/mor765504-gif/Mimi-Superagent) | `transcribe_audio / resume_transcription` | main |
-| [assisthub/adapters/multimodal/jobs.py](https://github.com/mor765504-gif/Mimi-Superagent) | `JobRunner` | main |
-| [assisthub/adapters/multimodal/job_store.py](https://github.com/mor765504-gif/Mimi-Superagent) | `ProcessingJobStore` | main |
-| [assisthub/adapters/multimodal/mcp_server.py](https://github.com/mor765504-gif/Mimi-Superagent) | `call_tool` | main |
+| [assisthub/adapters/multimodal/asr.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/adapters/multimodal/asr.py) | `transcribe_audio / resume_transcription` | main |
+| [assisthub/adapters/multimodal/jobs.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/adapters/multimodal/jobs.py) | `JobRunner` | main |
+| [assisthub/adapters/multimodal/job_store.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/adapters/multimodal/job_store.py) | `ProcessingJobStore` | main |
+| [assisthub/adapters/multimodal/mcp_server.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/adapters/multimodal/mcp_server.py) | `call_tool` | main |
 
 - 原型 stopRec 直接写入固定文本，不能用它证明任何音频已转写。
 - 固定源仅支持原始 wav/mp3/flac/ogg；m4a/aac/webm 与派生轨道的授权/格式缺口须按真实输入处理。

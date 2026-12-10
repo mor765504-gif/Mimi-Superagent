@@ -28,11 +28,11 @@
 | 固定源文件 | 现存符号/入口 | 版本边界 |
 |---|---|---|
 | [research-agent-v2/docs/ui/workshop-panel.html](https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html) | `renderThread / mimiPanel`；动作 `share / mark-read` | UI 固定源；演示行为须替换真实接线 |
-| [assisthub/adapters/notify/factory.py](https://github.com/mor765504-gif/Mimi-Superagent) | `get_notifier` | main |
-| [assisthub/adapters/notify/outbox.py](https://github.com/mor765504-gif/Mimi-Superagent) | `WecomOutboxNotifier` | main |
-| [assisthub/deploy/hermes/plugins/wecom_outbox/consumer.py](https://github.com/mor765504-gif/Mimi-Superagent) | `OutboxConsumer` | main |
-| [assisthub/adapters/notify/receipts.py](https://github.com/mor765504-gif/Mimi-Superagent) | `read_receipt` | main |
-| [assisthub/adapters/notify/receipts.py](https://github.com/mor765504-gif/Mimi-Superagent) | `successful_receipt` | PR 369；open，未合入 main |
+| [assisthub/adapters/notify/factory.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/adapters/notify/factory.py) | `get_notifier` | main |
+| [assisthub/adapters/notify/outbox.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/adapters/notify/outbox.py) | `WecomOutboxNotifier` | main |
+| [assisthub/deploy/hermes/plugins/wecom_outbox/consumer.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/deploy/hermes/plugins/wecom_outbox/consumer.py) | `OutboxConsumer` | main |
+| [assisthub/adapters/notify/receipts.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/adapters/notify/receipts.py) | `read_receipt` | main |
+| [assisthub/adapters/notify/receipts.py](https://github.com/mor765504-gif/assisthub/blob/dbb2856a91266847e2d4f10c726ed036f702a28b/adapters/notify/receipts.py) | `successful_receipt` | PR 369；open，未合入 main |
 
 - get_notifier/WecomOutboxNotifier 提供已有队列接口，不提供已完整接通的浏览器通知中心。
 - PR369 固定源增加 successful_receipt 的 remote_receipt_id 与 dedupe alias 校验；设计快照中不属于 main。

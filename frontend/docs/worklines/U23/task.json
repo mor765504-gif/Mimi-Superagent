@@ -42,32 +42,32 @@
   "existing_gap": "已检索范围未定位稳定 goal_id、步骤持久化和执行进度回写，不能用 persona、enrollment 或 task 冒充用户目标。",
   "backend_evidence": [
     {
-      "repo": "mor765504-gif/Mimi-Superagent",
+      "repo": "mor765504-gif/assisthub",
       "path": "deploy/hermes/plugins/mimi_tavern/planner.py",
       "symbol": "PlannerDecision.interaction_goal",
       "api": "人格场景 interaction_goal 字段；不是用户目标 CRUD",
       "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
-      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/deploy/hermes/plugins/mimi_tavern/planner.py",
       "branch": "main",
       "note": ""
     },
     {
-      "repo": "mor765504-gif/Mimi-Superagent",
+      "repo": "mor765504-gif/assisthub",
       "path": "core/assisthub_core/learning/service.py",
       "symbol": "LearningService enrollment goal",
       "api": "学习材料 enrollment 的 goal 文本；不是 GOALS aggregate",
       "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
-      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/learning/service.py",
       "branch": "main",
       "note": ""
     },
     {
-      "repo": "mor765504-gif/Mimi-Superagent",
+      "repo": "mor765504-gif/assisthub",
       "path": "core/assisthub_core/tasks.py",
       "symbol": "task commands",
       "api": "任务命令；不等于多步骤目标持久层",
       "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
-      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/tasks.py",
       "branch": "main",
       "note": ""
     }
@@ -103,7 +103,7 @@
   "lab_adapter_scope": "server/features仅写浏览器到既有/同线新增后端的适配、身份绑定和状态投影；不在lab成为新的领域状态权威。",
   "backend_reuse_rule": "backend_evidence中“不是/不等于”条目是排除误配的邻近证据，不能当成可直接复用实现；生产复用只取其实际存在的子能力。",
   "same_line_backend_work": {
-    "repo": "mor765504-gif/Mimi-Superagent",
+    "repo": "mor765504-gif/assisthub",
     "proposed_paths": [
       "core/assisthub_core/goals.py（拟新增）",
       "core/assisthub_core/schema_v*.sql（拟新增，版本由I0分配；I0更新store.py:MIGRATIONS与contracts.py:SCHEMA_VERSION）"

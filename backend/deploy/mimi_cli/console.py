@@ -16,6 +16,7 @@ _MAX_DISPLAY = 24000
 _HELP = """命令 / Commands
   list                       查看当前 Core 授权的工具
   status                     检查当前 Core 连接和授权
+  nodes                      查看节点/环境注册、心跳与租约状态
   catalog                    查看源码登记的工具（不代表可用）
   call <name>                 调用已授权工具，不传参数
   call <name> {JSON}          使用 JSON 对象传参
@@ -24,7 +25,7 @@ _HELP = """命令 / Commands
   exit                       退出窗口
 
 此窗口只连接已运行的 Mimi Core；不会启动模型、联网登录或开放新权限。
-如需完整机器 JSON，请使用 mimi backend list/call。
+如需完整机器 JSON，请使用 mimi backend list/call/nodes。
 """
 
 
@@ -63,6 +64,16 @@ def _render_response(code, data, *, output):
         for name in reviewed:
             output.write('  ' + name + '\n')
         output.write(f'仍未提供 CLI 入口的宿主领域：{len(data.get("host_only", []))} 项\n')
+    elif 'nodes' in data and isinstance(data.get('nodes'), dict):
+        nodes = data['nodes']
+        leases = data.get('leases') if isinstance(data.get('leases'), dict) else {}
+        active_leases = sum(1 for item in leases.values() if isinstance(item, dict) and item.get('state') == 'active')
+        output.write(f'当前节点登记：{len(nodes)} 个 · 活跃租约：{active_leases} 个\n')
+        for nid, node in sorted(nodes.items()):
+            envs = node.get('environments') if isinstance(node.get('environments'), dict) else {}
+            output.write(f"  {nid} ({node.get('status', 'unknown')}, {node.get('transport', 'unknown')}) · envs={len(envs)}\n")
+        if not nodes:
+            output.write('  （当前未登记任何节点）\n')
     elif 'response' in data:
         output.write(f'[已返回] {data.get("operation", "Core 工具")}\n')
         _display_json(data['response'], output=output)
@@ -134,11 +145,11 @@ def run(state_root, *, input_stream=None, output=None, client_factory=None,
         if command in ('help', '?'):
             output.write(_HELP)
             continue
-        if command in ('list', 'status', 'catalog'):
+        if command in ('list', 'status', 'catalog', 'nodes'):
             if tail.strip():
                 output.write('[拒绝] unexpected_arguments\n')
                 continue
-            args = ['catalog'] if command == 'catalog' else ['list', '--state-root', str(state_root)]
+            args = ['catalog'] if command == 'catalog' else [command if command == 'nodes' else 'list', '--state-root', str(state_root)]
             code, data = _invoke(args, client_factory=client_factory)
             if command == 'status' and code == 0:
                 output.write('[可用] Core 已响应，当前授权可查询。\n')

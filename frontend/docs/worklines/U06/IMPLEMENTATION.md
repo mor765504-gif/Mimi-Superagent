@@ -32,10 +32,10 @@
 | 来源文件（固定 SHA） | 符号与复用范围 | 来源限制 |
 |---|---|---|
 | [docs/ui/workshop-panel.html](https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html) | `todayHTML / mimiPanel / renderPanel / feed / share`；保留现有布局、样式、丸子与交互入口；样例对象不是领域状态权威。 | UI 固定源 |
-| [deploy/mimi-bili/bili_job.py](https://github.com/mor765504-gif/Mimi-Superagent) | `load_keywords / next_slice / sections / quote_from / main`；digest Markdown、reports.md、comments.jsonl；无统一 Feed HTTP | 独立 bili 分支；不在 main |
-| [deploy/mimi-bili/bili_api.py](https://github.com/mor765504-gif/Mimi-Superagent) | `client / aid_of / top_comments / post`；实际为 B站登录客户端、视频 aid 与评论读写；不是完整 Feed 或收藏/关注接口 | 独立 bili 分支；不在 main |
-| [adapters/ai_daily/feed.py](https://github.com/mor765504-gif/Mimi-Superagent) | `parse_issue / parse_feed`；main RSS issue → date/link/sections/items | main |
-| [adapters/ai_daily/mcp_server.py](https://github.com/mor765504-gif/Mimi-Superagent) | `Source.issues / get_ai_daily / search_ai_daily / handle_message`；已有 AI 日报读取与搜索工具；Source 使用缓存 | main |
+| [deploy/mimi-bili/bili_job.py](https://github.com/mor765504-gif/assisthub/blob/e49f38bce1d83c54bb26716f95f362b343be631a/deploy/mimi-bili/bili_job.py) | `load_keywords / next_slice / sections / quote_from / main`；digest Markdown、reports.md、comments.jsonl；无统一 Feed HTTP | 独立 bili 分支；不在 main |
+| [deploy/mimi-bili/bili_api.py](https://github.com/mor765504-gif/assisthub/blob/e49f38bce1d83c54bb26716f95f362b343be631a/deploy/mimi-bili/bili_api.py) | `client / aid_of / top_comments / post`；实际为 B站登录客户端、视频 aid 与评论读写；不是完整 Feed 或收藏/关注接口 | 独立 bili 分支；不在 main |
+| [adapters/ai_daily/feed.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/adapters/ai_daily/feed.py) | `parse_issue / parse_feed`；main RSS issue → date/link/sections/items | main |
+| [adapters/ai_daily/mcp_server.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/adapters/ai_daily/mcp_server.py) | `Source.issues / get_ai_daily / search_ai_daily / handle_message`；已有 AI 日报读取与搜索工具；Source 使用缓存 | main |
 
 ## 4. 写集与唯一所有者
 

@@ -1,10 +1,14 @@
-// SEAM-05: EgoLite Browser Handoff UI Card, Pause/Resume & Zero-Secret Enforcement.
+// SEAM-05 / VNext17 Seam-4: Mimi Browser Bidirectional Handoff UI Card,
+// User-Initiated Takeover, Pause/Resume & Zero-Secret Enforcement.
 // Consumes `browser.handoff` (`mimi-ui/1` SSE event) and exposes explicit
-// `requestHandoff`, `resumeAfterUserAuth`, and `cancelHandoff` actions.
+// `requestHandoff`, `initiateUserTakeover`, `syncStatus`, `resumeAfterUserAuth`,
+// and `cancelHandoff` actions.
 // Passwords, OTPs, cookies, auth headers, and payment secrets are NEVER accepted,
 // rendered as inputs, stored in frontend state, or logged.
 
 export const HANDOFF_REASONS = Object.freeze(['login', 'mfa', 'payment', 'captcha']);
+export const USER_TAKEOVER_REASONS = Object.freeze(['manual']);
+export const ALL_HANDOFF_REASONS = Object.freeze(['login', 'mfa', 'payment', 'captcha', 'manual']);
 
 const SECRET_FIELD_NAMES = new Set([
   'password', 'passwd', 'pwd', 'secret', 'otp', 'totp', 'code', 'passcode',
@@ -15,28 +19,34 @@ const SECRET_FIELD_NAMES = new Set([
 
 const REASON_PROMPTS = Object.freeze({
   login: {
-    zhTitle: '需要你在 EgoLite 浏览器完成账号登录',
-    enTitle: 'Sign in directly in EgoLite Browser',
-    zhBody: '当前页面触发了登录门禁。请切到 EgoLite 亲自完成登录后点击「我已完成，继续」；秘秘不会代填或读取密码。',
-    enBody: 'A login gate was reached. Sign in directly inside EgoLite, then click Resume. Mimi never fills or reads passwords.',
+    zhTitle: '需要你在 Mimi 浏览器完成账号登录',
+    enTitle: 'Sign in directly in Mimi Browser',
+    zhBody: '当前页面触发了登录门禁。请切到 Mimi 浏览器亲自完成登录后点击「我已完成，继续」；秘秘不会代填或读取密码。',
+    enBody: 'A login gate was reached. Sign in directly inside Mimi Browser, then click Resume. Mimi never fills or reads passwords.',
   },
   mfa: {
-    zhTitle: '需要你在 EgoLite 浏览器完成双重验证 (MFA)',
-    enTitle: 'Complete MFA verification in EgoLite Browser',
-    zhBody: '请在 EgoLite 中输入验证码或确认设备推送，完成后点击「我已完成，继续」。',
-    enBody: 'Enter your verification code or approve the prompt inside EgoLite, then click Resume.',
+    zhTitle: '需要你在 Mimi 浏览器完成双重验证 (MFA)',
+    enTitle: 'Complete MFA verification in Mimi Browser',
+    zhBody: '请在 Mimi 浏览器中输入验证码或确认设备推送，完成后点击「我已完成，继续」。',
+    enBody: 'Enter your verification code or approve the prompt inside Mimi Browser, then click Resume.',
   },
   payment: {
-    zhTitle: '检测到支付确认边界，请在 EgoLite 亲自核对',
-    enTitle: 'Payment boundary — review and confirm in EgoLite',
-    zhBody: '涉及订单或支付确认的操作已暂停。请在 EgoLite 浏览器核对金额与收款方并自行决定是否完成，或点击「取消接管」。',
-    enBody: 'Automation paused at a payment step. Review the order directly in EgoLite, or cancel this handoff.',
+    zhTitle: '检测到支付确认边界，请在 Mimi 浏览器亲自核对',
+    enTitle: 'Payment boundary — review and confirm in Mimi Browser',
+    zhBody: '涉及订单或支付确认的操作已暂停。请在 Mimi 浏览器核对金额与收款方并自行决定是否完成，或点击「取消接管」。',
+    enBody: 'Automation paused at a payment step. Review the order directly in Mimi Browser, or cancel this handoff.',
   },
   captcha: {
-    zhTitle: '需要你在 EgoLite 浏览器完成人机验证',
-    enTitle: 'Complete human verification in EgoLite Browser',
-    zhBody: '目标站点要求真人完成验证挑战。请在 EgoLite 完成后点击「我已完成，继续」。',
-    enBody: 'The site requested human verification. Complete it directly in EgoLite, then click Resume.',
+    zhTitle: '需要你在 Mimi 浏览器完成人机验证',
+    enTitle: 'Complete human verification in Mimi Browser',
+    zhBody: '目标站点要求真人完成验证挑战。请在 Mimi 浏览器完成后点击「我已完成，继续」。',
+    enBody: 'The site requested human verification. Complete it directly in Mimi Browser, then click Resume.',
+  },
+  manual: {
+    zhTitle: '你已接管 Mimi 浏览器控制权',
+    enTitle: 'You have taken over Mimi Browser',
+    zhBody: '秘秘自动化操作已暂停，不会与你的输入争用。在 Mimi 浏览器中完成操作后，点击「归还控制权，继续」。',
+    enBody: 'Agent automation is paused so it will not fight your input. When finished in Mimi Browser, click Resume to return control.',
   },
 });
 
@@ -46,8 +56,12 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({
 
 export function sanitizeOrigin(raw) {
   if (typeof raw !== 'string' || !raw.trim()) return 'unknown-origin';
+  const trimmed = raw.trim();
+  if (trimmed === 'about:blank') return 'about:blank';
+  if (trimmed === 'file://local') return 'file://local';
   try {
-    const parsed = new URL(raw.trim());
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'file:') return 'file://local';
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return 'unknown-origin';
     // URL.origin only contains scheme + host + optional port (never userinfo, path, query, or hash).
     return parsed.origin;
@@ -66,13 +80,13 @@ export function sanitizeHandoffPayload(raw) {
   }
   const handoff_id = String(cleaned.handoff_id || '').trim();
   if (!handoff_id) throw new Error('handoff_id required');
-  const reason = HANDOFF_REASONS.includes(cleaned.reason) ? cleaned.reason : 'login';
-  const browser_app = String(cleaned.browser_app || 'ego_lite').trim() || 'ego_lite';
+  const reason = ALL_HANDOFF_REASONS.includes(cleaned.reason) ? cleaned.reason : 'login';
+  const browser_app = String(cleaned.browser_app || 'mimi_browser').trim() || 'mimi_browser';
   const session_id = String(cleaned.session_id || '').trim();
   const status = ['waiting_user', 'resumed', 'cancelled'].includes(cleaned.status)
     ? cleaned.status
     : 'waiting_user';
-  return {
+  const out = {
     handoff_id,
     browser_app,
     session_id,
@@ -80,6 +94,16 @@ export function sanitizeHandoffPayload(raw) {
     target_url_origin: sanitizeOrigin(cleaned.target_url_origin),
     status,
   };
+  if (typeof cleaned.environment_id === 'string' && cleaned.environment_id.trim()) {
+    out.environment_id = cleaned.environment_id.trim();
+  }
+  if (cleaned.initiated_by === 'user' || cleaned.initiated_by === 'agent') {
+    out.initiated_by = cleaned.initiated_by;
+  }
+  if (cleaned.control_owner === 'human' || cleaned.control_owner === 'agent') {
+    out.control_owner = cleaned.control_owner;
+  }
+  return out;
 }
 
 export function renderHandoffCardHTML(record, { lang = 'zh-CN' } = {}) {
@@ -87,7 +111,15 @@ export function renderHandoffCardHTML(record, { lang = 'zh-CN' } = {}) {
   const copy = REASON_PROMPTS[record.reason] || REASON_PROMPTS.login;
   const waiting = record.status === 'waiting_user';
   const busy = Boolean(record.busy);
-  const appLabel = record.browser_app === 'ego_lite' ? 'EgoLite' : record.browser_app;
+  const appLabel = (record.browser_app === 'mimi_browser' || record.browser_app === 'ego_lite')
+    ? 'Mimi Browser'
+    : record.browser_app;
+  const controlLabel = waiting
+    ? (en ? 'Human control (agent paused)' : '人工控制中（助手已暂停）')
+    : (en ? 'Agent control' : '助手控制中');
+  const resumeLabel = record.reason === 'manual'
+    ? (en ? 'Return control — Resume' : '归还控制权，继续')
+    : (en ? 'I finished — Resume' : '我已完成，继续');
 
   let statusNote = '';
   if (record.status === 'resumed') {
@@ -98,20 +130,21 @@ export function renderHandoffCardHTML(record, { lang = 'zh-CN' } = {}) {
     statusNote = record.notice;
   }
 
-  return `<section class="browser-handoff-card" data-handoff-card="${esc(record.handoff_id)}" data-handoff-reason="${esc(record.reason)}" data-handoff-status="${esc(record.status)}" role="region" aria-label="${esc(en ? 'Browser handoff' : '浏览器人工接管')}">
+  return `<section class="browser-handoff-card" data-handoff-card="${esc(record.handoff_id)}" data-handoff-reason="${esc(record.reason)}" data-handoff-status="${esc(record.status)}" data-control-owner="${esc(waiting ? 'human' : 'agent')}"${record.environment_id ? ` data-environment-id="${esc(record.environment_id)}"` : ''} role="region" aria-label="${esc(en ? 'Browser handoff' : '浏览器人工接管')}">
     <div class="browser-handoff-top">
-      <span class="browser-handoff-app">${esc(appLabel)} · ${esc(record.reason.toUpperCase())}</span>
+      <span class="browser-handoff-app">${esc(appLabel)} · ${esc(record.reason.toUpperCase())} · ${esc(controlLabel)}</span>
       <code class="browser-handoff-origin">${esc(record.target_url_origin)}</code>
+      ${record.environment_id ? `<code class="browser-handoff-env">${esc(record.environment_id)}</code>` : ''}
     </div>
     <b>${esc(en ? copy.enTitle : copy.zhTitle)}</b>
     <p>${esc(en ? copy.enBody : copy.zhBody)}</p>
     <p class="browser-handoff-sec">${esc(en
       ? 'Zero-secret boundary: passwords, OTPs, cookies, and payment details are never entered into or stored by Mimi.'
-      : '安全边界：密码、验证码、Cookie 与支付信息仅在 EgoLite 原生窗口内由你本人操作，秘秘绝不采集或写入日志。')}</p>
+      : '安全边界：密码、验证码、Cookie 与支付信息仅在内置浏览器窗口内由你本人操作，秘秘绝不采集或写入日志。')}</p>
     ${statusNote ? `<p role="status"><b>${esc(statusNote)}</b></p>` : ''}
     <div class="browser-handoff-actions">
-      ${waiting ? `<button type="button" data-handoff-focus-app="${esc(record.handoff_id)}" ${busy ? 'disabled' : ''}>${esc(en ? 'Open EgoLite' : '切到 EgoLite')}</button>` : ''}
-      <button type="button" class="primary" data-handoff-resume="${esc(record.handoff_id)}" ${!waiting || busy ? 'disabled' : ''}>${esc(en ? 'I finished — Resume' : '我已完成，继续')}</button>
+      ${waiting ? `<button type="button" data-handoff-focus-app="${esc(record.handoff_id)}" ${busy ? 'disabled' : ''}>${esc(en ? 'Open Mimi Browser' : '切到 Mimi 浏览器')}</button>` : ''}
+      <button type="button" class="primary" data-handoff-resume="${esc(record.handoff_id)}" ${!waiting || busy ? 'disabled' : ''}>${esc(resumeLabel)}</button>
       <button type="button" data-handoff-cancel="${esc(record.handoff_id)}" ${!waiting || busy ? 'disabled' : ''}>${esc(en ? 'Cancel handoff' : '取消接管')}</button>
     </div>
   </section>`;
@@ -173,8 +206,77 @@ export function createBrowserHandoffController(
     };
     handoffs.set(clean.handoff_id, record);
     paint();
-    ctx.emit?.('browser:handoff-state', snapshot(clean.handoff_id));
-    return snapshot(clean.handoff_id);
+    const snap = snapshot(clean.handoff_id);
+    ctx.emit?.('browser:handoff-state', snap);
+    ctx.emit?.('browser:control-state', {
+      session_id: snap.session_id,
+      control_owner: snap.status === 'waiting_user' ? 'human' : 'agent',
+      human_takeover_active: snap.status === 'waiting_user',
+      handoff_id: snap.handoff_id,
+      ...(snap.environment_id ? { environment_id: snap.environment_id } : {}),
+    });
+    return snap;
+  }
+
+  async function initiateUserTakeover({
+    session_id = activeSessionId(),
+    target_url_origin = 'about:blank',
+    environment_id = null,
+    reason = 'manual',
+  } = {}) {
+    if (!session_id) throw new Error('session_id required');
+    const body = {
+      session_id,
+      reason: ALL_HANDOFF_REASONS.includes(reason) ? reason : 'manual',
+      target_url: sanitizeOrigin(target_url_origin),
+      initiated_by: 'user',
+      request_key: requestKey(),
+    };
+    if (environment_id) body.environment_id = String(environment_id).trim();
+    const res = await ctx.http('/api/features/browser_runtime/handoff/request', {
+      method: 'POST',
+      body,
+    });
+    return requestHandoff({
+      handoff_id: res?.handoff_id,
+      browser_app: res?.browser_app || 'mimi_browser',
+      session_id: res?.session_id || session_id,
+      reason: res?.reason || body.reason,
+      target_url_origin: res?.target_url_origin || body.target_url,
+      status: res?.status || 'waiting_user',
+      initiated_by: 'user',
+      control_owner: 'human',
+      ...(res?.environment_id || environment_id ? { environment_id: res?.environment_id || environment_id } : {}),
+    });
+  }
+
+  async function syncStatus(sessionId = activeSessionId()) {
+    if (!sessionId) return null;
+    const res = await ctx.http('/api/features/browser_runtime/handoff/status', {
+      method: 'POST',
+      body: { session_id: sessionId },
+    });
+    if (res?.active_handoff?.handoff_id) {
+      requestHandoff(res.active_handoff);
+    } else if (res && res.paused === false) {
+      for (const rec of handoffs.values()) {
+        if (rec.session_id === sessionId && rec.status === 'waiting_user') {
+          rec.status = res.status === 'cancelled' ? 'cancelled' : 'resumed';
+          rec.control_owner = 'agent';
+          rec.resumeKey = null;
+          rec.cancelKey = null;
+          rec.notice = '';
+        }
+      }
+      paint();
+    }
+    ctx.emit?.('browser:control-state', {
+      session_id: sessionId,
+      control_owner: res?.control_owner || (res?.paused ? 'human' : 'agent'),
+      human_takeover_active: Boolean(res?.human_takeover_active || res?.paused),
+      ...(res?.environment_id ? { environment_id: res.environment_id } : {}),
+    });
+    return res;
   }
 
   async function resumeAfterUserAuth(handoffId) {
@@ -198,13 +300,22 @@ export function createBrowserHandoffController(
       });
       if (res?.ready === false || res?.status === 'waiting_user') {
         record.notice = en()
-          ? 'Browser session is still waiting for user authentication in EgoLite.'
-          : 'EgoLite 会话尚未完成验证，请在浏览器内完成后再点继续。';
+          ? 'Browser session is still waiting for user authentication in Mimi Browser.'
+          : 'Mimi 浏览器会话尚未完成验证，请在浏览器内完成后再点继续。';
       } else if (res?.status === 'resumed' || res?.status === 'confirmed' || res?.ready === true) {
         record.status = 'resumed';
+        record.control_owner = 'agent';
         record.resumeKey = null;
         record.notice = '';
-        ctx.emit?.('browser:handoff-resumed', snapshot(handoffId));
+        const snap = snapshot(handoffId);
+        ctx.emit?.('browser:handoff-resumed', snap);
+        ctx.emit?.('browser:control-state', {
+          session_id: record.session_id,
+          control_owner: 'agent',
+          human_takeover_active: false,
+          handoff_id: record.handoff_id,
+          ...(record.environment_id ? { environment_id: record.environment_id } : {}),
+        });
         if (record.session_id && record.session_id !== 'capability-setup') {
           ctx.emit?.('chat:refresh', { session_id: record.session_id });
         }
@@ -244,15 +355,23 @@ export function createBrowserHandoffController(
         },
       });
       record.status = 'cancelled';
+      record.control_owner = 'agent';
       record.cancelKey = null;
       record.notice = '';
       ctx.emit?.('browser:handoff-cancelled', snapshot(handoffId));
+      ctx.emit?.('browser:control-state', {
+        session_id: record.session_id,
+        control_owner: 'agent',
+        human_takeover_active: false,
+        handoff_id: record.handoff_id,
+      });
       return snapshot(handoffId);
     } catch (error) {
       // If server endpoint is not mounted in offline/local preview, still honor explicit user cancellation locally
       // without retrying or submitting any browser effect.
       if ([404, 501, 503].includes(error?.status)) {
         record.status = 'cancelled';
+        record.control_owner = 'agent';
         record.cancelKey = null;
         ctx.emit?.('browser:handoff-cancelled', snapshot(handoffId));
         return snapshot(handoffId);
@@ -265,7 +384,7 @@ export function createBrowserHandoffController(
     }
   }
 
-  function activateEgoLite(handoffId) {
+  function activateBrowserApp(handoffId) {
     const record = handoffs.get(handoffId);
     if (!record) return false;
     const bridge = doc()?.defaultView?.__mimiHost;
@@ -274,15 +393,15 @@ export function createBrowserHandoffController(
       return true;
     }
     ctx.ui?.toast?.(en()
-      ? 'Switch to /Applications/ego lite.app to complete verification.'
-      : '请切换到 /Applications/ego lite.app 完成操作。');
+      ? 'Switch to the built-in browser window to complete verification.'
+      : '请切换到内置浏览器窗口完成操作。');
     return false;
   }
 
   function snapshot(handoffId) {
     const r = handoffs.get(handoffId);
     if (!r) return null;
-    return {
+    const out = {
       handoff_id: r.handoff_id,
       browser_app: r.browser_app,
       session_id: r.session_id,
@@ -292,6 +411,10 @@ export function createBrowserHandoffController(
       busy: r.busy,
       notice: r.notice,
     };
+    if (r.environment_id) out.environment_id = r.environment_id;
+    if (r.initiated_by) out.initiated_by = r.initiated_by;
+    if (r.control_owner) out.control_owner = r.control_owner;
+    return out;
   }
 
   function clear() {
@@ -301,9 +424,11 @@ export function createBrowserHandoffController(
 
   return {
     requestHandoff,
+    initiateUserTakeover,
+    syncStatus,
     resumeAfterUserAuth,
     cancelHandoff,
-    activateEgoLite,
+    activateBrowserApp,
     snapshot,
     all: () => [...handoffs.keys()].map(snapshot),
     paint,
@@ -335,7 +460,15 @@ export function mountBrowserHandoff(ctx) {
     const focusBtn = event.target?.closest?.('[data-handoff-focus-app]');
     if (focusBtn) {
       event.preventDefault();
-      controller.activateEgoLite(focusBtn.dataset.handoffFocusApp);
+      controller.activateBrowserApp(focusBtn.dataset.handoffFocusApp);
+      return;
+    }
+    const takeoverBtn = event.target?.closest?.('[data-browser-takeover-trigger]');
+    if (takeoverBtn) {
+      event.preventDefault();
+      const sid = takeoverBtn.dataset.sessionId || undefined;
+      const envId = takeoverBtn.dataset.environmentId || undefined;
+      void controller.initiateUserTakeover({ session_id: sid, environment_id: envId }).catch(e => ctx.ui?.toast?.(e.message));
     }
   };
 

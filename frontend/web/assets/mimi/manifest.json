@@ -1,91 +1,348 @@
 {
-  "schema_version": 2,
-  "canonical_style": "pixel-wanzi",
-  "source_revision": "dd3bd7cac2d17585d154b78084712c6051122b10",
+  "schema_version": 1,
   "hash_algorithm": "sha256",
+  "generator": {
+    "file": "tools/mimi-assets.py",
+    "pillow": "13.0.0",
+    "zlib": "1.2.12"
+  },
   "assets": [
     {
-      "id": "idle",
-      "file": "pixel-idle.png",
-      "git_blob_sha": "22d1a48885904769910a3f072a256b7ed4e9879b",
-      "sha256": "2ffe82c4b87e91ce75a130380440ebee17d4306350834620fc40357ea1e6f3a8",
-      "bytes": 2499,
-      "width": 96,
-      "height": 96,
-      "source_path": "backend/ios/Mimi/Assets.xcassets/Mimi-wanzi-idle.imageset/Mimi-wanzi-idle.png"
+      "id": "default",
+      "name": {
+        "zh": "默认秘秘",
+        "en": "Default Mimi"
+      },
+      "usage": "Default mascot and introductory assistant",
+      "file": "default.png",
+      "width": 512,
+      "height": 400,
+      "mode": "RGBA",
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "bytes": 122345,
+      "sha256": "2fa54a56d44fd9d3be51f55de6a0672e5475eb0a8f3b3540b499d4b5f2be5e27",
+      "source": {
+        "kind": "provided-material",
+        "filename": "02_表情/01_默认.png",
+        "sha256": "c16328b1990e4db8143bb826b1b06a4c740b32db0c4248b49a2f99d2a2629b0a",
+        "bytes": 1208642,
+        "width": 1419,
+        "height": 1108
+      },
+      "conversion": {
+        "operation": "resize-and-strip-metadata",
+        "resample": "LANCZOS",
+        "preserve_aspect_ratio": true,
+        "upscale": false,
+        "mode": "RGBA",
+        "metadata": "none",
+        "format": "PNG",
+        "optimize": true,
+        "compress_level": 9,
+        "quantize": false,
+        "max_longest_side": 512
+      }
     },
     {
-      "id": "running",
-      "file": "pixel-running.png",
-      "git_blob_sha": "6c8baf1016f6d87fc536fedf09ab2080fbdf52f0",
-      "sha256": "4936a22533fa08762ac5ac057e4a8b4c1b95a5be933399973a5807ba515f9d48",
-      "bytes": 2331,
-      "width": 96,
-      "height": 96,
-      "source_path": "backend/ios/Mimi/Assets.xcassets/Mimi-wanzi-running.imageset/Mimi-wanzi-running.png"
+      "id": "law",
+      "name": {
+        "zh": "法务顾问",
+        "en": "Legal advisor"
+      },
+      "usage": "Legal role avatar",
+      "file": "law.png",
+      "width": 256,
+      "height": 171,
+      "mode": "RGBA",
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "bytes": 34646,
+      "sha256": "a4a00d677e4d5213dd2031369c5c6e0d7f23129fbdf96550972c00305b35e835",
+      "source": {
+        "kind": "provided-material",
+        "filename": "05_新造型/法务顾问.png",
+        "sha256": "0d2a54a62192a12b97d541026b45a3c380f0b1a10d4c531485b780fb0b9290df",
+        "bytes": 1494912,
+        "width": 1536,
+        "height": 1024
+      },
+      "conversion": {
+        "operation": "resize-and-strip-metadata",
+        "resample": "LANCZOS",
+        "preserve_aspect_ratio": true,
+        "upscale": false,
+        "mode": "RGBA",
+        "metadata": "none",
+        "format": "PNG",
+        "optimize": true,
+        "compress_level": 9,
+        "quantize": false,
+        "max_longest_side": 256
+      }
     },
     {
-      "id": "thinking",
-      "file": "pixel-thinking.png",
-      "git_blob_sha": "292ce6fc7108140736e7e1cd1a4469ed9ec12196",
-      "sha256": "0d070ba9b68423483d7bf2993b1886bf34a3ee3caf96aa709b7bb4d891a5f5e7",
-      "bytes": 2742,
-      "width": 96,
-      "height": 96,
-      "source_path": "backend/ios/Mimi/Assets.xcassets/Mimi-wanzi-thinking.imageset/Mimi-wanzi-thinking.png"
+      "id": "sec",
+      "name": {
+        "zh": "网络安全员",
+        "en": "Security specialist"
+      },
+      "usage": "Security role avatar",
+      "file": "sec.png",
+      "width": 256,
+      "height": 171,
+      "mode": "RGBA",
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "bytes": 33877,
+      "sha256": "6f94f38a410bb871bb01955ab07eadb459dbf03ead8e233c8cfdca84f2dad4e4",
+      "source": {
+        "kind": "provided-material",
+        "filename": "05_新造型/网络安全员.png",
+        "sha256": "5667bfb0b7274ca24dddb3a68de98a3a5b1370a6e3b3ab5749ac6bf974416c48",
+        "bytes": 1513369,
+        "width": 1536,
+        "height": 1024
+      },
+      "conversion": {
+        "operation": "resize-and-strip-metadata",
+        "resample": "LANCZOS",
+        "preserve_aspect_ratio": true,
+        "upscale": false,
+        "mode": "RGBA",
+        "metadata": "none",
+        "format": "PNG",
+        "optimize": true,
+        "compress_level": 9,
+        "quantize": false,
+        "max_longest_side": 256
+      }
     },
     {
-      "id": "done",
-      "file": "pixel-done.png",
-      "git_blob_sha": "e1bb441e5f26356e08e35dc2ff529fb52c0cdfc2",
-      "sha256": "b4a86dd860714f07324c8c1b76902dc153931f4adbce05b9b664ded314e76112",
-      "bytes": 3755,
-      "width": 96,
-      "height": 96,
-      "source_path": "backend/ios/Mimi/Assets.xcassets/Mimi-wanzi-done.imageset/Mimi-wanzi-done.png"
+      "id": "body",
+      "name": {
+        "zh": "秘秘身体",
+        "en": "Mimi body"
+      },
+      "usage": "Inherited SVG mascot body texture",
+      "file": "body.png",
+      "width": 360,
+      "height": 273,
+      "mode": "RGBA",
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "bytes": 81569,
+      "sha256": "01eb5e396db163e52df648f81bc3217b2d02a8972d3f5b77590affe7a9217bfe",
+      "source": {
+        "kind": "inherited-data-uri",
+        "filename": "web/shell/prototype.js#MIMI_BODY",
+        "sha256": "f75ef61315f395746d8166385fcfbf7b91a4cabe373c8e4192a51edcf1a55ad1",
+        "bytes": 108462,
+        "width": 360,
+        "height": 273
+      },
+      "conversion": {
+        "operation": "strip-metadata",
+        "resample": null,
+        "preserve_aspect_ratio": true,
+        "upscale": false,
+        "mode": "RGBA",
+        "metadata": "none",
+        "format": "PNG",
+        "optimize": true,
+        "compress_level": 9,
+        "quantize": false,
+        "max_longest_side": null,
+        "pixel_identity_verified": true
+      }
     },
     {
-      "id": "blocked",
-      "file": "pixel-blocked.png",
-      "git_blob_sha": "b006c2ac6350399bab8d878c402cea2b51bbb317",
-      "sha256": "537a00584d5f6b0d7f70463d14697422f8aba6a2dacc265baa2a3d42e5e9bcc2",
-      "bytes": 3056,
-      "width": 96,
-      "height": 96,
-      "source_path": "backend/ios/Mimi/Assets.xcassets/Mimi-wanzi-blocked.imageset/Mimi-wanzi-blocked.png"
+      "id": "search",
+      "name": {
+        "zh": "检索员",
+        "en": "Search"
+      },
+      "usage": "Search role avatar",
+      "file": "search.png",
+      "width": 160,
+      "height": 110,
+      "mode": "RGBA",
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "bytes": 29721,
+      "sha256": "4f0a72f81ba413d269ab53cf8ecd13178314e95b27cef7e1fcb5a589c929b8e8",
+      "source": {
+        "kind": "existing-ui",
+        "filename": "search.png",
+        "sha256": "4f0a72f81ba413d269ab53cf8ecd13178314e95b27cef7e1fcb5a589c929b8e8",
+        "bytes": 29721,
+        "width": 160,
+        "height": 110
+      },
+      "conversion": {
+        "operation": "unchanged",
+        "original_material_mapping": "unknown"
+      }
     },
     {
-      "id": "wait_auth",
-      "file": "pixel-wait_auth.png",
-      "git_blob_sha": "b357d3dcb747c963a314c7f50649521570de31d5",
-      "sha256": "42f4f103d18175b74cfc5d486657b26c83351c2903dc24adea55799a3619cc6d",
-      "bytes": 2748,
-      "width": 96,
-      "height": 96,
-      "source_path": "backend/ios/Mimi/Assets.xcassets/Mimi-wanzi-wait_auth.imageset/Mimi-wanzi-wait_auth.png"
+      "id": "lit",
+      "name": {
+        "zh": "文献员",
+        "en": "Literature"
+      },
+      "usage": "Literature role avatar",
+      "file": "lit.png",
+      "width": 160,
+      "height": 117,
+      "mode": "RGBA",
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "bytes": 32313,
+      "sha256": "50decb3d504aed0ec0fcb5e07236d9c8d59c68c2dfd8a6cb2c3da6de35467bdb",
+      "source": {
+        "kind": "existing-ui",
+        "filename": "lit.png",
+        "sha256": "50decb3d504aed0ec0fcb5e07236d9c8d59c68c2dfd8a6cb2c3da6de35467bdb",
+        "bytes": 32313,
+        "width": 160,
+        "height": 117
+      },
+      "conversion": {
+        "operation": "unchanged",
+        "original_material_mapping": "unknown"
+      }
     },
     {
-      "id": "sleeping",
-      "file": "pixel-sleeping.png",
-      "git_blob_sha": "53476875c6885fc5a06a057fb36d1f2f2ae4cef9",
-      "sha256": "e673913b1527da7113cec9f61b98b98af1fb34eef817aeba0bb8d60e721e2f03",
-      "bytes": 3010,
-      "width": 96,
-      "height": 96,
-      "source_path": "backend/ios/Mimi/Assets.xcassets/Mimi-wanzi-sleeping.imageset/Mimi-wanzi-sleeping.png"
+      "id": "fix",
+      "name": {
+        "zh": "巡检员",
+        "en": "Maintenance"
+      },
+      "usage": "Maintenance role avatar",
+      "file": "fix.png",
+      "width": 160,
+      "height": 107,
+      "mode": "RGBA",
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "bytes": 28531,
+      "sha256": "fd462041ab79dc6f57187cc56e28a3a43dc9eb17f5b372854970322911fe312c",
+      "source": {
+        "kind": "existing-ui",
+        "filename": "fix.png",
+        "sha256": "fd462041ab79dc6f57187cc56e28a3a43dc9eb17f5b372854970322911fe312c",
+        "bytes": 28531,
+        "width": 160,
+        "height": 107
+      },
+      "conversion": {
+        "operation": "unchanged",
+        "original_material_mapping": "unknown"
+      }
+    },
+    {
+      "id": "finance",
+      "name": {
+        "zh": "财务",
+        "en": "Finance"
+      },
+      "usage": "Finance role avatar",
+      "file": "finance.png",
+      "width": 160,
+      "height": 121,
+      "mode": "RGBA",
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "bytes": 32683,
+      "sha256": "622c016a2c53d58fc165b0b3281c234fdc218c4af546b462dce02772a1a8333f",
+      "source": {
+        "kind": "existing-ui",
+        "filename": "finance.png",
+        "sha256": "622c016a2c53d58fc165b0b3281c234fdc218c4af546b462dce02772a1a8333f",
+        "bytes": 32683,
+        "width": 160,
+        "height": 121
+      },
+      "conversion": {
+        "operation": "unchanged",
+        "original_material_mapping": "unknown"
+      }
+    },
+    {
+      "id": "report",
+      "name": {
+        "zh": "研究员",
+        "en": "Research"
+      },
+      "usage": "Research role avatar",
+      "file": "report.png",
+      "width": 160,
+      "height": 139,
+      "mode": "RGBA",
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "bytes": 34394,
+      "sha256": "75fd73cbefc78ce3b03cf8047db9579b88294ddde907e7e9ee92d7ce7a15b17b",
+      "source": {
+        "kind": "existing-ui",
+        "filename": "report.png",
+        "sha256": "75fd73cbefc78ce3b03cf8047db9579b88294ddde907e7e9ee92d7ce7a15b17b",
+        "bytes": 34394,
+        "width": 160,
+        "height": 139
+      },
+      "conversion": {
+        "operation": "unchanged",
+        "original_material_mapping": "unknown"
+      }
+    },
+    {
+      "id": "workshop",
+      "name": {
+        "zh": "工坊",
+        "en": "Workshop"
+      },
+      "usage": "Workshop role avatar",
+      "file": "workshop.png",
+      "width": 160,
+      "height": 120,
+      "mode": "RGBA",
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "bytes": 30338,
+      "sha256": "894e8c2ad37d9210462cc1e14a4a0b5d4d43b0401540d2aea08b301b0fe1c483",
+      "source": {
+        "kind": "existing-ui",
+        "filename": "workshop.png",
+        "sha256": "894e8c2ad37d9210462cc1e14a4a0b5d4d43b0401540d2aea08b301b0fe1c483",
+        "bytes": 30338,
+        "width": 160,
+        "height": 120
+      },
+      "conversion": {
+        "operation": "unchanged",
+        "original_material_mapping": "unknown"
+      }
     }
-  ],
-  "compatibility_aliases": {
-    "body.png": "pixel-idle.png",
-    "default.png": "pixel-idle.png",
-    "finance.png": "pixel-idle.png",
-    "fix.png": "pixel-idle.png",
-    "law.png": "pixel-idle.png",
-    "lit.png": "pixel-idle.png",
-    "report.png": "pixel-idle.png",
-    "search.png": "pixel-idle.png",
-    "sec.png": "pixel-idle.png",
-    "workshop.png": "pixel-idle.png"
-  },
-  "policy": "Only the seven approved pixel Wanzi state images are character artwork. Legacy URLs are compatibility aliases, not independent artwork. Do not reintroduce 3D or role-costume assets."
+  ]
 }

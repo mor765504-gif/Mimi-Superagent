@@ -28,14 +28,14 @@
 | 固定源文件 | 现存符号/入口 | 版本边界 |
 |---|---|---|
 | [research-agent-v2/docs/ui/workshop-panel.html](https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html) | `taskDetail / renderPanel / logTo / advance`；动作 `wredo / task=redo` | UI 固定源；演示行为须替换真实接线 |
-| [assisthub/engineering/parallel_control/store.py](https://github.com/mor765504-gif/Mimi-Superagent) | `ClaimTask / ReleaseResources / Transition(BLOCKED→READY)` | main |
-| [assisthub/engineering/parallel_control/supervisor.py](https://github.com/mor765504-gif/Mimi-Superagent) | `Supervisor.reconcile / cancel_controlled / publish_control / start_controlled` | main |
-| [assisthub/engineering/parallel_control/contracts.py](https://github.com/mor765504-gif/Mimi-Superagent) | `TaskSpec / TaskRecord / StateView / Event` | main |
-| [assisthub/engineering/parallel_control/store.py](https://github.com/mor765504-gif/Mimi-Superagent) | `Store.snapshot / Store.events / Store.event_payload` | main |
-| [assisthub/engineering/parallel_control/service.py](https://github.com/mor765504-gif/Mimi-Superagent) | `ControlClient.snapshot / ControlClient.events / ControlClient.event_payload` | main |
+| [assisthub/engineering/parallel_control/store.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/store.py#L496) | `ClaimTask / ReleaseResources / Transition(BLOCKED→READY)` | main |
+| [assisthub/engineering/parallel_control/supervisor.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/supervisor.py#L327) | `Supervisor.reconcile / cancel_controlled / publish_control / start_controlled` | main |
+| [assisthub/engineering/parallel_control/contracts.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/contracts.py) | `TaskSpec / TaskRecord / StateView / Event` | main |
+| [assisthub/engineering/parallel_control/store.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/store.py) | `Store.snapshot / Store.events / Store.event_payload` | main |
+| [assisthub/engineering/parallel_control/service.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/service.py) | `ControlClient.snapshot / ControlClient.events / ControlClient.event_payload` | main |
 | [research-agent-v2/tools/agent-monitor/monitor_view.py](https://github.com/mor765504-gif/research-agent-v2/blob/4a92006e515147d994491a19c196cc3ad76f47e6/tools/agent-monitor/monitor_view.py) | `build_execution / build_pipelines` | main（已核验固定源） |
-| [assisthub/engineering/parallel_control/supervisor.py](https://github.com/mor765504-gif/Mimi-Superagent) | `Supervisor.inspect / reconcile / publish_control` | main |
-| [assisthub/engineering/parallel_control/store.py](https://github.com/mor765504-gif/Mimi-Superagent) | `Store._apply / Transition(task, REVIEW_READY)` | main |
+| [assisthub/engineering/parallel_control/supervisor.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/supervisor.py#L372) | `Supervisor.inspect / reconcile / publish_control` | main |
+| [assisthub/engineering/parallel_control/store.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/store.py#L541) | `Store._apply / Transition(task, REVIEW_READY)` | main |
 
 - Store 只有既定合法边：BLOCKED→READY 前旧 attempt 须终止且无 claims；终态任务不能直接改回 READY。
 - ClaimTask 原子产生新 attempt_id/generation；start_controlled 的 StartUnknown 必须回查原尝试，不能再 spawn 一次。

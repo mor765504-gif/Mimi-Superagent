@@ -1,0 +1,81 @@
+{
+  "source": "lobehub/lobe-icons",
+  "commit": "05260484d9f4de68f90cc87a634ae68fa4043efd",
+  "selected": [
+    {
+      "id": "aws",
+      "file": "aws-color.svg",
+      "label": "AWS",
+      "kind": "service",
+      "upstream_sha": "495b475a11ec9023f8ffc3077ea995126dbb38a4",
+      "source": "packages/static-svg/icons/aws-color.svg",
+      "monochrome": false
+    },
+    {
+      "id": "azure",
+      "file": "azure-color.svg",
+      "label": "Microsoft Azure",
+      "kind": "service",
+      "upstream_sha": "b3df8655871e9188d0dc5865650dd2af115bef18",
+      "source": "packages/static-svg/icons/azure-color.svg",
+      "monochrome": false
+    },
+    {
+      "id": "cloudflare",
+      "file": "cloudflare-color.svg",
+      "label": "Cloudflare",
+      "kind": "service",
+      "upstream_sha": "d555b6f2c08e0da86d4f02b5e25102ebfeb370c0",
+      "source": "packages/static-svg/icons/cloudflare-color.svg",
+      "monochrome": false
+    },
+    {
+      "id": "notion",
+      "file": "notion.svg",
+      "label": "Notion",
+      "kind": "service",
+      "upstream_sha": "e92465ea01c9ec0fbbb2a69915d2031017509b04",
+      "source": "packages/static-svg/icons/notion.svg",
+      "monochrome": true
+    },
+    {
+      "id": "figma",
+      "file": "figma-color.svg",
+      "label": "Figma",
+      "kind": "service",
+      "upstream_sha": "57c33003d8ecdd8c786b9a760ecccbd1a097a865",
+      "source": "packages/static-svg/icons/figma-color.svg",
+      "monochrome": false
+    },
+    {
+      "id": "huggingface",
+      "file": "huggingface-color.svg",
+      "label": "Hugging Face",
+      "kind": "service",
+      "upstream_sha": "dc1cf3ffb77fb795d2c2ec82efd58813ccd50b59",
+      "source": "packages/static-svg/icons/huggingface-color.svg",
+      "monochrome": false
+    },
+    {
+      "id": "vercel",
+      "file": "vercel.svg",
+      "label": "Vercel",
+      "kind": "service",
+      "upstream_sha": "486cb957875361f0be64b8fe40b0a9657ff6d567",
+      "source": "packages/static-svg/icons/vercel.svg",
+      "monochrome": true
+    },
+    {
+      "id": "zapier",
+      "file": "zapier-color.svg",
+      "label": "Zapier",
+      "kind": "service",
+      "upstream_sha": "1ad943e2c8897315ed5eab00768214e59500b6fe",
+      "source": "packages/static-svg/icons/zapier-color.svg",
+      "monochrome": false
+    }
+  ],
+  "rejected": [],
+  "status": "ASSETS_IMPORTED_STATIC_SCREEN_ONLY",
+  "note": "Actual pinned brand files; service availability and full UI coverage are separate."
+}

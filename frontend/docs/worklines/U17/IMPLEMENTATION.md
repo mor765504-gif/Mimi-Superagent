@@ -28,15 +28,15 @@
 | 固定源文件 | 现存符号/入口 | 版本边界 |
 |---|---|---|
 | [research-agent-v2/docs/ui/workshop-panel.html](https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html) | `taskDetail / renderPanel / logTo`；动作 `hold / wstop` | UI 固定源；演示行为须替换真实接线 |
-| [assisthub/engineering/parallel_control/store.py](https://github.com/mor765504-gif/Mimi-Superagent) | `Transition(task, BLOCKED) / ReleaseResources / Store._apply` | main |
-| [assisthub/engineering/parallel_control/supervisor.py](https://github.com/mor765504-gif/Mimi-Superagent) | `Supervisor.cancel_controlled / cancel / _guard / publish_control` | main |
+| [assisthub/engineering/parallel_control/store.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/store.py#L533) | `Transition(task, BLOCKED) / ReleaseResources / Store._apply` | main |
+| [assisthub/engineering/parallel_control/supervisor.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/supervisor.py#L405) | `Supervisor.cancel_controlled / cancel / _guard / publish_control` | main |
 | [research-agent-v2/tools/agent-monitor/agent_monitor.py](https://github.com/mor765504-gif/research-agent-v2/blob/4a92006e515147d994491a19c196cc3ad76f47e6/tools/agent-monitor/agent_monitor.py) | `Monitor.collect_once / Monitor.get_snapshot / make_handler` | main（已核验固定源） |
 | [research-agent-v2/tools/dash-gateway/dash_gateway.py](https://github.com/mor765504-gif/research-agent-v2/blob/4a92006e515147d994491a19c196cc3ad76f47e6/tools/dash-gateway/dash_gateway.py) | `DEFAULT_ROUTES / GatewayHandler._dispatch / POST_ALLOWED_SUFFIX` | main（已核验固定源） |
 | [research-agent-v2/tools/agent-monitor/monitor_view.py](https://github.com/mor765504-gif/research-agent-v2/blob/4a92006e515147d994491a19c196cc3ad76f47e6/tools/agent-monitor/monitor_view.py) | `unbound_authority` | main（已核验固定源） |
 | [research-agent-v2/tools/agent-monitor/agent_monitor.py](https://github.com/mor765504-gif/research-agent-v2/blob/4a92006e515147d994491a19c196cc3ad76f47e6/tools/agent-monitor/agent_monitor.py) | `load_registry_sources / collect_workers / bind_worker_processes / collect_execution` | main（已核验固定源） |
 | [research-agent-v2/tools/agent-monitor/monitor_view.py](https://github.com/mor765504-gif/research-agent-v2/blob/4a92006e515147d994491a19c196cc3ad76f47e6/tools/agent-monitor/monitor_view.py) | `activity_receipt / task_state / describe / build_execution` | main（已核验固定源） |
 | [research-agent-v2/tools/agent-monitor/worker_digest.py](https://github.com/mor765504-gif/research-agent-v2/blob/4a92006e515147d994491a19c196cc3ad76f47e6/tools/agent-monitor/worker_digest.py) | `digest / summarize / terminal_state` | main（已核验固定源） |
-| [assisthub/engineering/parallel_control/service.py](https://github.com/mor765504-gif/Mimi-Superagent) | `ControlClient.dispatch / snapshot / events` | main 固定源；须宿主绑定 |
+| [assisthub/engineering/parallel_control/service.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/service.py#L97) | `ControlClient.dispatch / snapshot / events` | main 固定源；须宿主绑定 |
 
 - Transition(task, BLOCKED) 不会终止进程；Transition 现有字段没有 hold reason，原因/恢复元数据需同线 companion 补齐。
 - Supervisor.publish_control 调用可信 Authority.confirm_exit 回调登记终止事实，但不会释放 claims；ReleaseResources 是独立操作。

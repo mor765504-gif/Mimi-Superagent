@@ -3,6 +3,9 @@ from pathlib import Path
 from dataclasses import dataclass
 
 from .config import validate_config
+from .native_service_registry import ChannelRegistry, NativeServiceRegistry
+from .native_service_registry import PROVENANCES as NS01_PROVENANCES
+from .native_service_registry import TIERS as NS01_TIERS
 
 FULL_DOMAINS = ('Core', 'Lark', 'Google', 'Memory', 'Search', 'Student', 'Intake')
 
@@ -271,6 +274,19 @@ DEFAULT_CAPABILITY_CATALOG = (
         'availability': 'UNVERIFIED',
     },
     {
+        'id': 'tencent_maps',
+        'name': 'Tencent Maps',
+        'category': 'maps',
+        'preset': 'cn',
+        'official_mcp_verified': False,
+        'priority_rank': 7,
+        'alternatives': ['google_maps'],
+        'auth_mode': 'api_key',
+        'shared_auth_provider': None,
+        'enabled': True,
+        'availability': 'UNVERIFIED',
+    },
+    {
         'id': 'feishu',
         'name': 'Feishu / Lark',
         'category': 'messaging',
@@ -331,6 +347,19 @@ DEFAULT_CAPABILITY_CATALOG = (
         'official_mcp_verified': False,
         'priority_rank': 4,
         'alternatives': ['bilibili'],
+        'auth_mode': 'api_key',
+        'shared_auth_provider': None,
+        'enabled': True,
+        'availability': 'UNVERIFIED',
+    },
+    {
+        'id': 'google_maps',
+        'name': 'Google Maps',
+        'category': 'maps',
+        'preset': 'global',
+        'official_mcp_verified': False,
+        'priority_rank': 7,
+        'alternatives': ['tencent_maps'],
         'auth_mode': 'api_key',
         'shared_auth_provider': None,
         'enabled': True,
@@ -488,3 +517,93 @@ def check_skill_external_action_guard(
     """Shared SEAM-04 external-send guard facade for skills (delegates to mimi_skill_features)."""
     from .mimi_skill_features import check_skill_external_action_guard as _guard
     return _guard(skill_meta, action, user_confirmed=user_confirmed)
+
+
+# --- NS01: Canonical Native Service Registry & Orthogonal State Projection ---
+
+NS01_ORTHOGONAL_STATES = ('discovery_state', 'auth_state', 'probe_state', 'readback_state')
+
+_ISO_3166_ALPHA2 = frozenset('''
+AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ
+CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR
+GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP
+KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT
+MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW
+SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG
+UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW
+'''.split())
+
+
+def resolve_native_service_availability(
+    *,
+    enabled: bool,
+    excluded: bool,
+    channel_only: bool,
+    provenance: str,
+    official_mcp_verified: bool,
+    auth_state: str,
+    probe_state: str,
+    readback_state: str,
+    execution_boundary: str = 'standard_mcp',
+) -> str:
+    """Honesty invariant: unverified, excluded, or channel-only providers NEVER report READY."""
+    if excluded or channel_only or provenance == 'excluded':
+        return 'EXCLUDED'
+    if not enabled:
+        return 'DISABLED'
+    if execution_boundary != 'standard_mcp' or provenance == 'unverified_candidate':
+        return 'UNVERIFIED'
+    if probe_state != 'PROBED_OK' or readback_state != 'READBACK_OK':
+        return 'UNVERIFIED'
+    if provenance == 'official_mcp' and not official_mcp_verified:
+        return 'UNVERIFIED'
+    if auth_state not in ('AUTHORIZED', 'NOT_REQUIRED'):
+        return 'AUTH_REQUIRED'
+    return 'READY'
+
+
+def get_native_service_registry(*, grant_manager=None, channel_registry=None, clock=None) -> NativeServiceRegistry:
+    """Instantiate the native service registry with its base and incremental records."""
+    return NativeServiceRegistry(
+        grant_manager=grant_manager,
+        channel_registry=channel_registry,
+        clock=clock,
+        include_incremental=True,
+    )
+
+
+def get_channel_registry() -> ChannelRegistry:
+    """Return the separated NS01 ChannelRegistry projection."""
+    return ChannelRegistry()
+
+
+def build_native_service_catalog(
+    *,
+    tier: str | None = None,
+    provenance: str | None = None,
+    include_excluded: bool = True,
+    country_code: str | None = None,
+) -> list[dict]:
+    """Project canonical records and optionally restrict them to a country."""
+    records = get_native_service_registry().list_records(
+        tier=tier,
+        provenance=provenance,
+        include_excluded=include_excluded,
+    )
+    if country_code is None:
+        return records
+    code = country_code.strip().upper() if isinstance(country_code, str) else ''
+    if code not in _ISO_3166_ALPHA2:
+        raise ValueError(f'invalid_iso_country_code:{country_code}')
+    return [
+        record for record in records
+        if code not in record['blocked_regions']
+        and (code in record['supported_regions'] or 'GLOBAL' in record['supported_regions'])
+    ]
+
+
+def filter_services_by_region(country_code: str) -> list[dict]:
+    """Return non-excluded catalog records with documented coverage for an ISO country."""
+    if country_code is None:
+        raise ValueError('invalid_iso_country_code:None')
+    return build_native_service_catalog(country_code=country_code, include_excluded=False)

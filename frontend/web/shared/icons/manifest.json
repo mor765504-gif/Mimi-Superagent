@@ -1,0 +1,1162 @@
+{
+  "schema": "mimi-icons-registry/1",
+  "upstreams": {
+    "lobe-icons": {
+      "repo": "lobehub/lobe-icons",
+      "commit": "05260484d9f4de68f90cc87a634ae68fa4043efd",
+      "license": "MIT"
+    },
+    "thesvg": {
+      "repo": "glincker/thesvg",
+      "commit": "926287a24607a7e814514e2b99dc6742551a3cf1",
+      "license": "MIT"
+    },
+    "simple-icons": {
+      "repo": "simple-icons/simple-icons",
+      "commit": "43ae128a54f326a1f3a5dd64e0b2a18ce14b5e48",
+      "license": "CC0-1.0"
+    },
+    "vscode-icons": {
+      "repo": "vscode-icons/vscode-icons",
+      "commit": "2d4a25b81f6447e3ba471f1b158bd04b8a0fb465",
+      "license": "MIT"
+    },
+    "lucide": {
+      "repo": "lucide-icons/lucide",
+      "commit": "d912cb423d7822204e40ecd9f1d043c870fb8676",
+      "license": "ISC"
+    },
+    "local_cn_fallback": {
+      "repo": "mor765504-gif/assisthub",
+      "commit": "local",
+      "license": "Apache-2.0"
+    }
+  },
+  "namespaces": [
+    "lobe",
+    "thesvg",
+    "simple-icons",
+    "lucide",
+    "vscode-icons"
+  ],
+  "brand": {
+    "aws": {
+      "file": "aws.svg",
+      "label": "AWS",
+      "kind": "service",
+      "upstream": "lobehub/lobe-icons",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "azure": {
+      "file": "azure.svg",
+      "label": "Microsoft Azure",
+      "kind": "service",
+      "upstream": "lobehub/lobe-icons",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "cloudflare": {
+      "file": "cloudflare.svg",
+      "label": "Cloudflare",
+      "kind": "service",
+      "upstream": "lobehub/lobe-icons",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "notion": {
+      "file": "notion.svg",
+      "label": "Notion",
+      "kind": "service",
+      "upstream": "lobehub/lobe-icons",
+      "license": "MIT",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "figma": {
+      "file": "figma.svg",
+      "label": "Figma",
+      "kind": "service",
+      "upstream": "lobehub/lobe-icons",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "huggingface": {
+      "file": "huggingface.svg",
+      "label": "Hugging Face",
+      "kind": "service",
+      "upstream": "lobehub/lobe-icons",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "vercel": {
+      "file": "vercel.svg",
+      "label": "Vercel",
+      "kind": "service",
+      "upstream": "lobehub/lobe-icons",
+      "license": "MIT",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "zapier": {
+      "file": "zapier.svg",
+      "label": "Zapier",
+      "kind": "service",
+      "upstream": "lobehub/lobe-icons",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "codex": {
+      "file": "codex.svg",
+      "label": "Codex",
+      "kind": "agent",
+      "upstream": "lobehub/lobe-icons",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "hermesagent": {
+      "file": "hermesagent.svg",
+      "label": "Hermes Agent",
+      "kind": "agent",
+      "upstream": "lobehub/lobe-icons",
+      "license": "MIT",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "openclaw": {
+      "file": "openclaw.svg",
+      "label": "OpenClaw",
+      "kind": "agent",
+      "upstream": "lobehub/lobe-icons",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "minimax": {
+      "file": "minimax.svg",
+      "label": "MiniMax",
+      "kind": "model",
+      "upstream": "lobehub/lobe-icons",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "ollama": {
+      "file": "ollama.svg",
+      "label": "Ollama",
+      "kind": "model",
+      "upstream": "lobehub/lobe-icons",
+      "license": "MIT",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "lmstudio": {
+      "file": "lmstudio.svg",
+      "label": "LM Studio",
+      "kind": "model",
+      "upstream": "lobehub/lobe-icons",
+      "license": "MIT",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "cursor": {
+      "file": "cursor.svg",
+      "label": "Cursor",
+      "kind": "agent",
+      "upstream": "lobehub/lobe-icons",
+      "license": "MIT",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "deepseek": {
+      "file": "deepseek.svg",
+      "label": "DeepSeek",
+      "kind": "model",
+      "upstream": "lobehub/lobe-icons",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "openrouter": {
+      "file": "openrouter.svg",
+      "label": "OpenRouter",
+      "kind": "model",
+      "upstream": "lobehub/lobe-icons",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "openai": {
+      "file": "openai.svg",
+      "label": "OpenAI",
+      "kind": "model",
+      "upstream": "lobehub/lobe-icons",
+      "license": "MIT",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "anthropic": {
+      "file": "anthropic.svg",
+      "label": "Anthropic",
+      "kind": "model",
+      "upstream": "lobehub/lobe-icons",
+      "license": "MIT",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "claude": {
+      "file": "claude.svg",
+      "label": "Claude",
+      "kind": "model",
+      "upstream": "lobehub/lobe-icons",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "claudecode": {
+      "file": "claudecode.svg",
+      "label": "Claude Code",
+      "kind": "agent",
+      "upstream": "lobehub/lobe-icons",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "google": {
+      "file": "google.svg",
+      "label": "Google",
+      "kind": "service",
+      "upstream": "lobehub/lobe-icons",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "gemini": {
+      "file": "gemini.svg",
+      "label": "Gemini",
+      "kind": "model",
+      "upstream": "lobehub/lobe-icons",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "geminicli": {
+      "file": "geminicli.svg",
+      "label": "Gemini CLI",
+      "kind": "agent",
+      "upstream": "lobehub/lobe-icons",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "qwen": {
+      "file": "qwen.svg",
+      "label": "Qwen",
+      "kind": "model",
+      "upstream": "lobehub/lobe-icons",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "bailian": {
+      "file": "bailian.svg",
+      "label": "Bailian",
+      "kind": "cloud",
+      "upstream": "lobehub/lobe-icons",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "kimi": {
+      "file": "kimi.svg",
+      "label": "Kimi",
+      "kind": "model",
+      "upstream": "lobehub/lobe-icons",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "bilibili": {
+      "file": "bilibili.svg",
+      "label": "Bilibili",
+      "kind": "service",
+      "upstream": "glincker/thesvg",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "gmail": {
+      "file": "gmail.svg",
+      "label": "Gmail",
+      "kind": "service",
+      "upstream": "glincker/thesvg",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "calendar": {
+      "file": "calendar.svg",
+      "label": "Google Calendar",
+      "kind": "service",
+      "upstream": "glincker/thesvg",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "github": {
+      "file": "github.svg",
+      "label": "GitHub",
+      "kind": "service",
+      "upstream": "glincker/thesvg",
+      "license": "MIT",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "youtube": {
+      "file": "youtube.svg",
+      "label": "YouTube",
+      "kind": "service",
+      "upstream": "glincker/thesvg",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "zotero": {
+      "file": "zotero.svg",
+      "label": "Zotero",
+      "kind": "service",
+      "upstream": "glincker/thesvg",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "feishu": {
+      "file": "feishu.svg",
+      "label": "Feishu / Lark",
+      "kind": "service",
+      "upstream": "glincker/thesvg",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "tencent_cos": {
+      "file": "tencent_cos.svg",
+      "label": "Tencent COS",
+      "kind": "cloud",
+      "upstream": "glincker/thesvg",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "tencent_cloud": {
+      "file": "tencent_cos.svg",
+      "label": "Tencent Cloud",
+      "kind": "cloud",
+      "upstream": "glincker/thesvg",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "tencent": {
+      "file": "tencent.svg",
+      "label": "Tencent",
+      "kind": "cloud",
+      "upstream": "glincker/thesvg",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "douyin": {
+      "file": "douyin.svg",
+      "label": "Douyin",
+      "kind": "service",
+      "upstream": "glincker/thesvg",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "wecom": {
+      "file": "wecom.svg",
+      "label": "WeCom (Tencent)",
+      "kind": "service",
+      "upstream": "local_cn_fallback",
+      "license": "Apache-2.0",
+      "brandHit": true
+    },
+    "tencent_docs": {
+      "file": "tencent_docs.svg",
+      "label": "Tencent Docs",
+      "kind": "service",
+      "upstream": "local_cn_fallback",
+      "license": "Apache-2.0",
+      "brandHit": true
+    },
+    "slack": {
+      "file": "slack.svg",
+      "label": "Slack",
+      "kind": "service",
+      "upstream": "glincker/thesvg",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "twilio": {
+      "file": "twilio.svg",
+      "label": "Twilio",
+      "kind": "service",
+      "upstream": "glincker/thesvg",
+      "license": "MIT",
+      "brandHit": true
+    },
+    "groq": {
+      "file": "groq.svg",
+      "label": "Groq",
+      "kind": "model",
+      "upstream": "lobehub/lobe-icons",
+      "license": "MIT",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "xai": {
+      "file": "xai.svg",
+      "label": "xAI",
+      "kind": "model",
+      "upstream": "lobehub/lobe-icons",
+      "license": "MIT",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "linear": {
+      "file": "linear.svg",
+      "label": "Linear",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "jira": {
+      "file": "jira.svg",
+      "label": "Jira",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "confluence": {
+      "file": "confluence.svg",
+      "label": "Confluence",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "gitlab": {
+      "file": "gitlab.svg",
+      "label": "GitLab",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "bitbucket": {
+      "file": "bitbucket.svg",
+      "label": "Bitbucket",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "postgresql": {
+      "file": "postgresql.svg",
+      "label": "PostgreSQL",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "mongodb": {
+      "file": "mongodb.svg",
+      "label": "MongoDB",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "redis": {
+      "file": "redis.svg",
+      "label": "Redis",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "docker": {
+      "file": "docker.svg",
+      "label": "Docker",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "kubernetes": {
+      "file": "kubernetes.svg",
+      "label": "Kubernetes",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "stripe": {
+      "file": "stripe.svg",
+      "label": "Stripe",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "shopify": {
+      "file": "shopify.svg",
+      "label": "Shopify",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "airtable": {
+      "file": "airtable.svg",
+      "label": "Airtable",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "hubspot": {
+      "file": "hubspot.svg",
+      "label": "HubSpot",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "dropbox": {
+      "file": "dropbox.svg",
+      "label": "Dropbox",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "discord": {
+      "file": "discord.svg",
+      "label": "Discord",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "telegram": {
+      "file": "telegram.svg",
+      "label": "Telegram",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "whatsapp": {
+      "file": "whatsapp.svg",
+      "label": "WhatsApp",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "reddit": {
+      "file": "reddit.svg",
+      "label": "Reddit",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "x": {
+      "file": "x.svg",
+      "label": "X",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "wikipedia": {
+      "file": "wikipedia.svg",
+      "label": "Wikipedia",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "arxiv": {
+      "file": "arxiv.svg",
+      "label": "arXiv",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "stackoverflow": {
+      "file": "stackoverflow.svg",
+      "label": "Stack Overflow",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "npm": {
+      "file": "npm.svg",
+      "label": "npm",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "pypi": {
+      "file": "pypi.svg",
+      "label": "PyPI",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "digitalocean": {
+      "file": "digitalocean.svg",
+      "label": "DigitalOcean",
+      "kind": "cloud",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "hetzner": {
+      "file": "hetzner.svg",
+      "label": "Hetzner",
+      "kind": "cloud",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "alibabacloud": {
+      "file": "alibabacloud.svg",
+      "label": "Alibaba Cloud",
+      "kind": "cloud",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "supabase": {
+      "file": "supabase.svg",
+      "label": "Supabase",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "prisma": {
+      "file": "prisma.svg",
+      "label": "Prisma",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "sentry": {
+      "file": "sentry.svg",
+      "label": "Sentry",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "datadog": {
+      "file": "datadog.svg",
+      "label": "Datadog",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "grafana": {
+      "file": "grafana.svg",
+      "label": "Grafana",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "paypal": {
+      "file": "paypal.svg",
+      "label": "PayPal",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "spotify": {
+      "file": "spotify.svg",
+      "label": "Spotify",
+      "kind": "service",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "nvidia": {
+      "file": "nvidia.svg",
+      "label": "NVIDIA",
+      "kind": "model",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "mistralai": {
+      "file": "mistralai.svg",
+      "label": "Mistral AI",
+      "kind": "model",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    },
+    "perplexity": {
+      "file": "perplexity.svg",
+      "label": "Perplexity",
+      "kind": "model",
+      "upstream": "simple-icons/simple-icons",
+      "license": "CC0-1.0",
+      "monochrome": true,
+      "brandHit": true
+    }
+  },
+  "aliases": {
+    "codex-agent": "codex",
+    "hermes": "hermesagent",
+    "hermes-agent": "hermesagent",
+    "lm-studio": "lmstudio",
+    "open-claw": "openclaw",
+    "claude-code": "claudecode",
+    "claude_code": "claudecode",
+    "gemini-cli": "geminicli",
+    "gemini_cli": "geminicli",
+    "codex": "openai",
+    "gpt-4": "openai",
+    "gpt-5": "openai",
+    "gpt-6": "openai",
+    "chatgpt": "openai",
+    "opus": "anthropic",
+    "haiku": "anthropic",
+    "sonnet": "anthropic",
+    "google-calendar": "calendar",
+    "google_calendar": "calendar",
+    "lark": "feishu",
+    "tencent-cos": "tencent_cos",
+    "tencentcloud": "tencent_cos",
+    "tencent-docs": "tencent_docs",
+    "bilibili-video-teardown": "bilibili",
+    "douyin-video-teardown": "douyin",
+    "deepseek-flash": "deepseek",
+    "deepseek-chat": "deepseek",
+    "deepseek-reasoner": "deepseek",
+    "qwen-plus": "qwen",
+    "qwen-max": "qwen",
+    "moonshot": "kimi",
+    "aliyun": "alibabacloud",
+    "alibaba-cloud": "alibabacloud",
+    "alibaba_cloud": "alibabacloud",
+    "grok": "xai",
+    "mistral": "mistralai",
+    "mistral-ai": "mistralai",
+    "postgres": "postgresql",
+    "k8s": "kubernetes",
+    "twitter": "x",
+    "stack_overflow": "stackoverflow",
+    "stack-overflow": "stackoverflow"
+  },
+  "system": {
+    "file": "file.svg",
+    "folder": "folder.svg",
+    "folder-open": "folder-open.svg",
+    "file-spreadsheet": "file-spreadsheet.svg",
+    "file-archive": "file-archive.svg",
+    "server": "server.svg",
+    "laptop": "laptop.svg",
+    "book-open": "book-open.svg",
+    "key-round": "key-round.svg",
+    "messaging": "messaging.svg",
+    "docs": "docs.svg",
+    "storage": "storage.svg",
+    "media": "media.svg",
+    "mail": "mail.svg",
+    "calendar": "calendar.svg",
+    "code": "code.svg",
+    "research": "research.svg",
+    "search": "search.svg",
+    "web_search": "globe.svg",
+    "globe": "globe.svg",
+    "tool": "tool.svg",
+    "mcp": "mcp.svg",
+    "skill": "skill.svg",
+    "agent": "agent.svg",
+    "external_agent": "agent.svg",
+    "reasoning": "reasoning.svg",
+    "memory": "reasoning.svg",
+    "auth": "auth.svg",
+    "auth_wait": "auth.svg",
+    "shield": "auth.svg",
+    "link": "link.svg",
+    "link-intake": "link.svg",
+    "share-intake": "link.svg",
+    "video-analysis": "media.svg",
+    "flight-compare": "globe.svg",
+    "browser_handoff": "globe.svg",
+    "task_recovery": "clock.svg",
+    "check": "check.svg",
+    "clock": "clock.svg",
+    "coordinator": "agent.svg",
+    "worker": "code.svg",
+    "reviewer": "check.svg",
+    "auditor": "auth.svg",
+    "finance": "docs.svg",
+    "law": "docs.svg",
+    "security": "auth.svg",
+    "ops": "tool.svg",
+    "cloudflare": "globe.svg",
+    "netlify": "globe.svg",
+    "vercel": "globe.svg",
+    "aws": "storage.svg",
+    "gcp": "storage.svg",
+    "azure": "storage.svg",
+    "cloud": "storage.svg",
+    "stripe": "auth.svg",
+    "alipay": "auth.svg",
+    "wechat_pay": "auth.svg",
+    "apple_pay": "auth.svg",
+    "payment": "auth.svg",
+    "commerce": "auth.svg",
+    "generic": "generic.svg"
+  },
+  "filetype": {
+    "pdf": {
+      "file": "pdf.svg",
+      "upstreamFilename": "file_type_pdf.svg",
+      "label": "PDF"
+    },
+    "markdown": {
+      "file": "markdown.svg",
+      "upstreamFilename": "file_type_markdown.svg",
+      "label": "Markdown"
+    },
+    "text": {
+      "file": "text.svg",
+      "upstreamFilename": "file_type_text.svg",
+      "label": "Text"
+    },
+    "json": {
+      "file": "json.svg",
+      "upstreamFilename": "file_type_json.svg",
+      "label": "JSON"
+    },
+    "yaml": {
+      "file": "yaml.svg",
+      "upstreamFilename": "file_type_yaml.svg",
+      "label": "YAML"
+    },
+    "toml": {
+      "file": "toml.svg",
+      "upstreamFilename": "file_type_toml.svg",
+      "label": "TOML"
+    },
+    "xml": {
+      "file": "xml.svg",
+      "upstreamFilename": "file_type_xml.svg",
+      "label": "XML"
+    },
+    "csv": {
+      "file": "csv.svg",
+      "upstreamFilename": "file_type_csv.svg",
+      "label": "CSV"
+    },
+    "excel": {
+      "file": "excel.svg",
+      "upstreamFilename": "file_type_excel.svg",
+      "label": "Spreadsheet"
+    },
+    "word": {
+      "file": "word.svg",
+      "upstreamFilename": "file_type_word.svg",
+      "label": "Word Document"
+    },
+    "powerpoint": {
+      "file": "powerpoint.svg",
+      "upstreamFilename": "file_type_powerpoint.svg",
+      "label": "Presentation"
+    },
+    "python": {
+      "file": "python.svg",
+      "upstreamFilename": "file_type_python.svg",
+      "label": "Python"
+    },
+    "javascript": {
+      "file": "javascript.svg",
+      "upstreamFilename": "file_type_js.svg",
+      "label": "JavaScript"
+    },
+    "typescript": {
+      "file": "typescript.svg",
+      "upstreamFilename": "file_type_typescript.svg",
+      "label": "TypeScript"
+    },
+    "react": {
+      "file": "react.svg",
+      "upstreamFilename": "file_type_reactjs.svg",
+      "label": "React"
+    },
+    "html": {
+      "file": "html.svg",
+      "upstreamFilename": "file_type_html.svg",
+      "label": "HTML"
+    },
+    "css": {
+      "file": "css.svg",
+      "upstreamFilename": "file_type_css.svg",
+      "label": "CSS"
+    },
+    "swift": {
+      "file": "swift.svg",
+      "upstreamFilename": "file_type_swift.svg",
+      "label": "Swift"
+    },
+    "kotlin": {
+      "file": "kotlin.svg",
+      "upstreamFilename": "file_type_kotlin.svg",
+      "label": "Kotlin"
+    },
+    "go": {
+      "file": "go.svg",
+      "upstreamFilename": "file_type_go.svg",
+      "label": "Go"
+    },
+    "rust": {
+      "file": "rust.svg",
+      "upstreamFilename": "file_type_rust.svg",
+      "label": "Rust"
+    },
+    "java": {
+      "file": "java.svg",
+      "upstreamFilename": "file_type_java.svg",
+      "label": "Java"
+    },
+    "c": {
+      "file": "c.svg",
+      "upstreamFilename": "file_type_c.svg",
+      "label": "C"
+    },
+    "cpp": {
+      "file": "cpp.svg",
+      "upstreamFilename": "file_type_cpp.svg",
+      "label": "C++"
+    },
+    "shell": {
+      "file": "shell.svg",
+      "upstreamFilename": "file_type_shell.svg",
+      "label": "Shell Script"
+    },
+    "sql": {
+      "file": "sql.svg",
+      "upstreamFilename": "file_type_sql.svg",
+      "label": "SQL"
+    },
+    "archive": {
+      "file": "archive.svg",
+      "upstreamFilename": "file_type_zip.svg",
+      "label": "Archive"
+    },
+    "image": {
+      "file": "image.svg",
+      "upstreamFilename": "file_type_image.svg",
+      "label": "Image"
+    },
+    "svg": {
+      "file": "svg.svg",
+      "upstreamFilename": "file_type_svg.svg",
+      "label": "SVG"
+    },
+    "audio": {
+      "file": "audio.svg",
+      "upstreamFilename": "file_type_audio.svg",
+      "label": "Audio"
+    },
+    "video": {
+      "file": "video.svg",
+      "upstreamFilename": "file_type_video.svg",
+      "label": "Video"
+    },
+    "epub": {
+      "file": "epub.svg",
+      "upstreamFilename": "file_type_epub.svg",
+      "label": "EPUB"
+    },
+    "font": {
+      "file": "font.svg",
+      "upstreamFilename": "file_type_font.svg",
+      "label": "Font"
+    },
+    "folder": {
+      "file": "folder.svg",
+      "upstreamFilename": "default_folder.svg",
+      "label": "Folder"
+    },
+    "folder-open": {
+      "file": "folder-open.svg",
+      "upstreamFilename": "default_folder_opened.svg",
+      "label": "Open Folder"
+    },
+    "default-file": {
+      "file": "default-file.svg",
+      "upstreamFilename": "default_file.svg",
+      "label": "File"
+    }
+  },
+  "website_hosts": {
+    "github.com": "github",
+    "gmail.com": "gmail",
+    "mail.google.com": "gmail",
+    "calendar.google.com": "calendar",
+    "google.com": "google",
+    "docs.google.com": "google",
+    "drive.google.com": "google",
+    "maps.google.com": "google",
+    "gemini.google.com": "gemini",
+    "youtube.com": "youtube",
+    "youtu.be": "youtube",
+    "notion.so": "notion",
+    "notion.com": "notion",
+    "figma.com": "figma",
+    "huggingface.co": "huggingface",
+    "aws.amazon.com": "aws",
+    "azure.microsoft.com": "azure",
+    "cloudflare.com": "cloudflare",
+    "vercel.com": "vercel",
+    "zapier.com": "zapier",
+    "openai.com": "openai",
+    "chatgpt.com": "openai",
+    "anthropic.com": "anthropic",
+    "claude.ai": "claude",
+    "deepseek.com": "deepseek",
+    "chat.deepseek.com": "deepseek",
+    "openrouter.ai": "openrouter",
+    "bilibili.com": "bilibili",
+    "douyin.com": "douyin",
+    "zotero.org": "zotero",
+    "feishu.cn": "feishu",
+    "larksuite.com": "feishu",
+    "cloud.tencent.com": "tencent_cos",
+    "tencent.com": "tencent",
+    "ollama.com": "ollama",
+    "lmstudio.ai": "lmstudio",
+    "cursor.com": "cursor",
+    "minimax.io": "minimax",
+    "openclaw.ai": "openclaw",
+    "linear.app": "linear",
+    "jira.com": "jira",
+    "gitlab.com": "gitlab",
+    "bitbucket.org": "bitbucket",
+    "postgresql.org": "postgresql",
+    "mongodb.com": "mongodb",
+    "redis.io": "redis",
+    "docker.com": "docker",
+    "hub.docker.com": "docker",
+    "kubernetes.io": "kubernetes",
+    "stripe.com": "stripe",
+    "shopify.com": "shopify",
+    "airtable.com": "airtable",
+    "hubspot.com": "hubspot",
+    "dropbox.com": "dropbox",
+    "discord.com": "discord",
+    "discord.gg": "discord",
+    "telegram.org": "telegram",
+    "t.me": "telegram",
+    "whatsapp.com": "whatsapp",
+    "web.whatsapp.com": "whatsapp",
+    "reddit.com": "reddit",
+    "old.reddit.com": "reddit",
+    "x.com": "x",
+    "twitter.com": "x",
+    "wikipedia.org": "wikipedia",
+    "en.wikipedia.org": "wikipedia",
+    "zh.wikipedia.org": "wikipedia",
+    "arxiv.org": "arxiv",
+    "stackoverflow.com": "stackoverflow",
+    "npmjs.com": "npm",
+    "pypi.org": "pypi",
+    "digitalocean.com": "digitalocean",
+    "hetzner.com": "hetzner",
+    "console.hetzner.cloud": "hetzner",
+    "alibabacloud.com": "alibabacloud",
+    "aliyun.com": "alibabacloud",
+    "supabase.com": "supabase",
+    "prisma.io": "prisma",
+    "sentry.io": "sentry",
+    "datadoghq.com": "datadog",
+    "grafana.com": "grafana",
+    "twilio.com": "twilio",
+    "paypal.com": "paypal",
+    "spotify.com": "spotify",
+    "open.spotify.com": "spotify",
+    "nvidia.com": "nvidia",
+    "mistral.ai": "mistralai",
+    "chat.mistral.ai": "mistralai",
+    "perplexity.ai": "perplexity",
+    "groq.com": "groq",
+    "console.groq.com": "groq",
+    "x.ai": "xai",
+    "grok.com": "xai",
+    "slack.com": "slack",
+    "app.slack.com": "slack"
+  },
+  "mcp_service_aliases": {
+    "hugging_face": "huggingface",
+    "google_calendar": "calendar",
+    "google_chat": "google",
+    "google_docs": "google",
+    "google_drive": "google",
+    "google_maps": "google",
+    "google_people": "google",
+    "google_sheets": "google",
+    "google_slides": "google",
+    "google_tasks": "google",
+    "google_classroom": "google",
+    "google_workspace_universal_search": "google",
+    "tencent_lexiang": "tencent",
+    "tencent_meeting": "tencent",
+    "tencent_maps": "tencent",
+    "shopify_shop": "shopify",
+    "aliyun": "alibabacloud",
+    "aliyun_pds": "alibabacloud",
+    "alibaba_cloud": "alibabacloud"
+  },
+  "mcp_exact_icon_aliases": [
+    "hugging_face",
+    "google_calendar",
+    "aliyun",
+    "alibaba_cloud"
+  ]
+}

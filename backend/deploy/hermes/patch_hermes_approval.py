@@ -1,4 +1,4 @@
-"""Patch the installed Hermes (~/.hermes/hermes-agent) so Lark approval cards work for 用户.
+"""Patch the installed Hermes (~/.hermes/hermes-agent) so Lark approval cards work for 润.
 
 Requires Hermes with upstream PR #133532 (merged 2026-10-05), which fixes MCP 2.x
 read-only hints. This patch leaves that upstream reader unchanged.
@@ -22,7 +22,7 @@ MARK = "# assisthub-approval-patch"
 
 GATE_SIG_OLD = "def _trust_gate_check(server_name: str, tool_name: str) -> Optional[str]:\n"
 GATE_SIG_NEW = '''%s
-_GATE_ACCOUNTS = {"google-workspace": "个人 Gmail", "google-workspace-University": "University 邮箱"}
+_GATE_ACCOUNTS = {"google-workspace": "个人 Gmail", "google-workspace-monash": "Monash 邮箱"}
 
 
 def _describe_gated_call(server_name: str, tool_name: str, args: Optional[dict]) -> str:
@@ -207,10 +207,192 @@ import contextlib
 import hashlib
 import json
 import math
+import re
 import threading
 import time
 import uuid
+from dataclasses import dataclass
 from urllib.parse import quote
+
+
+_SIDE_EFFECT_FILE_WRITE_TOOLS = frozenset({
+    'write_file',
+    'patch',
+    'patch_file',
+    'apply_patch',
+    'edit_file',
+    'create_file',
+    'append_file',
+    'delete_file',
+    'remove_file',
+    'unlink_file',
+    'move_file',
+    'rename_file',
+    'copy_file',
+    'truncate_file',
+    'replace_in_file',
+    'multi_edit',
+    'save_file',
+    'mkdir',
+    'rmdir',
+    'chmod',
+    'chown',
+})
+
+_TERMINAL_TOOL_NAMES = frozenset({
+    'terminal',
+    'shell',
+    'bash',
+    'sh',
+    'zsh',
+    'exec_command',
+    'run_command',
+})
+
+_SHELL_REDIRECT_RE = re.compile(r'(?<![0-9A-Za-z_])(?:[12&]?>{1,2}|>\|)\s*(?!/dev/null(?:\s|$|;|&|\|))\S')
+_SHELL_MUTATING_CMD_RE = re.compile(
+    r'(?:^|[;&|]\s*|\$\(\s*)(?:sudo\s+)?(?:tee|touch|cp|mv|rm|mkdir|rmdir|ln|chmod|chown|truncate|dd|install|patch)\b'
+    r'|\b(?:sed|perl)\s+[^\n;|&]*-i(?:\b|\S)'
+    r'|\bgit\s+(?:checkout|reset|clean|apply|cherry-pick|revert|stash\s+drop|mv|rm)\b',
+    re.IGNORECASE,
+)
+_SHELL_SCRIPT_WRITE_RE = re.compile(
+    r'\b(?:python3?|node|ruby|php)\b[^\n]*?(?:'
+    r'open\s*\([^\)]*["\'](?:w|a|x|\+)|\.write_text\s*\(|\.write_bytes\s*\(|'
+    r'writeFile(?:Sync)?\s*\(|appendFile(?:Sync)?\s*\(|fs\.write|unlink(?:Sync)?\s*\(|'
+    r'os\.(?:remove|unlink|rename|replace|makedirs|mkdir)|shutil\.(?:copy|move|rmtree)'
+    r')',
+    re.IGNORECASE,
+)
+
+_SUMMARY_SECRET_PATTERNS = (
+    (re.compile(r'\bBearer\s+[A-Za-z0-9._~+/=-]{8,}', re.IGNORECASE), 'Bearer [REDACTED]'),
+    (re.compile(r'\b(?:sk-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{12,}|xox[baprs]-[A-Za-z0-9-]{10,})\b'), '[REDACTED]'),
+    (re.compile(r'(?i)\b(password|passwd|secret|api[_-]?key|access[_-]?token|private[_-]?key)\s*([:=])\s*[^\s&"\',;]+'), r'\1\2[REDACTED]'),
+)
+
+_EXPLICIT_APPROVAL_INTENT_PATTERNS = (
+    # Chinese explicit approval before file write / mutation
+    re.compile(
+        r'(?:写(?:入)?文件|修改文件|编辑文件|创建文件|保存文件|删除文件|落盘|改动文件|操作文件|写入|写到|保存到)'
+        r'[^\n。！？!?]{0,24}(?:前|之前|以前)[^\n。！？!?]{0,24}(?:先)?(?:经过|经|等|等待|需|需要|必须|请|要)?'
+        r'(?:我|用户|人工)?(?:明确)?(?:批准|同意|确认|审批|允许|点头|授权)',
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r'(?:先|必须先|请先|一定要先|务必先|等待|等我)[^\n。！？!?]{0,16}'
+        r'(?:经(?:过)?我|由我|我|人工)?(?:明确)?(?:批准|同意|确认|审批|允许|点头|授权)'
+        r'[^\n。！？!?]{0,24}(?:再|后|才|才能|再行)?[^\n。！？!?]{0,12}'
+        r'(?:写|写入|修改|编辑|创建|保存|删除|落盘|执行|改动)',
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r'(?:未经|没有|未获得)(?:我|用户|人工)?(?:明确)?(?:批准|同意|确认|审批|授权)'
+        r'[^\n。！？!?]{0,16}(?:不要|不得|禁止|别|不可|不能)[^\n。！？!?]{0,12}'
+        r'(?:写|写入|修改|编辑|创建|保存|删除|落盘)',
+        re.IGNORECASE,
+    ),
+    # English explicit approval before file write / mutation
+    re.compile(
+        r'\b(?:wait\s+for|require|ask(?:\s+for)?|get|obtain|need)\s+(?:my\s+|user\s+)?(?:explicit\s+)?'
+        r'(?:approval|confirmation|permission|consent)\s+(?:before|prior\s+to)\s+'
+        r'(?:any\s+)?(?:file\s+)?(?:writ(?:e|ing)|edit(?:ing)?|modify(?:ing)?|patch(?:ing)?|creat(?:e|ing)|sav(?:e|ing)|delet(?:e|ing))',
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r'\b(?:do\s+not|don\'t|never)\s+(?:write|edit|modify|patch|create|save|delete)\b[^\n.!?]{0,40}'
+        r'\b(?:without|until|before)\b[^\n.!?]{0,30}\b(?:approval|confirmation|permission|consent)\b',
+        re.IGNORECASE,
+    ),
+)
+
+
+def _scrub_summary_text(text, limit=400):
+    out = str(text or '')
+    for pattern, repl in _SUMMARY_SECRET_PATTERNS:
+        out = pattern.sub(repl, out)
+    out = ' '.join(out.split())
+    return out if len(out) <= limit else out[:limit] + '…'
+
+
+@dataclass(frozen=True)
+class SideEffectAction:
+    """Classified side-effecting tool invocation enforced at the Core approval boundary."""
+    category: str
+    tool_name: str
+    summary: str
+    targets: tuple = ()
+
+
+def _canonical_tool_leaf(tool_name):
+    if not isinstance(tool_name, str) or not tool_name.strip():
+        return ''
+    raw = tool_name.strip().lower()
+    for sep in ('::', '__', '/', '.'):
+        if sep in raw:
+            raw = raw.rsplit(sep, 1)[-1]
+    return raw
+
+
+def classify_side_effect_action(tool_name, args):
+    """Return a SideEffectAction when tool_name/args perform a filesystem write or mutation.
+
+    Read-only tools (read_file, search_files, list_dir, get_tasks, read-only shell commands)
+    return None so ordinary authorized read actions are never spuriously blocked.
+    """
+    leaf = _canonical_tool_leaf(tool_name)
+    if not leaf:
+        return None
+    arg_map = args if isinstance(args, dict) else {}
+
+    if leaf in _SIDE_EFFECT_FILE_WRITE_TOOLS:
+        targets = []
+        for key in ('path', 'file_path', 'target_path', 'destination', 'dest', 'src', 'source', 'filename', 'file'):
+            val = arg_map.get(key)
+            if isinstance(val, str) and val.strip():
+                targets.append(val.strip())
+        target_desc = ', '.join(targets) if targets else '(unspecified path)'
+        verb = '删除/变更文件' if leaf in ('delete_file', 'remove_file', 'unlink_file', 'rmdir') else (
+            '修改/补丁文件' if leaf in ('patch', 'patch_file', 'apply_patch', 'edit_file', 'replace_in_file', 'multi_edit') else '写入文件'
+        )
+        summary = _scrub_summary_text(f'{verb}: {target_desc} (tool={tool_name})')
+        return SideEffectAction(category='file_write', tool_name=str(tool_name), summary=summary, targets=tuple(targets))
+
+    if leaf in _TERMINAL_TOOL_NAMES:
+        cmd = arg_map.get('command') or arg_map.get('cmd') or ''
+        if isinstance(cmd, str) and cmd.strip():
+            if (_SHELL_REDIRECT_RE.search(cmd) or _SHELL_MUTATING_CMD_RE.search(cmd) or _SHELL_SCRIPT_WRITE_RE.search(cmd)):
+                summary = _scrub_summary_text(f'执行文件写入/变更命令: {cmd}')
+                return SideEffectAction(category='file_write', tool_name=str(tool_name), summary=summary, targets=())
+
+    return None
+
+
+def derive_turn_approval_policy(message, turn_context=None):
+    """Derive a trusted, monotonic per-turn approval policy from host turn context & user intent.
+
+    Never relaxes host baseline policy; only tightens when structured turn_context or
+    explicit user intent requests explicit per-action approval before file writes.
+    """
+    if isinstance(turn_context, dict):
+        ap = turn_context.get('approval_policy')
+        if isinstance(ap, dict):
+            mode = ap.get('mode') or ap.get('file_write')
+            if mode in ('require_explicit', 'explicit', 'strict'):
+                return {
+                    'require_explicit_file_write': True,
+                    'forbid_auto_grant': True,
+                    'source': 'turn_context',
+                }
+    if isinstance(message, str) and message.strip():
+        for pattern in _EXPLICIT_APPROVAL_INTENT_PATTERNS:
+            if pattern.search(message):
+                return {
+                    'require_explicit_file_write': True,
+                    'forbid_auto_grant': True,
+                    'source': 'user_explicit_intent',
+                }
+    return None
 
 
 class ApprovalError(Exception):
@@ -248,13 +430,159 @@ class ApprovalAuthority:
     undo. Browser JSON cannot enroll actions or supply execution callbacks.
     Uncertain side effects are never replayed on restart.
     """
-    def __init__(self, store, *, approve, stop, read_run=None, clock=time.time):
+    def __init__(self, store, *, approve, stop, read_run=None, clock=time.time,
+                 revocation_fence=None, has_live_waiter=None,
+                 default_file_write_approval=True, effect_wait_timeout=300.0):
         self.conn = getattr(store, 'conn', store)
         self.lock = getattr(store, '_lock', None) or threading.RLock()
         self.approve, self.stop, self.read_run, self.clock = approve, stop, read_run, clock
+        self.revocation_fence = revocation_fence
+        self._has_live_waiter = has_live_waiter
+        self.default_file_write_approval = bool(default_file_write_approval)
+        self.effect_wait_timeout = float(effect_wait_timeout)
         self.actions = {}
         self._inbox_listeners = set()
         self._inbox_listener_lock = threading.RLock()  # lifecycle only, not authorization
+        self._effect_waiters = {}  # approval_id -> {'event': threading.Event, 'run_id': str}
+        self._session_policies = {}  # (principal, profile, session_id) -> dict
+        self._run_policies = {}  # run_id -> dict
+        self._session_grants = {}  # (principal, profile, session_id, category) -> dict
+        self._always_grants = {}  # (principal, profile, category) -> dict
+
+    def register_effect_waiter(self, approval_id, *, run_id=None):
+        with self.lock:
+            entry = self._effect_waiters.get(approval_id)
+            if entry is None:
+                entry = {'event': threading.Event(), 'run_id': run_id}
+                self._effect_waiters[approval_id] = entry
+            return entry['event']
+
+    def unregister_effect_waiter(self, approval_id):
+        with self.lock:
+            entry = self._effect_waiters.pop(approval_id, None)
+            if entry is not None:
+                entry['event'].set()
+
+    def _is_core_effect_waiter(self, approval_id):
+        with self.lock:
+            return approval_id in self._effect_waiters
+
+    def _signal_effect_waiter(self, approval_id):
+        with self.lock:
+            entry = self._effect_waiters.get(approval_id)
+            if entry is not None:
+                entry['event'].set()
+
+    def _signal_run_effect_waiters(self, run_id):
+        with self.lock:
+            for entry in self._effect_waiters.values():
+                if entry.get('run_id') == run_id:
+                    entry['event'].set()
+
+    def set_session_policy(self, identity, session_id, *, require_explicit_file_write=True,
+                           forbid_auto_grant=False, source='host', run_id=None):
+        owner, profile = self._identity(identity, session_id)
+        if not require_explicit_file_write:
+            raise ApprovalError(400, 'POLICY_DOWNGRADE_FORBIDDEN', 'Host approval policy cannot be weakened')
+        policy = {
+            'require_explicit_file_write': True,
+            'forbid_auto_grant': bool(forbid_auto_grant),
+            'source': str(source or 'host'),
+            'generation': identity.get('generation'),
+            'updated_at': self.clock(),
+        }
+        with self.lock:
+            self._session_policies[(owner, profile, session_id)] = dict(policy)
+            if run_id:
+                self._run_policies[run_id] = dict(policy)
+        return dict(policy)
+
+    def get_effective_policy(self, identity, session_id, run_id=None):
+        owner, profile = self._identity(identity, session_id)
+        with self.lock:
+            sess_pol = self._session_policies.get((owner, profile, session_id))
+            run_pol = self._run_policies.get(run_id) if run_id else None
+        require_fw = self.default_file_write_approval
+        forbid_auto = False
+        source = 'default_safe' if require_fw else 'none'
+        for pol in (sess_pol, run_pol):
+            if not isinstance(pol, dict):
+                continue
+            if pol.get('require_explicit_file_write'):
+                require_fw = True
+                source = pol.get('source', source)
+            if pol.get('forbid_auto_grant'):
+                forbid_auto = True
+                source = pol.get('source', source)
+        return {
+            'require_explicit_file_write': require_fw,
+            'forbid_auto_grant': forbid_auto,
+            'source': source,
+        }
+
+    def _has_valid_side_effect_grant(self, identity, session_id, category):
+        owner, profile = self._identity(identity, session_id)
+        ident_gen = identity.get('generation')
+        with self.lock:
+            candidates = [
+                self._session_grants.get((owner, profile, session_id, category)),
+                self._always_grants.get((owner, profile, category)),
+            ]
+        for grant in candidates:
+            if not isinstance(grant, dict):
+                continue
+            grant_gen = grant.get('generation')
+            if grant_gen is not None and ident_gen is not None and grant_gen != ident_gen:
+                continue
+            if self.revocation_fence is not None:
+                try:
+                    self.revocation_fence.assert_not_revoked(
+                        grant_id=grant.get('grant_id'),
+                        plugin_id=grant.get('plugin_id'),
+                        installation_id=grant.get('installation_id'),
+                        generation=grant_gen,
+                    )
+                except Exception:
+                    continue
+            return True
+        return False
+
+    def _record_side_effect_grant(self, a, choice):
+        category = a.get('side_effect_category')
+        if not category or a.get('forbid_auto_grant'):
+            return
+        row = self.conn.execute(
+            'SELECT principal,profile FROM ui26_approvals WHERE approval_id=?',
+            (a['approval_id'],),
+        ).fetchone()
+        if row is None:
+            return
+        owner, profile = row[0], row[1]
+        grant_entry = {
+            'approval_id': a['approval_id'],
+            'choice': choice,
+            'generation': a.get('generation'),
+            'grant_id': a.get('grant_id'),
+            'plugin_id': a.get('plugin_id'),
+            'installation_id': a.get('installation_id'),
+            'granted_at': self.clock(),
+        }
+        with self.lock:
+            if choice == 'session':
+                self._session_grants[(owner, profile, a['session_id'], category)] = grant_entry
+            elif choice == 'always':
+                self._always_grants[(owner, profile, category)] = grant_entry
+
+    def requires_side_effect_approval(self, identity, session_id, side_effect, *, run_id=None):
+        """Return (needs_approval, forbid_auto_grant) for a classified side-effect tool call."""
+        policy = self.get_effective_policy(identity, session_id, run_id=run_id)
+        if not policy['require_explicit_file_write']:
+            return False, False
+        if policy['forbid_auto_grant']:
+            return True, True
+        if self._has_valid_side_effect_grant(identity, session_id, side_effect.category):
+            return False, False
+        return True, False
 
     def subscribe_inbox(self, callback):
         if not callable(callback): raise ValueError('approval_callback_required')
@@ -313,17 +641,86 @@ class ApprovalAuthority:
                           (json.dumps(a, ensure_ascii=False),a['status'],a['version'],a['approval_id']))
         return a
 
+    def _has_live_native_waiter(self, a):
+        if callable(self._has_live_waiter):
+            try:
+                return bool(self._has_live_waiter(a))
+            except Exception:
+                return False
+        approval_mod = sys.modules.get('tools.approval')
+        if approval_mod is None:
+            return False
+        lock = getattr(approval_mod, '_lock', None)
+        queues = getattr(approval_mod, '_gateway_queues', None)
+        if lock is None or not isinstance(queues, dict):
+            return False
+        run_id = a.get('run_id')
+        req_id = a.get('request_id')
+        with lock:
+            entries = queues.get(run_id, ())
+            return any(getattr(e, 'data', {}).get('request_id') == req_id for e in entries)
+
     def _expire(self, a):
-        if a['status']=='pending' and not a.get('native_waiter') and self.clock() >= a['deadline']:
-            a['status']='expired';self._save(a)
+        if a['status'] == 'pending' and self.clock() >= a['deadline']:
+            if not a.get('native_waiter') or not self._has_live_native_waiter(a):
+                a['status'] = 'expired'
+                self._save(a)
         return a
+
+    def _fence_violation(self, a, identity=None):
+        gen = a.get('generation')
+        if gen is not None and isinstance(identity, dict) and identity.get('generation') is not None:
+            if identity['generation'] != gen:
+                return ('E_STALE_GENERATION', f"generation {gen} does not match identity generation {identity['generation']}")
+        if gen is not None and self.conn is not None:
+            rows = self.conn.execute(
+                'SELECT document FROM ui26_approvals WHERE session_id=? AND approval_id!=?',
+                (a['session_id'], a['approval_id']),
+            ).fetchall()
+            for (raw_doc,) in rows:
+                try:
+                    other = json.loads(raw_doc)
+                except ValueError:
+                    continue
+                other_gen = other.get('generation')
+                if isinstance(other_gen, int) and not isinstance(other_gen, bool) and other_gen > gen:
+                    return ('E_STALE_GENERATION', f"generation {gen} superseded by generation {other_gen}")
+        if self.revocation_fence is not None:
+            try:
+                self.revocation_fence.assert_not_revoked(
+                    grant_id=a.get('grant_id'),
+                    plugin_id=a.get('plugin_id'),
+                    installation_id=a.get('installation_id'),
+                    generation=gen,
+                )
+            except Exception as exc:
+                return (getattr(exc, 'code', 'E_GRANT_REVOKED'), str(exc))
+        return None
+
+    def _apply_fence(self, a, identity=None):
+        if a['status'] not in ('pending', 'authorized'):
+            return None
+        violation = self._fence_violation(a, identity)
+        if violation is None:
+            return None
+        code, reason = violation
+        a['status'] = 'cancelled'
+        a['not_executed_reason'] = code
+        a['revocation_error'] = code
+        a['revocation_detail'] = reason
+        self._save(a)
+        self._signal_effect_waiter(a['approval_id'])
+        return violation
 
     @staticmethod
     def _public(a):
         return {k:v for k,v in a.items() if k not in ('action_args','action_kind','room')}
 
     def register_pending(self, identity, *, approval_id, request_id, session_id, run_id, message_id='',
-                         native_waiter=False, summary, allowed_choices, deadline, action_kind, action_args, room=False):
+                         native_waiter=False, summary, allowed_choices, deadline, action_kind, action_args, room=False,
+                         tool_call_id=None, tool_name=None, generation=None, grant_id=None,
+                         installation_id=None, plugin_id=None,
+                         side_effect_category=None, forbid_auto_grant=False):
         owner,profile = self._identity(identity,session_id)
         if any(not isinstance(x,str) or not x for x in (approval_id,request_id,session_id,run_id,summary,action_kind)):
             raise ApprovalError(400,'INVALID_APPROVAL','Real approval/run/request identity is required')
@@ -333,14 +730,39 @@ class ApprovalAuthority:
             raise ApprovalError(400,'INVALID_CHOICES','Producer choices are invalid')
         if room and any(c not in ('once','deny') for c in allowed_choices):
             raise ApprovalError(400,'ROOM_CHOICE_FORBIDDEN','Room permits once/deny only')
+        if forbid_auto_grant and any(c not in ('once','deny') for c in allowed_choices):
+            raise ApprovalError(400,'EXPLICIT_CHOICE_REQUIRED','Explicit approval permits once/deny only')
         if action_kind not in self.actions or not isinstance(action_args,dict):
             raise ApprovalError(503,'ACTION_UNBOUND','Trusted action executor must be bound before enrollment')
+        if generation is None and isinstance(identity, dict) and identity.get('generation') is not None:
+            generation = identity.get('generation')
+        if grant_id is None and isinstance(identity, dict) and identity.get('grant_id') is not None:
+            grant_id = identity.get('grant_id')
+        if installation_id is None and isinstance(identity, dict) and identity.get('installation_id') is not None:
+            installation_id = identity.get('installation_id')
+        if plugin_id is None and isinstance(identity, dict) and identity.get('plugin_id') is not None:
+            plugin_id = identity.get('plugin_id')
+        if self.revocation_fence is not None:
+            try:
+                self.revocation_fence.assert_not_revoked(
+                    grant_id=grant_id,
+                    plugin_id=plugin_id,
+                    installation_id=installation_id,
+                    generation=generation,
+                )
+            except Exception as exc:
+                raise ApprovalError(409, getattr(exc, 'code', 'E_GRANT_REVOKED'), str(exc)) from exc
         # Legacy message_id is a UI card key when Runs has no message identity.
         ui_only = not message_id
         message_id = message_id or 'ui_card_' + approval_id
         a=dict(approval_id=approval_id,request_id=request_id,session_id=session_id,run_id=run_id,message_id=message_id,
                card_correlation_id=message_id, message_id_source='ui_only' if ui_only else 'host_supplied',
                native_waiter=bool(native_waiter),
+               tool_call_id=tool_call_id, tool_name=tool_name,
+               generation=generation, grant_id=grant_id,
+               installation_id=installation_id, plugin_id=plugin_id,
+               side_effect_category=side_effect_category,
+               forbid_auto_grant=bool(forbid_auto_grant),
                summary=summary,allowed_choices=list(allowed_choices),deadline=deadline,action_kind=action_kind,
                action_args=action_args,room=bool(room),status='pending',version=1,receipt=None,undo=None,
                authorization=None,run_status=None)
@@ -352,14 +774,18 @@ class ApprovalAuthority:
                 fields=('approval_id','request_id','session_id','run_id','message_id','action_kind','action_args','allowed_choices','deadline','room')
                 if any(old[k]!=a[k] for k in fields):
                     raise ApprovalError(409,'APPROVAL_ID_CONFLICT','Pending approval identity or payload changed')
-                return self._public(self._expire(old))
+                self._apply_fence(self._expire(old), identity)
+                return self._public(old)
             self.conn.execute('INSERT INTO ui26_approvals VALUES(?,?,?,?,?,?,?,?,?,?)',
                               (approval_id,owner,profile,session_id,run_id,request_id,message_id,json.dumps(a,ensure_ascii=False),'pending',1))
-            return self._public(self._expire(a))
+            self._apply_fence(self._expire(a), identity)
+            return self._public(a)
 
     def read(self, approval_id, identity):
         with self._transaction():
-            return self._public(self._expire(self._row(approval_id,identity)))
+            a = self._expire(self._row(approval_id,identity))
+            self._apply_fence(a, identity)
+            return self._public(a)
 
     def list(self, identity, session_id, run_id=None):
         owner,profile = self._identity(identity,session_id)
@@ -369,6 +795,7 @@ class ApprovalAuthority:
             result=[]
             for row in rows:
                 a=self._expire(self._row(row[0],identity))
+                self._apply_fence(a, identity)
                 if run_id is None or a['run_id']==run_id:result.append(self._public(a))
             return {'items':result}
 
@@ -403,6 +830,7 @@ class ApprovalAuthority:
             if operation=='decision' and payload.get('choice') not in a['allowed_choices']:
                 raise ApprovalError(400,'CHOICE_FORBIDDEN','Choice is not allowed for this approval')
             self._expire(a)
+            fenced = self._apply_fence(a, identity)
             if operation=='undo' and a.get('execution_approval_ids'):
                 for linked_id in a['execution_approval_ids']:
                     linked=self._row(linked_id)
@@ -411,7 +839,7 @@ class ApprovalAuthority:
                         break
             effect=None
             if operation=='decision':
-                if a['status']=='expired':pass
+                if a['status']=='expired' or fenced is not None:pass
                 elif a['status']!='pending':raise ApprovalError(409,'APPROVAL_RESOLVED','Approval is no longer pending')
                 else:
                     choice=payload['choice'];a['status']='denied' if choice=='deny' else 'authorized'
@@ -430,7 +858,7 @@ class ApprovalAuthority:
                     a['undo']={'status':'unknown','detail':'原动作结果待核实，不会伪造撤回'};self._save(a)
                 elif a['status'] in ('succeeded','failed') and not a.get('undo',{}):
                     compensate=self.actions.get(a['action_kind'],(None,None))[1]
-                    if compensate and a['receipt'] and a['status']!='unknown':
+                    if compensate and a['receipt'] and a['receipt'].get('receipt_id') and a['status']!='unknown':
                         a['undo']={'status':'pending'};effect='compensate'
                     else:a['undo']={'status':'irreversible','detail':'原动作的效果无法确认撤回；原回执保留'}
                     self._save(a)
@@ -446,15 +874,38 @@ class ApprovalAuthority:
         if effect:
             try:
                 if effect in ('approve','deny'):
-                    result=self.approve(a['run_id'],payload.get('choice') if effect=='approve' else 'deny',a['request_id'])
-                    with self._transaction():
-                        current=self._row(a['approval_id'])
-                        current['authorization']={'choice':payload.get('choice') if effect=='approve' else 'deny','status':'accepted','native':result}
-                        self._save(current)
+                    resolved_choice = payload.get('choice') if effect=='approve' else 'deny'
+                    if self._is_core_effect_waiter(a['approval_id']):
+                        with self._transaction():
+                            current=self._row(a['approval_id'])
+                            current['authorization']={'choice':resolved_choice,'status':'accepted','source':'core_effect_waiter'}
+                            if effect=='approve' and resolved_choice in ('session','always'):
+                                self._record_side_effect_grant(current, resolved_choice)
+                            self._save(current)
+                        self._signal_effect_waiter(a['approval_id'])
+                    else:
+                        result=self.approve(a['run_id'],resolved_choice,a['request_id'])
+                        with self._transaction():
+                            current=self._row(a['approval_id'])
+                            current['authorization']={'choice':resolved_choice,'status':'accepted','native':result}
+                            if effect=='approve' and resolved_choice in ('session','always'):
+                                self._record_side_effect_grant(current, resolved_choice)
+                            self._save(current)
                 elif effect=='stop':
-                    result=self.stop(a['run_id'])
-                    with self._transaction():
-                        current=self._row(a['approval_id']);self._run_result(current,result);self._save(current)
+                    if self._is_core_effect_waiter(a['approval_id']):
+                        with self._transaction():
+                            current=self._row(a['approval_id'])
+                            if current['status'] in ('pending','authorized'):
+                                current['status']='cancelled'
+                                current['not_executed_reason']='run_stop_requested'
+                            current['run_status']='cancelled'
+                            self._save(current)
+                        self._signal_run_effect_waiters(a['run_id'])
+                    else:
+                        result=self.stop(a['run_id'])
+                        with self._transaction():
+                            current=self._row(a['approval_id']);self._run_result(current,result);self._save(current)
+                        self._signal_run_effect_waiters(a['run_id'])
                 else:
                     result=self.actions[a['action_kind']][1](a['action_args'],a['receipt'])
                     if not isinstance(result,dict) or result.get('status') not in ('compensated','corrected') or not result.get('receipt_id'):
@@ -473,6 +924,8 @@ class ApprovalAuthority:
                         if current['status']=='authorized':current['status']='unknown'
                     self._save(current)
                 raise ApprovalError(503,'NATIVE_OUTCOME_UNKNOWN','Read current approval; do not repeat the effect with a new identity') from error
+        elif operation=='undo' and self._is_core_effect_waiter(a['approval_id']):
+            self._signal_effect_waiter(a['approval_id'])
         return self.read(a['approval_id'],identity)
 
     @staticmethod
@@ -495,7 +948,9 @@ class ApprovalAuthority:
         """
         with self._transaction():
             a=self._expire(self._row(approval_id))
-            group=[a]+[self._row(i) for i in dict.fromkeys(related_ids) if i!=approval_id]
+            group=[a]+[self._expire(self._row(i)) for i in dict.fromkeys(related_ids) if i!=approval_id]
+            for item in group:
+                self._apply_fence(item)
             if any(item['status']!='authorized' for item in group):
                 refused=next(item for item in group if item['status']!='authorized')
                 for item in group:
@@ -515,7 +970,10 @@ class ApprovalAuthority:
                 raise ValueError('Action needs a traceable receipt_id and outcome')
             status=result.get('status','succeeded');receipt={**result,'status':status}
         except Exception as error:
-            receipt={'receipt_id':'receipt_'+uuid.uuid4().hex,'status':'failed','detail':'动作执行报错；可能存在部分效果','error_type':type(error).__name__};status='failed'
+            # Post-invocation exception or schema-invalid response: side effect may have
+            # already succeeded remotely. Mark status='unknown' (no synthetic 'failed' receipt)
+            # so undo refuses premature compensation until readback settles it.
+            receipt={'receipt_id':None,'status':'unknown','detail':'动作结果待核实（执行异常或回执无效），不会盲目补偿或重放','error_type':type(error).__name__};status='unknown'
         with self._transaction():
             for item in group:
                 current=self._row(item['approval_id']);current['status']=status;current['receipt']=receipt;self._save(current)
@@ -682,6 +1140,8 @@ class NativeRunApprovalBridge:
                     status = 'failed'
                 elif value.get('exit_code') is not None:
                     status = 'succeeded' if value['exit_code']==0 else 'failed'
+                elif value.get('ok') is True or value.get('status') in ('ok','succeeded','success'):
+                    status = 'succeeded'
             return dict(receipt_id='receipt_'+uuid.uuid4().hex,status=status,native_result=result,
                         native_tool_call_id=ref.call_id)
         compensation = (self.compensation_for_call(run,ref)
@@ -730,30 +1190,177 @@ class NativeRunApprovalBridge:
         room = run.agent_kwargs.get('room_dispatch') is not None
         if room:
             choices = [c for c in choices if c in ('once','deny')]
-        from tools.approval_context import _get_approval_timeout
+        try:
+            from tools.approval_context import _get_approval_timeout
+            timeout_s = max(_get_approval_timeout(), 0)
+        except ModuleNotFoundError as exc:
+            if exc.name not in ('tools', 'tools.approval_context'):
+                raise
+            timeout_s = max(getattr(self.authority, 'effect_wait_timeout', 300.0), 0)
         # Estimate for the first card only. The real _poll_event deadline below
         # replaces it; Core expiry does NOT compete with first-settlement waiting.
-        deadline = time.time()+max(_get_approval_timeout(),0)
+        deadline = self.authority.clock() + timeout_s
         a = self.authority.register_pending(call['identity'],approval_id=approval_id,
             request_id=request_id,session_id=run.session_id,run_id=run.run_id,
             summary=event.get('command') or event.get('description') or 'Native tool approval',
             allowed_choices=choices,deadline=deadline,native_waiter=True,
-            action_kind=call['action_kind'],action_args=json.loads(json.dumps(call['ref'].args)),room=room)
+            action_kind=call['action_kind'],action_args=json.loads(json.dumps(call['ref'].args)),room=room,
+            tool_call_id=getattr(call['ref'], 'call_id', None),
+            tool_name=getattr(call['ref'], 'name', None))
         if a['status']!='pending':
             raise ApprovalError(409,'NATIVE_REQUEST_RESOLVED','Read the original request result')
         call['approval_ids'].append(approval_id)
         call['wait_approval_id']=approval_id
-        return {key:a[key] for key in ('approval_id','request_id','session_id','run_id',
-            'message_id','message_id_source','card_correlation_id','deadline','native_waiter','allowed_choices')} | {'choices':choices}
+        card = {key:a[key] for key in ('approval_id','request_id','session_id','run_id',
+            'message_id','message_id_source','card_correlation_id','deadline','native_waiter',
+            'allowed_choices','tool_call_id','tool_name')}
+        if a.get('generation') is not None:
+            card['generation'] = a['generation']
+        if a.get('grant_id') is not None:
+            card['grant_id'] = a['grant_id']
+        return card | {'choices':choices}
+
+    def _enforce_side_effect_approval(self, call, side_effect):
+        """Enroll and block on a Core-owned approval item BEFORE side-effect execution."""
+        authority = self.authority
+        run = call['run']
+        ref = call['ref']
+        identity = call['identity']
+        needs_approval, forbid_auto_grant = authority.requires_side_effect_approval(
+            identity, run.session_id, side_effect, run_id=run.run_id,
+        )
+        if not needs_approval:
+            return None
+        owner, profile = authority._identity(identity, run.session_id)
+        request_id = 'side_effect_' + hashlib.sha256(json.dumps(
+            [owner, profile, run.run_id, getattr(ref, 'call_id', ''), side_effect.tool_name],
+            separators=(',', ':'),
+        ).encode()).hexdigest()[:24]
+        approval_id = 'native_' + hashlib.sha256(json.dumps(
+            [owner, profile, run.run_id, request_id], separators=(',', ':'),
+        ).encode()).hexdigest()
+        room = (getattr(run, 'agent_kwargs', None) or {}).get('room_dispatch') is not None
+        choices = ['once', 'deny'] if (room or forbid_auto_grant) else ['once', 'session', 'always', 'deny']
+        timeout_s = max(float(getattr(authority, 'effect_wait_timeout', 300.0)), 0.0)
+        deadline = authority.clock() + timeout_s
+        try:
+            a = authority.register_pending(
+                identity,
+                approval_id=approval_id,
+                request_id=request_id,
+                session_id=run.session_id,
+                run_id=run.run_id,
+                summary=side_effect.summary,
+                allowed_choices=choices,
+                deadline=deadline,
+                native_waiter=False,
+                action_kind=call['action_kind'],
+                action_args=json.loads(json.dumps(ref.args)),
+                room=room,
+                tool_call_id=getattr(ref, 'call_id', None),
+                tool_name=getattr(ref, 'name', None),
+                side_effect_category=side_effect.category,
+                forbid_auto_grant=forbid_auto_grant,
+            )
+        except ApprovalError as err:
+            return json.dumps({
+                'error': str(err),
+                'status': 'cancelled',
+                'code': err.code,
+                'tool_call_id': getattr(ref, 'call_id', None),
+                'not_executed_reason': err.code,
+            })
+
+        call['approval_ids'].append(approval_id)
+        wait_event = authority.register_effect_waiter(approval_id, run_id=run.run_id)
+        try:
+            # Notify live session SSE subscribers if a session stream is bound.
+            session_events = getattr(self, 'session_events', None)
+            if isinstance(session_events, dict) and run.run_id in session_events:
+                try:
+                    card = {
+                        'approval_id': a['approval_id'],
+                        'request_id': a['request_id'],
+                        'session_id': a['session_id'],
+                        'run_id': a['run_id'],
+                        'message_id': a['message_id'],
+                        'summary': a['summary'],
+                        'deadline': a['deadline'],
+                        'allowed_choices': a['allowed_choices'],
+                        'choices': list(a['allowed_choices']),
+                        'tool_call_id': a.get('tool_call_id'),
+                        'tool_name': a.get('tool_name'),
+                        'side_effect_category': a.get('side_effect_category'),
+                    }
+                    session_events[run.run_id].enqueue('approval.request', card)
+                except Exception:
+                    pass
+
+            while True:
+                current = authority.read(approval_id, identity)
+                if current['status'] != 'pending':
+                    break
+                remaining = current['deadline'] - authority.clock()
+                if remaining <= 0:
+                    current = authority.read(approval_id, identity)
+                    break
+                wait_event.wait(timeout=min(0.05, remaining))
+                wait_event.clear()
+
+            if current['status'] == 'authorized':
+                return 'AUTHORIZED'
+            return json.dumps({
+                'error': f"Side-effect action blocked: approval {current['status']}",
+                'status': current['status'],
+                'code': 'APPROVAL_REQUIRED_BLOCKED',
+                'approval_id': approval_id,
+                'tool_call_id': getattr(ref, 'call_id', None),
+                'not_executed_reason': current.get('not_executed_reason') or current['status'],
+            })
+        finally:
+            authority.unregister_effect_waiter(approval_id)
 
     def effect(self, call, execute):
         if call['effect_started']:
             raise ApprovalError(409,'NATIVE_EFFECT_REPLAY','Native effect closure already claimed')
         call['effect_started']=True
         if not call['approval_ids']:
-            # Native policy may allow a safe or already permitted call. There is
-            # no synthetic prompt; a later nested prompt fails closed at pending().
-            return execute()
+            # Close coalesced follower Core bypass: if a sibling parallel call in this run
+            # already enrolled a Core approval for the same tool & args, this call MUST NOT
+            # execute outside Core approval/receipt/replay tracking.
+            authority = getattr(self, 'authority', None)
+            run = call.get('run')
+            ref = call.get('ref')
+            if authority is not None and run is not None and ref is not None and getattr(authority, 'conn', None) is not None:
+                ref_name = getattr(ref, 'name', None)
+                ref_args = getattr(ref, 'args', None)
+                with authority._transaction():
+                    rows = authority.conn.execute(
+                        'SELECT document FROM ui26_approvals WHERE run_id=?', (run.run_id,)
+                    ).fetchall()
+                for (raw_doc,) in rows:
+                    try:
+                        doc = json.loads(raw_doc)
+                    except ValueError:
+                        continue
+                    if doc.get('action_args') == ref_args and (
+                        doc.get('tool_name') is None or doc.get('tool_name') == ref_name
+                    ):
+                        return json.dumps({
+                            'error': 'Coalesced parallel tool call requires durable Core approval enrollment',
+                            'status': 'denied',
+                            'code': 'NATIVE_COALESCED_BYPASS_BLOCKED',
+                            'tool_call_id': getattr(ref, 'call_id', None),
+                        })
+                # Enforce Core side-effect file-write approval gate before any disk mutation!
+                side_effect = classify_side_effect_action(ref_name, ref_args)
+                if side_effect is not None:
+                    gate_outcome = self._enforce_side_effect_approval(call, side_effect)
+                    if gate_outcome is not None and gate_outcome != 'AUTHORIZED':
+                        return gate_outcome
+            if not call['approval_ids']:
+                # Native policy may allow a genuinely safe read-only / pre-authorized call.
+                return execute()
         call['effect']=execute
         ids=call['approval_ids']
         a=self.authority.execute(ids[-1],related_ids=ids[:-1])
@@ -811,6 +1418,14 @@ def _install_session_presence(approval, context):
     approval._presence = presence
     approval._unattended_contexts = unattended
     approval._ui26_presence_installed = True
+
+
+def _native_allow_coalesce():
+    native_call = _approval_runtime()._native_call
+    call = native_call.get()
+    # Inside a Core-bound native tool call scope, each parallel tool_call_id must
+    # enroll its own Core approval rather than silently coalescing onto a leader.
+    return not (call is not None and call.get('native'))
 
 
 def _native_bind_wait(notify, entry):
@@ -961,6 +1576,7 @@ def install_native_approval_bridge(adapter, authority, *, identity_for_run=None,
     waiter._ui26_bind_wait = _native_bind_wait
     waiter._ui26_wait_deadline = _native_wait_deadline
     waiter._ui26_wait_result = _native_wait_result
+    waiter._ui26_allow_coalesce = _native_allow_coalesce
     terminal._ui26_guarded_effect = _native_guarded_effect
     approval = importlib.import_module("tools.approval")
     approval_context = importlib.import_module("tools.approval_context")
@@ -1083,6 +1699,72 @@ def patch_native_session_source(source):
     return source
 
 
+def _patch_multi_approval_set_run_status(text):
+    old_block = (
+        '    current.update(fields)\n'
+        '    shutdown_requested_at = getattr(self, "_run_shutdown_requested_at", None)\n'
+        '    if shutdown_requested_at is not None and status not in TERMINAL_STATUSES:\n'
+        '        current.setdefault("shutdown_requested_at", shutdown_requested_at)\n'
+        '    if status != "waiting_for_approval":\n'
+        '        current.pop("approval", None)'
+    )
+    new_block = (
+        '    incoming_approval = fields.pop("approval", None) if status == "waiting_for_approval" else None\n'
+        '    current.update(fields)\n'
+        '    shutdown_requested_at = getattr(self, "_run_shutdown_requested_at", None)\n'
+        '    if shutdown_requested_at is not None and status not in TERMINAL_STATUSES:\n'
+        '        current.setdefault("shutdown_requested_at", shutdown_requested_at)\n'
+        '    pending_map = dict(current.get("pending_approvals") or {})\n'
+        '    if status == "waiting_for_approval":\n'
+        '        if isinstance(incoming_approval, dict):\n'
+        '            req_key = str(incoming_approval.get("request_id") or incoming_approval.get("approval_id") or f"approval-{len(pending_map) + 1}")\n'
+        '            pending_map[req_key] = dict(incoming_approval)\n'
+        '        if pending_map:\n'
+        '            current["pending_approvals"] = pending_map\n'
+        '            current["approval"] = next(iter(pending_map.values()))\n'
+        '        elif incoming_approval is not None:\n'
+        '            current["approval"] = incoming_approval\n'
+        '    elif status in TERMINAL_STATUSES:\n'
+        '        current.pop("approval", None)\n'
+        '        current.pop("pending_approvals", None)\n'
+        '    else:\n'
+        '        if not pending_map:\n'
+        '            current.pop("approval", None)\n'
+        '            current.pop("pending_approvals", None)\n'
+        '        else:\n'
+        '            current["status"] = "waiting_for_approval"\n'
+        '            current["pending_approvals"] = pending_map\n'
+        '            current["approval"] = next(iter(pending_map.values()))'
+    )
+    return text.replace(old_block, new_block, 1)
+
+
+def _patch_multi_approval_mark_run_event(text):
+    old_line = '    self._set_run_status(run_id, "running", last_event=name)'
+    new_block = (
+        '    next_status = "running"\n'
+        '    if name == "approval.responded":\n'
+        '        current = self._run_statuses.get(run_id, {})\n'
+        '        pending_map = dict(current.get("pending_approvals") or {})\n'
+        '        req_id = fields.get("request_id")\n'
+        '        if req_id and req_id in pending_map:\n'
+        '            pending_map.pop(req_id, None)\n'
+        '        elif not req_id or int(fields.get("resolved") or 0) >= len(pending_map):\n'
+        '            pending_map.clear()\n'
+        '        elif pending_map:\n'
+        '            pending_map.pop(next(iter(pending_map)), None)\n'
+        '        if pending_map:\n'
+        '            current["pending_approvals"] = pending_map\n'
+        '            current["approval"] = next(iter(pending_map.values()))\n'
+        '            next_status = "waiting_for_approval"\n'
+        '        else:\n'
+        '            current.pop("pending_approvals", None)\n'
+        '            current.pop("approval", None)\n'
+        '    self._set_run_status(run_id, next_status, last_event=name)'
+    )
+    return text.replace(old_line, new_block, 1)
+
+
 def patch_native_runs_source(source):
     """Exact pinned notification insertion; no speculative tool-dispatch edits.
 
@@ -1092,6 +1774,8 @@ def patch_native_runs_source(source):
     """
     import ast
     source = _patch_native_function(source,'_run_agent_sync','80c3bf74a1546c41fc6cf0ff9e5e531328b2aa861b5b94f48d7a0ff9b63bf5d2','358b1f45d1eb0fc9220a35587976fb90b1807aa1e72b8d0eb37e936f316a01a2',lambda t: t.replace('            register_gateway_notify(run.approval_session_key, approval_notify)', '            register_gateway_notify(run.approval_session_key, approval_notify)\n            resets.append(self._ui26_approval_bridge.bind_agent(agent, run))'))
+    source = _patch_native_function(source,'_set_run_status','f0743b731ece1b41029fd6a1cbb67f90ffa5cf48991db02594bc3ff3b7e04742','d0e34430b6bf3d1de3d7952e1c342ee146dcba69ee6cc0e73352072683116c0c',_patch_multi_approval_set_run_status)
+    source = _patch_native_function(source,'_mark_run_event','22c8662218d87c465cd6dea27744bc9acda4b28385e73cc46b6171349c9dd76e','cf228e452c8425aaf0f41ba31e2f37737b1ebbae7f742f083aef737307ec5a9e',_patch_multi_approval_mark_run_event)
     tree = ast.parse(source)
     notify = next((n for n in tree.body if isinstance(n, ast.FunctionDef)
                    and n.name == '_make_approval_notify'), None)
@@ -1123,7 +1807,8 @@ def _patch_native_function(source, name, original_hash, patched_hash, transform)
     digest=hashlib.sha256(text.encode()).hexdigest()
     if digest==patched_hash:
         return source
-    if digest!=original_hash:
+    allowed_orig = (original_hash,) if isinstance(original_hash, str) else tuple(original_hash)
+    if digest not in allowed_orig:
         raise ValueError('Pinned native source drift: '+name)
     replacement=transform(text)
     if hashlib.sha256(replacement.encode()).hexdigest()!=patched_hash:
@@ -1193,15 +1878,44 @@ def patch_native_terminal_source(source):
     return source
 
 
+def _patch_await_gateway_decision(text):
+    if 'and _ui26_allow_coalesce():' not in text:
+        text = text.replace(
+            '    if leader is not None and not preparing_terminal_approval():',
+            '    if leader is not None and not preparing_terminal_approval() and _ui26_allow_coalesce():',
+        )
+    if 'notify_cb = _ui26_bind_wait(notify_cb, entry)' not in text:
+        text = text.replace(
+            '    # Plugins hear about the request before the gateway does (real-time observers).',
+            '    notify_cb = _ui26_bind_wait(notify_cb, entry)\n    # Plugins hear about the request before the gateway does (real-time observers).',
+        )
+    if 'return _ui26_wait_result({"resolved": False, "choice": None, "notify_failed": True})' not in text:
+        text = text.replace(
+            'return {"resolved": False, "choice": None, "notify_failed": True}',
+            'return _ui26_wait_result({"resolved": False, "choice": None, "notify_failed": True})',
+        )
+    return text
+
+
 def patch_native_waiter_source(source):
     source = _patch_native_function(source,'_poll_event','7fbb53a338c9015ab331e1179a82b63e64242d7e86ed44d2e8bca4ea52442bcd','6d858c67e062b3992771cfef65d8feadc72d95e74569eda51a9db4a39cacde8c',lambda t: t.replace('    heartbeat = activity_heartbeat(', '    _ui26_wait_deadline(event, deadline)\n    heartbeat = activity_heartbeat('))
     source = _patch_native_function(source,'_finish','f2d7c46f210d8090e4fd4157a8bf4a471e437e8d5ed610daabfab734ddcb15b0','164f33a8758833b50f168003bf873e4a9c02c9518d2521918d9ecde4a5caf796',lambda t: t.replace('return {"resolved": resolved, "choice": choice, "reason": reason, **extra}', 'return _ui26_wait_result({"resolved": resolved, "choice": choice, "reason": reason, **extra})'))
-    source = _patch_native_function(source,'_await_gateway_decision','36d44eb11cf0eeb4efccd328a2f67a19512765302030563a26cfff9bd0c03e53','8a849a7c0c314cc12c17ab592cb9d928ca534cd322ddc0264713bae4031f54af',lambda t: t.replace('    # Plugins hear about the request before the gateway does (real-time observers).', '    notify_cb = _ui26_bind_wait(notify_cb, entry)\n    # Plugins hear about the request before the gateway does (real-time observers).').replace('return {"resolved": False, "choice": None, "notify_failed": True}', 'return _ui26_wait_result({"resolved": False, "choice": None, "notify_failed": True})'))
-    default = ('_ui26_bind_wait = lambda notify, entry: notify\n'
-               '_ui26_wait_deadline = lambda event, deadline: None\n'
-               '_ui26_wait_result = lambda result: result\n')
-    if default not in source:
-        source += '\n'+default
+    source = _patch_native_function(
+        source,
+        '_await_gateway_decision',
+        ('36d44eb11cf0eeb4efccd328a2f67a19512765302030563a26cfff9bd0c03e53', '8a849a7c0c314cc12c17ab592cb9d928ca534cd322ddc0264713bae4031f54af'),
+        'a21cdec5a847593ebdde11a0cdc0f5048f101007592a300d155b8cc028346086',
+        _patch_await_gateway_decision,
+    )
+    defaults = (
+        '_ui26_bind_wait = lambda notify, entry: notify\n',
+        '_ui26_wait_deadline = lambda event, deadline: None\n',
+        '_ui26_wait_result = lambda result: result\n',
+        '_ui26_allow_coalesce = lambda: True\n',
+    )
+    missing = ''.join(line for line in defaults if line not in source)
+    if missing:
+        source = source.rstrip('\n') + '\n\n' + missing
     return source
 
 

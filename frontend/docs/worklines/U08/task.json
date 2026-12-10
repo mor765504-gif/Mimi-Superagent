@@ -41,22 +41,22 @@
   "existing_gap": "需分别定义行为开关的持久字段与运行时消费者，保存说明不能声称已改变自动执行策略。",
   "backend_evidence": [
     {
-      "repo": "mor765504-gif/Mimi-Superagent",
+      "repo": "mor765504-gif/assisthub",
       "path": "deploy/hermes/plugins/mimi_memory/provider.py",
       "symbol": "MimiMemoryProvider.handle_tool_call / system_prompt_block（分派 recall/remember/forget 工具）",
       "api": "授权 shared:preferences scope 的事实存储",
       "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
-      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/deploy/hermes/plugins/mimi_memory/provider.py",
       "branch": "main",
       "note": ""
     },
     {
-      "repo": "mor765504-gif/Mimi-Superagent",
+      "repo": "mor765504-gif/assisthub",
       "path": "deploy/mimi-bili/bili_job.py",
       "symbol": "load_keywords / main",
       "api": "interests.yaml.core 与 job-runs 评论节奏；不消费 PREFS 三个布尔",
       "ref": "e49f38bce1d83c54bb26716f95f362b343be631a",
-      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/e49f38bce1d83c54bb26716f95f362b343be631a/deploy/mimi-bili/bili_job.py",
       "branch": "独立 bili 分支；不在 main",
       "note": ""
     },
@@ -81,7 +81,7 @@
   "lab_adapter_scope": "server/features仅写浏览器到既有/同线新增后端的适配、身份绑定和状态投影；不在lab成为新的领域状态权威。",
   "backend_reuse_rule": "backend_evidence中“不是/不等于”条目是排除误配的邻近证据，不能当成可直接复用实现；生产复用只取其实际存在的子能力。",
   "same_line_backend_work": {
-    "repo": "mor765504-gif/Mimi-Superagent",
+    "repo": "mor765504-gif/assisthub",
     "proposed_paths": [
       "core/assisthub_core/preferences.py（拟新增最小配置）",
       "实际B站/主动提议消费者"

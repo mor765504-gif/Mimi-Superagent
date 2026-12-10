@@ -36,7 +36,7 @@ class EmailItemsTest(unittest.TestCase):
 
     def mail(self, message_id, received_hours_ago, *items):
         received = (NOW - timedelta(hours=received_hours_ago)).isoformat()
-        payload = {"subject": "Unit news", "from": "Tutor <t@example.edu>", "received_at": received,
+        payload = {"subject": "Unit news", "from": "Tutor <t@monash.edu>", "received_at": received,
                    "model": "m", "items": list(items)}
         self.store.ingest(c.make_envelope("gmail", message_id, "email_extract", payload, NOW.isoformat(),
                                           occurred_at=received))

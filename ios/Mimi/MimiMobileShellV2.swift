@@ -6,9 +6,11 @@ import SwiftUI
 import MapKit
 #endif
 
-/// Minimalist Mobile Shell v2 configuration (borrows 2026-11 New ChatGPT Design ergonomics
-/// — Liquid Glass floating bar, pinned shortcuts, redesigned pill composer & model/effort picker —
-/// while strictly preserving Mimi's clean 3-tab simplicity without bloated menus).
+/// Minimalist Mobile Shell v2 aligned strictly with frozen design-system contracts
+/// (`USER_CONFIRMED_20261130.json` + `APPEARANCE.md`):
+/// - Preserves Mimi's 3-tab model (Chat / Workshop / Library) and `chat_tabbar_visible: false` in Chat.
+/// - Preserves single-line 44pt capsule composer (`+` menu houses model/effort/shortcuts).
+/// - Uses frozen Quiet Violet (#72246C, #451B4B, #1C1C1C, #292929, #000000, #FFFFFF) & Mist Blue tokens.
 public enum MimiMobileTabV2: String, CaseIterable, Identifiable, Sendable {
     case chat
     case workshop
@@ -65,7 +67,7 @@ public struct MimiPinnedShortcut: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Strictly bounded minimalist mobile shell state (max 3 pinned shortcuts; zero extra bloat pages).
+/// Frozen mobile shell state (max 3 pinned shortcuts; bottom tabbar hidden during active Chat).
 public struct MimiMinimalShellState: Equatable, Sendable {
     public static let maxPinnedShortcuts = 3
 
@@ -73,6 +75,14 @@ public struct MimiMinimalShellState: Equatable, Sendable {
     public var selectedModelId: String
     public var selectedEffort: MimiReasoningEffortOption
     public var pinnedShortcuts: [MimiPinnedShortcut]
+
+    public static func showsBottomBar(for tab: MimiMobileTabV2) -> Bool {
+        tab != .chat
+    }
+
+    public var showsBottomBar: Bool {
+        Self.showsBottomBar(for: activeTab)
+    }
 
     public init(
         activeTab: MimiMobileTabV2 = .chat,
@@ -106,6 +116,28 @@ public struct MimiMinimalShellState: Equatable, Sendable {
 }
 
 #if canImport(SwiftUI)
+private extension Color {
+    static func mimiHex(_ rgb: UInt32) -> Color {
+        Color(
+            red: Double((rgb >> 16) & 0xFF) / 255.0,
+            green: Double((rgb >> 8) & 0xFF) / 255.0,
+            blue: Double(rgb & 0xFF) / 255.0
+        )
+    }
+}
+
+private enum MimiFrozenPaletteV2 {
+    static let quietViolet = Color.mimiHex(0x72246C)
+    static let mistBlue = Color.mimiHex(0x5C7CF6)
+    static let darkNormalText = Color.mimiHex(0xFFFFFF)
+    static let darkUserBubble = Color.mimiHex(0x451B4B)
+    static let darkOledPage = Color.mimiHex(0x000000)
+    static let darkGenUiSurface = Color.mimiHex(0x1C1C1C)
+    static let darkComposerBase = Color.mimiHex(0x292929)
+    static let lightGenUiSurface = Color.mimiHex(0xF4F5F7)
+    static let lightComposerBase = Color.mimiHex(0xFFFFFF)
+}
+
 @available(iOS 17.0, macOS 14.0, *)
 public struct MimiFloatingBottomBarV2: View {
     @Binding public var activeTab: MimiMobileTabV2
@@ -115,43 +147,48 @@ public struct MimiFloatingBottomBarV2: View {
     }
 
     public var body: some View {
-        HStack(spacing: 6) {
-            ForEach(MimiMobileTabV2.allCases) { tab in
-                Button {
-                    withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
-                        activeTab = tab
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: tab.sfSymbol)
-                            .font(.system(size: 14, weight: .semibold))
-                        if activeTab == tab {
-                            Text(tab.title)
-                                .font(.system(size: 13, weight: .semibold))
+        if MimiMinimalShellState.showsBottomBar(for: activeTab) {
+            HStack(spacing: 6) {
+                ForEach(MimiMobileTabV2.allCases) { tab in
+                    Button {
+                        withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                            activeTab = tab
                         }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: tab.sfSymbol)
+                                .font(.system(size: 14, weight: .semibold))
+                            if activeTab == tab {
+                                Text(tab.title)
+                                    .font(.system(size: 13, weight: .semibold))
+                            }
+                        }
+                        .frame(minHeight: 36)
+                        .padding(.horizontal, activeTab == tab ? 14 : 11)
+                        .background(
+                            Capsule()
+                                .fill(activeTab == tab ? MimiFrozenPaletteV2.quietViolet : Color.clear)
+                        )
+                        .foregroundStyle(activeTab == tab ? Color.white : Color.primary)
                     }
-                    .padding(.horizontal, activeTab == tab ? 14 : 11)
-                    .padding(.vertical, 9)
-                    .background(
-                        Capsule()
-                            .fill(activeTab == tab ? Color.primary.opacity(0.11) : Color.clear)
-                    )
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(tab.title)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(tab.title)
             }
+            .padding(5)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(
+                Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+            )
+            .shadow(color: .black.opacity(0.08), radius: 14, y: 6)
         }
-        .padding(5)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(
-            Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
-        )
-        .shadow(color: .black.opacity(0.08), radius: 14, y: 6)
     }
 }
 
+/// Frozen `mobile_composer` (`A_compact_single_line`, base 44pt, radius 22pt, dark base #292929, primary #72246C).
 @available(iOS 17.0, macOS 14.0, *)
 public struct MimiCompactComposerV2: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Binding public var draftText: String
     @Binding public var selectedModelId: String
     @Binding public var selectedEffort: MimiReasoningEffortOption
@@ -176,10 +213,20 @@ public struct MimiCompactComposerV2: View {
     }
 
     public var body: some View {
-        VStack(spacing: 8) {
-            if !pinnedShortcuts.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
+        HStack(spacing: 8) {
+            Menu {
+                Section("模型 · \(selectedModelId)") {
+                    ForEach(availableModels, id: \.self) { model in
+                        Button(model) { selectedModelId = model }
+                    }
+                }
+                Section("推理 · \(selectedEffort.label)") {
+                    ForEach(MimiReasoningEffortOption.allCases) { effort in
+                        Button(effort.label) { selectedEffort = effort }
+                    }
+                }
+                if !pinnedShortcuts.isEmpty {
+                    Section("快捷方式") {
                         ForEach(pinnedShortcuts) { item in
                             Button {
                                 if !item.promptPrefix.isEmpty && !draftText.hasPrefix(item.promptPrefix) {
@@ -187,84 +234,57 @@ public struct MimiCompactComposerV2: View {
                                 }
                             } label: {
                                 Label(item.title, systemImage: item.sfSymbol)
-                                    .font(.caption.weight(.medium))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(.ultraThinMaterial, in: Capsule())
                             }
-                            .buttonStyle(.plain)
                         }
                     }
-                    .padding(.horizontal, 4)
                 }
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(colorScheme == .dark ? MimiFrozenPaletteV2.darkNormalText : Color.primary)
+                    .frame(width: 34, height: 34)
             }
+            .accessibilityLabel("更多工具与模型")
 
-            VStack(spacing: 8) {
-                TextField("和秘秘聊聊，或交代一件事…", text: $draftText, axis: .vertical)
-                    .lineLimit(1...5)
-                    .textFieldStyle(.plain)
-                    .padding(.horizontal, 4)
+            TextField("发消息，或把事情交给秘秘", text: $draftText, axis: .vertical)
+                .lineLimit(1...5)
+                .textFieldStyle(.plain)
+                .foregroundStyle(colorScheme == .dark ? MimiFrozenPaletteV2.darkNormalText : Color.primary)
 
-                HStack(spacing: 10) {
-                    Menu {
-                        ForEach(availableModels, id: \.self) { model in
-                            Button(model) { selectedModelId = model }
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "sparkles")
-                            Text(selectedModelId)
-                                .lineLimit(1)
-                        }
-                        .font(.caption.weight(.medium))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Color.primary.opacity(0.06), in: Capsule())
-                    }
-
-                    Menu {
-                        ForEach(MimiReasoningEffortOption.allCases) { effort in
-                            Button(effort.label) { selectedEffort = effort }
-                        }
-                    } label: {
-                        Text(selectedEffort.label)
-                            .font(.caption.weight(.medium))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
-                            .background(Color.primary.opacity(0.06), in: Capsule())
-                    }
-
-                    Spacer()
-
-                    Button {
-                        let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !trimmed.isEmpty else { return }
-                        draftText = ""
-                        onSend(trimmed)
-                    } label: {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 30, height: 30)
-                            .background(Color.accentColor, in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
+            Button {
+                let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return }
+                draftText = ""
+                onSend(trimmed)
+            } label: {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Color.white)
+                    .frame(width: 32, height: 32)
+                    .background(MimiFrozenPaletteV2.quietViolet, in: Circle())
             }
-            .padding(12)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.75)
-            )
+            .buttonStyle(.plain)
+            .disabled(draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .accessibilityLabel("发送")
         }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .frame(minHeight: 44)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(colorScheme == .dark ? MimiFrozenPaletteV2.darkComposerBase : MimiFrozenPaletteV2.lightComposerBase)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08), lineWidth: 0.75)
+        )
     }
 }
 
-/// Native MapKit <Map> + <Stop> renderer & verified ActionCard renderer for in-chat GenUI.
+/// Native MapKit <Map> + <Stop> renderer & verified ActionCard renderer (standard solid surface, 20pt radius / 16pt padding, zero content blur).
 @available(iOS 17.0, macOS 14.0, *)
 public struct GenUINativeMapCardView: View {
+    @Environment(\.colorScheme) private var colorScheme
     public let spec: GenUIMapSpec
 
     public init(spec: GenUIMapSpec) {
@@ -272,9 +292,10 @@ public struct GenUINativeMapCardView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             Label(spec.title, systemImage: "map")
                 .font(.subheadline.weight(.semibold))
+                .foregroundStyle(colorScheme == .dark ? MimiFrozenPaletteV2.darkNormalText : Color.primary)
 
             #if canImport(MapKit)
             Map {
@@ -289,13 +310,15 @@ public struct GenUINativeMapCardView: View {
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             #endif
 
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 ForEach(spec.markers) { marker in
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: marker.kind == "transit" ? "tram.fill" : "mappin.circle.fill")
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(MimiFrozenPaletteV2.mistBlue)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(marker.title).font(.subheadline.weight(.medium))
+                            Text(marker.title)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(colorScheme == .dark ? MimiFrozenPaletteV2.darkNormalText : Color.primary)
                             if let subtitle = [marker.time, marker.eta].compactMap({ $0 }).joined(separator: " · ") as String?, !subtitle.isEmpty {
                                 Text(subtitle).font(.caption).foregroundStyle(.secondary)
                             }
@@ -309,18 +332,22 @@ public struct GenUINativeMapCardView: View {
                                 .background(Color.green.opacity(0.14), in: Capsule())
                         }
                     }
-                    .padding(8)
-                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .padding(10)
+                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
             }
         }
-        .padding(12)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(colorScheme == .dark ? MimiFrozenPaletteV2.darkGenUiSurface : MimiFrozenPaletteV2.lightGenUiSurface)
+        )
     }
 }
 
 @available(iOS 17.0, macOS 14.0, *)
 public struct GenUINativeActionCardView: View {
+    @Environment(\.colorScheme) private var colorScheme
     public let card: GenUIActionCardSpec
     public let nativeIdentity: GenUINativeIdentityState
     public let messageId: String?
@@ -343,12 +370,14 @@ public struct GenUINativeActionCardView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
                 Image(systemName: card.icon)
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(MimiFrozenPaletteV2.quietViolet)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(card.title).font(.subheadline.weight(.semibold))
+                    Text(card.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(colorScheme == .dark ? MimiFrozenPaletteV2.darkNormalText : Color.primary)
                     if let sub = card.subtitle {
                         Text(sub).font(.caption).foregroundStyle(.secondary)
                     }
@@ -362,11 +391,20 @@ public struct GenUINativeActionCardView: View {
                     handler: onSendPrompt
                 )
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.plain)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Color.white)
+            .frame(minHeight: 44)
+            .padding(.horizontal, 16)
+            .background(MimiFrozenPaletteV2.quietViolet, in: Capsule())
             .disabled(!actionEnabled)
+            .opacity(actionEnabled ? 1 : 0.45)
         }
-        .padding(12)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(colorScheme == .dark ? MimiFrozenPaletteV2.darkGenUiSurface : MimiFrozenPaletteV2.lightGenUiSurface)
+        )
     }
 }
 #endif

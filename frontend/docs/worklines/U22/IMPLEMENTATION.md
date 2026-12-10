@@ -33,9 +33,9 @@
 |---|---|---|
 | UI | [docs/ui/workshop-panel.html](https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html) | `ROUTINES / RUNS / SPARK / routinesHTML / runsHTML / routine / guard / guard-undo` |
 | Hermes | [gateway/platforms/api_server.py](https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/platforms/api_server.py) | `_handle_list_jobs / _handle_get_job / _handle_pause_job / _handle_resume_job / _handle_run_job` |
-| Core | [core/assisthub_core/jobs.py](https://github.com/mor765504-gif/Mimi-Superagent) | `enqueue / lease / complete / fail；持久队列，不是 cron CRUD` |
-| Core | [engineering/parallel_control/metrics.py](https://github.com/mor765504-gif/Mimi-Superagent) | `UsageRecord / summarize_metrics；失败等结果也计入实际用量` |
-| Core | [core/assisthub_core/usage/ledger.py](https://github.com/mor765504-gif/Mimi-Superagent) | `record / replay_jsonl；attempt 用量与回放` |
+| Core | [core/assisthub_core/jobs.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/jobs.py) | `enqueue / lease / complete / fail；持久队列，不是 cron CRUD` |
+| Core | [engineering/parallel_control/metrics.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/metrics.py) | `UsageRecord / summarize_metrics；失败等结果也计入实际用量` |
+| Core | [core/assisthub_core/usage/ledger.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/usage/ledger.py) | `record / replay_jsonl；attempt 用量与回放` |
 | Monitor | [tools/agent-monitor/agent_monitor.py](https://github.com/mor765504-gif/research-agent-v2/blob/4a92006e515147d994491a19c196cc3ad76f47e6/tools/agent-monitor/agent_monitor.py) | `quota_item / collect_quotas / claude_quota_items / codex_quota_items / agy_quota_items` |
 | Monitor | [tools/agent-monitor/monitor_view.py](https://github.com/mor765504-gif/research-agent-v2/blob/4a92006e515147d994491a19c196cc3ad76f47e6/tools/agent-monitor/monitor_view.py) | `build_execution；confirmed count / lower_bound` |
 

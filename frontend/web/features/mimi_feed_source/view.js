@@ -7,7 +7,13 @@ const names={ai_daily:'AI 日报',bilibili:'B站'};
 const freshness={fresh:'fresh',stale:'stale',unknown:'unknown',unavailable:'unavailable'};
 const badge={fresh:'fresh',stale:'cache',unknown:'shortUnknown',unavailable:'unavailable'};
 const time=f=>`${t(freshness[f.freshness]||'unknown')} · ${f.fetched_at||f.as_of||t('noTime')}`;
-export function listHTML(items,sources=[],error='') {
+export function listHTML(items,sources=[],error='',{embeddedInToday=false}={}) {
+ const allUnavailable = sources.length > 0 && sources.every(s => s.status === 'unavailable');
+ if (embeddedInToday && !items.length && !error && allUnavailable) {
+  const details = sources.map(s=>`${e(names[s.provider]||s.provider)} · ${e(t('unavailable'))}`).join(' / ');
+  return `<p class="empty-line">${t('empty')} <button class="linkish" data-act="feed-refresh" style="margin-left:6px">${t('refresh')}</button></p>`+
+   `<details class="today-source"><summary>${t('source')}</summary><p>${details}</p></details>`;
+ }
  return `<div class="label"><span>${t('source')}</span><span><button data-act="feed-refresh">${t('refresh')}</button>${items.length?`<button data-act="mark-read">${t('all')}</button>`:''}</span></div>`+
  (error?`<p class="ro" role="status">${e(error)}</p>`:'')+
  sources.map(s=>`<p class="d-meta" data-source="${e(s.provider)}">${e(names[s.provider]||s.provider)} · ${e(t(s.status==='unavailable'?'unavailable':freshness[s.freshness]||'unknown'))} · ${e(s.fetched_at||s.as_of||t('noTime'))}</p>`).join('')+

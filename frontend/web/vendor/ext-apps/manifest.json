@@ -1,0 +1,9 @@
+{
+  "package": "@modelcontextprotocol/ext-apps",
+  "version": "2.0.4",
+  "entry": "./app-bridge.mjs",
+  "source_entry": "@modelcontextprotocol/ext-apps/dist/src/app-bridge.js",
+  "sha256": "653247b8e46cee451edb67a4a24f86c96f7da484e6d4eb5c6c0065095faac145",
+  "license": "MIT",
+  "repository": "https://github.com/modelcontextprotocol/ext-apps"
+}

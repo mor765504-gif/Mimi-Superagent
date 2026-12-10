@@ -113,6 +113,7 @@ class SessionLineageStore:
         for r in rows:
             sid = r["session_id"]
             self._sessions[sid] = {
+                "id": sid,
                 "session_id": sid,
                 "profile": r["profile"],
                 "parent_session_id": r["parent_session_id"],
@@ -183,6 +184,7 @@ class SessionLineageStore:
             session_id = sid or ("sess_" + secrets.token_hex(6))
             if session_id not in self._sessions:
                 self._sessions[session_id] = {
+                    "id": session_id,
                     "session_id": session_id,
                     "profile": self.profile,
                     "parent_session_id": parent_sid,
@@ -567,6 +569,12 @@ class MimiHarnessServer:
                     self._send_json(200, {"session_id": sid, "data": parent.sessions.get_messages(sid)})
                     return
 
+                if path.startswith("/api/sessions/"):
+                    sid = unquote(path[len("/api/sessions/") :])
+                    sess = parent.sessions.ensure_session(sid)
+                    self._send_json(200, {"session": sess})
+                    return
+
                 if path.startswith("/v1/runs/") and path.endswith("/events"):
                     rid = unquote(path[len("/v1/runs/") : -len("/events")])
                     after_seq = int((query.get("after_seq") or ["0"])[0])
@@ -597,12 +605,15 @@ class MimiHarnessServer:
 
                 if path == "/api/sessions":
                     sess = parent.sessions.ensure_session(body.get("session_id"), parent_sid=body.get("parent_session_id"))
-                    self._send_json(200, sess)
+                    self._send_json(200, {**sess, "session": sess})
                     return
 
                 if path.startswith("/api/sessions/") and path.endswith("/chat"):
                     sid = unquote(path[len("/api/sessions/") : -len("/chat")])
                     res = parent._execute_sync_chat(sid, body)
+                    if res.get("error_code") in ("PRIVACY_REFUSED", "PRIVACY_COVERAGE_INCOMPLETE"):
+                        self._send_json(422, {"error": {"code": res["error_code"], "message": res.get("error") or "Blocked by local privacy gateway"}})
+                        return
                     self._send_json(200, res)
                     return
 
@@ -777,6 +788,8 @@ class MimiHarnessServer:
             "session_id": sid,
             "run_id": run_id,
             "status": run_status,
+            "error": outcome.error,
+            "error_code": getattr(outcome, "error_code", None),
             "message": row,
             "native_message_identity": verified_link,
             "committed-row": row,
@@ -807,6 +820,10 @@ class MimiHarnessServer:
                     managed.publish("tool.call", {"session_id": sid, "run_id": run_id, **dict(ev.payload)})
                 elif ev.event_type == "tool_result":
                     managed.publish("tool.result", {"session_id": sid, "run_id": run_id, **dict(ev.payload)})
+                elif ev.event_type == "approval_required":
+                    managed.publish("approval_required", {"session_id": sid, "run_id": run_id, **dict(ev.payload)})
+                elif ev.event_type == "steered":
+                    managed.publish("run.steered", {"session_id": sid, "run_id": run_id, **dict(ev.payload)})
 
             try:
                 outcome: TurnOutcome = self.loop.run_turn(
@@ -858,6 +875,7 @@ class MimiHarnessServer:
                         "status": run_status,
                         "content": outcome.content,
                         "error": outcome.error,
+                        **({"code": outcome.error_code} if getattr(outcome, "error_code", None) else {}),
                         "native_message_identity": verified_link,
                     },
                 )

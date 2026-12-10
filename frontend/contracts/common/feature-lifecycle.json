@@ -26,11 +26,29 @@
         "chat:clear-target",
         "chat:open-seat",
         "chat:send",
+        "chat:stop",
+        "chat:interrupt",
+        "chat:steer",
+        "chat:queue-cancel",
+        "chat:queue-sync",
+        "chat:send-mode",
+        "chat:set-mode",
+        "chat:attach-object",
+        "chat:remove-object",
+        "chat:clear-objects",
+        "chat:dismiss-error",
+        "chat:build-turn-context",
         "chat:recover",
         "chat:restore-selection",
         "chat:open",
         "chat:new",
-        "chat:sessions"
+        "chat:sessions",
+        "chat:handoff",
+        "chat:inbox",
+        "chat:mark-read",
+        "chat:window-flags",
+        "chat:revise-requirement",
+        "chat:jump-source"
       ],
       "views": [
         "view:mimi",
@@ -59,7 +77,12 @@
         "member",
         "fork-side",
         "groups:retry",
-        "groups:refresh"
+        "groups:refresh",
+        "groups:set-flags",
+        "groups:discuss",
+        "groups:handoff",
+        "groups:inbox",
+        "groups:jump-source"
       ],
       "views": [
         "view:group",
@@ -136,7 +159,8 @@
         "add-mem",
         "del-mem",
         "memory:refresh",
-        "memory:remember"
+        "memory:remember",
+        "memory:import"
       ],
       "views": [
         "panel:memory"
@@ -190,6 +214,8 @@
         "pref",
         "font",
         "theme",
+        "color-theme",
+        "presentation-mode",
         "roster-toggle"
       ],
       "views": [
@@ -303,6 +329,8 @@
       "dependencies": [],
       "actions": [
         "genui:restore",
+        "genui:get-block-state",
+        "genui:flush-control-state",
         "gu-tab"
       ],
       "views": [

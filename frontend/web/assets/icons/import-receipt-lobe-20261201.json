@@ -1,0 +1,72 @@
+{
+  "source": "lobehub/lobe-icons",
+  "commit": "05260484d9f4de68f90cc87a634ae68fa4043efd",
+  "selected": [
+    {
+      "id": "codex",
+      "file": "codex-color.svg",
+      "label": "Codex",
+      "kind": "agent",
+      "upstream_sha": "c77ccfdd9073d71cfbc3521dd7f31efb2455d916",
+      "source": "packages/static-svg/icons/codex-color.svg",
+      "monochrome": false
+    },
+    {
+      "id": "hermesagent",
+      "file": "hermesagent.svg",
+      "label": "Hermes Agent",
+      "kind": "agent",
+      "upstream_sha": "2521a105c104aa120e13306a7e02937d31394476",
+      "source": "packages/static-svg/icons/hermesagent.svg",
+      "monochrome": true
+    },
+    {
+      "id": "openclaw",
+      "file": "openclaw-color.svg",
+      "label": "OpenClaw",
+      "kind": "agent",
+      "upstream_sha": "bf6acb9f512d26521f6644f2716dc36e4998a939",
+      "source": "packages/static-svg/icons/openclaw-color.svg",
+      "monochrome": false
+    },
+    {
+      "id": "minimax",
+      "file": "minimax-color.svg",
+      "label": "MiniMax",
+      "kind": "model",
+      "upstream_sha": "beb7adb86ec70eb994e17e95fbae1a08ef70c31d",
+      "source": "packages/static-svg/icons/minimax-color.svg",
+      "monochrome": false
+    },
+    {
+      "id": "ollama",
+      "file": "ollama.svg",
+      "label": "Ollama",
+      "kind": "model",
+      "upstream_sha": "cc887e3dcfd2260c136e807a84909892dc139fc3",
+      "source": "packages/static-svg/icons/ollama.svg",
+      "monochrome": true
+    },
+    {
+      "id": "lmstudio",
+      "file": "lmstudio.svg",
+      "label": "LM Studio",
+      "kind": "model",
+      "upstream_sha": "ea0816b63fa01ffa3940672ed1d55f35d244533f",
+      "source": "packages/static-svg/icons/lmstudio.svg",
+      "monochrome": true
+    },
+    {
+      "id": "cursor",
+      "file": "cursor.svg",
+      "label": "Cursor",
+      "kind": "agent",
+      "upstream_sha": "a5b2ee3b1edeea3785e73ed16bd0476109dce6c7",
+      "source": "packages/static-svg/icons/cursor.svg",
+      "monochrome": true
+    }
+  ],
+  "rejected": [],
+  "status": "ASSETS_IMPORTED_STATIC_SCREEN_ONLY",
+  "note": "Exact upstream file contents; actual XML/security validation and visual/application regression pending. Not a full library import."
+}

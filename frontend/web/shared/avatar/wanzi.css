@@ -1,0 +1,171 @@
+/* Wanzi Pixel Avatar Styles */
+
+.wanzi-avatar {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--wanzi-size, 36px);
+  height: var(--wanzi-size, 36px);
+  flex-shrink: 0;
+  user-select: none;
+  vertical-align: middle;
+  line-height: 0;
+  transform-origin: center bottom;
+}
+
+.wanzi-layer,
+.wanzi-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  pointer-events: none;
+}
+
+/* Softened wagashi fallback CSS palette tinting before pixel-exact canvas hydration */
+.wanzi-palette-cream .wanzi-layer-body,
+[data-wanzi-palette="cream"] .wanzi-layer-body {
+  filter: none;
+}
+
+.wanzi-palette-lavender .wanzi-layer-body,
+[data-wanzi-palette="lavender"] .wanzi-layer-body {
+  filter: hue-rotate(248deg) saturate(0.75) brightness(1.03);
+}
+
+.wanzi-palette-sky .wanzi-layer-body,
+[data-wanzi-palette="sky"] .wanzi-layer-body {
+  filter: hue-rotate(192deg) saturate(0.72) brightness(1.03);
+}
+
+.wanzi-palette-mint .wanzi-layer-body,
+[data-wanzi-palette="mint"] .wanzi-layer-body {
+  filter: hue-rotate(132deg) saturate(0.68) brightness(1.03);
+}
+
+.wanzi-palette-blush .wanzi-layer-body,
+[data-wanzi-palette="blush"] .wanzi-layer-body {
+  filter: hue-rotate(334deg) saturate(0.95) brightness(1.02);
+}
+
+.wanzi-palette-butter .wanzi-layer-body,
+[data-wanzi-palette="butter"] .wanzi-layer-body {
+  filter: hue-rotate(28deg) saturate(0.88) brightness(1.03);
+}
+
+.wanzi-palette-coral .wanzi-layer-body,
+[data-wanzi-palette="coral"] .wanzi-layer-body {
+  filter: hue-rotate(356deg) saturate(0.95) brightness(1.02);
+}
+
+.wanzi-palette-slate .wanzi-layer-body,
+[data-wanzi-palette="slate"] .wanzi-layer-body {
+  filter: saturate(0.18) brightness(1.02);
+}
+
+/* Single-shot gentle activity transition nudges (Endgame UI-2 discipline):
+ * - Default STATIC (zero idle/ambient looping; zero unbounded repeats).
+ * - Triggers ONCE (animation-iteration-count: 1) ONLY on real activity state change
+ *   via global single-avatar mutex (`[data-wanzi-nudge="active"]`), then stops cleanly.
+ * - Running tasks do NOT loop; never animate multiple Wanzi avatars simultaneously.
+ * - Hair / pixel-art layers / Live2D untouched.
+ */
+@keyframes wanzi-breathe {
+  0%, 100% {
+    transform: translateY(0) scaleX(1) scaleY(1);
+  }
+  50% {
+    transform: translateY(-0.5px) scaleX(1.015) scaleY(0.985);
+  }
+}
+
+@keyframes wanzi-bounce {
+  0%, 100% {
+    transform: translateY(0) scaleY(1);
+  }
+  40% {
+    transform: translateY(-2.5px) scaleY(1.025);
+  }
+  75% {
+    transform: translateY(0.4px) scaleY(0.985);
+  }
+}
+
+@keyframes wanzi-sway {
+  0%, 100% {
+    transform: rotate(0deg) translateX(0);
+  }
+  35% {
+    transform: rotate(-2deg) translateX(-0.6px);
+  }
+  70% {
+    transform: rotate(1.5deg) translateX(0.5px);
+  }
+}
+
+@keyframes wanzi-blink {
+  0%, 100% {
+    transform: scaleY(1);
+  }
+  50% {
+    transform: scaleY(0.2);
+  }
+}
+
+/* Default static across all expression/animation classes (no looping, no idle motion) */
+.wanzi-anim-breathe,
+.wanzi-anim-bounce,
+.wanzi-anim-sway,
+.wanzi-anim-blink,
+.wanzi-anim-none,
+[data-wanzi-animation="breathe"],
+[data-wanzi-animation="bounce"],
+[data-wanzi-animation="sway"],
+[data-wanzi-animation="blink"],
+[data-wanzi-animation="none"] {
+  animation: none;
+}
+
+/* Single-shot gentle transition nudge ONLY when explicitly activated by mutex */
+.wanzi-anim-breathe[data-wanzi-nudge="active"],
+[data-wanzi-animation="breathe"][data-wanzi-nudge="active"] {
+  animation: wanzi-breathe 420ms ease-out 1 both;
+}
+
+.wanzi-anim-bounce[data-wanzi-nudge="active"],
+[data-wanzi-animation="bounce"][data-wanzi-nudge="active"] {
+  animation: wanzi-bounce 440ms cubic-bezier(0.22, 1, 0.36, 1) 1 both;
+}
+
+.wanzi-anim-sway[data-wanzi-nudge="active"],
+[data-wanzi-animation="sway"][data-wanzi-nudge="active"] {
+  animation: wanzi-sway 440ms ease-out 1 both;
+}
+
+.wanzi-anim-blink[data-wanzi-nudge="active"] .wanzi-layer-eyes,
+[data-wanzi-animation="blink"][data-wanzi-nudge="active"] .wanzi-layer-eyes {
+  transform-origin: center 58%;
+  animation: wanzi-blink 320ms ease-out 1 both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wanzi-avatar,
+  .wanzi-avatar[data-wanzi-nudge="active"],
+  .wanzi-anim-breathe,
+  .wanzi-anim-bounce,
+  .wanzi-anim-sway,
+  .wanzi-anim-blink,
+  .wanzi-anim-blink .wanzi-layer-eyes,
+  [data-wanzi-animation="breathe"],
+  [data-wanzi-animation="bounce"],
+  [data-wanzi-animation="sway"],
+  [data-wanzi-animation="blink"],
+  [data-wanzi-animation="blink"] .wanzi-layer-eyes {
+    animation: none !important;
+  }
+}

@@ -29,6 +29,14 @@ function guardTextEnglish(r) {
   return g.mode==='pause' ? `Paused “${r.name}”${r.enabled?'; source has since resumed':''}` :
     g.mode==='snooze' ? `Snoozed until ${g.suppress_until?displayTime(g.suppress_until,r.timezone):'not provided'}` : `Continue; ask again at run ${g.remind_at_count}`;
 }
+const isUnboundMonitorError = err => {
+  const msg = String(err?.message || err || '');
+  return /No monitor projection is bound/i.test(msg) || err?.code === 'ROUTINE_FORBIDDEN' || err?.status === 403 || err?.status === 404 || err?.status === 503;
+};
+const formatRoutineError = err => isUnboundMonitorError(err)
+  ? say('暂未配置例行任务监控。', 'Routine monitoring is not configured yet.')
+  : String(err?.message || err || '');
+
 function render(ctx) {
   const s = states.get(ctx);
   ctx.prototype.set('ROUTINES', s.items.map(r => ({...r, on:r.enabled,
@@ -100,9 +108,29 @@ export default {
       } finally { ctx.prototype.set('RUNS', savedRuns); ctx.prototype.set('SPARK', savedSpark); }
     });
     ctx.prototype.set('poolsHTML', () => quotaHTML(s.quotas, {execution:s.execution,usage:s.usage}));
+    const isPanelInScope = () => {
+      const sub = ctx.prototype.get?.('panelSub');
+      if (sub) return sub.startsWith('art:') || sub === 'pools';
+      const view = ctx.prototype.get?.('view');
+      if (!view || view === 'mimi' || view === 'a2' || view === 'org' || String(view).startsWith('s')) return false;
+      return true;
+    };
+    const safeUiRefresh = () => {
+      const sub = ctx.prototype.get?.('panelSub');
+      if (sub === 'settings' || sub === 'memory') return;
+      const active = ctx.root?.ownerDocument?.activeElement;
+      const panelEl = ctx.slots?.panel || ctx.root?.querySelector?.('#panel');
+      if (active && panelEl?.contains?.(active) && active.matches?.('input, textarea, select')) return;
+      ctx.ui.refresh();
+    };
     const renderPanel = ({element,panelSub}) => {
-      if (ctx.fixture || !element || (panelSub && panelSub !== 'pools' && !panelSub.startsWith('art:'))) return;
+      if (ctx.fixture || !element) return;
       element.querySelector('[data-feature="routines_guard"]')?.remove();
+      if (panelSub && !panelSub.startsWith('art:')) return;
+      if (!panelSub) {
+        const view = ctx.prototype.get?.('view');
+        if (!view || view === 'mimi' || view === 'a2' || view === 'org' || String(view).startsWith('s')) return;
+      }
       const node = element.ownerDocument.createElement('section');
       node.dataset.feature='routines_guard';
       if (panelSub?.startsWith('art:')) {
@@ -128,15 +156,34 @@ export default {
       ctx.http(base+'usage').then(usage=>{s.usage=usage;})
     ]);
     for (const outcome of outcomes) if (outcome.status==='rejected') {
-      s.error = outcome.reason.message; ctx.ui.toast(s.error);
+      const err = outcome.reason;
+      s.error = formatRoutineError(err);
+      if (!isUnboundMonitorError(err)) ctx.ui.toast(s.error);
     }
     ctx.ui.refresh();
     const timer = globalThis.setInterval(() => {
-      void reload(ctx).catch(error => {s.error=error.message;ctx.ui.toast(error.message);ctx.ui.refresh();});
-      void ctx.http(base+'quota').then(status=>{s.quotas=projectQuota(status);s.execution=status?.sources?.execution;ctx.ui.refresh();})
-        .catch(error=>{s.quotas=s.quotas.map(q=>({...q,freshness:'stale',available_pct:null}));ctx.ui.toast(error.message);ctx.ui.refresh();});
+      if (doc?.visibilityState === 'hidden') return;
+      const prevErr = s.error;
+      void reload(ctx).catch(error => {
+        s.error = formatRoutineError(error);
+        if (!isUnboundMonitorError(error)) ctx.ui.toast(s.error);
+        if (s.error !== prevErr && isPanelInScope()) safeUiRefresh();
+      });
+      void ctx.http(base+'quota').then(status=>{
+        const nextQuotas = projectQuota(status);
+        const changed = JSON.stringify(nextQuotas) !== JSON.stringify(s.quotas);
+        s.quotas = nextQuotas;
+        s.execution = status?.sources?.execution;
+        if (changed && isPanelInScope()) safeUiRefresh();
+      })
+        .catch(error=>{
+          const hadQuotas = s.quotas.length > 0;
+          s.quotas=s.quotas.map(q=>({...q,freshness:'stale',available_pct:null}));
+          if (!isUnboundMonitorError(error)) ctx.ui.toast(formatRoutineError(error));
+          if (hadQuotas && isPanelInScope()) safeUiRefresh();
+        });
     }, 60000);
-    const off=ctx.on('routines_guard:refresh', ()=>{void reload(ctx).catch(error=>{s.error=error.message;ctx.ui.toast(error.message);ctx.ui.refresh();});});
+    const off=ctx.on('routines_guard:refresh', ()=>{void reload(ctx).catch(error=>{s.error=formatRoutineError(error);if(!isUnboundMonitorError(error))ctx.ui.toast(s.error);if(isPanelInScope())safeUiRefresh();});});
     return () => {doc?.removeEventListener('mimi:language',paintReminders);reminderObserver?.disconnect();stopCopy();globalThis.clearInterval(timer);off();offPanel();for(const [k,v] of Object.entries(original))ctx.prototype.set(k,v);states.delete(ctx);};
   },
   actions:{

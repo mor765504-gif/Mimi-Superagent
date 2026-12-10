@@ -29,7 +29,7 @@
 |---|---|---|
 | [research-agent-v2/docs/ui/workshop-panel.html](https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html) | `renderThread / reply`；动作 `decide / undo` | UI 固定源；演示行为须替换真实接线 |
 | [hermes-agent/gateway/platforms/api_server_runs.py](https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/platforms/api_server_runs.py#L1072) | `_handle_run_approval / _handle_stop_run / _handle_run_events` | 上游固定版本 |
-| [assisthub/deploy/hermes/patch_hermes_approval.py](https://github.com/mor765504-gif/Mimi-Superagent) | `_describe_gated_call / _build_resolved_approval_card` | main |
+| [assisthub/deploy/hermes/patch_hermes_approval.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/deploy/hermes/patch_hermes_approval.py) | `_describe_gated_call / _build_resolved_approval_card` | main |
 
 - 原生审批 POST /v1/runs/{run_id}/approval 接收 choice 和 request_id；UI 的 approval_id 必须显式映射到原生 request_id。
 - room 作用域只允许 once/deny 且要求精确 request_id；普通作用域也只展示后端返回的允许选项。

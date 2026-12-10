@@ -28,11 +28,11 @@
 | 固定源文件 | 现存符号/入口 | 版本边界 |
 |---|---|---|
 | [research-agent-v2/docs/ui/workshop-panel.html](https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html) | `orgOverview / propsHTML / calledN / offCalls / graphPaint / graphHL`；动作 `og-collab / org-prop / prop / prop-undo` | UI 固定源；演示行为须替换真实接线 |
-| [assisthub/deploy/mimi-monitor/panels/agent_monitor.py](https://github.com/mor765504-gif/Mimi-Superagent) | `collect_hierarchy / Monitor.collect_once` | mimi-monitor-cloud；不在 main |
+| [assisthub/deploy/runcaihub-monitor/panels/agent_monitor.py](https://github.com/mor765504-gif/assisthub/blob/fc079e2dbefb78e7f093638be7495c8fc40979f2/deploy/runcaihub-monitor/panels/agent_monitor.py) | `collect_hierarchy / Monitor.collect_once` | runcaihub-monitor-cloud；不在 main |
 | [research-agent-v2/tools/agent-monitor/monitor_view.py](https://github.com/mor765504-gif/research-agent-v2/blob/4a92006e515147d994491a19c196cc3ad76f47e6/tools/agent-monitor/monitor_view.py) | `describe / build_execution` | main（已核验固定源） |
 | [research-agent-v2/docs/ui/org/seats-registry.md](https://github.com/mor765504-gif/research-agent-v2/blob/4a92006e515147d994491a19c196cc3ad76f47e6/docs/ui/org/seats-registry.md) | `运行日志里临时 agent 的最少字段` | main（已核验固定源） |
 
-- collect_hierarchy/Monitor.collect_once 位于 mimi-monitor-cloud 固定分支，不是 main 已部署证明。
+- collect_hierarchy/Monitor.collect_once 位于 runcaihub-monitor-cloud 固定分支，不是 main 已部署证明。
 - monitor 的当前层级/执行投影不能直接证明 30 天调用；历史事件时间和去重身份需要单独接入。
 - 原型采纳会修改 SEATS/群成员；正式写入口缺失是本线待实现后端工作，不能改成交付只读建议。
 

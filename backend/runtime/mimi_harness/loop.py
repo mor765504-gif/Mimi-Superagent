@@ -12,6 +12,7 @@ Executes the canonical deterministic loop:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import secrets
@@ -35,6 +36,7 @@ from .contracts import (
 )
 from .effects import ToolExecutor
 from .envelope import ContextEnvelopeCompiler
+from .metering import UniversalUsageLedger, normalize_usage
 from .policy import ExecutionModeGate, PolicyConfig, resolve_reasoning_effort
 from .privacy.gateway import PrivacyGateway, PrivacyRefusal
 from .providers import ProviderRoute, UnifiedProviderClient
@@ -74,6 +76,8 @@ class UnifiedAgentLoop:
         policy: Optional[PolicyConfig] = None,
         budgets: Optional[BudgetLimits] = None,
         trace_path: Optional[str | Path] = None,
+        usage_ledger: Optional[UniversalUsageLedger] = None,
+        subsystem: str = "main_agent",
     ) -> None:
         self.provider_client = provider_client
         self.tool_executor = tool_executor
@@ -82,6 +86,8 @@ class UnifiedAgentLoop:
         self.policy = policy or PolicyConfig()
         self.budgets = budgets or BudgetLimits()
         self.trace_path = Path(trace_path) if trace_path else None
+        self.usage_ledger = usage_ledger
+        self.subsystem = subsystem
         self.ptc_batcher = PTCBatcher(self.tool_executor)
 
     def _append_trace(self, record: dict[str, Any], records_list: list[dict[str, Any]]) -> None:
@@ -108,6 +114,7 @@ class UnifiedAgentLoop:
         cancel_event: Optional[threading.Event] = None,
         steer_queue: Optional[list[str]] = None,
         on_event: Optional[Callable[[RunEvent], None]] = None,
+        subsystem: Optional[str] = None,
     ) -> TurnOutcome:
         started = time.monotonic()
         rid = run_id or ("run_" + secrets.token_hex(8))
@@ -177,7 +184,23 @@ class UnifiedAgentLoop:
         steps = 0
         total_tool_calls = 0
         agg_privacy_stats: dict[str, Any] = {"placeholder_count": 0, "cache_hits": 0, "chunks_scanned": 0}
-        agg_usage: dict[str, Any] = {}
+        agg_usage: dict[str, Any] = {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "totalTokens": 0,
+            "input_tokens": 0,
+            "cached_input_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "reasoning_tokens": 0,
+            "total_tokens": 0,
+            "cost": {"input": 0.0, "output": 0.0, "cacheRead": 0.0, "cacheWrite": 0.0, "total": 0.0},
+            "known_steps": 0,
+            "unknown_steps": 0,
+        }
+        effective_subsystem = subsystem or self.subsystem
 
         while steps < self.budgets.max_steps:
             if cancel_event is not None and cancel_event.is_set():
@@ -271,6 +294,9 @@ class UnifiedAgentLoop:
             pending_tool_calls: list[ToolCall] = []
             step_interrupted = False
             step_error: Optional[str] = None
+            step_raw_usage: Optional[dict[str, Any]] = None
+            step_started_at = datetime.now(timezone.utc).isoformat()
+            step_t0 = time.monotonic()
 
             for chunk in self.provider_client.stream_turn(
                 route,
@@ -301,13 +327,61 @@ class UnifiedAgentLoop:
                         )
                     )
                 elif chunk.kind == "usage" and chunk.usage:
-                    agg_usage.update(chunk.usage)
+                    step_raw_usage = dict(chunk.usage)
                 elif chunk.kind == "interrupted":
                     step_interrupted = True
                     step_error = chunk.error or "upstream_stream_interrupted"
                 elif chunk.kind == "error":
                     step_error = chunk.error or "provider_error"
                     break
+
+            step_duration_ms = round((time.monotonic() - step_t0) * 1000.0, 2)
+            step_outcome = (
+                "cancelled" if (cancel_event is not None and cancel_event.is_set())
+                else ("interrupted" if step_interrupted else ("failed" if step_error is not None else "completed"))
+            )
+            if self.usage_ledger is not None:
+                _, step_norm = self.usage_ledger.record_call(
+                    attempt_id=f"{rid}:step:{steps}",
+                    subsystem=effective_subsystem,
+                    provider_id=route.provider_id,
+                    requested_model=route.model_id,
+                    response_model=route.model_id,
+                    protocol=route.protocol,
+                    base_url=route.base_url,
+                    started_at=step_started_at,
+                    raw_usage=step_raw_usage,
+                    session_id=sid,
+                    run_id=rid,
+                    duration_ms=step_duration_ms,
+                    outcome=step_outcome,
+                )
+            else:
+                step_norm = normalize_usage(
+                    step_raw_usage,
+                    provider_id=route.provider_id,
+                    protocol=route.protocol,
+                    model_id=route.model_id,
+                    base_url=route.base_url,
+                )
+
+            if step_norm.usage_status in ("known", "estimated"):
+                agg_usage["known_steps"] += 1
+                agg_usage["input"] += step_norm.input_non_cached or 0
+                agg_usage["output"] += step_norm.output_tokens or 0
+                agg_usage["cacheRead"] += step_norm.cached_input_tokens or 0
+                agg_usage["cacheWrite"] += step_norm.cache_write_tokens or 0
+                agg_usage["totalTokens"] += step_norm.total_tokens or 0
+                agg_usage["input_tokens"] += step_norm.input_tokens or 0
+                agg_usage["cached_input_tokens"] += step_norm.cached_input_tokens or 0
+                agg_usage["cache_write_tokens"] += step_norm.cache_write_tokens or 0
+                agg_usage["output_tokens"] += step_norm.output_tokens or 0
+                agg_usage["reasoning_tokens"] += step_norm.reasoning_tokens or 0
+                agg_usage["total_tokens"] += step_norm.total_tokens or 0
+                if step_norm.cost_usd is not None:
+                    agg_usage["cost"]["total"] = round(agg_usage["cost"]["total"] + step_norm.cost_usd, 8)
+            else:
+                agg_usage["unknown_steps"] += 1
 
             flush_info = restorer.flush(upstream_interrupted=step_interrupted)
             if flush_info["text"]:

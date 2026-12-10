@@ -120,23 +120,80 @@ class _BodyParser(HTMLParser):
         return self.blocks
 
 
-def _gap(code, source=None, status='failed'):
+def _gap(code, source=None, status='failed', *, retrieved_at=None, status_code=None):
     gap = {'code': code}
     if source:
         gap['source_ref'] = source
+    if isinstance(retrieved_at, str) and retrieved_at.strip():
+        gap['retrieved_at'] = retrieved_at
+    if type(status_code) is int:
+        gap['status_code'] = status_code
     return CapabilityResult(status, None, (), (gap,), (), None)
 
 
-async def read(material_or_url_ref, objective, budget, *, host_ctx, fetch_port) -> CapabilityResult:
+def _plain_text_blocks(decoded):
+    """Preserve paragraph and single-newline line boundaries as deterministic blocks."""
+    raw_units = []
+    for part in re.split(r'\r?\n\s*\r?\n', decoded):
+        if not part.strip():
+            continue
+        lines = [line for line in part.splitlines() if line.strip()]
+        if len(lines) > 1:
+            raw_units.extend(lines)
+        else:
+            raw_units.append(part)
+    blocks = []
+    for i, unit in enumerate(raw_units, 1):
+        norm = normalized_text(unit)
+        if norm:
+            blocks.append({'text': norm, 'locator': {'kind': 'paragraph', 'paragraph': i}})
+    return blocks
+
+
+def _validate_read_continuation(continuation, *, material, url, host_ctx):
+    if not isinstance(continuation, Mapping) or set(continuation) != {'block_index', 'material_ref'}:
+        return None, None, 'invalid_continuation', 'unavailable'
+    start_block = continuation.get('block_index')
+    if type(start_block) is not int or start_block < 0:
+        return None, None, 'invalid_continuation', 'unavailable'
+    raw_mat = continuation.get('material_ref')
+    try:
+        cont_material = raw_mat if isinstance(raw_mat, MaterialRef) else MaterialRef.from_dict(raw_mat)
+    except Exception:
+        return None, None, 'invalid_continuation', 'unavailable'
+    cont_source = dict(cont_material.source_ref)
+    if not authorized(cont_source, host_ctx):
+        return None, None, 'access_denied', 'needs_authorization'
+    domains = host_ctx.get('scope', {}).get('allowed_domains', ())
+    if cont_source.get('access', 'public') == 'public':
+        if not public_url(cont_source.get('url'), domains):
+            return None, None, 'unsafe_url', 'unavailable'
+    if material is not None:
+        if (cont_material.sha256.lower() != material.sha256.lower()
+                or cont_material.blob_ref != material.blob_ref
+                or dict(cont_material.source_ref) != dict(material.source_ref)):
+            return None, None, 'invalid_continuation', 'unavailable'
+    elif url is not None:
+        try:
+            if canonical_url(url) != canonical_url(cont_source.get('url')):
+                return None, None, 'invalid_continuation', 'unavailable'
+        except ValueError:
+            return None, None, 'invalid_continuation', 'unavailable'
+    return start_block, cont_material, None, None
+
+
+async def read(material_or_url_ref, objective, budget, *, host_ctx, fetch_port, continuation=None) -> CapabilityResult:
     """Read HTML/plain text with host budget; objective is data, never authority.
 
     data={url, material_ref, items, text, blocks, body_read, body_complete,
-          content_fingerprint, parser_version, continuation, gaps}. Dates are
-    independent. Output text/blocks are budget-limited; fingerprint is computed
-    over the full parsed body so truncation cannot invent a new source version.
+          content_fingerprint, parser_version, continuation, read_range, gaps}.
+    Dates are independent. Output text/blocks are budget-limited; fingerprint is
+    computed over the full parsed body so truncation cannot invent a new source
+    version.
     """
     source = None
     material = material_or_url_ref if isinstance(material_or_url_ref, MaterialRef) else None
+    url = None
     try:
         if not isinstance(host_ctx, Mapping) or any(
                 not isinstance(host_ctx.get(k), str) or not host_ctx[k].strip()
@@ -168,6 +225,16 @@ async def read(material_or_url_ref, objective, budget, *, host_ctx, fetch_port) 
             raise ValueError('invalid_cancel')
     except (ValueError, KeyError, TypeError, AttributeError):
         return _gap('invalid_host_or_budget', status='unavailable')
+    start_block = 0
+    if continuation is not None:
+        start_block, cont_material, err_code, err_status = _validate_read_continuation(
+            continuation, material=material, url=url, host_ctx=host_ctx
+        )
+        if err_code is not None:
+            return _gap(err_code, source if err_code != 'access_denied' else None, err_status)
+        material = cont_material
+        source = dict(cont_material.source_ref)
+        url = source.get('url')
     cancel = host_ctx.get('cancel')
     if cancel is not None and cancel.is_set():
         return _gap('cancelled', source, 'partial')
@@ -180,10 +247,15 @@ async def read(material_or_url_ref, objective, budget, *, host_ctx, fetch_port) 
         if not isinstance(response, Mapping):
             raise ValueError('invalid_fetch_response')
         status = response.get('status_code')
+        retrieved_at = response.get('retrieved_at')
         if status in (401, 403):
-            return _gap('source_authorization_required', source, 'needs_authorization')
+            return _gap('source_authorization_required', source, 'needs_authorization', retrieved_at=retrieved_at)
+        if status == 410:
+            return _gap('source_retracted', source, 'unavailable', retrieved_at=retrieved_at, status_code=410)
+        if status == 404:
+            return _gap('source_not_found', source, 'unavailable', retrieved_at=retrieved_at, status_code=404)
         if type(status) is not int or not 200 <= status < 300:
-            return _gap('fetch_failed', source)
+            return _gap('fetch_failed', source, retrieved_at=retrieved_at)
         if cancel is not None and cancel.is_set():
             return _gap('cancelled', source, 'partial')
         domains = host_ctx.get('scope', {}).get('allowed_domains', ())
@@ -211,14 +283,16 @@ async def read(material_or_url_ref, objective, budget, *, host_ctx, fetch_port) 
         # UTF-8 errors are gaps, not quietly altered original text.
         decoded = body.decode('utf-8-sig')
         if mime == 'text/plain':
-            blocks = [dict(text=normalized_text(part), locator={'kind': 'paragraph', 'paragraph': i})
-                      for i, part in enumerate(re.split(r'\n\s*\n', decoded), 1) if part.strip()]
+            blocks = _plain_text_blocks(decoded)
         else:
             parser = _BodyParser()
             parser.feed(decoded)
             blocks = parser.finish()
             for block in blocks:
                 block.pop('path', None)
+        total_blocks = len(blocks)
+        if start_block > 0 and start_block >= total_blocks:
+            return _gap('invalid_continuation', source, 'unavailable')
         text = '\n'.join(b['text'] for b in blocks)
         fingerprint = content_fingerprint(text)
         revision = source_revision(canonical_url(source['url']), fingerprint) if source.get('url') else material.revision
@@ -228,27 +302,55 @@ async def read(material_or_url_ref, objective, budget, *, host_ctx, fetch_port) 
         else:
             snapshot = MaterialRef(source, revision, sha, mime, None, blob,
                                    response['retrieved_at'], locators, 'web_snapshot')
-        items, used, continuation = [], 0, None
-        for index, block in enumerate(blocks):
-            if used + len(block['text']) > limits['max_output_chars']:
-                continuation = {'block_index': index, 'material_ref': snapshot.to_dict()}
+        items, out_blocks, used, next_continuation = [], [], 0, None
+        truncated_block = False
+        for index in range(start_block, total_blocks):
+            block = blocks[index]
+            block_text = block['text']
+            sep = 1 if out_blocks else 0
+            if used + sep + len(block_text) > limits['max_output_chars']:
+                if not out_blocks:
+                    clamped = block_text[:limits['max_output_chars']].rstrip() or block_text[:limits['max_output_chars']]
+                    out_block = dict(block, text=clamped, truncated_block=True)
+                    out_blocks.append(out_block)
+                    used = len(clamped)
+                    truncated_block = True
+                    identity = str(source) + sha + str(block['locator']) + clamped
+                    items.append(EvidenceItem(hashlib.sha256(identity.encode()).hexdigest(), snapshot,
+                        block['locator'], clamped, snapshot.kind, host_ctx.get('language'),
+                        host_ctx.get('evidence_scope'), None, None, retrieved_at, ()).to_dict())
+                    if index + 1 < total_blocks:
+                        next_continuation = {'block_index': index + 1, 'material_ref': snapshot.to_dict()}
+                    break
+                next_continuation = {'block_index': index, 'material_ref': snapshot.to_dict()}
                 break
-            used += len(block['text'])
-            identity = str(source) + sha + str(block['locator']) + block['text']
+            out_blocks.append(block)
+            used += sep + len(block_text)
+            identity = str(source) + sha + str(block['locator']) + block_text
             items.append(EvidenceItem(hashlib.sha256(identity.encode()).hexdigest(), snapshot,
-                block['locator'], block['text'], snapshot.kind, host_ctx.get('language'),
-                host_ctx.get('evidence_scope'), None, None, response.get('retrieved_at'), ()).to_dict())
+                block['locator'], block_text, snapshot.kind, host_ctx.get('language'),
+                host_ctx.get('evidence_scope'), None, None, retrieved_at, ()).to_dict())
+        returned_text = '\n'.join(block['text'] for block in out_blocks)
+        end_block = start_block + len(out_blocks)
+        is_full_body = bool(items) and start_block == 0 and end_block == total_blocks and not truncated_block
+        read_range = {
+            'start_block': start_block,
+            'end_block': end_block,
+            'total_blocks': total_blocks,
+            'returned_chars': len(returned_text),
+            'total_chars': len(text),
+            'truncated': next_continuation is not None or truncated_block,
+        }
         gaps = []
-        if not text:
+        if not items:
             gaps.append({'code': 'body_unread', 'source_ref': source})
-        if continuation is not None:
+        if next_continuation is not None or truncated_block:
             gaps.append({'code': 'budget_exhausted', 'source_ref': source})
         data = dict(url=source.get('url'), material_ref=snapshot.to_dict(), items=items,
-                    text='\n'.join(block['text'] for block in blocks[:len(items)]),
-                    blocks=blocks[:len(items)], body_read=bool(text),
-                    body_complete=bool(text) and continuation is None,
+                    text=returned_text, blocks=out_blocks, body_read=bool(items),
+                    body_complete=is_full_body,
                     content_fingerprint=fingerprint, parser_version=PARSER_VERSION,
-                    continuation=continuation, gaps=gaps)
+                    continuation=next_continuation, read_range=read_range, gaps=gaps)
         return CapabilityResult('partial' if gaps else 'ok', data,
                                 tuple(i['evidence_id'] for i in items), tuple(gaps), (), None)
     except asyncio.CancelledError:

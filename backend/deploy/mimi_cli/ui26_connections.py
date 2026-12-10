@@ -56,9 +56,10 @@ class ConnectionHost:
 
     def call(self, request, *, privileged=False):
         from adapters.ui26_connections import ConnectionError
+        from assisthub_core.preferences import PreferenceError
         try:
             return self._call(request, privileged=privileged)
-        except ConnectionError as exc:
+        except (ConnectionError, PreferenceError) as exc:
             # Keep domain code/readback across Core's fixed generic IPC errors.
             return {'connection_error': {'status': exc.status, 'code': exc.code,
                                          'details': exc.details}}
@@ -76,6 +77,10 @@ class ConnectionHost:
             raise ConnectionError('host_selector_unknown', 403)
         if request['operation'] == 'list' and not request['args']:
             return self.service.list(identity)
+        if request['operation'] == 'capability_preferences' and not request['args']:
+            return self.service.capability_preferences(identity)
+        if request['operation'] == 'update_capability_preference':
+            return self.service.update_capability_preference(identity, request['args'])
         if request['operation'] == 'action':
             return self.service.action(identity, request['args'])
         raise ConnectionError('host_operation_invalid', 400)

@@ -31,13 +31,13 @@ Hermes can still read Gmail and other Google Workspace data on demand. The mail 
 `assisthub-mail-watch.service`) polls Gmail history every 30 seconds and stores changed
 mail. The watcher was stopped on 2026-09-23; reactivating it is a coordinator operation.
 Google push notifications would need Pub/Sub and a Google-owned service account allowed
-into the University organisation, while history polling needs neither.
+into the Monash organisation, while history polling needs neither.
 
-Only mail from university senders (`uni_mail.UNI_SENDER_SUFFIXES`: University addresses and
+Only mail from university senders (`uni_mail.UNI_SENDER_SUFFIXES`: Monash addresses and
 the teaching platforms) is read in full by DeepSeek. The extraction prompt includes the
-student's University University Malaysia, Sunway campus and +08:00 time zone, the classes
+student's Monash University Malaysia, Sunway campus and +08:00 time zone, the classes
 returned by Core, and the exchange context “Semester (Partner) Exchange Sem 1 2027 via
-University Abroad Malaysia”. It may also include one short line of summaries from Core
+Monash Abroad Malaysia”. It may also include one short line of summaries from Core
 `get_context`, capped at about 600 characters. Mail from other senders is stored as
 metadata only and is never sent to the model.
 
@@ -52,7 +52,7 @@ Audience and time-zone rules in `uni_mail.SYSTEM`:
   context, providing MYT times and having no Australian-campus audience restriction may
   be `yes`. MYT alone is insufficient, and an
   Australian in-person session in the same mail is still `no`.
-- A time without a zone in mail from an Australian University unit is interpreted as
+- A time without a zone in mail from an Australian Monash unit is interpreted as
   Melbourne time and marked `unsure`. A time without a zone from a Malaysian sender
   remains Malaysia time (+08:00).
 

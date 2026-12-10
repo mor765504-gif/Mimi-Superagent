@@ -73,7 +73,7 @@ recover snapshots it was never given.
 All SourceProfile fields and six scope fields must be present; unknown = null.
 Course/year belong to separate entries. Year-rule entries use scope topic
 `academic_year_rules` and require `academic_year`; other year scopes still match
-exactly. Scope campus matches profile campus; University uses Malaysia/MY or
+exactly. Scope campus matches profile campus; Monash uses Malaysia/MY or
 Australia/AU. The region manifest contains the user-confirmed nine-region list (2026-10-03):
 UK, US, AU, CA, HK, SG, DE, FR, MY. Its required fields remain `status`, `regions`,
 `note`; optional `entries` uses the exact existing source-entry schema. Each row
@@ -91,7 +91,7 @@ legacy arrays; changing it requires host migration to a versioned source pack.
 The region-list metadata is validated on load but is not a versioned history.
 The default current report is `regions_confirmed=9`, `profiles=36`,
 `unverified_urls=0`, `verified=36`, `pending=2`; total entries are 38, including two
-pending University profiles. Existing coverage-class labels remain unchanged; counts
+pending Monash profiles. Existing coverage-class labels remain unchanged; counts
 include entries, not a claim of complete school or national-policy coverage.
 No URLs/review time/verification on unverified entries; readable reason required.
 A verified entry requires nonempty safe public URLs, reviewed_at and verification
@@ -133,7 +133,7 @@ metadata and campus/course/year differences, time bounds and stale reloads.
 The root `tests/test_changes.py` asserts same-URL academic-year replacement,
 both retained snapshots/revision chain and independent conflicting notices.
 C0 supplied a 2026-10-03 review of 36 public government entry URLs, four per
-confirmed region. This worker makes no new network verification claim. University
+confirmed region. This worker makes no new network verification claim. Monash
 campus topics/URLs remain pending. AUTH-1 gates actual account reads.
 I0 owns Core checkpoint/blob persistence, tools/permissions/deploy; integrate
 S2 fetch/extraction ports rather than retaining two permanent HTML parsers.
@@ -152,7 +152,7 @@ Supersedes RW-S3b's manifest/profile loading blocker. The manifest now carries
 36 verified SourceProfile entries: portal, immigration, tax and education for
 each confirmed region. URLs and review methods match the existing C0 review
 assertions exactly; no new URL or worker network check was added. National
-region/topic queries resolve through Catalog; University queries remain campus-scoped
+region/topic queries resolve through Catalog; Monash queries remain campus-scoped
 and their two pending entries still carry no URL.
 
 The SourceProfile contract requires timezone-bearing timestamps. The supplied

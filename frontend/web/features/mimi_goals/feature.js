@@ -246,7 +246,8 @@ function decorate(ctx, body) {
     if (step && step.value !== s.createDraft.first_step) step.value = s.createDraft.first_step;
   }
   body.querySelector('[data-goal-read-status]')?.remove();
-  if(get(ctx,'panelSub')==null && (s.loading || (!s.error && ![...s.goals.values()].some(g=>!g.deleted_at)))) body.insertAdjacentHTML('beforeend',`<p class="empty-line" role="status" data-goal-read-status>${text(s.loading?'loading':'empty')}</p>`);
+  const hasTodayGoalsEmpty = body.textContent?.includes('暂无进行中的目标');
+  if(get(ctx,'panelSub')==null && (s.loading || (!s.error && !hasTodayGoalsEmpty && ![...s.goals.values()].some(g=>!g.deleted_at)))) body.insertAdjacentHTML('beforeend',`<p class="empty-line" role="status" data-goal-read-status>${text(s.loading?'loading':'empty')}</p>`);
   body.querySelector('[data-goal-recovery]')?.remove();
   if (get(ctx, 'panelSub') == null) {
     const deleted = [...s.goals.values()].filter(g => g.deleted_at);
@@ -290,7 +291,7 @@ function localizeGoals(ctx, body) {
       if(meta) meta.textContent=`${left?text('remaining',left):text('complete')} · ${goal.sub}`;}
     const title=ctx.root.querySelector('#p-title'); if(title)title.textContent=text('在推进的');
   }
-  body.querySelectorAll('[data-act="new-goal"]').forEach(el=>{const span=el.parentElement?.querySelector('span');if(span)span.textContent=text('在推进的');});
+  body.querySelectorAll('[data-act="new-goal"]').forEach(el=>{const span=el.parentElement?.classList?.contains('label')?el.parentElement.querySelector('span'):null;if(span)span.textContent=text('在推进的');});
   body.querySelectorAll('[data-act="more-goals"]').forEach(el=>{const count=[...state(ctx).goals.values()].filter(g=>!g.deleted_at).length-2;el.textContent=get(ctx,'showAllGoals')?text('收起'):text('more',count);});
   body.querySelectorAll('[data-act="goal"]').forEach(el=>{const goal=state(ctx).goals.get(el.dataset.id);const meta=el.querySelector('.t > span');if(goal && meta){const left=goal.steps.filter(st=>!st.done).length;meta.textContent=`${left?text('remaining',left):text('complete')} · ${goal.sub}`;}});
   body.querySelectorAll('.ring').forEach(el=>{const goal=state(ctx).goals.get(el.closest('[data-act="goal"]')?.dataset.id || sub?.slice(5));if(goal)el.setAttribute('aria-label',text('progress',goal.steps.filter(s=>s.done).length,goal.steps.length));});
@@ -428,10 +429,12 @@ export default {
       else if (panelSub == null) {
         // Own only the goal section; keep U03/U04/U06 sections and shell layout.
         element.querySelector('[data-mimi-goals]')?.remove();
-        const html = ctx.prototype.call('todayHTML');
-        const marker = '<div class="label"><span>在推进的</span>';
-        const start = html.indexOf(marker);
-        if (start !== -1) element.insertAdjacentHTML('beforeend', `<div data-mimi-goals>${html.slice(start)}</div>`);
+        if (!element.querySelector('[data-act="new-goal"]')) {
+          const html = ctx.prototype.call('todayHTML');
+          const marker = '<div class="label"><span>在推进的</span>';
+          const start = html.indexOf(marker);
+          if (start !== -1) element.insertAdjacentHTML('beforeend', `<div data-mimi-goals>${html.slice(start)}</div>`);
+        }
         decorate(ctx, element);
       }
     });

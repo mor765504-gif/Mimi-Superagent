@@ -119,6 +119,7 @@ def run_mlx_scale_benchmark(
     tiers: Sequence[MLXModelTierSpec] = DEFAULT_MLX_TIERS,
     live_transport: Optional[Any] = None,
     out_path: Optional[str | Path] = None,
+    usage_ledger: Optional[Any] = None,
 ) -> dict[str, Any]:
     """Run MLX local model scale comparison (live if an MLX server transport is supplied, else deterministic contract dry-run)."""
     is_live = live_transport is not None
@@ -157,6 +158,8 @@ def run_mlx_scale_benchmark(
             tool_executor=ToolExecutor(ToolRegistry(), privacy_gateway=privacy),
             privacy_gateway=privacy,
             policy=PolicyConfig(genui_arm="B"),
+            usage_ledger=usage_ledger,
+            subsystem="local_mlx",
         )
         outcome = loop.run_turn(
             user_message="请把邮箱 mlx.owner@local.test 的测试报告做一张简报卡",

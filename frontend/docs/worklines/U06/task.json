@@ -36,42 +36,42 @@
   "existing_gap": "需统一稳定内容 ID 与详情读模型，B 站分支依赖外置应用和机器配置且尚未证明接入当前面板。",
   "backend_evidence": [
     {
-      "repo": "mor765504-gif/Mimi-Superagent",
+      "repo": "mor765504-gif/assisthub",
       "path": "deploy/mimi-bili/bili_job.py",
       "symbol": "load_keywords / next_slice / sections / quote_from / main",
       "api": "digest Markdown、reports.md、comments.jsonl；无统一 Feed HTTP",
       "ref": "e49f38bce1d83c54bb26716f95f362b343be631a",
-      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/e49f38bce1d83c54bb26716f95f362b343be631a/deploy/mimi-bili/bili_job.py",
       "branch": "独立 bili 分支；不在 main",
       "note": ""
     },
     {
-      "repo": "mor765504-gif/Mimi-Superagent",
+      "repo": "mor765504-gif/assisthub",
       "path": "deploy/mimi-bili/bili_api.py",
       "symbol": "client / aid_of / top_comments / post",
       "api": "登录客户端、视频 aid 与评论读写；不是完整 Feed、收藏或关注接口。",
       "ref": "e49f38bce1d83c54bb26716f95f362b343be631a",
-      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/e49f38bce1d83c54bb26716f95f362b343be631a/deploy/mimi-bili/bili_api.py",
       "branch": "独立 bili 分支；不在 main",
       "note": ""
     },
     {
-      "repo": "mor765504-gif/Mimi-Superagent",
+      "repo": "mor765504-gif/assisthub",
       "path": "adapters/ai_daily/feed.py",
       "symbol": "parse_issue / parse_feed",
       "api": "main RSS issue → date/link/sections/items",
       "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
-      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/adapters/ai_daily/feed.py",
       "branch": "main",
       "note": ""
     },
     {
-      "repo": "mor765504-gif/Mimi-Superagent",
+      "repo": "mor765504-gif/assisthub",
       "path": "adapters/ai_daily/mcp_server.py",
       "symbol": "Source.issues / get_ai_daily / search_ai_daily / handle_message",
       "api": "main AI 日报读取工具",
       "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
-      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/adapters/ai_daily/mcp_server.py",
       "branch": "main",
       "note": ""
     }
@@ -85,7 +85,7 @@
   "lab_adapter_scope": "server/features仅写浏览器到既有/同线新增后端的适配、身份绑定和状态投影；不在lab成为新的领域状态权威。",
   "backend_reuse_rule": "backend_evidence中“不是/不等于”条目是排除误配的邻近证据，不能当成可直接复用实现；生产复用只取其实际存在的子能力。",
   "same_line_backend_work": {
-    "repo": "mor765504-gif/Mimi-Superagent",
+    "repo": "mor765504-gif/assisthub",
     "proposed_paths": [
       "adapters/ai_daily/",
       "deploy/mimi-bili/（稳定内容投影）"

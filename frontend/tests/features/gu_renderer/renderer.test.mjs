@@ -14,8 +14,9 @@ function complete(chunks) {
   event(store,'run.completed',{},++seq);
   return store;
 }
-test('catalog remains the sixteen native tags with a version',()=>{
- assert.equal(Object.keys(GU_CAT).length,16); assert.ok(CATALOG_VERSION);
+test('catalog preserves the sixteen original native tags plus additive V16 tags with a version',()=>{
+ assert.equal(Object.keys(GU_CAT).length,25); assert.ok(CATALOG_VERSION);
+ for (const orig of ['Card','Row','Stat','Text','Slider','Choice','Checklist','Item','Table','Tr','Bars','Bar','If','Actions','Button','App']) assert.ok(GU_CAT[orig]);
 });
 test('full and arbitrarily segmented contents produce the same final block and card',()=>{
  const full=complete([content]).snapshot('s1','m1');

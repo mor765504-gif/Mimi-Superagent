@@ -39,22 +39,22 @@
   "existing_gap": "需定义 hold 的暂停原因和恢复规则并绑定受控宿主，BLOCKED 不会停止进程且取消请求不能立即显示已停。",
   "backend_evidence": [
     {
-      "repo": "mor765504-gif/Mimi-Superagent",
+      "repo": "mor765504-gif/assisthub",
       "path": "engineering/parallel_control/store.py",
       "symbol": "Transition(task, BLOCKED) / ReleaseResources / Store._apply",
       "api": "P1 持久阻塞、取消准入与资源释放",
       "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
-      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/store.py#L533",
       "branch": "main",
       "note": ""
     },
     {
-      "repo": "mor765504-gif/Mimi-Superagent",
+      "repo": "mor765504-gif/assisthub",
       "path": "engineering/parallel_control/supervisor.py",
       "symbol": "Supervisor.cancel_controlled / cancel / _guard / publish_control",
       "api": "真实 PID/启动身份校验；SIGTERM→超时 SIGKILL→终止 receipt",
       "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
-      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/supervisor.py#L405",
       "branch": "main",
       "note": ""
     }
@@ -68,7 +68,7 @@
   "lab_adapter_scope": "server/features仅写浏览器到既有/同线新增后端的适配、身份绑定和状态投影；不在lab成为新的领域状态权威。",
   "backend_reuse_rule": "backend_evidence中“不是/不等于”条目是排除误配的邻近证据，不能当成可直接复用实现；生产复用只取其实际存在的子能力。",
   "same_line_backend_work": {
-    "repo": "mor765504-gif/Mimi-Superagent",
+    "repo": "mor765504-gif/assisthub",
     "proposed_paths": [
       "engineering/parallel_control/（hold恢复策略/宿主绑定）"
     ],

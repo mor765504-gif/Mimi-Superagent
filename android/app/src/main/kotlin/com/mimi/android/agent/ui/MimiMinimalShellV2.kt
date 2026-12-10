@@ -1,30 +1,41 @@
 package com.mimi.android.agent.ui
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mimi.android.agent.theme.MimiTokens
 
 /**
- * Minimalist Android Shell v2 aligned with iOS MimiMobileShellV2:
- * - Borrows clean bottom bar, max-3 pinned shortcuts, and inline model/effort composer ergonomics.
- * - Strictly preserves Mimi's concise 3-tab mental model (Chat / Workshop / Library); zero bloated menus.
+ * Minimalist Android Shell v2 aligned strictly with `USER_CONFIRMED_20261130.json` + `APPEARANCE.md`:
+ * - Bottom navigation hidden on active Chat (`chatTabBarVisible = false`).
+ * - Single-line 44.dp capsule composer (`RoundedCornerShape(22.dp)`) with leading `+` menu and trailing send.
+ * - Uses frozen `MimiTokens` (#72246C primary, #292929 dark composer base, #FFFFFF dark text).
  */
 enum class MimiAndroidTabV2(val title: String) {
     CHAT("秘秘"),
@@ -56,7 +67,12 @@ data class MimiAndroidShellStateV2(
 ) {
     companion object {
         const val MAX_PINNED_SHORTCUTS = 3
+
+        fun showsBottomBar(tab: MimiAndroidTabV2): Boolean = tab != MimiAndroidTabV2.CHAT
     }
+
+    val showsBottomBar: Boolean
+        get() = showsBottomBar(activeTab)
 
     fun pin(shortcut: MimiAndroidPinnedShortcut): MimiAndroidShellStateV2 {
         if (pinnedShortcuts.any { it.id == shortcut.id }) return this
@@ -94,6 +110,7 @@ fun MimiFloatingBottomNavV2(
     onSelectTab: (MimiAndroidTabV2) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (!MimiAndroidShellStateV2.showsBottomBar(activeTab)) return
     Surface(
         modifier = modifier,
         shape = CircleShape,
@@ -111,7 +128,7 @@ fun MimiFloatingBottomNavV2(
                     Text(
                         text = tab.title,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (selected) MimiTokens.QuietViolet else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -128,62 +145,80 @@ fun MimiCompactComposerV2(
     onSend: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier = modifier.fillMaxWidth()) {
-        if (state.pinnedShortcuts.isNotEmpty()) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(bottom = 6.dp),
-            ) {
-                state.pinnedShortcuts.forEach { sc ->
-                    AssistChip(
-                        onClick = {
-                            if (sc.promptPrefix.isNotEmpty() && !draft.startsWith(sc.promptPrefix)) {
-                                onDraftChange(sc.promptPrefix + draft)
-                            }
-                        },
-                        label = { Text(sc.title) },
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val containerColor = if (isDark) MimiTokens.DarkComposerBase else MimiTokens.LightSurface
+    val textColor = if (isDark) MimiTokens.DarkInk else MimiTokens.LightInk
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = containerColor,
+        modifier = modifier.fillMaxWidth().defaultMinSize(minHeight = 44.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box {
+                TextButton(onClick = { menuExpanded = true }) {
+                    Text("+", color = textColor)
+                }
+                DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                    DropdownMenuItem(
+                        text = { Text("模型 · ${state.selectedModelId}") },
+                        onClick = { menuExpanded = false },
                     )
+                    DropdownMenuItem(
+                        text = { Text("推理 · ${state.selectedEffort.label}") },
+                        onClick = {
+                            menuExpanded = false
+                            onCycleEffort()
+                        },
+                    )
+                    state.pinnedShortcuts.forEach { sc ->
+                        DropdownMenuItem(
+                            text = { Text(sc.title) },
+                            onClick = {
+                                menuExpanded = false
+                                if (sc.promptPrefix.isNotEmpty() && !draft.startsWith(sc.promptPrefix)) {
+                                    onDraftChange(sc.promptPrefix + draft)
+                                }
+                            },
+                        )
+                    }
                 }
             }
-        }
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            tonalElevation = 3.dp,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(modifier = Modifier.padding(12.dp)) {
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = onDraftChange,
-                    placeholder = { Text("和秘秘聊聊，或交代一件事…") },
-                    modifier = Modifier.fillMaxWidth(),
-                    maxLines = 4,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = state.selectedModelId,
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                    TextButton(onClick = onCycleEffort) {
-                        Text(state.selectedEffort.label)
+            TextField(
+                value = draft,
+                onValueChange = onDraftChange,
+                placeholder = { Text("发消息，或把事情交给秘秘") },
+                modifier = Modifier.weight(1f),
+                maxLines = 4,
+                colors = TextFieldDefaults.colors(
+                    focusedTextColor = textColor,
+                    unfocusedTextColor = textColor,
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                ),
+            )
+            Button(
+                onClick = {
+                    val clean = draft.trim()
+                    if (clean.isNotEmpty()) {
+                        onDraftChange("")
+                        onSend(clean)
                     }
-                    Spacer(modifier = Modifier.weight(1f))
-                    Button(
-                        onClick = {
-                            val clean = draft.trim()
-                            if (clean.isNotEmpty()) {
-                                onDraftChange("")
-                                onSend(clean)
-                            }
-                        },
-                        enabled = draft.isNotBlank(),
-                    ) {
-                        Text("发送")
-                    }
-                }
+                },
+                enabled = draft.isNotBlank(),
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MimiTokens.QuietViolet,
+                    contentColor = Color.White,
+                ),
+            ) {
+                Text("发送")
             }
         }
     }

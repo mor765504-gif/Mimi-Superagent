@@ -155,10 +155,26 @@ class AttachmentMaterials:
             'policy': {'session_id'}, 'upload': {'session_id','request_key','original_name','declared_mime','content_base64'},
             'lookup': {'session_id','request_key'}, 'cancel': {'session_id','request_key'},
             'original': {'session_id','request_key'}, 'bind': {'session_id','request_keys','message_id'},
-            'history': {'session_id','message_id'},
+            'history': {'session_id','message_id'}, 'library': set(),
         }
         if operation not in shapes or set(payload) != shapes[operation]:
             raise MaterialsError('invalid_material_arguments')
+        if operation == 'library':
+            if not isinstance(identity, dict) or identity.get('authenticated') is not True:
+                raise MaterialsError('authenticated_host_identity_required', 401)
+            principal = str(identity.get('principal') or '').strip()
+            profile = str(identity.get('profile') or '').strip()
+            if not principal or not profile:
+                raise MaterialsError('authenticated_host_identity_required', 401)
+            allowed = {str(s) for s in (identity.get('allowed_sessions') or ()) if isinstance(s, str) and s.strip()}
+            with self._lock, self.store._lock:
+                rows = self.store.conn.execute(
+                    "SELECT * FROM ui26_attachment_uploads WHERE principal=? AND profile=? "
+                    "AND status IN ('registered', 'bound') ORDER BY rowid DESC",
+                    (principal, profile),
+                ).fetchall()
+            items = [self._receipt(dict(row)) for row in rows if dict(row).get('session_id') in allowed]
+            return {'attachments': items}
         binding = identity_session(identity, payload['session_id'])
         with self._lock:
             if operation == 'policy':
@@ -812,6 +828,13 @@ class C1MaterialsHost:
         return getattr(self.materials,name)
 
     def call(self, operation, payload, identity):
+        if operation == 'library':
+            if not isinstance(payload, dict) or payload:
+                raise MaterialsError('invalid_material_arguments')
+            with self._lock:
+                if self.closed:
+                    raise MaterialsError('materials_host_unavailable', 503)
+            return self.materials.call('library', payload, identity)
         shapes = {'policy':{'session_id'},'upload':{'session_id','request_key','original_name','declared_mime','content_base64'},
             'lookup':{'session_id','request_key'},'original':{'session_id','request_key'},
             'cancel':{'session_id','request_key'},'history':{'session_id','message_id'},

@@ -32,12 +32,12 @@
 | 来源文件（固定 SHA） | 符号与复用范围 | 来源限制 |
 |---|---|---|
 | [docs/ui/workshop-panel.html](https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html) | `todayHTML / mimiPanel / renderPanel / track / more-track`；保留现有布局、样式、丸子与交互入口；样例对象不是领域状态权威。 | UI 固定源 |
-| [core/assisthub_core/tasks.py](https://github.com/mor765504-gif/Mimi-Superagent) | `record_task / complete_task / snooze / reschedule_task / update_task / open_tasks`；Core task commands；expected_version、request_key | main |
-| [core/assisthub_core/tools/registry.py](https://github.com/mor765504-gif/Mimi-Superagent) | `_dispatch_get_tasks`；get_tasks：overdue/today/upcoming/undated/snoozed | main |
-| [core/assisthub_core/subscriptions/tools.py](https://github.com/mor765504-gif/Mimi-Superagent) | `NAMES / TOOL_SPECS / spec`；get_subscriptions、record_subscription、record_subscription_observation、manage_subscription_reminder 的工具声明 | main；TRACK 的 VPN 续费可取 renewal_at；提醒不等于购买或续费。 |
-| [core/assisthub_core/waiting.py](https://github.com/mor765504-gif/Mimi-Superagent) | `record_waiting / update_waiting / open_waiting`；Core waiting commands；waiting/needs_more/received/done/cancelled | main |
-| [core/assisthub_core/tools/registry.py](https://github.com/mor765504-gif/Mimi-Superagent) | `get_waiting`；get_waiting：overdue/quiet/waiting/needs_more/received | main |
-| [core/assisthub_core/subscriptions/service.py](https://github.com/mor765504-gif/Mimi-Superagent) | `get_subscriptions / record_subscription / record_subscription_observation / COMMANDS`；订阅资产读取/记录；manage_subscription_reminder 从 reminders 引入 | Core 固定 main 来源 |
+| [core/assisthub_core/tasks.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/tasks.py) | `record_task / complete_task / snooze / reschedule_task / update_task / open_tasks`；Core task commands；expected_version、request_key | main |
+| [core/assisthub_core/tools/registry.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/tools/registry.py) | `_dispatch_get_tasks`；get_tasks：overdue/today/upcoming/undated/snoozed | main |
+| [core/assisthub_core/subscriptions/tools.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/subscriptions/tools.py) | `NAMES / TOOL_SPECS / spec`；get_subscriptions、record_subscription、record_subscription_observation、manage_subscription_reminder 的工具声明 | main；TRACK 的 VPN 续费可取 renewal_at；提醒不等于购买或续费。 |
+| [core/assisthub_core/waiting.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/waiting.py) | `record_waiting / update_waiting / open_waiting`；Core waiting commands；waiting/needs_more/received/done/cancelled | main |
+| [core/assisthub_core/tools/registry.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/tools/registry.py) | `get_waiting`；get_waiting：overdue/quiet/waiting/needs_more/received | main |
+| [core/assisthub_core/subscriptions/service.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/subscriptions/service.py) | `get_subscriptions / record_subscription / record_subscription_observation / COMMANDS`；订阅资产读取/记录；manage_subscription_reminder 从 reminders 引入 | Core 固定 main 来源 |
 
 ## 4. 写集与唯一所有者
 

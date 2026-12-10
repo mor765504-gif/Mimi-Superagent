@@ -2,7 +2,20 @@ import {language,updateCopy} from '../../shared/i18n.js';
 // U15: read-only registry projection through the frozen mount-v1 ports.
 const mounted = new WeakMap();
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const display = value => value == null ? '未配置 / 未知' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+const display = value => value == null ? '未设置' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+const formatTime = value => {
+  if (!value) return '';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+const shortVersion = value => {
+  const s = String(value ?? '');
+  return s.startsWith('sha256:') && s.length > 19 ? `${s.slice(0, 15)}…` : s;
+};
+const isInternalInheritSeat = seat =>
+  Boolean(seat && seat.name === 'inherit' && (seat.profile_ref === 'inherit' || seat.declaration_source === 'mimi_orchestration.execution_profiles'));
 const l=(ctx,zh,en)=>language(ctx?.root?.ownerDocument)==='en'?en:zh;
 const LOCAL_ERROR=Symbol();
 const known=(ctx,zh,en)=>Object.assign(new Error(l(ctx,zh,en)),{[LOCAL_ERROR]:[zh,en]});
@@ -36,19 +49,22 @@ function mark(ctx, seat, size=26) {
 }
 function detail(ctx, seat) {
   const s = state(ctx), name = id => s.data?.seats.find(x => x.id === id)?.name || id || l(ctx,'无','None');
-  const kv = (label, value) => `<div class="kv"><span style="flex-shrink:0">${escape(label)}</span><b style="min-width:0;overflow-wrap:anywhere;white-space:normal">${escape(value==null?l(ctx,'未配置 / 未知','Not configured / unknown'):display(value))}</b></div>`;
+  const kv = (label, value, title = '') => `<div class="kv"><span style="flex-shrink:0">${escape(label)}</span><b style="min-width:0;overflow-wrap:anywhere;white-space:normal"${title ? ` title="${escape(title)}"` : ''}>${escape(value==null?l(ctx,'未设置','Not set'):display(value))}</b></div>`;
   return `<div class="d-meta">${escape(layerLabel(ctx,seat.layer))} · ${l(ctx,'上级','Parent')} ${escape(name(seat.parent))}</div><div class="d-title">${escape(seat.purpose || seat.name)}</div>` +
-    kv(l(ctx,'岗位 ID','Seat ID'),seat.seat_id) + kv(l(ctx,'登记状态','Registry status'),statusLabel(ctx,seat.status)) + kv(l(ctx,'运行可用性','Runtime availability'),seat.runtime_availability === 'unknown' ? l(ctx,'未知（登记状态不代表运行可用）','Unknown (registry status does not prove runtime availability)') : seat.runtime_availability) +
+    kv(l(ctx,'岗位 ID','Seat ID'),seat.seat_id) + kv(l(ctx,'登记状态','Registry status'),statusLabel(ctx,seat.status)) + kv(l(ctx,'运行状态','Runtime status'),seat.runtime_availability === 'unknown' ? l(ctx,'已登记（待检测）','Registered') : seat.runtime_availability) +
     kv(l(ctx,'下属岗位','Child seats'),s.data.seats.filter(x=>x.parent===seat.id).map(x=>`${x.name} (${x.id})`).join('、') || l(ctx,'无','None')) +
-    kv(l(ctx,'平时转来','Called via'),seat.called_via?.map(name).join('、')) + kv(l(ctx,'入口','Entry'),seat.entry) +
-    `<div class="d-h">${l(ctx,'权限','Permissions')}</div>${kv(l(ctx,'注册权限','Registered permissions'),seat.permissions)}<div class="d-h">${l(ctx,'配置','Configuration')}</div>` +
+    (seat.called_via?.length ? kv(l(ctx,'平时转来','Called via'),seat.called_via.map(name).join('、')) : '') +
+    kv(l(ctx,'入口','Entry'),seat.entry) +
+    `<div class="d-h">${l(ctx,'权限与配置','Permissions & configuration')}</div>` +
+    kv(l(ctx,'注册权限','Registered permissions'),seat.permissions) +
     kv(l(ctx,'模型','Model'),seat.model) + kv(l(ctx,'记忆','Memory'),seat.memory) + kv(l(ctx,'派生执行者','Spawned workers'),seat.spawn) + kv(l(ctx,'预算','Budget'),seat.budget) +
-    kv(l(ctx,'临时 agent 在跑','Temporary agents running'),seat.temp_count) + kv(l(ctx,'来源版本','Source version'),s.data.version) +
+    (seat.temp_count != null ? kv(l(ctx,'临时任务','Temporary runs'),seat.temp_count) : '') +
+    kv(l(ctx,'登记版本','Registry version'),shortVersion(s.data.version),s.data.version) +
     `<div class="t-foot" style="padding:18px 6px 0"><button class="primary" data-act="oseat-go" data-id="${escape(seat.id)}">${l(ctx,'去对话','Open conversation')}</button></div>`;
 }
 function list(ctx) {
   const s = state(ctx), seats = s.data?.seats || [];
-  const row = seat => `<button class="orow ${ctx.prototype.get('orgSel')===seat.id?'sel':''}" data-act="oseat" data-id="${escape(seat.id)}"><span class="om">${mark(ctx,seat,24)}</span><span class="ot"><b>${escape(seat.name)}</b><span class="opur">${escape(seat.purpose || '')}</span><span class="ometa"><i>${escape(seat.id)}</i><i>${escape(statusLabel(ctx,seat.status))}</i><i>${escape(seat.model==null?l(ctx,'未配置 / 未知','Not configured / unknown'):display(seat.model))}</i>${seat.spawn?.temps_only?`<i>${l(ctx,'仅临时执行者','Temporary workers only')}</i>`:''}</span></span><span class="ou">${seat.temp_count == null?l(ctx,'未知','Unknown'):l(ctx,seat.temp_count+' 个临时',seat.temp_count+' temporary')}</span></button>`;
+  const row = seat => `<button class="orow ${ctx.prototype.get('orgSel')===seat.id?'sel':''}" data-act="oseat" data-id="${escape(seat.id)}"><span class="om">${mark(ctx,seat,24)}</span><span class="ot"><b>${escape(seat.name)}</b><span class="opur">${escape(seat.purpose || '')}</span><span class="ometa"><i>${escape(seat.id)}</i><i>${escape(statusLabel(ctx,seat.status))}</i>${seat.model!=null?`<i>${escape(display(seat.model))}</i>`:''}${seat.spawn?.temps_only?`<i>${l(ctx,'仅临时执行者','Temporary workers only')}</i>`:''}</span></span>${seat.temp_count == null ? '' : `<span class="ou">${l(ctx,seat.temp_count+' 个临时',seat.temp_count+' temporary')}</span>`}</button>`;
   const subtree = seat => row(seat) + (seats.some(x=>x.parent===seat.id) ? `<div class="osub"><div class="otree">${seats.filter(x=>x.parent===seat.id).map(subtree).join('')}</div></div>` : '');
   const ids = new Set(seats.map(x=>x.id));
   return `<div class="ocols">${seats.filter(x=>!ids.has(x.parent)).map(x=>`<div class="ocol">${subtree(x)}</div>`).join('')}</div>`;
@@ -58,17 +74,33 @@ function overview(ctx) {
 }
 function syncHeader(ctx) {
   const ident=ctx.slots.ident || ctx.root.querySelector('#ident');
-  if(ident){const sub=ident.querySelector('small'),n=state(ctx).data?.seats.length ?? 0,instances=state(ctx).data?.instances;if(sub)sub.textContent=l(ctx,`${n} 个登记岗位 · 临时数量${instances==null?'未知':instances.length+' 个'}`,`${n} registered seats · temporary count ${instances==null?'unknown':instances.length}`);}
+  if(ident){
+    const sub=ident.querySelector('small'),n=state(ctx).data?.seats.length ?? 0,instances=state(ctx).data?.instances;
+    if(sub)sub.textContent=instances==null
+      ? l(ctx,`${n} 个登记岗位`,`${n} registered seats`)
+      : l(ctx,`${n} 个登记岗位 · ${instances.length} 个临时在跑`,`${n} registered seats · ${instances.length} temporary running`);
+  }
 }
 function orgHTML(ctx) {
   syncHeader(ctx);
   const s=state(ctx), graph=ctx.prototype.get('orgView')==='graph';
   const tabs=`<div class="seg oseg2" role="tablist"><button role="tab" data-act="orgview" data-id="graph" aria-selected="${graph}">${l(ctx,'图谱','Graph')}</button><button role="tab" data-act="orgview" data-id="list" aria-selected="${!graph}">${l(ctx,'列表','List')}</button></div>`;
-  const source=s.data ? `${s.data.source.kind==='fixture'?l(ctx,'示例 / fixture · 非真实组织','Fixture · not a live organization'):l(ctx,'正式 registry','Formal registry')} · ${s.data.source.id} · ${s.data.version} · ${s.data.as_of}` : l(ctx,'正式组织尚未读取','Formal organization not loaded');
+  const toolbar=`<div class="org-toolbar">${tabs}<button type="button" class="org-refresh-btn" data-act="org-refresh">${l(ctx,'刷新','Refresh')}</button></div>`;
+  const updated=formatTime(s.data?.as_of);
+  const metaSummary=s.data
+    ? (s.data.source.kind==='fixture'
+        ? l(ctx,'示例组织（非真实组织）','Sample fixture (not live)')
+        : l(ctx,`正式组织登记表${updated ? ' · 更新于 ' + updated : ''}`,`Organization registry${updated ? ' · Updated ' + updated : ''}`))
+    : l(ctx,'正式组织尚未读取','Formal organization not loaded');
+  const rawSource=s.data ? `正式 registry · ${s.data.source.id} · ${s.data.version} · ${s.data.as_of}` : '';
+  const diagText=s.data?.diagnostics.length ? l(ctx,`${s.data.diagnostics.length} 项可选字段未填写（使用默认配置）`,`${s.data.diagnostics.length} optional fields unset (using defaults)`) : '';
+  const metaBlock=s.data
+    ? `<details class="org-source-meta"><summary data-org-source>${escape(metaSummary)}</summary><div class="org-source-meta-body"><p class="ro" style="overflow-wrap:anywhere">${escape(rawSource)}</p>${diagText?`<p class="ro">${escape(diagText)}</p>`:''}</div></details>`
+    : `<p class="ro" data-org-source>${escape(metaSummary)}</p>`;
   const warning=s.error ? `<p class="ro" role="alert">${escape(errorText(ctx,s.error))} (${escape(s.error.code || 'READ_FAILED')})</p>` : '';
-  return `<div class="org">${tabs}<p class="ro" style="overflow-wrap:anywhere" data-org-source>${escape(source)}</p><button data-act="org-refresh">${l(ctx,'刷新登记表','Refresh registry')}</button>${warning}` +
+  return `<div class="org">${toolbar}${warning}` +
     (s.data?.seats.length ? graph ? ctx.prototype.call('graphHTML') + `<div class="oglegend"><span><i class="lk p"></i>${l(ctx,'上下级','Reporting line')}</span><span><i class="lk v"></i>${l(ctx,'平时转来','Called via')}</span></div>` : list(ctx) : `<p class="ro">${l(ctx,'没有可显示的正式岗位','No formal seats to display')}</p>`) +
-    (s.data?.diagnostics.length ? `<p class="ro">${s.data.diagnostics.length} ${l(ctx,'项未配置字段；岗位详情显示未知。','unconfigured fields; seat details show unknown.')}</p>` : '') + '</div>';
+    `${metaBlock}</div>`;
 }
 function render(ctx) {
   if (ctx.prototype.get('view') !== 'org') return;
@@ -93,11 +125,13 @@ async function refresh(ctx) {
     const data=await ctx.http('/api/features/org_formal/registry');
     if (request!==s.request || s.disposed) return;
     if (data.contract_version!=='seats.v1' || !Array.isArray(data.seats) || (data.source.kind==='fixture' && !ctx.fixture)) throw known(ctx,'登记表契约或来源不匹配','Registry contract or source mismatch');
-    s.data=data; s.error=null;
-    data.seats.forEach(seat=>{ seat.temp_count=data.instances==null?null:data.instances.filter(x=>x.spawned_by===seat.id).length; });
-    ctx.prototype.set('SEATS',data.seats.map(seat=>({...seat,via:seat.called_via,mem:seat.memory})));
-    if (!data.seats.some(x=>x.id===ctx.prototype.get('orgSel'))) ctx.prototype.set('orgSel',null);
-    ctx.emit('org:registry',{...data});
+    const visibleSeats = data.seats.filter(seat => !isInternalInheritSeat(seat));
+    const filteredData = { ...data, seats: visibleSeats };
+    s.data=filteredData; s.error=null;
+    visibleSeats.forEach(seat=>{ seat.temp_count=filteredData.instances==null?null:filteredData.instances.filter(x=>x.spawned_by===seat.id).length; });
+    ctx.prototype.set('SEATS',visibleSeats.map(seat=>({...seat,via:seat.called_via,mem:seat.memory})));
+    if (!visibleSeats.some(x=>x.id===ctx.prototype.get('orgSel'))) ctx.prototype.set('orgSel',null);
+    ctx.emit('org:registry',{...filteredData});
   } catch (error) {
     if (request!==s.request || s.disposed) return;
     s.data=null; s.error=error; ctx.prototype.set('SEATS',[]); ctx.prototype.set('orgSel',null);
@@ -119,9 +153,10 @@ export default {
   id:'org_formal',
   async mount(ctx) {
     const s={data:null,error:null,request:0,disposed:false}; mounted.set(ctx,s);
+    if (!ctx.fixture) { ctx.prototype.set('SEATS', []); ctx.prototype.set('orgSel', null); }
     const original=new Map(), replace=(name, fn)=>{original.set(name,ctx.prototype.get(name));ctx.prototype.set(name,fn);};
     replace('seatMark',(seat,size)=>{
-      if(seat.id==='build' && !ctx.prototype.get('GROUPS').length) return original.get('seatMark')({...seat,id:'generic'},size);
+      if(seat?.id==='build' && !ctx.prototype.get('GROUPS').length) return original.get('seatMark')({...seat,id:'generic'},size);
       return original.get('seatMark')(seat,size);
     });
     replace('treeLayout',()=>{
@@ -143,7 +178,7 @@ export default {
       const el=ctx.root.querySelector('#ogtip'), seat=s.data?.seats.find(x=>x.id===id), gr=ctx.prototype.get('GR'), node=gr.nodes.get(id);
       if(!el)return;
       if(!seat || !node || ctx.root.ownerDocument.defaultView.matchMedia('(max-width:760px)').matches){el.hidden=true;return;}
-      el.innerHTML=`<b>${escape(seat.name)}</b><span>${escape(seat.purpose || seat.id)}</span><div class="tk"><i>${l(ctx,'登记状态','Registry status')}</i><em>${escape(statusLabel(ctx,seat.status))}</em></div><div class="tk"><i>${l(ctx,'临时 agent 在跑','Temporary agents running')}</i><em>${escape(seat.temp_count==null?l(ctx,'未配置 / 未知','Not configured / unknown'):display(seat.temp_count))}</em></div><small>${l(ctx,'点一下看详情 · 双击进对话','Click for details · double-click for conversation')}</small>`;
+      el.innerHTML=`<b>${escape(seat.name)}</b><span>${escape(seat.purpose || layerLabel(ctx, seat.layer) || seat.id)}</span><div class="tk"><i>${l(ctx,'登记状态','Registry status')}</i><em>${escape(statusLabel(ctx,seat.status))}</em></div>${seat.temp_count!=null?`<div class="tk"><i>${l(ctx,'临时任务','Temporary runs')}</i><em>${escape(display(seat.temp_count))}</em></div>`:''}<small>${l(ctx,'点一下看详情 · 双击进对话','Click for details · double-click for conversation')}</small>`;
       el.hidden=false;
       const sx=gr.tx+node.x*gr.k, sy=gr.ty+node.y*gr.k;
       let left=sx+40*gr.k+14;if(left+el.offsetWidth>gr.w-10)left=sx-40*gr.k-14-el.offsetWidth;
@@ -162,14 +197,24 @@ export default {
         const seat=s.data.seats.find(x=>x.id===node.dataset.id);
         if(!seat)return;
         node.classList.remove('idle'); node.setAttribute('aria-label',`${seat.name}，${statusLabel(ctx,seat.status)}`);
-        const sub=node.querySelector('small'); if(sub)sub.textContent=`${statusLabel(ctx,seat.status)} · ${seat.temp_count==null?l(ctx,'临时数量未知','Temporary count unknown'):l(ctx,seat.temp_count+' 个临时在跑',seat.temp_count+' temporary running')}`;
+        const sub=node.querySelector('small'); if(sub)sub.textContent=seat.temp_count==null ? (seat.purpose || statusLabel(ctx,seat.status)) : `${statusLabel(ctx,seat.status)} · ${l(ctx,seat.temp_count+' 个临时在跑',seat.temp_count+' temporary running')}`;
       });
       if(graph)graph.ondblclick=event=>{const id=event.target.closest('.gn2')?.dataset.id;if(id)void openSeat({id},ctx).catch(error=>ctx.ui.toast(error.message));};
     });
+    const invalidateAuth = () => {
+      s.request++;
+      s.data = null;
+      s.error = Object.assign(known(ctx, '身份状态需要重新确认', 'Identity requires re-confirmation'), { code: 'AUTH_REQUIRED' });
+      ctx.prototype.set('SEATS', []);
+      ctx.prototype.set('orgSel', null);
+      ctx.emit('org:registry-unavailable', { code: 'AUTH_REQUIRED' });
+      render(ctx);
+    };
     const off=[ctx.on('org:registry-changed',()=>{void refresh(ctx);}),ctx.on('shell:render-thread',({view})=>{if(view==='org')render(ctx);}),
       ctx.on('shell:render-panel',({view,element})=>{if(view==='org')renderPanel(ctx,element);}),
-      ctx.on('shell:view',({id})=>{if(id==='org')void refresh(ctx);})];
-    const doc=ctx.root?.ownerDocument;const onLanguage=()=>{if(ctx.prototype.get('view')!=='org'||!isFormal(ctx))return;const thread=ctx.slots.thread || ctx.root.querySelector('#thread'),current=thread?.querySelector('.org');if(current){const template=doc.createElement('template');template.innerHTML=orgHTML(ctx);const oldGraph=current.querySelector('#ograph'),newGraph=template.content.querySelector('#ograph');if(oldGraph&&newGraph)newGraph.replaceWith(oldGraph.cloneNode(true));updateCopy(current,template.content.firstElementChild.innerHTML);}const body=ctx.slots['p-body'] || ctx.root.querySelector('#p-body'),seat=s.data?.seats.find(x=>x.id===ctx.prototype.get('orgSel'));if(body)updateCopy(body,seat?detail(ctx,seat):overview(ctx));for(const el of thread?.querySelectorAll('.org-tabs [data-act=orgmode]')||[])el.textContent=el.dataset.id==='formal'?l(ctx,'正式组织','Formal organization'):l(ctx,'实际协作','Actual collaboration');const title=ctx.slots['p-title']||ctx.root.querySelector('#p-title');if(title&&!seat)title.textContent=l(ctx,'组织','Organization');for(const node of thread?.querySelectorAll('#ograph .gn2')||[]){const item=s.data?.seats.find(x=>x.id===node.dataset.id);if(!item)continue;node.setAttribute('aria-label',`${item.name}，${statusLabel(ctx,item.status)}`);const sub=node.querySelector('small');if(sub)sub.textContent=`${statusLabel(ctx,item.status)} · ${item.temp_count==null?l(ctx,'临时数量未知','Temporary count unknown'):l(ctx,item.temp_count+' 个临时在跑',item.temp_count+' temporary running')}`;}const hover=ctx.prototype.get('GR')?.hover;if(hover)ctx.prototype.call('graphTip',hover);};doc?.addEventListener?.('mimi:language',onLanguage);
+      ctx.on('shell:view',({id})=>{if(id==='org')void refresh(ctx);}),
+      ctx.on('auth:stale',invalidateAuth),ctx.on('auth:retired',invalidateAuth)];
+    const doc=ctx.root?.ownerDocument;const onLanguage=()=>{if(ctx.prototype.get('view')!=='org'||!isFormal(ctx))return;const thread=ctx.slots.thread || ctx.root.querySelector('#thread'),current=thread?.querySelector('.org');if(current){const template=doc.createElement('template');template.innerHTML=orgHTML(ctx);const oldGraph=current.querySelector('#ograph'),newGraph=template.content.querySelector('#ograph');if(oldGraph&&newGraph)newGraph.replaceWith(oldGraph.cloneNode(true));updateCopy(current,template.content.firstElementChild.innerHTML);}const body=ctx.slots['p-body'] || ctx.root.querySelector('#p-body'),seat=s.data?.seats.find(x=>x.id===ctx.prototype.get('orgSel'));if(body)updateCopy(body,seat?detail(ctx,seat):overview(ctx));for(const el of thread?.querySelectorAll('.org-tabs [data-act=orgmode]')||[])el.textContent=el.dataset.id==='formal'?l(ctx,'正式组织','Formal organization'):l(ctx,'实际协作','Actual collaboration');const title=ctx.slots['p-title']||ctx.root.querySelector('#p-title');if(title&&!seat)title.textContent=l(ctx,'组织','Organization');for(const node of thread?.querySelectorAll('#ograph .gn2')||[]){const item=s.data?.seats.find(x=>x.id===node.dataset.id);if(!item)continue;node.setAttribute('aria-label',`${item.name}，${statusLabel(ctx,item.status)}`);const sub=node.querySelector('small');if(sub)sub.textContent=item.temp_count==null ? (item.purpose || statusLabel(ctx,item.status)) : `${statusLabel(ctx,item.status)} · ${l(ctx,item.temp_count+' 个临时在跑',item.temp_count+' temporary running')}`;}const hover=ctx.prototype.get('GR')?.hover;if(hover)ctx.prototype.call('graphTip',hover);};doc?.addEventListener?.('mimi:language',onLanguage);
     await refresh(ctx);
     return ()=>{s.disposed=true;doc?.removeEventListener?.('mimi:language',onLanguage);s.request++;off.forEach(fn=>fn());original.forEach((fn,name)=>ctx.prototype.set(name,fn));mounted.delete(ctx);};
   },
@@ -177,7 +222,7 @@ export default {
     'org-refresh':(_,ctx)=>refresh(ctx),
     'orgmode':({id},ctx)=>{if(!['formal','actual'].includes(id))throw known(ctx,'未知组织模式','Unknown organization mode');ctx.prototype.set('orgMode',id);ctx.prototype.call('renderThread');ctx.prototype.call('renderPanel');render(ctx);},
     'orgview':({id},ctx)=>{if(!['graph','list'].includes(id))throw known(ctx,'未知组织视图','Unknown organization view');ctx.prototype.set('orgView',id);if(isFormal(ctx))render(ctx);else ctx.prototype.call('renderThread');},
-    'oseat':({id},ctx)=>{if(!state(ctx).data?.seats.some(x=>x.id===id))throw known(ctx,'未知岗位 ID','Unknown seat ID');ctx.prototype.set('orgSel',ctx.prototype.get('orgSel')===id&&ctx.root.ownerDocument.defaultView.matchMedia('(min-width:1181px)').matches?null:id);render(ctx);if(ctx.prototype.get('orgSel'))ctx.prototype.call('openPanel');},
+    'oseat':({id},ctx)=>{if(!state(ctx).data?.seats.some(x=>x.id===id))throw known(ctx,'未知岗位 ID','Unknown seat ID');ctx.prototype.set('orgSel',ctx.prototype.get('orgSel')===id&&ctx.root.ownerDocument.defaultView.matchMedia('(min-width:1181px)').matches?null:id);render(ctx);if(ctx.prototype.get('orgSel')){try{ctx.prototype.call('showPanelWide');}catch{ctx.prototype.call('openPanel');}}else{ctx.prototype.call('renderPanel');}},
     'org-bg':(_,ctx)=>{ctx.prototype.set('orgSel',null);render(ctx);},
     'oseat-go':openSeat,
     'og-collab':(_,ctx)=>{ctx.prototype.set('orgCollab',!ctx.prototype.get('orgCollab'));render(ctx);},

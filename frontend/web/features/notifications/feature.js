@@ -20,7 +20,7 @@ function timeText(value) {
   }).format(date);
 }
 export function centerHTML(s) {
-  return `<div class="d-h">${say('通知中心','Notifications')}</div><button data-act="notifications-refresh">${say('刷新回执','Refresh receipts')}</button>` +
+  return `<button data-act="notifications-refresh">${say('刷新回执','Refresh receipts')}</button>` +
     (s.error ? `<p class="err" role="alert">${esc(s.errorContext === 'channels' ? say('通道读取失败：','Could not load channels: ') : s.errorContext === 'send' ? say('通知操作未确认：','Notification operation unconfirmed: ') : say('通知读取失败：','Could not load notifications: '))}${esc(s.error)}</p>` : '') +
     (s.compose ? `<div class="d-h">${say('发送通知','Send notification')}</div><p class="d-meta">${esc(s.compose.reference.content_id || s.compose.reference.message_id)}</p>` +
       `<label for="notification-channel">${say('接收通道','Channel')}</label><select id="notification-channel">${s.channels.map(c => `<option value="${esc(c.channel_id)}"${s.channel===c.channel_id?' selected':''}>${esc(c.label)}</option>`).join('')}</select>` +
@@ -63,8 +63,13 @@ function paint(ctx, copyOnly=false) {
     }
     if (ctx.slots['p-title']) ctx.slots['p-title'].textContent = say('通知中心','Notifications');
   } else if (panel) {
-    renderRegion(ctx, panel, 'entry', `<button data-act="notifications-open">${say('通知中心','Notifications')} · ${s.items.filter(i => !i.read_at).length} ${say('未读','unread')}</button>`, true, copyOnly);
+    const view = ctx.prototype.get('view');
     const sub = ctx.prototype.get('panelSub');
+    if (view === 'mimi' && !sub) {
+      renderRegion(ctx, panel, 'entry', `<button data-act="notifications-open">${say('通知中心','Notifications')} · ${s.items.filter(i => !i.read_at).length} ${say('未读','unread')}</button>`, true, copyOnly);
+    } else {
+      panel.querySelector(':scope > [data-notifications-region="entry"]')?.remove();
+    }
     const contentId = typeof sub === 'string' && sub.startsWith('feed-source:') ? sub.slice('feed-source:'.length) : null;
     if (contentId) {
       const items = s.items.filter(i => i.reference.content_id === contentId);

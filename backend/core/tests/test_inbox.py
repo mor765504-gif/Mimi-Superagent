@@ -21,7 +21,7 @@ def at(hours_ago):
 
 
 def email(subject, hours_ago, labels=("INBOX", "UNREAD"), sender="Tutor"):
-    return ({"from": {"name": sender, "address": "t@example.edu"}, "subject": subject, "snippet": "hi",
+    return ({"from": {"name": sender, "address": "t@monash.edu"}, "subject": subject, "snippet": "hi",
              "labels": list(labels), "thread_id": "t"}, at(hours_ago))
 
 

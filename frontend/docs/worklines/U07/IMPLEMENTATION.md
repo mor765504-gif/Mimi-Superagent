@@ -32,11 +32,11 @@
 | 来源文件（固定 SHA） | 符号与复用范围 | 来源限制 |
 |---|---|---|
 | [docs/ui/workshop-panel.html](https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html) | `settingsPanel / renderPanel / settings / connect`；保留现有布局、样式、丸子与交互入口；样例对象不是领域状态权威。 | UI 固定源 |
-| [core/assisthub_core/tools/source_health.py](https://github.com/mor765504-gif/Mimi-Superagent) | `COMPONENT_TO_SOURCE / resolve_source / build_source_health`；按观察 source/旧组件映射聚合 color/freshness/reason；默认已知源为 whatsapp/moodle/attendance，五类 UI 源须逐项绑定 | main |
-| [deploy/mimi_cli/capabilities.py](https://github.com/mor765504-gif/Mimi-Superagent) | `capability_state_list`；配置/声明/绑定/consumer/activation/full_ready 投影；不加载凭据或消费者，不是 connect/disconnect 接口 | main |
+| [core/assisthub_core/tools/source_health.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/tools/source_health.py) | `COMPONENT_TO_SOURCE / resolve_source / build_source_health`；按观察 source/旧组件映射聚合 color/freshness/reason；默认已知源为 whatsapp/moodle/attendance，五类 UI 源须逐项绑定 | main |
+| [deploy/mimi_cli/capabilities.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/deploy/mimi_cli/capabilities.py) | `capability_state_list`；配置/声明/绑定/consumer/activation/full_ready 投影；不加载凭据或消费者，不是 connect/disconnect 接口 | main |
 | [tools/dash-gateway/dash_gateway.py](https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/tools/dash-gateway/dash_gateway.py) | `Gateway / GatewayHandler / load_routes`；现有路由/身份部分可复用；POST 许可和响应缓冲不满足通用聊天流式透传 | UI 固定源 |
-| [deploy/hermes/patch_hermes_session_profile.py](https://github.com/mor765504-gif/Mimi-Superagent) | `patched_source`；可信 runtime_profile / SessionIdentity 接点；不是浏览器登录 API | Core 固定 main 来源 |
-| [deploy/mimi-bili/bili_api.py](https://github.com/mor765504-gif/Mimi-Superagent) | `client`；读取既有 CookieStore；外置 video-analysis/state 需真实宿主配置 | 独立 bili 分支；不在固定 main |
+| [deploy/hermes/patch_hermes_session_profile.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/deploy/hermes/patch_hermes_session_profile.py) | `patched_source`；可信 runtime_profile / SessionIdentity 接点；不是浏览器登录 API | Core 固定 main 来源 |
+| [deploy/mimi-bili/bili_api.py](https://github.com/mor765504-gif/assisthub/blob/e49f38bce1d83c54bb26716f95f362b343be631a/deploy/mimi-bili/bili_api.py) | `client`；读取既有 CookieStore；外置 video-analysis/state 需真实宿主配置 | 独立 bili 分支；不在固定 main |
 
 ## 4. 写集与唯一所有者
 

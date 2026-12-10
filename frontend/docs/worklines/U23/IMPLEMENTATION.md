@@ -32,12 +32,12 @@
 | 来源 | 固定 SHA 源文件 | 读取符号与实际用途 |
 |---|---|---|
 | UI | [docs/ui/workshop-panel.html](https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html) | `GOALS / showAllGoals / mimiPanel / goal / save-goal / step / push-goal / del-goal / restore-goal` |
-| Core | [core/assisthub_core/tasks.py](https://github.com/mor765504-gif/Mimi-Superagent) | `record_task / _load_for_change / _update；可借鉴请求去重与版本回执，非目标聚合` |
-| Core | [core/assisthub_core/service_host.py](https://github.com/mor765504-gif/Mimi-Superagent) | `CoreServiceHost / environment_scopes；可信 owner/profile 绑定` |
-| Core | [core/assisthub_core/store.py](https://github.com/mor765504-gif/Mimi-Superagent) | `MIGRATIONS；沿现有 Core schema_v*.sql 迁移入口` |
-| Core | [core/assisthub_core/contracts.py](https://github.com/mor765504-gif/Mimi-Superagent) | `SCHEMA_VERSION；共享版本由 I0 更新` |
-| 排除误配 | [deploy/hermes/plugins/mimi_tavern/planner.py](https://github.com/mor765504-gif/Mimi-Superagent) | `PlannerDecision.interaction_goal 是人格场景字段，不是用户目标 CRUD` |
-| 排除误配 | [core/assisthub_core/learning/service.py](https://github.com/mor765504-gif/Mimi-Superagent) | `LearningService 的 enrollment goal 文本不是多步骤目标` |
+| Core | [core/assisthub_core/tasks.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/tasks.py) | `record_task / _load_for_change / _update；可借鉴请求去重与版本回执，非目标聚合` |
+| Core | [core/assisthub_core/service_host.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/service_host.py) | `CoreServiceHost / environment_scopes；可信 owner/profile 绑定` |
+| Core | [core/assisthub_core/store.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/store.py) | `MIGRATIONS；沿现有 Core schema_v*.sql 迁移入口` |
+| Core | [core/assisthub_core/contracts.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/contracts.py) | `SCHEMA_VERSION；共享版本由 I0 更新` |
+| 排除误配 | [deploy/hermes/plugins/mimi_tavern/planner.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/deploy/hermes/plugins/mimi_tavern/planner.py) | `PlannerDecision.interaction_goal 是人格场景字段，不是用户目标 CRUD` |
+| 排除误配 | [core/assisthub_core/learning/service.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/learning/service.py) | `LearningService 的 enrollment goal 文本不是多步骤目标` |
 
 ## 4. 允许写集与共享唯一所有者
 

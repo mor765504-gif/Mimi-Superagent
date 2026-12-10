@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import sqlite3
 import subprocess
+from threading import RLock
 import time
 from datetime import datetime, timedelta, timezone
 from contextlib import closing
@@ -19,10 +20,19 @@ from contextlib import closing
 from assisthub_core.ui26_profiles import ProfileError
 from server.shared.workshop_control import WorkshopError
 from mimi_orchestration.contracts import stable_id
+from mimi_orchestration.console_projection import project_native_console, sanitize_ref
+
+
+def _import_t0_bridge():
+    try:
+        from mimi_orchestration.t0_bridge import UnifiedT0SessionBridge
+    except ImportError:
+        from deploy.hermes.plugins.mimi_orchestration.t0_bridge import UnifiedT0SessionBridge
+    return UnifiedT0SessionBridge
 
 
 class NativeWorkshop:
-    def __init__(self, *, core_host, profile_host, native, scope, workspace, repo_id, journal_path):
+    def __init__(self, *, core_host, profile_host, native, scope, workspace, repo_id, journal_path, unified_controller=None, shared_store=None):
         self.core, self.profiles, self.native = core_host, profile_host, native
         self.scope, self.repo_id = tuple(scope), repo_id
         if len(self.scope) != 2 or not all(isinstance(x, str) and x for x in (*self.scope, repo_id)):
@@ -39,6 +49,34 @@ class NativeWorkshop:
             raise ValueError('configure_workspace_git_root')
         if profile_host.services[self.scope].store is not core_host.store:
             raise ValueError('workshop_core_store_mismatch')
+        if unified_controller is not None:
+            t0_bridge_cls = _import_t0_bridge()
+            if isinstance(unified_controller, t0_bridge_cls):
+                unified_controller = unified_controller.controller
+            if getattr(unified_controller, 'repo_id', None) != self.repo_id:
+                raise ValueError('unified_controller_repo_mismatch')
+            ctrl_store = getattr(unified_controller, 'store', None)
+            if ctrl_store is None:
+                raise ValueError('unified_controller_store_required')
+            if shared_store is not None and ctrl_store is not shared_store:
+                raise ValueError('unified_controller_store_mismatch')
+            self.unified_controller = unified_controller
+            self.shared_store = ctrl_store
+        elif shared_store is not None:
+            t0_bridge_cls = _import_t0_bridge()
+            bridge = t0_bridge_cls.from_shared_store(
+                store=shared_store,
+                repo_id=self.repo_id,
+                repo_root=self.workspace,
+            )
+            self.unified_controller = bridge.controller
+            self.shared_store = shared_store
+        else:
+            self.unified_controller = None
+            self.shared_store = None
+        self._t0_lock = RLock()
+        self._convergence_binding = None
+        self._convergence_cleanup = None
         self.journal_path = journal_path
         if journal_path.is_symlink():
             raise ValueError('journal_symlink_forbidden')
@@ -49,6 +87,58 @@ class NativeWorkshop:
         with closing(sqlite3.connect(journal_path)) as db, db:
             db.execute('CREATE TABLE IF NOT EXISTS collections (id TEXT PRIMARY KEY, request TEXT NOT NULL, response TEXT NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS controls (id TEXT PRIMARY KEY, request TEXT NOT NULL, plan TEXT NOT NULL)')
+        from deploy.mimi_cli.mimi_collaboration_features import WorkshopCollaborationHub
+        self.collaboration = WorkshopCollaborationHub(journal_path=journal_path, runtime=native, scope=self.scope)
+
+    def _call_t0(self, operation, payload):
+        continuous = operation.startswith('convergence.')
+        with self._t0_lock:
+            if self.unified_controller is None and self._convergence_binding is not None:
+                from deploy.mimi_cli.t0_unified_controller import bind_workshop_convergence
+                path = self._convergence_binding
+                try:
+                    controller, cleanup = bind_workshop_convergence(
+                        path, state_dir=path.parent, repo_id=self.repo_id, workspace=self.workspace,
+                    )
+                except (OSError, ValueError, SyntaxError, ImportError, AttributeError, KeyError, TypeError, RuntimeError) as error:
+                    raise WorkshopError(503, 'CONVERGENCE_UNAVAILABLE',
+                                        'Host convergence binding is unavailable') from error
+                self.unified_controller = controller
+                self.shared_store = controller.store
+                self._convergence_cleanup = cleanup
+            controller = self.unified_controller
+            driver = getattr(controller, 'convergence', None)
+            if continuous and driver is None:
+                raise WorkshopError(503, 'CONVERGENCE_UNAVAILABLE', 'Host convergence controller is not bound')
+            if controller is None:
+                raise WorkshopError(503, 'T0_UNIFIED_UNCONFIGURED', 'Unified T0 controller is not bound')
+            if self.shared_store is not None and controller.store is not self.shared_store:
+                raise WorkshopError(500, 'T0_STORE_MISMATCH', 'Unified T0 controller store mismatch')
+            bridge = _import_t0_bridge()(controller)
+            if operation == 'convergence.status':
+                return {**bridge.status(), 'convergence': driver.status()}
+            if operation == 'convergence.step':
+                return driver.step()
+            if operation == 't0_unified.status':
+                return bridge.status()
+            if operation == 't0_unified.list_tasks':
+                return bridge.list_tasks()
+            if operation == 't0_unified.recover':
+                return bridge.recover()
+            req_key = payload.get('request_key')
+            goal = payload.get('goal')
+            if not isinstance(req_key, str) or not req_key.strip() or not isinstance(goal, str) or not goal.strip():
+                raise WorkshopError(400, 'INVALID_REQUEST', 'request_key and goal are required')
+            return bridge.submit_goal(request_id=req_key, goal=goal)
+
+    def _close_convergence(self):
+        with self._t0_lock:
+            self._convergence_binding = None
+            if self._convergence_cleanup is not None:
+                self._convergence_cleanup()
+                self._convergence_cleanup = None
+                self.unified_controller = None
+                self.shared_store = None
 
     def _auth(self, identity):
         if self.profiles.scope(identity) != self.scope:
@@ -116,7 +206,7 @@ class NativeWorkshop:
         self._auth(identity)
         if not isinstance(payload, dict) or payload.get('repo_id') != self.repo_id:
             raise WorkshopError(403, 'WORKSHOP_FORBIDDEN', 'Repository is not authorized')
-        allowed = {'snapshot': {'repo_id'}, 'events': {'repo_id', 'after_seq', 'limit'},
+        allowed = {'snapshot': {'repo_id'}, 'console': {'repo_id'}, 'events': {'repo_id', 'after_seq', 'limit', 'group_id', 'session_id', 'task_id'},
                    'workshop_redo.tasks': {'repo_id'},
                    'workshop_redo.collect': {'repo_id', 'task_id', 'attempt_id', 'expected_version', 'request_key'},
                    'workshop_request_status': {'repo_id','task_id','request_key','operation'},
@@ -132,12 +222,34 @@ class NativeWorkshop:
                    'record_ui_decision': {'repo_id','request_key','incident_id','expected_version','action'},
                    'correct_ui_decision': {'repo_id','request_key','incident_id','expected_version','supersedes','reason'},
                    'resume_ui_redo': {'repo_id','decision_ref'},
-                   **{name: {'repo_id','task_id','session_id','request_key','run_id','op_id','target_ref','action_ref','expected_target_version','material_ref','output_ref'}
+                   't0_unified.status': {'repo_id'},
+                   't0_unified.list_tasks': {'repo_id'},
+                   't0_unified.recover': {'repo_id'},
+                   't0_unified.submit_goal': {'repo_id', 'request_key', 'goal'},
+                   'convergence.status': {'repo_id'},
+                   'convergence.step': {'repo_id'},
+                   'convergence.dispatch': {'repo_id', 'request_key', 'goal'},
+                   'collab.snapshot': {'repo_id', 'window_id', 'session_id', 'group_id'},
+                   'collab.events': {'repo_id', 'after_seq', 'limit', 'group_id', 'session_id', 'task_id'},
+                   'collab.discuss': {'repo_id', 'group_id', 'window_id', 'session_id', 'text', 'sender_seat', 'mentions', 'reply_to', 'attachments', 'idempotency_key', 'kind', 'takeover_window_id', 'causality_chain', 'allow_everyone'},
+                   'collab.handoff': {'repo_id', 'source_session_id', 'target_session_id', 'grant_ref', 'message_id', 'source_group_id', 'target_group_id', 'source_window_id', 'target_window_id', 'source_seat_id', 'target_seat_id', 'task_id', 'attempt_id', 'revision', 'causality_chain', 'hop_budget', 'body', 'summary', 'reply_to', 'mentions', 'attachments', 'capsule_refs', 'idempotency_key', 'requires_formal_task', 'steer', 'kind'},
+                   'collab.reconcile': {'repo_id', 'delivery_id', 'idempotency_key'},
+                   'collab.consume': {'repo_id', 'delivery_id', 'request_trace_id', 'request_included', 'step_observed', 'proof'},
+                   'collab.accept': {'repo_id', 'delivery_id', 'result_ref', 'acceptance_proof'},
+                   'collab.revise': {'repo_id', 'source_session_id', 'new_revision', 'task_id', 'source_group_id', 'reason'},
+                   'collab.revoke': {'repo_id', 'grant_id', 'reason'},
+                   'collab.flags': {'repo_id', 'group_id', 'window_id', 'muted', 'dnd', 'stop_forwarding', 'reply_in_group_only', 'hop_budget', 'active_turn_id', 'steer_supported', 'clear_active_turn'},
+                   'collab.read': {'repo_id', 'window_id', 'session_id', 'up_to_seq'},
+                   **{name: {'repo_id','task_id','session_id','request_key','run_id','op_id','target_ref','action_ref','expected_target_version','material_ref','output_ref','version','revision','attempt_id','result_id'}
                       for name in ('delivery.describe','delivery.execute','delivery.reconcile','delivery.artifacts','delivery.resolve_artifact','delivery.preview','delivery.runs','delivery.github_status','delivery.github_refresh')}}
         if operation not in allowed:
             raise WorkshopError(503, 'NATIVE_OPERATION_UNAVAILABLE', 'Operation is not bound in this slice')
         if set(payload) - allowed[operation]:
             raise WorkshopError(400, 'HOST_FIELDS_FORBIDDEN', 'Unexpected host or browser fields')
+        if operation.startswith('collab.'):
+            return self._collab_call(operation, payload, identity)
+        if operation.startswith(('t0_unified.', 'convergence.')):
+            return self._call_t0(operation, payload)
         if operation.startswith('workshop_accept.'):
             if getattr(self, 'acceptance', None) is None:
                 raise WorkshopError(503, 'ACCEPTANCE_UNCONFIGURED', 'Trusted project checks are not configured')
@@ -198,36 +310,173 @@ class NativeWorkshop:
                         'task_id':task['task_id'],'attempt_id':current['attempt_id'] if started else None,'linked':False}
             return {'status':'acknowledged','request_key':key,'operation_id':opid,'task_id':task['task_id']}
         observed_at = time.time()
+        per_task, per_attempt, runtime_console = project_native_console(
+            tasks=list(tasks.values()), attempts=list(attempts.values()),
+            events=events, results=results,
+            repo_id=self.repo_id, revision=revision, observed_at=observed_at,
+            source='mimi_orchestration.store',
+        )
+        scope_dict = {'principal': self.scope[0], 'profile': self.scope[1]}
+        needs_rich_projection = operation in ('snapshot', 'workshop_redo.tasks', 'events', 'inspect')
+        persisted_acc, persisted_del = self._read_persisted_proofs(tasks) if needs_rich_projection else ({}, {})
+        op_sessions = self._resolve_operation_sessions(tasks) if needs_rich_projection else {}
+        task_last_seq = {}
         rows = []
         for t in tasks.values():
-            rows.append({'spec': {'task_id': t['task_id'], 'repo_id': self.repo_id, 'goal': t.get('goal'),
+            tid = t['task_id']
+            pt = per_task.get(tid, {})
+            aid = t.get('current_attempt')
+            att = attempts.get(aid) if aid else None
+            acc_proof = persisted_acc.get(tid)
+            del_receipt = persisted_del.get(tid)
+            t_events = [e for e in events if e.get('attempt_id') in attempts and attempts[e['attempt_id']]['task_id'] == tid]
+            t_res = self._result(t, att, results, events) if att else None
+            # Honest 4-stage / 6-node stage projection: NATIVE_SATISFIED alone is not Accepted/Delivered.
+            if del_receipt and del_receipt.get('delivered') is True:
+                stage = 'Delivered'
+            elif acc_proof and acc_proof.get('accepted') is True:
+                stage = 'Accepted'
+            elif t_res is not None and any(e.get('kind') == 'step_observed' for e in t_events):
+                stage = 'Consumed'
+            elif att is not None:
+                stage = 'Routed'
+            else:
+                stage = 'Durable'
+            rows.append({'spec': {'task_id': tid, 'repo_id': self.repo_id, 'goal': t.get('goal'),
                                   'dependencies': [d.get('task_id') for d in t.get('dependencies', [])]},
-                         'current_attempt_id': t.get('current_attempt'),
+                         'task_id': tid,
+                         'attempt_id': aid,
+                         'current_attempt_id': aid,
+                         'revision': t.get('revision', revision),
+                         'scope': scope_dict,
+                         'group_id': t.get('group_id'),
+                         'session_id': t.get('session_id') or op_sessions.get(tid),
+                         'message_id': t.get('message_id'),
+                         'seq': 0,
+                         'stage': stage,
+                         'acceptance_proof': acc_proof,
+                         'delivery_receipt': del_receipt,
                          'state': 'NATIVE_' + str(t.get('disposition', 'UNKNOWN')), 'native_disposition': t.get('disposition'),
                          'waiting_reason': t.get('waiting_reason'), 'admission_held': bool(t.get('admission_held')),
                          'hold_reason': t.get('hold_reason'), 'stop_requested': t.get('stop_requested') is True,
-                         'operation_id': t['ui26_turn_ref']['operation_id']})
-        projected_attempts = [dict(attempt_id=a['attempt_id'], task_id=a['task_id'], generation=a.get('generation'),
-            runner_ref=tasks[a['task_id']].get('execution_profile_ref'), state=a.get('phase', 'UNKNOWN'),
-            process_ref=None, quiet=a.get('quiet'), result_refs=[r['result_ref'] for r in results if r.get('attempt_id') == a['attempt_id'] and r.get('result_ref')]) for a in attempts.values()]
-        projected_events = [dict(seq=i, event_id=e.get('event_id'), event_type=e.get('kind'),
-            attempt_id=e.get('attempt_id'), task_id=attempts[e['attempt_id']]['task_id'],
-            occurred_at=None, observed_at=observed_at) for i, e in enumerate(events, 1)]
+                         'operation_id': t['ui26_turn_ref']['operation_id'],
+                         'parent_task_id': pt.get('parent_task_id'),
+                         'child_task_ids': pt.get('child_task_ids', []),
+                         'seat': pt.get('seat'),
+                         'environment_id': pt.get('environment_id'),
+                         'environment_ref': pt.get('environment_ref'),
+                         'node_id': pt.get('node_id'),
+                         'window_id': pt.get('window_id'),
+                         'locks': pt.get('locks', []),
+                         'activity': pt.get('activity'),
+                         'takeover': pt.get('takeover'),
+                         'failure': pt.get('failure'),
+                         'cancellation': pt.get('cancellation'),
+                         'queued': pt.get('queued', False),
+                         'log_refs': pt.get('log_refs', []),
+                         'result_links': pt.get('result_links', [])})
+        projected_attempts = []
+        for a in attempts.values():
+            pa = per_attempt.get(a['attempt_id'], {})
+            projected_attempts.append(dict(attempt_id=a['attempt_id'], task_id=a['task_id'], generation=a.get('generation'),
+                runner_ref=tasks[a['task_id']].get('execution_profile_ref'), state=a.get('phase', 'UNKNOWN'),
+                process_ref=None, quiet=a.get('quiet'),
+                environment_id=pa.get('environment_id'), node_id=pa.get('node_id'), window_id=pa.get('window_id'),
+                activity=pa.get('activity'), log_refs=pa.get('log_refs', []),
+                result_refs=[r['result_ref'] for r in results if r.get('attempt_id') == a['attempt_id'] and r.get('result_ref')]))
+        projected_events = []
+        row_by_tid = {r['task_id']: r for r in rows}
+        for i, e in enumerate(events, 1):
+            ev_occurred = e.get('occurred_at') if isinstance(e.get('occurred_at'), (int, float)) else None
+            ev_summary = next((e.get(f)[:240] for f in ('activity', 'summary', 'detail', 'prompt', 'reason', 'error') if isinstance(e.get(f), str) and e.get(f).strip()), None)
+            tid = attempts[e['attempt_id']]['task_id']
+            task_last_seq[tid] = i
+            t_row = row_by_tid.get(tid, {})
+            ev_kind = e.get('kind')
+            ev_stage = (
+                'Consumed' if ev_kind == 'step_observed'
+                else 'Routed' if ev_kind in ('input_queued', 'request_included', 'execution_started')
+                else t_row.get('stage')
+            )
+            projected_events.append(dict(
+                seq=i,
+                event_id=e.get('event_id'),
+                event_type=ev_kind,
+                attempt_id=e.get('attempt_id'),
+                task_id=tid,
+                revision=t_row.get('revision', revision),
+                scope=scope_dict,
+                group_id=e.get('group_id') or t_row.get('group_id'),
+                session_id=e.get('session_id') or t_row.get('session_id'),
+                message_id=e.get('message_id') or t_row.get('message_id'),
+                stage=ev_stage,
+                acceptance_proof=t_row.get('acceptance_proof') if ev_kind == 'execution_finished' else None,
+                delivery_receipt=t_row.get('delivery_receipt'),
+                occurred_at=ev_occurred,
+                observed_at=observed_at,
+                evidence_ref=sanitize_ref(e.get('evidence_ref')),
+                summary=ev_summary,
+            ))
+        for r in rows:
+            r['seq'] = task_last_seq.get(r['task_id'], 0)
         claims = [dict(owner_ref=a['attempt_id'], resource=k, units=v)
                   for a in attempts.values() if not a.get('quiet') for k, v in a.get('claims', {}).items()]
-        snapshot = dict(repo_id=self.repo_id, revision=revision, tasks=rows, attempts=projected_attempts,
-                        claims=claims, events=projected_events, links=[], source='mimi_orchestration.store', observed_at=observed_at)
-        snapshot['workers'] = [dict(attempt_id=a['attempt_id'], task_id=a['task_id'], repo_id=self.repo_id,
-            generation=a['generation'], current=tasks[a['task_id']].get('current_attempt') == a['attempt_id'],
-            executor=a['runner_ref'], model=None, state=a['state'], goal=tasks[a['task_id']].get('goal'),
-            input=None, output_refs=a['result_refs'], quiet=a['quiet'], stop_requested=tasks[a['task_id']].get('stop_requested') is True,
-            claims=[c for c in claims if c['owner_ref'] == a['attempt_id']], observed_at=observed_at)
-            for a in projected_attempts]
+        cursor_seq = projected_events[-1]['seq'] if projected_events else 0
+        snapshot = dict(repo_id=self.repo_id, revision=revision, scope=scope_dict, cursor_seq=cursor_seq,
+                        tasks=rows, attempts=projected_attempts,
+                        claims=claims, events=projected_events, links=[], runtime_console=runtime_console,
+                        source='mimi_orchestration.store', observed_at=observed_at)
+        flags_obj = getattr(self, 'flags', None)
+        if flags_obj is not None and operation in ('snapshot', 'console', 'inspect'):
+            decision_log = flags_obj.decision_log(identity)
+            runtime_console['decision_log'] = decision_log
+            snapshot['decision_log'] = decision_log
+        snapshot['workers'] = []
+        for a in projected_attempts:
+            tid = a['task_id']
+            pa = per_attempt.get(a['attempt_id'], {})
+            pt = per_task.get(tid, {})
+            snapshot['workers'].append(dict(attempt_id=a['attempt_id'], task_id=tid, repo_id=self.repo_id,
+                parent_task_id=pt.get('parent_task_id'),
+                generation=a['generation'], current=tasks[tid].get('current_attempt') == a['attempt_id'],
+                executor=a['runner_ref'], seat=pa.get('seat'), model=pa.get('model'), state=a['state'],
+                goal=tasks[tid].get('goal'),
+                environment_id=pa.get('environment_id'), environment_ref=pa.get('environment_ref'),
+                node_id=pa.get('node_id'), window_id=pa.get('window_id'),
+                waiting_reason=tasks[tid].get('waiting_reason'),
+                admission_held=bool(tasks[tid].get('admission_held')),
+                hold_reason=tasks[tid].get('hold_reason'),
+                activity=pa.get('activity'), takeover=pt.get('takeover'),
+                failure=pt.get('failure'), cancellation=pt.get('cancellation'),
+                locks=pa.get('locks', []), log_refs=pa.get('log_refs', []),
+                result_links=pa.get('result_links', []),
+                input=None, output_refs=a['result_refs'], quiet=a['quiet'],
+                stop_requested=tasks[tid].get('stop_requested') is True,
+                claims=[c for c in claims if c['owner_ref'] == a['attempt_id']], observed_at=observed_at))
+        if operation == 'console':
+            return runtime_console
         if operation == 'events':
             start, limit = payload.get('after_seq', 0), payload.get('limit', 100)
             if type(start) is not int or type(limit) is not int or start < 0 or not 1 <= limit <= 1000:
                 raise WorkshopError(400, 'INVALID_QUERY', 'Invalid event page')
-            return {'events': projected_events[start:start + limit], 'source': snapshot['source']}
+            filtered = [
+                ev for ev in projected_events
+                if ev['seq'] > start
+                and (payload.get('group_id') is None or ev.get('group_id') == payload.get('group_id'))
+                and (payload.get('session_id') is None or ev.get('session_id') == payload.get('session_id'))
+                and (payload.get('task_id') is None or ev.get('task_id') == payload.get('task_id'))
+            ]
+            page = filtered[:limit]
+            return {
+                'events': page,
+                'after_seq': start,
+                'next_seq': page[-1]['seq'] if page else start,
+                'cursor_seq': cursor_seq,
+                'has_more': len(filtered) > len(page),
+                'revision': revision,
+                'scope': scope_dict,
+                'source': snapshot['source'],
+            }
         if operation in ('stop', 'hold', 'resume', 'inspect', 'release', 'workshop_redo.redo'):
             return self._control(operation, payload, identity, revision, tasks, attempts, snapshot)
         if operation != 'workshop_redo.collect':
@@ -427,6 +676,103 @@ class NativeWorkshop:
                         source_task_id=task['task_id'], old_attempt_id=plan['attempt_id'],
                         attempt_id=new['attempt_id'] if started else None, linked=False, operation_id=opid)
 
+    def _resolve_operation_sessions(self, tasks):
+        out = {}
+        services = getattr(self.profiles, 'services', None) or {}
+        ports = getattr(self.profiles, 'ports', None) or {}
+        service = services.get(self.scope)
+        port = ports.get(self.scope)
+        if service is None or port is None:
+            return out
+        for tid, task in tasks.items():
+            ref = task.get('ui26_turn_ref') or {}
+            oid = ref.get('operation_id')
+            if not oid:
+                continue
+            try:
+                desc = service.validate_operation(port, oid)
+                if isinstance(desc, dict) and desc.get('effective_native_sid'):
+                    out[tid] = desc['effective_native_sid']
+            except Exception:
+                continue
+        return out
+
+    def _read_persisted_proofs(self, tasks):
+        acc_map, del_map = {}, {}
+        if not tasks or (getattr(self, 'acceptance', None) is None and getattr(self, 'delivery', None) is None):
+            return acc_map, del_map
+        with closing(sqlite3.connect(self.journal_path)) as db:
+            tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            if 'acceptance' in tables:
+                for tid in tasks:
+                    task_key = stable_id('native-accept-task', list(self.scope), self.repo_id, tid)
+                    row = db.execute('SELECT record FROM acceptance WHERE task=? ORDER BY rowid DESC LIMIT 1', (task_key,)).fetchone()
+                    if row:
+                        rec = json.loads(row[0])
+                        t_row = tasks[tid]
+                        valid = bool(
+                            rec.get('state') == 'ACCEPTED'
+                            and rec.get('attempt_id') == t_row.get('current_attempt')
+                            and rec.get('task_revision') == t_row.get('revision')
+                        )
+                        acc_map[tid] = {
+                            'accepted': valid,
+                            'state': rec.get('state'),
+                            'result_id': rec.get('result_id'),
+                            'result_proof': rec.get('result_proof'),
+                            'combined_sha': rec.get('combined_sha'),
+                            'file_manifest_sha': rec.get('file_manifest_sha'),
+                            'request_key': rec.get('request_key'),
+                        }
+            if 'native_deliveries' in tables:
+                for _, raw in db.execute('SELECT id, body FROM native_deliveries ORDER BY rowid').fetchall():
+                    try:
+                        saved = json.loads(raw)
+                    except Exception:
+                        continue
+                    tid = saved.get('task_id')
+                    if tid in tasks:
+                        del_map[tid] = {
+                            'delivered': saved.get('state') == 'SUCCEEDED',
+                            'state': saved.get('state'),
+                            'target_ref': saved.get('marker'),
+                            'desired_version': saved.get('desired'),
+                        }
+        return acc_map, del_map
+
+    def _collab_call(self, operation, payload, identity):
+        from deploy.mimi_cli.mimi_collaboration_features import WorkshopCollaborationError
+        hub = self.collaboration
+        args = {k: v for k, v in payload.items() if k != 'repo_id'}
+        try:
+            if operation == 'collab.snapshot':
+                return hub.inbox(identity, **args)
+            if operation == 'collab.events':
+                return hub.events(identity, **args)
+            if operation == 'collab.discuss':
+                return hub.discuss(identity, **args)
+            if operation == 'collab.handoff':
+                return hub.send_handoff(identity, **args)
+            if operation == 'collab.reconcile':
+                return hub.reconcile_handoff(identity, **args)
+            if operation == 'collab.consume':
+                did = args.pop('delivery_id')
+                return hub.mark_consumed(identity, did, **args)
+            if operation == 'collab.accept':
+                did = args.pop('delivery_id')
+                return hub.mark_accepted(identity, did, **args)
+            if operation == 'collab.revise':
+                return hub.revise_requirement(identity, **args)
+            if operation == 'collab.revoke':
+                return hub.revoke_grant(identity, **args)
+            if operation == 'collab.flags':
+                return hub.set_flags(identity, **args)
+            if operation == 'collab.read':
+                return hub.mark_read(identity, **args)
+        except WorkshopCollaborationError as exc:
+            raise WorkshopError(exc.status, exc.code, str(exc), exc.details) from exc
+        raise WorkshopError(503, 'NATIVE_OPERATION_UNAVAILABLE', 'Operation is not bound')
+
 
 class NativeOrganization:
     """Observed relations only; profile declarations do not imply call edges."""
@@ -463,20 +809,34 @@ class NativeOrganization:
                     registry_version=registry['version'], seats=registry['seats'], history=history, proposals=[], decisions=[])
 
 
-def build(*, core_host, profile_host, native, scope, workspace, repo_id, state_dir, execution_profiles, acceptance=None, delivery=None, delivery_materials=None, delivery_github=None):
+def build(*, core_host, profile_host, native, scope, workspace, repo_id, state_dir, execution_profiles, acceptance=None, delivery=None, delivery_materials=None, delivery_github=None, unified_controller=None, shared_store=None, t0_bridge=None):
     """Return (application_options, cleanup); profiles are trusted declarations.
 
     Use after C1 host exists. For an existing app, install returned services into
     app.services and pass registry to the host's normal org_formal configuration.
+    Optional `unified_controller` / `shared_store` / `t0_bridge` binds the single
+    T0=C0=Mimi controller without creating a second parallel Store or owner.
+    With the default ProductRuntime arguments, a private workshop-convergence.py
+    next to workshop-config.json supplies bind(state_dir=..., repo_id=..., workspace=...).
+    It returns (ContinuousConvergenceController, release). Binding happens on the
+    first authorized Workshop request so a provisional build never opens a writer.
     """
     if not isinstance(execution_profiles, dict) or not execution_profiles:
         raise ValueError('configured_execution_profiles_required')
     root = Path(state_dir).expanduser()
     if not root.is_absolute() or not root.is_dir() or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077:
         raise ValueError('private_owned_state_dir_required')
+    if t0_bridge is not None:
+        bridge_ctrl = getattr(t0_bridge, 'controller', t0_bridge)
+        if unified_controller is None:
+            unified_controller = bridge_ctrl
+        elif bridge_ctrl is not unified_controller:
+            raise ValueError('unified_controller_bridge_mismatch')
     workshop = NativeWorkshop(core_host=core_host, profile_host=profile_host, native=native,
                               scope=scope, workspace=workspace, repo_id=repo_id,
-                              journal_path=root/'native-workshop-collections.sqlite')
+                              journal_path=root/'native-workshop-collections.sqlite',
+                              unified_controller=unified_controller,
+                              shared_store=shared_store)
     profile_seats, seats = {}, []
     for name, declaration in sorted(execution_profiles.items()):
         if not isinstance(name, str) or not name or not isinstance(declaration, dict):
@@ -512,4 +872,10 @@ def build(*, core_host, profile_host, native, scope, workspace, repo_id, state_d
         from deploy.mimi_cli.mimi_workshop_acceptance import NativeAcceptance
         workshop.acceptance = NativeAcceptance(workshop, state_dir=root, **acceptance)
         services['workshop_accept_repo_id'] = repo_id
-    return {'registry':registry, 'services':services}, lambda: None
+    binding = root / 'workshop-convergence.py'
+    if workshop.unified_controller is None and os.path.lexists(binding):
+        workshop._convergence_binding = binding
+    return {'registry':registry, 'services':services}, workshop._close_convergence
+
+
+NativeWorkshop.build = staticmethod(build)

@@ -11,6 +11,8 @@ import hashlib
 import math
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+_CAPABILITY_QUEUE_KEY = '_capability_queue_paused_by_profile'
+
 DEFAULTS = {
     'off_peak_browsing_enabled': True,
     'auto_collect_follow_enabled': True,
@@ -68,16 +70,27 @@ class PreferencesService:
                 conn.execute('ROLLBACK')
                 raise
 
-    def _read(self, conn, principal, profile, now):
+    def _stored(self, conn, principal):
         _identity(principal)
-        local = local_time(profile, now)
         row = conn.execute('SELECT value_json,version FROM ui26_preferences WHERE principal=?',
                            (principal,)).fetchone()
+        return (json.loads(row[0]), row[1]) if row else ({}, 0)
+
+    def _write(self, conn, principal, values, version, now):
+        conn.execute('INSERT INTO ui26_preferences VALUES(?,?,?,?) ON CONFLICT(principal) DO UPDATE '
+                     'SET value_json=excluded.value_json,version=excluded.version,updated_at=excluded.updated_at',
+                     (principal, _json(values), version, now.isoformat()))
+
+    def _read(self, conn, principal, profile, now):
+        local = local_time(profile, now)
+        values, version = self._stored(conn, principal)
         consumers = {r[0]: {'version': r[1], 'reason': r[2], 'observed_at': r[3]}
                      for r in conn.execute('SELECT consumer,version,reason,observed_at FROM '
                                            'ui26_preference_consumers WHERE principal=?', (principal,))}
-        return {'values': json.loads(row[0]) if row else dict(DEFAULTS),
-                'version': row[1] if row else 0, 'timezone': local.tzinfo.key,
+        # A catalog-only record must not bump the habit revision seen by existing consumers.
+        return {'values': {key: values.get(key, default) for key, default in DEFAULTS.items()},
+                'version': version if any(key in values for key in DEFAULTS) else 0,
+                'timezone': local.tzinfo.key,
                 'consumers': consumers}
 
     def get(self, principal, profile):
@@ -109,14 +122,43 @@ class PreferencesService:
             version = current['version'] + (values != current['values'])
             # A no-op at version zero also persists explicit defaults.
             version = max(1, version)
-            conn.execute('INSERT INTO ui26_preferences VALUES(?,?,?,?) ON CONFLICT(principal) DO UPDATE '
-                         'SET value_json=excluded.value_json,version=excluded.version,updated_at=excluded.updated_at',
-                         (principal, _json(values), version, now.isoformat()))
+            stored, _ = self._stored(conn, principal)
+            self._write(conn, principal, {**stored, **values}, version, now)
             conn.execute('INSERT INTO ui26_preference_requests VALUES(?,?,?,?)',
                          (principal, request_key, payload, version))
             return {'applied': values != current['values'] or current['version'] == 0,
                     'reason': None, 'saved_version': version,
                     'preferences': self._read(conn, principal, profile, now)}
+
+    def capability_queue_disabled(self, principal, profile):
+        """Return presentation preferences only; no runtime authorization."""
+        _text(profile, 'trusted profile')
+        with self._transaction() as conn:
+            values, _ = self._stored(conn, principal)
+            return list(values.get(_CAPABILITY_QUEUE_KEY, {}).get(profile, ()))
+
+    def set_capability_queue_enabled(self, principal, profile, provider_id, enabled):
+        """Store an explicit opt-out scoped to this profile; restore the default otherwise."""
+        _text(profile, 'trusted profile')
+        _text(provider_id, 'provider_id')
+        if type(enabled) is not bool:
+            raise PreferenceError('INVALID_INPUT', 'enabled must be a boolean')
+        with self._transaction() as conn:
+            values, habit_version = self._stored(conn, principal)
+            by_profile = values.get(_CAPABILITY_QUEUE_KEY, {})
+            previous = set(by_profile.get(profile, ()))
+            paused = previous - {provider_id} if enabled else previous | {provider_id}
+            if paused != previous:
+                if paused:
+                    by_profile[profile] = sorted(paused)
+                else:
+                    by_profile.pop(profile, None)
+                if by_profile:
+                    values[_CAPABILITY_QUEUE_KEY] = by_profile
+                else:
+                    values.pop(_CAPABILITY_QUEUE_KEY, None)
+                self._write(conn, principal, values, max(1, habit_version), self.clock())
+            return {'provider_id': provider_id, 'enabled': provider_id not in paused}
 
     def _observe(self, conn, principal, consumer, version, reason, now):
         conn.execute('INSERT INTO ui26_preference_consumers VALUES(?,?,?,?,?) '

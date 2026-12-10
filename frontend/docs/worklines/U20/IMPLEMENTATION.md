@@ -32,10 +32,10 @@
 | 来源 | 固定 SHA 源文件 | 读取符号与实际用途 |
 |---|---|---|
 | UI | [docs/ui/workshop-panel.html](https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html) | `TASKS / RUNS / ARTS / taskHTML / chainHTML / task=deliver` |
-| Core | [engineering/parallel_control/integration.py](https://github.com/mor765504-gif/Mimi-Superagent) | `Integration.bind_finalizer / finalize_candidate；目标 CAS 与候选回读` |
-| Core | [engineering/parallel_control/effects.py](https://github.com/mor765504-gif/Mimi-Superagent) | `EffectPort.prepare / execute / reconcile；UNKNOWN 保留 claims` |
-| Core | [engineering/parallel_control/cli.py](https://github.com/mor765504-gif/Mimi-Superagent) | `controlled-run --descriptor <approved-basename>；既有命令` |
-| Core | [engineering/parallel_control/contracts.py](https://github.com/mor765504-gif/Mimi-Superagent) | `EvidenceRecord / Operation；output_refs 与目标版本` |
+| Core | [engineering/parallel_control/integration.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/integration.py) | `Integration.bind_finalizer / finalize_candidate；目标 CAS 与候选回读` |
+| Core | [engineering/parallel_control/effects.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/effects.py) | `EffectPort.prepare / execute / reconcile；UNKNOWN 保留 claims` |
+| Core | [engineering/parallel_control/cli.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/cli.py) | `controlled-run --descriptor <approved-basename>；既有命令` |
+| Core | [engineering/parallel_control/contracts.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/contracts.py) | `EvidenceRecord / Operation；output_refs 与目标版本` |
 | Monitor | [tools/github-branch-monitor/github_branch_monitor.py](https://github.com/mor765504-gif/research-agent-v2/blob/4a92006e515147d994491a19c196cc3ad76f47e6/tools/github-branch-monitor/github_branch_monitor.py) | `Monitor.status / refresh / build_view / GBMHandler` |
 
 ## 4. 允许写集与共享唯一所有者

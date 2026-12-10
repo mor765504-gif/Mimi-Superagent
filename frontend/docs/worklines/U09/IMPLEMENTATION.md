@@ -33,14 +33,14 @@
 | 来源文件（固定 SHA） | 符号与复用范围 | 来源限制 |
 |---|---|---|
 | [docs/ui/workshop-panel.html](https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html) | `renderAttach / send / pick-file / pick-img / unattach / quote / quote-one`；保留现有布局、样式、丸子与交互入口；样例对象不是领域状态权威。 | UI 固定源 |
-| [core/assisthub_core/service_host.py](https://github.com/mor765504-gif/Mimi-Superagent) | `CoreServiceHost.call`；host-only materials/adopt_original 接 staged_name、declared_mime、original_name、source_ref；scope 由宿主配置 | main |
-| [adapters/multimodal/production.py](https://github.com/mor765504-gif/Mimi-Superagent) | `MaterialRegistry.register / row / lookup`；register 接收完整 MaterialRef 与字节，校验 sha256、owner/绑定后登记；不负责从文件名创造 ref | main |
-| [adapters/multimodal/mcp_server.py](https://github.com/mor765504-gif/Mimi-Superagent) | `tools_list / call_tool`；inspect_media / parse_document / inspect_visual | main |
-| [deploy/hermes/plugins/school_ingress/__init__.py](https://github.com/mor765504-gif/Mimi-Superagent) | `_register_media`；wecom owner DM：media_urls → MaterialRef，支持 PDF/EPUB 附件 | main |
-| [adapters/share_intake/mcp_server.py](https://github.com/mor765504-gif/Mimi-Superagent) | `TOOL_SPECS`；link_intake_create(text) / share_intake_create / share_intake_apply / share_intake_dismiss | main |
-| [adapters/share_intake/link_host.py](https://github.com/mor765504-gif/Mimi-Superagent) | `LinkHost`；SecureFetcher → Core original adoption → snapshot / signed download | main |
-| [adapters/share_intake/README.md](https://github.com/mor765504-gif/Mimi-Superagent) | `link intake / material delivery`；12 类链接来源、原件与派生文本、retention、apply/dismiss 回执 | main |
-| [adapters/capability_contracts/models.py](https://github.com/mor765504-gif/Mimi-Superagent) | `MaterialRef / MaterialRef.validate`；source_ref/revision/sha256/mime/original_name/blob_ref/fetched_at/locators/kind 的既有严格契约 | Core 固定 main 来源 |
+| [core/assisthub_core/service_host.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/service_host.py) | `CoreServiceHost.call`；host-only materials/adopt_original 接 staged_name、declared_mime、original_name、source_ref；scope 由宿主配置 | main |
+| [adapters/multimodal/production.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/adapters/multimodal/production.py) | `MaterialRegistry.register / row / lookup`；register 接收完整 MaterialRef 与字节，校验 sha256、owner/绑定后登记；不负责从文件名创造 ref | main |
+| [adapters/multimodal/mcp_server.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/adapters/multimodal/mcp_server.py) | `tools_list / call_tool`；inspect_media / parse_document / inspect_visual | main |
+| [deploy/hermes/plugins/school_ingress/__init__.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/deploy/hermes/plugins/school_ingress/__init__.py) | `_register_media`；wecom owner DM：media_urls → MaterialRef，支持 PDF/EPUB 附件 | main |
+| [adapters/share_intake/mcp_server.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/adapters/share_intake/mcp_server.py) | `TOOL_SPECS`；link_intake_create(text) / share_intake_create / share_intake_apply / share_intake_dismiss | main |
+| [adapters/share_intake/link_host.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/adapters/share_intake/link_host.py) | `LinkHost`；SecureFetcher → Core original adoption → snapshot / signed download | main |
+| [adapters/share_intake/README.md](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/adapters/share_intake/README.md) | `link intake / material delivery`；12 类链接来源、原件与派生文本、retention、apply/dismiss 回执 | main |
+| [adapters/capability_contracts/models.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/adapters/capability_contracts/models.py) | `MaterialRef / MaterialRef.validate`；source_ref/revision/sha256/mime/original_name/blob_ref/fetched_at/locators/kind 的既有严格契约 | Core 固定 main 来源 |
 
 ## 4. 写集与唯一所有者
 

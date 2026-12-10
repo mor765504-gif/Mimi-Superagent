@@ -32,12 +32,12 @@
 | 来源 | 固定 SHA 源文件 | 读取符号与实际用途 |
 |---|---|---|
 | UI | [docs/ui/workshop-panel.html](https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html) | `FEED / mimiPanel / mark-read / rate；现状为本地状态` |
-| Core | [core/assisthub_core/tasks.py](https://github.com/mor765504-gif/Mimi-Superagent) | `record_task / _load_for_change；请求去重/版本回执惯例` |
-| Core | [core/assisthub_core/service_host.py](https://github.com/mor765504-gif/Mimi-Superagent) | `CoreServiceHost / environment_scopes；可信身份绑定` |
-| Core | [core/assisthub_core/store.py](https://github.com/mor765504-gif/Mimi-Superagent) | `MIGRATIONS；当前迁移入口` |
-| Core | [core/assisthub_core/contracts.py](https://github.com/mor765504-gif/Mimi-Superagent) | `SCHEMA_VERSION；I0 统一接线` |
-| 排除误配 | [adapters/google_workspace_mcp/mcp_server.py](https://github.com/mor765504-gif/Mimi-Superagent) | `gmail_modify / gmail_bulk_modify 是 Gmail UNREAD，不是 Feed 状态` |
-| 排除误配 | [db/migrations/011_personal_feedback.sql](https://github.com/mor765504-gif/Mimi-Superagent) | `feedback_events 只针对 task/assignment；只读排除证据，不是新增迁移位置` |
+| Core | [core/assisthub_core/tasks.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/tasks.py) | `record_task / _load_for_change；请求去重/版本回执惯例` |
+| Core | [core/assisthub_core/service_host.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/service_host.py) | `CoreServiceHost / environment_scopes；可信身份绑定` |
+| Core | [core/assisthub_core/store.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/store.py) | `MIGRATIONS；当前迁移入口` |
+| Core | [core/assisthub_core/contracts.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/contracts.py) | `SCHEMA_VERSION；I0 统一接线` |
+| 排除误配 | [adapters/google_workspace_mcp/mcp_server.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/adapters/google_workspace_mcp/mcp_server.py) | `gmail_modify / gmail_bulk_modify 是 Gmail UNREAD，不是 Feed 状态` |
+| 排除误配 | [db/migrations/011_personal_feedback.sql](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/db/migrations/011_personal_feedback.sql) | `feedback_events 只针对 task/assignment；只读排除证据，不是新增迁移位置` |
 
 ## 4. 允许写集与共享唯一所有者
 

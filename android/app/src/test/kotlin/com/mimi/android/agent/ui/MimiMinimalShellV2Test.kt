@@ -15,6 +15,9 @@ class MimiMinimalShellV2Test {
         // 4th shortcut ignored to preserve minimalist UI
         state = state.pin(MimiAndroidPinnedShortcut("bloat", "冗余入口"))
         assertEquals(3, state.pinnedShortcuts.size)
+        assertFalse(MimiAndroidShellStateV2.showsBottomBar(MimiAndroidTabV2.CHAT))
+        assertTrue(MimiAndroidShellStateV2.showsBottomBar(MimiAndroidTabV2.WORKSHOP))
+        assertTrue(MimiAndroidShellStateV2.showsBottomBar(MimiAndroidTabV2.LIBRARY))
     }
 
     @Test

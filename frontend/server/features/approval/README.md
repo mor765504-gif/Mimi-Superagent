@@ -4,10 +4,25 @@
 - GET `/api/features/approval/items/<approval_id>?session_id=...&run_id=...`.
 - POST `/api/features/approval/items/<approval_id>/{decision,undo,stop}`.
 
-POST JSON: `session_id,run_id,request_id,request_key,expected_version`; decision
-also has `choice`. Browser principal/profile/executor/compensation fields reject.
-Identity comes exclusively from request.auth. Missing Core service is a visible
-503, including fixture mode; no sample fallback exists in the feature.
+POST JSON includes `session_id`, `run_id`, `request_id`, `request_key`,
+`expected_version`, `expected_generation` and `body_hash`. A decision also
+includes `choice`. The hash is lowercase SHA-256 over the UTF-8 compact JSON
+array `[operation, approval_id, session_id, run_id, request_id, request_key,
+expected_version, expected_generation, choice]`. Use JSON null for an
+unscoped generation or an operation with no choice. The host compares the
+generation to the Core record. Older clients that omit both binding fields get
+the generation and hash from the host before Core records their intent. Retries
+of pre-existing ledger entries still compare against the original fingerprint.
+
+Mutations require a verified user session. The host rejects non-user actor
+claims in trusted identity, and accepts no identity or execution fields in
+browser JSON. Deny and undo use the Core approval gate. Stop first closes the
+selected approval if it can still execute, then signals the original run after
+Core persists that closure. A repeat reads the stored stop outcome. The shared
+RevocationFence remains authoritative for plugin grants and generations that
+can also cover other actions.
+
+A missing Core service returns a visible 503, including fixture mode.
 
 I0 injects `app.services['approval']` with a Core-owned service exposing
 `call(operation,payload,identity)`. Concrete implementation is

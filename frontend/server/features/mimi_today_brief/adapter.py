@@ -125,7 +125,10 @@ class BriefAdapter:
         if not isinstance(result, dict):
             raise ApiError(502, 'INVALID_CORE_RESPONSE', 'Expected a Core tool response')
         if result.get('status') == 'unavailable':
-            raise ApiError(503, 'CORE_UNAVAILABLE', str(result.get('error') or 'Core unavailable'), result)
+            error = str(result.get('error') or 'Core unavailable')
+            if name in COMMANDS and error.startswith('bad_request: '):
+                raise ApiError(400, 'INVALID_BODY', error.removeprefix('bad_request: '))
+            raise ApiError(503, 'CORE_UNAVAILABLE', error, result)
         return result
 
     def _read(self, provider, identity):
@@ -145,7 +148,11 @@ class BriefAdapter:
             # Keep its source clock/error instead of replacing it with a new read.
             details = error.details if isinstance(error, ApiError) else None
             brief = details if isinstance(details, dict) and details.get('status') == 'unavailable' else unavailable(error)
-        data = brief.get('data') or {}
+        data = brief.get('data')
+        if not isinstance(data, dict):
+            if brief.get('status') != 'unavailable':
+                brief = unavailable('Core brief returned no data object', brief.get('as_of'))
+            data = {}
         result = {k: data.get(k) for k in ('date', 'weekday', 'timezone', 'revision', 'notification')}
         result.update(as_of=brief.get('as_of'), status=brief.get('status', 'unknown'))
         if brief.get('status') == 'unavailable':

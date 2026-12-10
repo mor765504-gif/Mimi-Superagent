@@ -53,14 +53,23 @@ function paint(ctx, copyOnly=false) {
     const old = [...body.querySelectorAll('[data-act="feed"]')];
     const first = old[0];
     const label = first?.previousElementSibling;
+    const todayFeedLabel = [...body.querySelectorAll('.today-label')].find(el => /昨夜刷到|Recent content/.test(el.textContent || ''));
     region = body.ownerDocument.createElement('section');
     region.dataset.feedSource = '';
-    if (first) body.insertBefore(region, first);
-    else body.prepend(region);
-    old.forEach(el => el.remove());
-    if (label?.classList.contains('label')) label.remove();
+    if (first) {
+      body.insertBefore(region, first);
+      old.forEach(el => el.remove());
+      if (label?.classList.contains('label')) label.remove();
+    } else if (todayFeedLabel) {
+      const next = todayFeedLabel.nextElementSibling;
+      if (next?.classList.contains('empty-line')) next.remove();
+      todayFeedLabel.after(region);
+    } else {
+      body.prepend(region);
+    }
   }
-  const html = listHTML(items, s.sources, s.error ? t('failed') : '');
+  const embeddedInToday = Boolean(body.querySelector('.today-label'));
+  const html = listHTML(items, s.sources, s.error ? t('failed') : '', { embeddedInToday });
   renderOwned(ctx, region, html, copyOnly);
   // A lone unavailable-mode navigation button should not claim fresh content.
   s.view = view;

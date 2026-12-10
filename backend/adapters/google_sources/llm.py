@@ -1,5 +1,5 @@
 """DeepSeek chat completions over urllib, JSON mode. The key comes from the environment
-(DEEPSEEK_API_KEY, from the existing /etc/mimi/secrets file via systemd) and is
+(DEEPSEEK_API_KEY, from the existing /etc/runcaihub/secrets file via systemd) and is
 never logged. Every call returns its usage so the caller can put it in Core's ledger."""
 from __future__ import annotations
 

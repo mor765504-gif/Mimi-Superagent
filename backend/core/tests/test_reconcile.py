@@ -31,7 +31,7 @@ def task(task_id='package', **changes):
 
 
 def waiting(waiting_id='signature', **changes):
-    row = {'waiting_id': waiting_id, 'subject': '等 University Abroad 回签 CUHK Application Record Sheet',
+    row = {'waiting_id': waiting_id, 'subject': '等 Monash Abroad 回签 CUHK Application Record Sheet',
            'counterparty': ABROAD + ' (Example Adviser)', 'status': 'waiting',
            'last_event_at': '2026-09-24T16:54:31+00:00'}
     return dict(row, **changes)

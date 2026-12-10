@@ -32,11 +32,11 @@
 | 来源文件（固定 SHA） | 符号与复用范围 | 来源限制 |
 |---|---|---|
 | [docs/ui/workshop-panel.html](https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html) | `send / renderHead / mention-menu / mention / oseat-go`；保留现有布局、样式、丸子与交互入口；样例对象不是领域状态权威。 | UI 固定源 |
-| [adapters/capability_contracts/models.py](https://github.com/mor765504-gif/Mimi-Superagent) | `EngineeringRole / resolve_role`；Python 角色契约：role、model_id、effort、available、verified_at | main；岗位唯一性、可用性与验证状态已有；不是浏览器 @ 派发接口。 |
-| [engineering/parallel_control/service.py](https://github.com/mor765504-gif/Mimi-Superagent) | `ControlClient`；宿主绑定后的 AF_UNIX 命名读写请求 | main；真实工程任务须经过已有调度和控制链。 |
+| [adapters/capability_contracts/models.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/adapters/capability_contracts/models.py) | `EngineeringRole / resolve_role`；Python 角色契约：role、model_id、effort、available、verified_at | main；岗位唯一性、可用性与验证状态已有；不是浏览器 @ 派发接口。 |
+| [engineering/parallel_control/service.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/service.py) | `ControlClient`；宿主绑定后的 AF_UNIX 命名读写请求 | main；真实工程任务须经过已有调度和控制链。 |
 | [gateway/platforms/api_server.py](https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/platforms/api_server.py#L2829) | `APIServerAdapter._handle_list_sessions / _handle_session_messages / _handle_session_chat_stream`；GET/POST /api/sessions；GET /api/sessions/{session_id}/messages；POST /api/sessions/{session_id}/chat[/stream] | 上游固定版本 |
 | [gateway/platforms/api_server_runs.py](https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/platforms/api_server_runs.py#L188) | `_handle_runs / _handle_get_run / _handle_run_events`；POST /v1/runs；GET /v1/runs/{run_id}；GET /v1/runs/{run_id}/events | 上游固定版本 |
-| [deploy/hermes/patch_hermes_session_profile.py](https://github.com/mor765504-gif/Mimi-Superagent) | `patched_source`；可信 runtime_profile / SessionIdentity 注入；非浏览器登录 API | main；default/school 已有可信入口，浏览器须绑定已认证身份。 |
+| [deploy/hermes/patch_hermes_session_profile.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/deploy/hermes/patch_hermes_session_profile.py) | `patched_source`；可信 runtime_profile / SessionIdentity 注入；非浏览器登录 API | main；default/school 已有可信入口，浏览器须绑定已认证身份。 |
 
 ## 4. 写集与唯一所有者
 

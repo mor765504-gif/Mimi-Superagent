@@ -49,6 +49,7 @@ export function graphLayout(data, vertical, collab) {
 
 function proposals(ctx) {
   const s=state(ctx); if(!s.data)return '';
+  if(!s.data.proposals?.length && !s.data.decisions?.length) return '';
   // Keep the fixed propsHTML renderer and original prop/prop-undo controls.
   const previous=ctx.prototype.get('PROPOSALS');const projected=previous.map(p=>({...p,kind:s.data.proposals.find(x=>x.proposal_id===p.id)?.kind || local(ctx,'组织建议','Organization proposal')}));let html;try{ctx.prototype.set('PROPOSALS',projected);html=ctx.prototype.call('propsHTML');}finally{ctx.prototype.set('PROPOSALS',previous);}
   const receipts=s.data.decisions.map(d=>`<div class="ro" style="overflow-wrap:anywhere" data-decision-ref="${esc(d.decision_ref)}">${esc(d.decision_ref)} · v${d.revision} · ${esc(({prepared:local(ctx,'已准备，待提交','Prepared; awaiting commit'),committed:local(ctx,'已提交','Committed'),conflict:local(ctx,'冲突','Conflict')})[d.state]||d.state)}${d.correction_of?` · ${local(ctx,'更正','Correction')} ${esc(d.correction_of)}`:''}<br>${esc(d.before_version)} → ${esc(d.after_version)}</div>`).join('');
@@ -68,10 +69,13 @@ function row(ctx,seat) {
 function viewHTML(ctx) {
   const s=state(ctx),graph=ctx.prototype.get('orgView')==='graph';
   const tabs=`<div class="seg oseg2" role="tablist"><button role="tab" data-act="orgview" data-id="graph" aria-selected="${graph}">${local(ctx,'图谱','Graph')}</button><button role="tab" data-act="orgview" data-id="list" aria-selected="${!graph}">${local(ctx,'列表','List')}</button></div>`;
+  const toolbar=`<div class="org-toolbar">${tabs}<button type="button" class="org-refresh-btn" data-act="org-actual-refresh">${local(ctx,'刷新','Refresh')}</button></div>`;
   const error=s.error?`<p class="ro" role="alert">${esc(errorText(ctx,s.error))} · ${esc(s.error.code || 'READ_FAILED')}</p>`:'';
-  return `<div class="org">${tabs}<button data-act="org-actual-refresh">${local(ctx,'刷新实际协作','Refresh actual collaboration')}</button>${error}`+(s.data?
-    `${s.data.source.kind==='fixture'?`<p class="ro">${local(ctx,'FIXTURE · 非 live','FIXTURE · not live')}</p>`:''}${coverageHTML(s.data,ctx.root?.ownerDocument)}`+
-    (graph && s.data.seats.length?ctx.prototype.call('graphHTML')+`<div class="oglegend"><span><i class="lk p"></i>${local(ctx,'当前运行派生关系','Relationships from current runs')}</span><span><i class="lk v"></i>${local(ctx,'协作开关显示 30 天历史调用','Collaboration toggle shows 30-day call history')}</span><span><i class="lk g"></i>${local(ctx,'正式组织参照','Formal organization reference')}</span></div>`:`<div class="ocols"><div class="ocol"><div class="otree">${s.data.seats.map(seat=>row(ctx,seat)).join('')}</div></div></div>`)+proposals(ctx):`<p class="ro">${local(ctx,'实际协作尚未连接；未使用样例数据。','Actual collaboration is not connected; no sample data is used.')}</p>`)+'</div>';
+  const totalCalls=s.data?(s.data.history.seat_totals||s.data.history.counts).reduce((a,c)=>a+c.count,0):0;
+  const meta=s.data?`<details class="org-source-meta"><summary>${local(ctx,`近 30 天已观察 ${totalCalls} 次协作调用 · 查看统计来源`,`${totalCalls} observed collaboration calls (30d) · Details`)}</summary><div class="org-source-meta-body">${coverageHTML(s.data,ctx.root?.ownerDocument)}</div></details>`:'';
+  return `<div class="org">${toolbar}${error}`+(s.data?
+    `${s.data.source.kind==='fixture'?`<p class="ro">${local(ctx,'示例数据（非实时）','Sample fixture (not live)')}</p>`:''}`+
+    (graph && s.data.seats.length?ctx.prototype.call('graphHTML')+`<div class="oglegend"><span><i class="lk p"></i>${local(ctx,'当前运行派生关系','Relationships from current runs')}</span><span><i class="lk v"></i>${local(ctx,'30 天历史调用','30-day call history')}</span><span><i class="lk g"></i>${local(ctx,'正式组织参照','Formal organization reference')}</span></div>`:`<div class="ocols"><div class="ocol"><div class="otree">${s.data.seats.map(seat=>row(ctx,seat)).join('')}</div></div></div>`)+meta+proposals(ctx):`<p class="ro">${local(ctx,'暂无实际协作记录。','No collaboration observations yet.')}</p>`)+'</div>';
 }
 function panel(ctx,element,localeOnly=false) {
   if(!actual(ctx))return;
@@ -82,12 +86,15 @@ function panel(ctx,element,localeOnly=false) {
   if(!s.data){const html=`<p class="ro">${local(ctx,'实际协作尚未连接','Actual collaboration not connected')}</p>`;if(localeOnly)updateCopy(body,html);else body.innerHTML=html;return;}
   const d=s.data,h=d.history;
   const evidence=h.counts.filter(c=>!seat||c.seat_id===seat.id);
+  const diffs=seat?mismatch(d,seat.id):d.seats.flatMap(x=>mismatch(d,x.id));
+  const totalCalls=seat?count(d,seat.id):(h.seat_totals || h.counts).reduce((a,c)=>a+c.count,0);
   const html=(seat?`<div class="d-title">${esc(seat.purpose || seat.name)}</div>`:'')+
-    `<div class="ostat"><div><b>${seat?count(d,seat.id):(h.seat_totals || h.counts).reduce((a,c)=>a+c.count,0)}</b><span>${local(ctx,'30 天已观察调用','Observed calls in 30 days')}</span></div><div><b>${seat?temps(d,seat.id):h.current.runs.length}</b><span>${local(ctx,'当前运行记录','Current run records')}</span></div></div>`+
-    coverageHTML(d,ctx.root?.ownerDocument)+
-    `<div class="d-h">${local(ctx,'和登记表不一致','Differences from registry')}</div>${(seat?mismatch(d,seat.id):d.seats.flatMap(x=>mismatch(d,x.id))).map(c=>`<div class="kv"><span>${esc(name(d,c.caller_seat_id,ctx.root?.ownerDocument))} → ${esc(name(d,c.seat_id,ctx.root?.ownerDocument))}</span><b>${c.count} ${local(ctx,'次','calls')}</b></div>`).join('')}`+
-    `<div class="d-h">${local(ctx,'调用证据','Call evidence')}</div>${evidence.map(c=>`<details><summary>${esc(name(d,c.caller_seat_id,ctx.root?.ownerDocument))} → ${esc(name(d,c.seat_id,ctx.root?.ownerDocument))} · ${c.count} ${local(ctx,'次','calls')}</summary>${c.evidence.map(e=>`<p class="ro">${esc(e.run_id)} / ${esc(e.call_id)} · ${esc(e.occurred_at || `${e.interval_start} → ${e.interval_end}`)} · ${e.count || 1} ${local(ctx,'次','calls')} · ${esc(e.evidence_ref)}</p>`).join('')}</details>`).join('')}`+
-    `<div class="d-h">${local(ctx,'未归属','Unassigned')}</div>${h.unassigned.map(c=>`<p class="ro">${esc(c.run_id)} / ${esc(c.call_id)} · ${esc(c.unassigned_reason || local(ctx,'身份未知','Identity unknown'))} · ${esc(c.evidence_ref)}</p>`).join('')}`;
+    `<div class="ostat"><div><b>${totalCalls}</b><span>${local(ctx,'30 天已观察调用','Observed calls in 30 days')}</span></div><div><b>${seat?temps(d,seat.id):h.current.runs.length}</b><span>${local(ctx,'当前运行记录','Current run records')}</span></div></div>`+
+    (diffs.length ? `<div class="d-h">${local(ctx,'和登记表不一致','Differences from registry')}</div>${diffs.map(c=>`<div class="kv"><span>${esc(name(d,c.caller_seat_id,ctx.root?.ownerDocument))} → ${esc(name(d,c.seat_id,ctx.root?.ownerDocument))}</span><b>${c.count} ${local(ctx,'次','calls')}</b></div>`).join('')}` : '')+
+    (evidence.length ? `<div class="d-h">${local(ctx,'调用证据','Call evidence')}</div>${evidence.map(c=>`<details><summary>${esc(name(d,c.caller_seat_id,ctx.root?.ownerDocument))} → ${esc(name(d,c.seat_id,ctx.root?.ownerDocument))} · ${c.count} ${local(ctx,'次','calls')}</summary>${c.evidence.map(e=>`<p class="ro">${esc(e.run_id)} / ${esc(e.call_id)} · ${esc(e.occurred_at || `${e.interval_start} → ${e.interval_end}`)} · ${e.count || 1} ${local(ctx,'次','calls')} · ${esc(e.evidence_ref)}</p>`).join('')}</details>`).join('')}` : '')+
+    (h.unassigned.length ? `<div class="d-h">${local(ctx,'未归属','Unassigned')}</div>${h.unassigned.map(c=>`<p class="ro">${esc(c.run_id)} / ${esc(c.call_id)} · ${esc(c.unassigned_reason || local(ctx,'身份未识别','Unidentified'))} · ${esc(c.evidence_ref)}</p>`).join('')}` : '')+
+    (!diffs.length && !evidence.length && !h.unassigned.length ? `<p class="empty-line">${local(ctx,'近 30 天暂无跨岗位协作调用记录。','No cross-seat collaboration calls recorded in the last 30 days.')}</p>` : '')+
+    `<details class="org-source-meta"><summary>${local(ctx,'统计范围与来源','Observation coverage & source')}</summary><div class="org-source-meta-body">${coverageHTML(d,ctx.root?.ownerDocument)}</div></details>`;
   if(localeOnly)updateCopy(body,html);else body.innerHTML=html;
 }
 function modeTabs(ctx) {
@@ -105,7 +112,8 @@ function render(ctx) {
 function ingest(ctx,data) {
   if(data.contract_version!=='org_actual.v1'||!Array.isArray(data.seats)||!Array.isArray(data.proposals)||!Array.isArray(data.history?.counts))throw known(ctx,'实际协作契约不匹配','Actual collaboration contract mismatch');
   if((data.source.kind==='fixture'||data.history.source.kind==='fixture')&&!ctx.fixture)throw known(ctx,'真实模式拒绝 fixture 数据','Live mode rejects fixture data');
-  const s=state(ctx);s.data=data;s.error=null;
+  const filteredSeats=data.seats.filter(seat=>!(seat&&seat.name==='inherit'&&(seat.profile_ref==='inherit'||seat.declaration_source==='mimi_orchestration.execution_profiles')));
+  const s=state(ctx);s.data={...data,seats:filteredSeats};s.error=null;
   // These are U16-owned compatibility projections, never the authority. U15
   // owns SEATS; mutation emits a readback event rather than writing its state.
   ctx.prototype.set('CALLS',data.history.counts.map(c=>[c.caller_seat_id,c.seat_id,c.count]));
@@ -144,14 +152,15 @@ export default {
   id:'org_actual',
   async mount(ctx) {
     const s={data:null,error:null,request:0,disposed:false,busy:new Set(),pending:new Map()};mounted.set(ctx,s);
+    if (!ctx.fixture) { ctx.prototype.set('CALLS', []); ctx.prototype.set('PROPOSALS', []); }
     const original=new Map(),replace=(key,fn)=>{original.set(key,ctx.prototype.get(key));ctx.prototype.set(key,fn);};
     replace('treeLayout',()=>{if(!actual(ctx))return original.get('treeLayout')();if(s.data)Object.assign(ctx.prototype.get('GR'),graphLayout(s.data,ctx.prototype.get('GR').vert,ctx.prototype.get('orgCollab')));});
-    replace('nodeMark',node=>actual(ctx)&&s.data?mark(ctx,s.data.seats.find(s=>s.id===node.id),node.kind==='apex'||node.kind==='middle'?26:20):original.get('nodeMark')(node));
+    replace('nodeMark',node=>{if(!actual(ctx)||!s.data)return original.get('nodeMark')(node);const seat=s.data.seats.find(x=>x.id===node.id);return seat?mark(ctx,seat,node.kind==='apex'||node.kind==='middle'?26:20):original.get('nodeMark')(node);});
     replace('graphTip',id=>{
       if(!actual(ctx))return original.get('graphTip')(id);
       const el=slot(ctx,'ogtip'),seat=s.data?.seats.find(s=>s.id===id),gr=ctx.prototype.get('GR'),node=gr.nodes.get(id);
       if(!el)return;if(!seat||!node){el.hidden=true;return;}
-      el.innerHTML=`<b>${esc(seat.name)}</b><span>${local(ctx,'30 天已观察','Observed in 30 days')} ${count(s.data,id)} ${local(ctx,'次','calls')} · ${s.data.history.coverage.complete?local(ctx,'完整观察','Complete observation'):local(ctx,'覆盖不完整/未知','Incomplete or unknown coverage')}</span><small>${esc(s.data.history.current.as_of)}</small>`;
+      el.innerHTML=`<b>${esc(seat.name)}</b><span>${local(ctx,'30 天已观察','Observed in 30 days')} ${count(s.data,id)} ${local(ctx,'次','calls')} · ${s.data.history.coverage.complete?local(ctx,'完整观察','Complete observation'):local(ctx,'部分观察','Partial observation')}</span><small>${esc(s.data.history.current.as_of)}</small>`;
       el.hidden=false;el.style.left=Math.max(10,Math.min(gr.w-240,gr.tx+node.x*gr.k+40))+'px';el.style.top=Math.max(10,gr.ty+node.y*gr.k-36)+'px';
     });
     replace('graphMount',()=>{
@@ -166,8 +175,19 @@ export default {
       }
       graph?.querySelectorAll('.gn2').forEach(node=>{node.classList.remove('idle');const sub=node.querySelector('small');if(sub)sub.textContent=local(ctx,`已观察 ${count(s.data,node.dataset.id)} 次`,`Observed ${count(s.data,node.dataset.id)} calls`);node.setAttribute('aria-label',name(s.data,node.dataset.id,ctx.root?.ownerDocument));});
     });
+    const invalidateAuth = () => {
+      s.request++;
+      s.data = null;
+      s.pending.clear();
+      s.error = Object.assign(known(ctx, '身份状态需要重新确认', 'Identity requires re-confirmation'), { code: 'AUTH_REQUIRED' });
+      ctx.prototype.set('CALLS', []);
+      ctx.prototype.set('PROPOSALS', []);
+      render(ctx);
+    };
     const off=[ctx.on('shell:render-thread',({view})=>{if(view==='org')render(ctx);}),ctx.on('shell:render-panel',({view,element})=>{if(view==='org')panel(ctx,element);}),
-      ctx.on('shell:view',({id})=>{if(id==='org')void refresh(ctx);}),ctx.on('org:controls',()=>render(ctx)),ctx.on('org:registry',()=>{if(actual(ctx))render(ctx);})];
+      ctx.on('shell:view',({id})=>{if(id==='org')void refresh(ctx);}),ctx.on('org:controls',()=>{if(actual(ctx)&&!s.data&&!s.busy.size)void refresh(ctx);else render(ctx);}),
+      ctx.on('org:registry',detail=>{if(actual(ctx)){if(detail?.version&&s.data?.registry_version&&detail.version!==s.data.registry_version&&!s.busy.size)void refresh(ctx);else render(ctx);}}),
+      ctx.on('auth:stale',invalidateAuth),ctx.on('auth:retired',invalidateAuth)];
     const doc=ctx.root?.ownerDocument;const onLanguage=()=>{if(!actual(ctx))return;const thread=slot(ctx,'thread'),current=thread?.querySelector('.org');if(current){const template=doc.createElement('template');template.innerHTML=viewHTML(ctx);const oldGraph=current.querySelector('#ograph'),newGraph=template.content.querySelector('#ograph');if(oldGraph&&newGraph)newGraph.replaceWith(oldGraph.cloneNode(true));updateCopy(current,template.content.firstElementChild.innerHTML);}panel(ctx,undefined,true);for(const el of thread?.querySelectorAll('.org-tabs [data-act=orgmode]')||[])el.textContent=el.dataset.id==='formal'?local(ctx,'正式组织','Formal organization'):local(ctx,'实际协作','Actual collaboration');for(const node of thread?.querySelectorAll('#ograph .gn2')||[]){const sub=node.querySelector('small');if(sub&&s.data)sub.textContent=local(ctx,`已观察 ${count(s.data,node.dataset.id)} 次`,`Observed ${count(s.data,node.dataset.id)} calls`);}const hover=ctx.prototype.get('GR')?.hover;if(hover)ctx.prototype.call('graphTip',hover);};doc?.addEventListener?.('mimi:language',onLanguage);
     await refresh(ctx);
     return ()=>{s.disposed=true;doc?.removeEventListener?.('mimi:language',onLanguage);s.request++;off.forEach(fn=>fn());original.forEach((value,key)=>ctx.prototype.set(key,value));mounted.delete(ctx);};

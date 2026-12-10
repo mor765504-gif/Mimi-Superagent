@@ -3,7 +3,7 @@
 The consent grants Calendar, Gmail (modify: read, label, draft, send; no permanent
 delete) and Drive. The calendar projection itself still writes only to the dedicated
 calendar it creates; the wider grant is for the Gmail and Drive readers. The client is
-an Internal (University Workspace) app, so the refresh token does not expire after 7 days.
+an Internal (Monash Workspace) app, so the refresh token does not expire after 7 days.
 
   python -m adapters.gcal_projection.auth start  --client-secret client_secret.json --pending PENDING
       prints the consent URL; keeps the PKCE verifier in PENDING (0600)

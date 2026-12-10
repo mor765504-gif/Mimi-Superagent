@@ -62,8 +62,11 @@ struct GenUICoreBridgeCLIRunner {
             }
             try assertEqual(sentPrompt, "确认预订", "verified_identity_allows_sendPrompt")
 
-            // 5. Minimalist mobile shell caps tabs at 3 and pinned shortcuts at 3 (zero ChatGPT menu bloat)
+            // 5. Minimalist mobile shell caps tabs at 3, pinned shortcuts at 3, and hides bottom bar inside .chat
             try assertEqual(MimiMobileTabV2.allCases.count, 3, "minimal_3_tabs")
+            try assertTrue(!MimiMinimalShellState.showsBottomBar(for: .chat), "chat_hides_bottom_bar")
+            try assertTrue(MimiMinimalShellState.showsBottomBar(for: .workshop), "workshop_shows_bottom_bar")
+            try assertTrue(MimiMinimalShellState.showsBottomBar(for: .library), "library_shows_bottom_bar")
             var shell = MimiMinimalShellState()
             try assertTrue(shell.pin(MimiPinnedShortcut(id: "map", title: "行程", sfSymbol: "map", promptPrefix: "")), "pin_3rd")
             try assertTrue(!shell.pin(MimiPinnedShortcut(id: "extra", title: "冗余", sfSymbol: "star", promptPrefix: "")), "cap_at_3_pinned")

@@ -33,10 +33,10 @@
 | 来源文件（固定 SHA） | 符号与复用范围 | 来源限制 |
 |---|---|---|
 | [docs/ui/workshop-panel.html](https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html) | `settingsPanel / applyCalm / setLayout / pref / font / theme / roster-toggle / drawer / scrim`；保留现有布局、样式、丸子与交互入口；样例对象不是领域状态权威。 | UI 固定源 |
-| [deploy/hermes/plugins/mimi_memory/provider.py](https://github.com/mor765504-gif/Mimi-Superagent) | `MimiMemoryProvider.handle_tool_call`；mimi_memory_remember 可保存已授权 shared:preferences 事实；事实存储不证明三个运行开关已有消费者 | main |
-| [deploy/mimi-bili/bili_job.py](https://github.com/mor765504-gif/Mimi-Superagent) | `load_keywords / main`；读取 interests.yaml.core 和 job-runs 节奏；当前不读取 PREFS 三个布尔 | 独立 bili 分支；不在 main |
+| [deploy/hermes/plugins/mimi_memory/provider.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/deploy/hermes/plugins/mimi_memory/provider.py) | `MimiMemoryProvider.handle_tool_call`；mimi_memory_remember 可保存已授权 shared:preferences 事实；事实存储不证明三个运行开关已有消费者 | main |
+| [deploy/mimi-bili/bili_job.py](https://github.com/mor765504-gif/assisthub/blob/e49f38bce1d83c54bb26716f95f362b343be631a/deploy/mimi-bili/bili_job.py) | `load_keywords / main`；读取 interests.yaml.core 和 job-runs 节奏；当前不读取 PREFS 三个布尔 | 独立 bili 分支；不在 main |
 | [docs/ui/workshop-panel.html](https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html#L1272) | `settingsPanel / setLayout / theme / font`；浏览器主题、字体与布局本地交互 | main；workshop-panel.html 与已核验源相同 |
-| [deploy/mimi-bili/bili_api.py](https://github.com/mor765504-gif/Mimi-Superagent) | `client / aid_of / top_comments / post`；已见评论读写；没有可据此认定的收藏/关注实现，相关真实动作由本线补缺 | 独立 bili 分支 |
+| [deploy/mimi-bili/bili_api.py](https://github.com/mor765504-gif/assisthub/blob/e49f38bce1d83c54bb26716f95f362b343be631a/deploy/mimi-bili/bili_api.py) | `client / aid_of / top_comments / post`；已见评论读写；没有可据此认定的收藏/关注实现，相关真实动作由本线补缺 | 独立 bili 分支 |
 
 ## 4. 写集与唯一所有者
 

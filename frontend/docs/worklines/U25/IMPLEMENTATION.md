@@ -33,11 +33,11 @@
 |---|---|---|
 | UI | [docs/ui/workshop-panel.html](https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html) | `rated / THREADS / renderThread / case m-rate；本地评价及提示文案` |
 | Hermes | [gateway/platforms/api_server.py](https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/platforms/api_server.py) | `_prepare_session_chat / _get_existing_session_or_404；原生 session 与消息运行入口` |
-| Core | [core/assisthub_core/service_host.py](https://github.com/mor765504-gif/Mimi-Superagent) | `CoreServiceHost / environment_scopes；可信 scope 选择身份` |
-| Core | [core/assisthub_core/tasks.py](https://github.com/mor765504-gif/Mimi-Superagent) | `record_task / _load_for_change；去重与版本回执惯例` |
-| Core | [core/assisthub_core/store.py](https://github.com/mor765504-gif/Mimi-Superagent) | `MIGRATIONS；当前 Core schema_v*.sql 入口` |
-| Core | [core/assisthub_core/contracts.py](https://github.com/mor765504-gif/Mimi-Superagent) | `SCHEMA_VERSION；公共版本由 I0 统一更新` |
-| 排除误配 | [db/migrations/011_personal_feedback.sql](https://github.com/mor765504-gif/Mimi-Superagent) | `feedback_events 是 task/assignment 反馈，不支持消息 up/down` |
+| Core | [core/assisthub_core/service_host.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/service_host.py) | `CoreServiceHost / environment_scopes；可信 scope 选择身份` |
+| Core | [core/assisthub_core/tasks.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/tasks.py) | `record_task / _load_for_change；去重与版本回执惯例` |
+| Core | [core/assisthub_core/store.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/store.py) | `MIGRATIONS；当前 Core schema_v*.sql 入口` |
+| Core | [core/assisthub_core/contracts.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/contracts.py) | `SCHEMA_VERSION；公共版本由 I0 统一更新` |
+| 排除误配 | [db/migrations/011_personal_feedback.sql](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/db/migrations/011_personal_feedback.sql) | `feedback_events 是 task/assignment 反馈，不支持消息 up/down` |
 
 ## 4. 允许写集与共享唯一所有者
 

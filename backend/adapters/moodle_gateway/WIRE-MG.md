@@ -117,7 +117,7 @@ verify_core(config, *, query) -> None  (仅输出 status=ok count=N)
 1. `mimi-wire-moodle-session.sh`：backup → candidate attendance release/image/import/compose 检查 → 私有挂载与 exporter → 一次 collector recreate → timer relay → 必须观察本次 switch 后新 full sync 与新导出。保持 browser transport，保留 extractor/其他现行文件，不迁移 DB。中断估计 30–90 秒，加 full-sync 等待最多约 20 分钟。失败恢复旧 release/image、relay 文件和 timer 原始状态。容器重建是否保留实际交互登录需现场观察；不尝试 headless/Okta 自动续期。
 2. `mimi-wire-moodle-core.sh`：新 Core release 包含 attendance gateway；复用容器已有 Node dependencies，不 npm install。service-user Python/Node imports、private auth/config、MCP allowlist/spec、schema=18 必须在 stop 前通过。freeze 后做 SQLite backup，再切 runtime/drop-in/current 并重启 active reverse dependents。Core 中断估计 10–60 秒加 startup；只读验证另可能占约 125 秒。失败恢复旧 release/runtime/drop-in 并重启；schema 始终 18，不用旧 snapshot 抹掉新 receipt，snapshot 保留供恢复。
 
-两脚本均要求 root、审核后的 `SRC_REV` / `SRC_TGZ`、显式 `MOODLE_GATEWAY_BASE_URL=https://learning.example.edu`。Core 阶段还要求宿主已有 Node >=20、production Core venv、第一阶段已生成的 Core-owned private auth；缺少任一项 preflight 失败。真实 query 默认 MGM3782，可由宿主 `MOODLE_VERIFY_QUERY` 配置；仅打印 status/count，不打印课程。
+两脚本均要求 root、审核后的 `SRC_REV` / `SRC_TGZ`、显式 `MOODLE_GATEWAY_BASE_URL=https://learning.monash.edu`。Core 阶段还要求宿主已有 Node >=20、production Core venv、第一阶段已生成的 Core-owned private auth；缺少任一项 preflight 失败。真实 query 默认 MGM3782，可由宿主 `MOODLE_VERIFY_QUERY` 配置；仅打印 status/count，不打印课程。
 
 ## I0/C0 接线需求
 
@@ -134,7 +134,7 @@ assisthub-core 组，不能访问 `/run/assisthub-core/core.sock`；只经签名
 
 ## 未覆盖 / 已知限制
 
-- 没有部署、真实 University 查询、真实 Core MCP tools/list、服务 uid/文件权限或生产 full-sync 验收；上面的现场检查由脚本执行，必须保留真实失败。
+- 没有部署、真实 Monash 查询、真实 Core MCP tools/list、服务 uid/文件权限或生产 full-sync 验收；上面的现场检查由脚本执行，必须保留真实失败。
 - ZIP publisher 不能启用：当前 sender MIME policy 不支持 ZIP；没有真实 Lark 外发或 delivery receipt。PDF/EPUB 的既有 DocumentPublisher 接口仍可用，但本票不更改 ZIP policy。
 - 本地 ZIP 证明实际原始附件字节、hash/size/manifest；不把 incomplete coverage 变 complete。web_snapshot 暂不通过本票原件 adoption 持久化，Node 的本地 G3 package 保留原始网页，Core ZIP 的 derived/bundle 保留解析内容；不宣称重启后可重打所有原始网页。
 - changes 使用现有 G5 receipt-backed source-event checkpoint；失败 surface 不推进。独立外链/文件的全量复核 fetchAsset port 尚未接完，保持显式 coverage gap，不宣称所有 surface 都已覆盖。
@@ -230,7 +230,7 @@ post-switch list failures restore the old release/runtime. No export is invoked.
 Canonical multimodal record_once → Core UsageSink / Core task linkage is not
 implemented. Durable multimodal job/usage state remains local, as in WIRE-MM.
 No capability/v1 change or dependency/lock change is requested. Real provider,
-University login/download, Core UNIX sockets, Lark attachment consumption and external
+Monash login/download, Core UNIX sockets, Lark attachment consumption and external
 ZIP delivery remain unverified; ZIP publisher still reports delivery_unavailable.
 
 
@@ -399,7 +399,7 @@ this ticket. The package-level deployment blocker is cleared; this scope is an
 offline-verified deployment candidate for C0 review. Overall production
 deploy-ready is not established: C0 still needs a frozen integrated RC/archive,
 AUTH-6, host/service-user preflight and real Core socket/tools-list/readback,
-session-stage health and authorized University canary. No commit, push or deploy was
+session-stage health and authorized Monash canary. No commit, push or deploy was
 performed by this worker. Existing multimodal canonical UsageSink/task linkage,
 live provider/attachment consumption and ZIP delivery limitations above remain;
 ZIP still reports delivery_unavailable. Roll back this ticket's scoped diff to

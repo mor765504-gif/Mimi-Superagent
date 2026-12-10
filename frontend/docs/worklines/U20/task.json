@@ -38,32 +38,32 @@
   "existing_gap": "需为具体交付类型绑定目标、动作、版本和权限，缺 readback 应保留 UNKNOWN，不能将已验收直接显示已发布。",
   "backend_evidence": [
     {
-      "repo": "mor765504-gif/Mimi-Superagent",
+      "repo": "mor765504-gif/assisthub",
       "path": "engineering/parallel_control/integration.py",
       "symbol": "Integration.bind_finalizer / finalize_candidate",
       "api": "host P3 finalizer binding；原子 CAS 前置条件",
       "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
-      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/integration.py#L182",
       "branch": "main",
       "note": ""
     },
     {
-      "repo": "mor765504-gif/Mimi-Superagent",
+      "repo": "mor765504-gif/assisthub",
       "path": "engineering/parallel_control/effects.py",
       "symbol": "EffectPort.prepare / execute / reconcile",
       "api": "真实命令执行、权威 readback、SUCCEEDED/UNKNOWN 与 claims",
       "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
-      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/effects.py#L231",
       "branch": "main",
       "note": ""
     },
     {
-      "repo": "mor765504-gif/Mimi-Superagent",
+      "repo": "mor765504-gif/assisthub",
       "path": "engineering/parallel_control/cli.py",
       "symbol": "controlled-run",
       "api": "controlled-run --descriptor <approved-basename>",
       "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
-      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/cli.py#L157",
       "branch": "main",
       "note": ""
     }
@@ -77,7 +77,7 @@
   "lab_adapter_scope": "server/features仅写浏览器到既有/同线新增后端的适配、身份绑定和状态投影；不在lab成为新的领域状态权威。",
   "backend_reuse_rule": "backend_evidence中“不是/不等于”条目是排除误配的邻近证据，不能当成可直接复用实现；生产复用只取其实际存在的子能力。",
   "same_line_backend_work": {
-    "repo": "mor765504-gif/Mimi-Superagent",
+    "repo": "mor765504-gif/assisthub",
     "proposed_paths": [
       "engineering/parallel_control/（具体交付finalizer绑定）"
     ],
@@ -105,22 +105,22 @@
       "scope": "授权产物预览、证据与GitHub状态只读",
       "backend_evidence": [
         {
-          "repo": "mor765504-gif/Mimi-Superagent",
+          "repo": "mor765504-gif/assisthub",
           "path": "engineering/parallel_control/contracts.py",
           "symbol": "EvidenceRecord",
           "api": "candidate/target SHA、producer、environment、command、outcome、output_refs、valid_until",
           "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
-          "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+          "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/contracts.py",
           "branch": "main",
           "note": ""
         },
         {
-          "repo": "mor765504-gif/Mimi-Superagent",
+          "repo": "mor765504-gif/assisthub",
           "path": "engineering/parallel_control/projections.py",
           "symbol": "project_state",
           "api": "completion/evidence/decision_refs/exceptions 投影",
           "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
-          "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+          "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/projections.py",
           "branch": "main",
           "note": ""
         },
@@ -135,22 +135,22 @@
           "note": "刷新只重新读取 GitHub，不合并或部署。"
         },
         {
-          "repo": "mor765504-gif/Mimi-Superagent",
-          "path": "deploy/mimi-monitor/panels/storyboard_monitor.py",
+          "repo": "mor765504-gif/assisthub",
+          "path": "deploy/runcaihub-monitor/panels/storyboard_monitor.py",
           "symbol": "BoardHandler.do_GET",
           "api": "GET /api/index、/api/set/<set>、/img/...",
           "ref": "fc079e2dbefb78e7f093638be7495c8fc40979f2",
-          "url": "https://github.com/mor765504-gif/Mimi-Superagent",
-          "branch": "mimi-monitor-cloud；不在 main",
+          "url": "https://github.com/mor765504-gif/assisthub/blob/fc079e2dbefb78e7f093638be7495c8fc40979f2/deploy/runcaihub-monitor/panels/storyboard_monitor.py",
+          "branch": "runcaihub-monitor-cloud；不在 main",
           "note": "cloud 独立分支现有产物展示；保留镜像同步时间。"
         },
         {
-          "repo": "mor765504-gif/Mimi-Superagent",
+          "repo": "mor765504-gif/assisthub",
           "path": "apps/asset-hub/server.py",
           "symbol": "ClaimStore / AssetHubServer.catalog / AssetHubHandler.dispatch",
           "api": "GET /data/catalog.json 与静态报告；claims API 仅匿名领取",
           "ref": "8cae9c9516c5d9bd8c81646be10bd8bb6cdbf1b2",
-          "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+          "url": "https://github.com/mor765504-gif/assisthub/blob/8cae9c9516c5d9bd8c81646be10bd8bb6cdbf1b2/apps/asset-hub/server.py",
           "branch": "PR 372；open，未合入 main",
           "note": "不是工坊任务执行、验收或交付账本；PR373 后端同 blob。"
         }

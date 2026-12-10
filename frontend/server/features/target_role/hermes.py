@@ -1,6 +1,6 @@
 """Concrete native Hermes HTTP adapter. URLs/headers come exclusively from host."""
 import json
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 import urllib.request
 import urllib.error
 from server.shared.transport import ApiError
@@ -9,6 +9,11 @@ from server.shared.transport import ApiError
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
+
+
+def _validate_header_pair(key, value):
+    if not all(type(v) is str and v and '\r' not in v and '\n' not in v for v in (key, value)):
+        raise ValueError('invalid_native_header')
 
 
 class HermesClient:
@@ -26,8 +31,29 @@ class HermesClient:
         client.opener=self.opener
         return client
 
+    def with_headers(self, extra_headers):
+        merged = dict(self.headers)
+        for key, value in dict(extra_headers or {}).items():
+            _validate_header_pair(key, value)
+            merged[key] = value
+        client = HermesClient(self.base_url, merged, self.timeout)
+        client.opener = self.opener
+        return client
+
     def for_session(self, sid):
         return self
+
+    def get_run(self, run_id):
+        return self.open('GET', '/v1/runs/' + quote(str(run_id), safe=''))
+
+    def stop_run(self, run_id, body=None):
+        return self.open('POST', '/v1/runs/' + quote(str(run_id), safe='') + '/stop', {} if body is None else body)
+
+    def steer_run(self, run_id, body):
+        return self.open('POST', '/v1/runs/' + quote(str(run_id), safe='') + '/steer', body)
+
+    def run_events(self, run_id):
+        return self.open('GET', '/v1/runs/' + quote(str(run_id), safe='') + '/events', stream=True)
 
     def open(self, method, path, body=None, stream=False):
         if not path.startswith('/') or path.startswith('//') or urlsplit(path).netloc:
@@ -45,8 +71,10 @@ class HermesClient:
             response = self.opener.open(request, timeout=self.timeout)
         except urllib.error.HTTPError as error:
             try:
-                payload = json.loads(error.read(65536)); detail=payload.get('error',{})
-                if not isinstance(detail,dict):detail={}
+                payload = json.loads(error.read(65536))
+                detail = payload.get('error', {}) if isinstance(payload, dict) else {}
+                if not isinstance(detail, dict) or not detail:
+                    detail = payload if isinstance(payload, dict) else {}
             except (ValueError,UnicodeError): detail={}
             raise ApiError(error.code if 400 <= error.code < 600 else 502,
                 detail.get('code','HERMES_REJECTED'),detail.get('message','Hermes rejected this request'),{'status':error.code}) from error

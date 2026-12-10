@@ -1,0 +1,2084 @@
+{
+  "schema": "mimi-service-icon-inventory/1",
+  "observed_source": "fb93643c7ca5211942361253b629bb01b1332726",
+  "denominator": 277,
+  "counts": {
+    "pending_icon": 211,
+    "local_brand": 29,
+    "vendor_brand": 15,
+    "local_placeholder": 2,
+    "excluded": 20
+  },
+  "rows": [
+    {
+      "service_id": "alibaba_1688",
+      "name": "1688",
+      "tier": "A",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "asana",
+      "name": "Asana",
+      "tier": "A",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "atlassian_rovo",
+      "name": "Atlassian Rovo",
+      "tier": "A",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "calendly",
+      "name": "Calendly",
+      "tier": "A",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "clickup",
+      "name": "ClickUp",
+      "tier": "A",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "github",
+      "name": "GitHub",
+      "tier": "A",
+      "icon_id": "github",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "gmail",
+      "name": "Gmail",
+      "tier": "A",
+      "icon_id": "gmail",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "calendar",
+      "name": "Google Calendar",
+      "tier": "A",
+      "icon_id": "calendar",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "google_chat",
+      "name": "Google Chat",
+      "tier": "A",
+      "icon_id": "google",
+      "status": "vendor_brand"
+    },
+    {
+      "service_id": "google_docs",
+      "name": "Google Docs",
+      "tier": "A",
+      "icon_id": "google",
+      "status": "vendor_brand"
+    },
+    {
+      "service_id": "google_drive",
+      "name": "Google Drive",
+      "tier": "A",
+      "icon_id": "google",
+      "status": "vendor_brand"
+    },
+    {
+      "service_id": "google_maps",
+      "name": "Google Maps",
+      "tier": "A",
+      "icon_id": "google",
+      "status": "vendor_brand"
+    },
+    {
+      "service_id": "google_people",
+      "name": "Google People API",
+      "tier": "A",
+      "icon_id": "google",
+      "status": "vendor_brand"
+    },
+    {
+      "service_id": "google_sheets",
+      "name": "Google Sheets",
+      "tier": "A",
+      "icon_id": "google",
+      "status": "vendor_brand"
+    },
+    {
+      "service_id": "google_slides",
+      "name": "Google Slides",
+      "tier": "A",
+      "icon_id": "google",
+      "status": "vendor_brand"
+    },
+    {
+      "service_id": "google_tasks",
+      "name": "Google Tasks",
+      "tier": "A",
+      "icon_id": "google",
+      "status": "vendor_brand"
+    },
+    {
+      "service_id": "home_assistant",
+      "name": "Home Assistant",
+      "tier": "A",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "notion",
+      "name": "Notion",
+      "tier": "A",
+      "icon_id": "notion",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "shopify_shop",
+      "name": "Shopify Shop",
+      "tier": "A",
+      "icon_id": "shopify",
+      "status": "vendor_brand"
+    },
+    {
+      "service_id": "todoist",
+      "name": "Todoist",
+      "tier": "A",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "trello",
+      "name": "Trello",
+      "tier": "A",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "wps",
+      "name": "WPS",
+      "tier": "A",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "zoom",
+      "name": "Zoom",
+      "tier": "A",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "qichacha",
+      "name": "企查查",
+      "tier": "A",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "bocha_search",
+      "name": "博查搜索",
+      "tier": "A",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "tongcheng_tmc",
+      "name": "同程商旅",
+      "tier": "A",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "caiyun_weather",
+      "name": "彩云天气",
+      "tier": "A",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "didi",
+      "name": "滴滴",
+      "tier": "A",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "baidu_maps",
+      "name": "百度地图",
+      "tier": "A",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "baidu_netdisk",
+      "name": "百度网盘",
+      "tier": "A",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "zhihu",
+      "name": "知乎",
+      "tier": "A",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "tencent_lexiang",
+      "name": "腾讯乐享",
+      "tier": "A",
+      "icon_id": "tencent",
+      "status": "vendor_brand"
+    },
+    {
+      "service_id": "tencent_meeting",
+      "name": "腾讯会议",
+      "tier": "A",
+      "icon_id": "tencent",
+      "status": "vendor_brand"
+    },
+    {
+      "service_id": "tencent_maps",
+      "name": "腾讯地图",
+      "tier": "A",
+      "icon_id": "tencent",
+      "status": "vendor_brand"
+    },
+    {
+      "service_id": "tencent_docs",
+      "name": "腾讯文档",
+      "tier": "A",
+      "icon_id": "tencent_docs",
+      "status": "local_placeholder"
+    },
+    {
+      "service_id": "yuque",
+      "name": "语雀",
+      "tier": "A",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "tuniu",
+      "name": "途牛",
+      "tier": "A",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "aliyun_pds",
+      "name": "阿里云 PDS",
+      "tier": "A",
+      "icon_id": "alibabacloud",
+      "status": "vendor_brand"
+    },
+    {
+      "service_id": "feishu",
+      "name": "飞书/Lark",
+      "tier": "A",
+      "icon_id": "feishu",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "variflight",
+      "name": "飞常准",
+      "tier": "A",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "amap",
+      "name": "高德地图",
+      "tier": "A",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "mcdonalds_cn",
+      "name": "麦当劳中国",
+      "tier": "A",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "booking_com",
+      "name": "Booking.com",
+      "tier": "B",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "dropbox",
+      "name": "Dropbox",
+      "tier": "B",
+      "icon_id": "dropbox",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "figma",
+      "name": "Figma",
+      "tier": "B",
+      "icon_id": "figma",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "flomo",
+      "name": "flomo",
+      "tier": "B",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "google_classroom",
+      "name": "Google Classroom",
+      "tier": "B",
+      "icon_id": "google",
+      "status": "vendor_brand"
+    },
+    {
+      "service_id": "google_workspace_universal_search",
+      "name": "Google Workspace Universal Search",
+      "tier": "B",
+      "icon_id": "google",
+      "status": "vendor_brand"
+    },
+    {
+      "service_id": "microsoft_work_iq",
+      "name": "Microsoft Work IQ",
+      "tier": "B",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "slack",
+      "name": "Slack",
+      "tier": "B",
+      "icon_id": "slack",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "svc_55eedafc",
+      "name": "中国电信",
+      "tier": "B",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_65b866db",
+      "name": "天猫",
+      "tier": "B",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_daec3e0d",
+      "name": "得到大脑",
+      "tier": "B",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "weibo",
+      "name": "微博",
+      "tier": "B",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "100_fd7ba494",
+      "name": "快递100",
+      "tier": "B",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "douyin",
+      "name": "抖音",
+      "tier": "B",
+      "icon_id": "douyin",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "taobao",
+      "name": "淘宝",
+      "tier": "B",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_2fd6224f",
+      "name": "瑞幸咖啡",
+      "tier": "B",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_c70bc3fd",
+      "name": "生财有术",
+      "tier": "B",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "meituan",
+      "name": "美团",
+      "tier": "B",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_91f79879",
+      "name": "美图秀秀",
+      "tier": "B",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_b0993a34",
+      "name": "腾讯微云",
+      "tier": "B",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_34050284",
+      "name": "转转",
+      "tier": "B",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "dingtalk",
+      "name": "钉钉",
+      "tier": "B",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_cb85313d",
+      "name": "问卷星",
+      "tier": "B",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_1a6a5e81",
+      "name": "问卷网",
+      "tier": "B",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_23517901",
+      "name": "顺丰同城",
+      "tier": "B",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "qq_mail",
+      "name": "QQ邮箱",
+      "tier": "C",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "qq_music",
+      "name": "QQ音乐",
+      "tier": "C",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "v2ex",
+      "name": "V2EX",
+      "tier": "C",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "jd",
+      "name": "京东",
+      "tier": "C",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "wecom",
+      "name": "企业微信",
+      "tier": "C",
+      "icon_id": "wecom",
+      "status": "local_placeholder"
+    },
+    {
+      "service_id": "svc_daec7514",
+      "name": "元典法律",
+      "tier": "C",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_56bacbd3",
+      "name": "公众号助手",
+      "tier": "C",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_99df3be2",
+      "name": "夸克网盘",
+      "tier": "C",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "weread",
+      "name": "微信读书",
+      "tier": "C",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "pinduoduo",
+      "name": "拼多多",
+      "tier": "C",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "ctrip_wendao",
+      "name": "携程问道",
+      "tier": "C",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "netease_cloud_music",
+      "name": "网易云音乐",
+      "tier": "C",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "meituan_travel",
+      "name": "美团旅游",
+      "tier": "C",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "ima_2032b17a",
+      "name": "腾讯 IMA",
+      "tier": "C",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_472cc0ca",
+      "name": "腾讯新闻",
+      "tier": "C",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_1273b19c",
+      "name": "萤石云视频",
+      "tier": "C",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "hd_7284f87a",
+      "name": "萤石云视频HD",
+      "tier": "C",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_adc6642d",
+      "name": "萤石商业智居",
+      "tier": "C",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_99c226e5",
+      "name": "萤石大师",
+      "tier": "C",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_4cf8feac",
+      "name": "萤石工作室",
+      "tier": "C",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_cc3c2d7e",
+      "name": "萤石智家",
+      "tier": "C",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_d96dc2de",
+      "name": "萤石派",
+      "tier": "C",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "fliggy",
+      "name": "飞猪",
+      "tier": "C",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "train_12306",
+      "name": "12306",
+      "tier": "D",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "bilibili",
+      "name": "B站",
+      "tier": "D",
+      "icon_id": "bilibili",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "xiaohongshu",
+      "name": "小红书",
+      "tier": "D",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "kuaishou",
+      "name": "快手",
+      "tier": "D",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "xianyu",
+      "name": "闲鱼",
+      "tier": "D",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "acfun",
+      "name": "AcFun",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "adobe_workfront",
+      "name": "Adobe Workfront",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "alltrails",
+      "name": "AllTrails",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "audible",
+      "name": "Audible",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "aws",
+      "name": "AWS",
+      "tier": "E",
+      "icon_id": "aws",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "azure",
+      "name": "Azure",
+      "tier": "E",
+      "icon_id": "azure",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "boss_476d1bfb",
+      "name": "BOSS直聘",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "box",
+      "name": "Box",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "cal_com",
+      "name": "Cal.com",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "canva",
+      "name": "Canva",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "cloudflare",
+      "name": "Cloudflare",
+      "tier": "E",
+      "icon_id": "cloudflare",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "craft",
+      "name": "Craft",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "docusign",
+      "name": "Docusign",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "elevenlabs",
+      "name": "ElevenLabs",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "evernote",
+      "name": "Evernote",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "expedia",
+      "name": "Expedia",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "firebase",
+      "name": "Firebase",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "fresha",
+      "name": "Fresha",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "gamma",
+      "name": "Gamma",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "gitlab",
+      "name": "GitLab",
+      "tier": "E",
+      "icon_id": "gitlab",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "glovo",
+      "name": "Glovo",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "grafana",
+      "name": "Grafana",
+      "tier": "E",
+      "icon_id": "grafana",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "granola",
+      "name": "Granola",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "hugging_face",
+      "name": "Hugging Face",
+      "tier": "E",
+      "icon_id": "huggingface",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "ifttt",
+      "name": "IFTTT",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "instacart",
+      "name": "Instacart",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "kaggle",
+      "name": "Kaggle",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "kakao_map",
+      "name": "Kakao Map",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "kimi",
+      "name": "Kimi",
+      "tier": "E",
+      "icon_id": "kimi",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "kwai",
+      "name": "Kwai",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "linear",
+      "name": "Linear",
+      "tier": "E",
+      "icon_id": "linear",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "lucid",
+      "name": "Lucid",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "monday_com",
+      "name": "monday.com",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "mongodb",
+      "name": "MongoDB",
+      "tier": "E",
+      "icon_id": "mongodb",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "naver",
+      "name": "NAVER",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "neon",
+      "name": "Neon",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "netlify",
+      "name": "Netlify",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "o_reilly_27ddaf03",
+      "name": "O’Reilly",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "posthog",
+      "name": "PostHog",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "qq_e5035556",
+      "name": "QQ农场",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "qq_6e71d9e4",
+      "name": "QQ同步助手",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "qq_46b2f49d",
+      "name": "QQ浏览器",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "qq_e057d40b",
+      "name": "QQ游戏",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "qq_add41979",
+      "name": "QQ输入法",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "qq_6aa693f3",
+      "name": "QQ阅读",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "qq_hd_10d37640",
+      "name": "QQ音乐HD",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "qq_b58dbc59",
+      "name": "QQ飞车",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "railway",
+      "name": "Railway",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "readwise",
+      "name": "Readwise",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "reddit",
+      "name": "Reddit",
+      "tier": "E",
+      "icon_id": "reddit",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "redis",
+      "name": "Redis",
+      "tier": "E",
+      "icon_id": "redis",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "sentry",
+      "name": "Sentry",
+      "tier": "E",
+      "icon_id": "sentry",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "signnow",
+      "name": "SignNow",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "sketchup",
+      "name": "SketchUp",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "snackvideo",
+      "name": "SnackVideo",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "spotify",
+      "name": "Spotify",
+      "tier": "E",
+      "icon_id": "spotify",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "strava",
+      "name": "Strava",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "stubhub",
+      "name": "StubHub",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "supabase",
+      "name": "Supabase",
+      "tier": "E",
+      "icon_id": "supabase",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "taptap",
+      "name": "TapTap",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "ticketmaster",
+      "name": "Ticketmaster",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "tripadvisor",
+      "name": "Tripadvisor",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "trivago",
+      "name": "Trivago",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "uber",
+      "name": "Uber",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "uber_eats",
+      "name": "Uber Eats",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "uc_4469d602",
+      "name": "UC浏览器",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "udemy_business",
+      "name": "Udemy Business",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "vercel",
+      "name": "Vercel",
+      "tier": "E",
+      "icon_id": "vercel",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "viator",
+      "name": "Viator",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "whimsical",
+      "name": "Whimsical",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "workbuddy",
+      "name": "WorkBuddy",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "wrike",
+      "name": "Wrike",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "x",
+      "name": "X",
+      "tier": "E",
+      "icon_id": "x",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "youtube",
+      "name": "YouTube",
+      "tier": "E",
+      "icon_id": "youtube",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "zapier",
+      "name": "Zapier",
+      "tier": "E",
+      "icon_id": "zapier",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "zomato",
+      "name": "Zomato",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_d420af86",
+      "name": "一甜相机",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_c912e498",
+      "name": "中国移动",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_5c788746",
+      "name": "中国联通",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_61b1de3a",
+      "name": "书旗小说",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_2300febd",
+      "name": "优酷",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_03bc5a1e",
+      "name": "元宝",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "k_4e045789",
+      "name": "全民K歌",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_9cc9b8f5",
+      "name": "千问",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "ai_b591ae51",
+      "name": "千问AI穿戴",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_b9a6f704",
+      "name": "去哪儿",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_37503e09",
+      "name": "口碑",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "ai_0721c1d2",
+      "name": "可灵AI",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_68f32038",
+      "name": "和平精英",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_56b2c4aa",
+      "name": "和平营地",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_1a1c4825",
+      "name": "哈啰",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_941c1236",
+      "name": "唯品会",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_1b07c9ab",
+      "name": "喜番",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_3c728909",
+      "name": "回森",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_339cf7e0",
+      "name": "地下城与勇士：起源",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_c74a70f0",
+      "name": "大众点评",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_c4285f14",
+      "name": "大麦",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_a85bf834",
+      "name": "夸克",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_53d1c8ba",
+      "name": "应用宝",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_987e46fe",
+      "name": "微信小店助手",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_9d6007c5",
+      "name": "微信输入法",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_0b2530a9",
+      "name": "心悦俱乐部",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_ffbda603",
+      "name": "快影",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_5e655e1d",
+      "name": "快手免费小说",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_8d921e8f",
+      "name": "快手极速版",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_a7149d79",
+      "name": "快手直播伴侣",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_43777f11",
+      "name": "快手轻量版",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_11c0462a",
+      "name": "快看点",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_904659ee",
+      "name": "懒人听书",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_15f17d00",
+      "name": "懒人听书大字版",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_9cb81e5d",
+      "name": "掌上英雄联盟",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_278f2d45",
+      "name": "搜狗浏览器极速版",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_6053c9fa",
+      "name": "搜狗输入法",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "ctrip",
+      "name": "携程",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_0a8b14da",
+      "name": "欢乐斗地主",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_4b527522",
+      "name": "滴滴企业版",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_6877cac0",
+      "name": "火影忍者",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_8c17c151",
+      "name": "点淘",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_e6509ae9",
+      "name": "猫眼",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_eafd1e76",
+      "name": "王者荣耀",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_5b69d89a",
+      "name": "王者荣耀世界",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_73a66bac",
+      "name": "王者营地",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_bb8b6aee",
+      "name": "盒马",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_8f6a583b",
+      "name": "穿越火线-枪战王者",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_ba1a06d7",
+      "name": "米家",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_3927d530",
+      "name": "美团众包",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_94348223",
+      "name": "美团优选",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_58c2261e",
+      "name": "美团外卖",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_972ec9fa",
+      "name": "美团打车",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_3ffb6825",
+      "name": "美团接单宝",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_d338812b",
+      "name": "美团民宿",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_c4dc7301",
+      "name": "美团直播助手",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_d632d589",
+      "name": "美团骑手",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_4cfdbd39",
+      "name": "脉脉",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_ebe0b4e8",
+      "name": "腾讯云音视频",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_1b4a2654",
+      "name": "腾讯体育",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_7dc79c0b",
+      "name": "腾讯先锋",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_d4995ac2",
+      "name": "腾讯动漫",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_0d149a54",
+      "name": "腾讯医典",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_859c10c3",
+      "name": "腾讯微视",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_a3f9e0a7",
+      "name": "腾讯手机管家",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_9b028286",
+      "name": "腾讯手游加速器",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_9f442b61",
+      "name": "腾讯搜活帮",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_02014184",
+      "name": "腾讯日历",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_aca7003b",
+      "name": "腾讯相册管家",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_1f61a4f2",
+      "name": "腾讯翻译君",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_25d3b67c",
+      "name": "腾讯视频",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_63da26f7",
+      "name": "航旅纵横",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_469e8ec0",
+      "name": "英雄联盟手游",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_69bc99ad",
+      "name": "菜鸟",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_a2325abb",
+      "name": "虎牙直播",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_9464910a",
+      "name": "起点读书",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_e7a7861a",
+      "name": "超级课程表",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_a336b0cf",
+      "name": "逆战：未来",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_8944a082",
+      "name": "酷我音乐",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_90b2bc03",
+      "name": "酷狗概念版",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_9b649bd0",
+      "name": "酷狗直播",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_d49323ea",
+      "name": "酷狗铃声",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_445c5756",
+      "name": "酷狗音乐",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "svc_ec2361d2",
+      "name": "钓鱼人",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "aliyun",
+      "name": "阿里云",
+      "tier": "E",
+      "icon_id": "alibabacloud",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "eleme",
+      "name": "饿了么",
+      "tier": "E",
+      "icon_id": null,
+      "status": "pending_icon"
+    },
+    {
+      "service_id": "deepseek",
+      "name": "DeepSeek",
+      "tier": "EXCLUDED",
+      "icon_id": null,
+      "status": "excluded"
+    },
+    {
+      "service_id": "dsh_shopping_reference",
+      "name": "DSH 三平台购物适配器",
+      "tier": "EXCLUDED",
+      "icon_id": null,
+      "status": "excluded"
+    },
+    {
+      "service_id": "qq",
+      "name": "QQ",
+      "tier": "EXCLUDED",
+      "icon_id": null,
+      "status": "excluded"
+    },
+    {
+      "service_id": "qzone",
+      "name": "QQ空间",
+      "tier": "EXCLUDED",
+      "icon_id": null,
+      "status": "excluded"
+    },
+    {
+      "service_id": "icbc",
+      "name": "中国工商银行",
+      "tier": "EXCLUDED",
+      "icon_id": null,
+      "status": "excluded"
+    },
+    {
+      "service_id": "icbc_hq",
+      "name": "中国工商银行总行",
+      "tier": "EXCLUDED",
+      "icon_id": null,
+      "status": "excluded"
+    },
+    {
+      "service_id": "icbc_sz_life",
+      "name": "工行深圳分行（融e生活）",
+      "tier": "EXCLUDED",
+      "icon_id": null,
+      "status": "excluded"
+    },
+    {
+      "service_id": "icbc_asia",
+      "name": "工银亚洲",
+      "tier": "EXCLUDED",
+      "icon_id": null,
+      "status": "excluded"
+    },
+    {
+      "service_id": "wechat",
+      "name": "微信",
+      "tier": "EXCLUDED",
+      "icon_id": null,
+      "status": "excluded"
+    },
+    {
+      "service_id": "cmb",
+      "name": "招商银行",
+      "tier": "EXCLUDED",
+      "icon_id": null,
+      "status": "excluded"
+    },
+    {
+      "service_id": "zhinanzhen_stock",
+      "name": "指南针股票",
+      "tier": "EXCLUDED",
+      "icon_id": null,
+      "status": "excluded"
+    },
+    {
+      "service_id": "cmb_life",
+      "name": "掌上生活",
+      "tier": "EXCLUDED",
+      "icon_id": null,
+      "status": "excluded"
+    },
+    {
+      "service_id": "tantan",
+      "name": "探探",
+      "tier": "EXCLUDED",
+      "icon_id": null,
+      "status": "excluded"
+    },
+    {
+      "service_id": "alipay_personal_finance",
+      "name": "支付宝",
+      "tier": "EXCLUDED",
+      "icon_id": null,
+      "status": "excluded"
+    },
+    {
+      "service_id": "xiaoyuan_anxinfu",
+      "name": "校园安心付",
+      "tier": "EXCLUDED",
+      "icon_id": null,
+      "status": "excluded"
+    },
+    {
+      "service_id": "tencent_licaotong",
+      "name": "腾讯理财通",
+      "tier": "EXCLUDED",
+      "icon_id": null,
+      "status": "excluded"
+    },
+    {
+      "service_id": "tencent_zixuangu",
+      "name": "腾讯自选股",
+      "tier": "EXCLUDED",
+      "icon_id": null,
+      "status": "excluded"
+    },
+    {
+      "service_id": "cqrcb",
+      "name": "重庆农商行",
+      "tier": "EXCLUDED",
+      "icon_id": null,
+      "status": "excluded"
+    },
+    {
+      "service_id": "momo",
+      "name": "陌陌",
+      "tier": "EXCLUDED",
+      "icon_id": null,
+      "status": "excluded"
+    },
+    {
+      "service_id": "xueqiu",
+      "name": "雪球",
+      "tier": "EXCLUDED",
+      "icon_id": null,
+      "status": "excluded"
+    }
+  ],
+  "focus_entries": [
+    {
+      "service_id": "apple_maps",
+      "name": "Apple Maps",
+      "icon_id": "globe",
+      "status": "service_fallback",
+      "reason": "no_verified_local_brand_asset",
+      "record_origin": "v18_incremental_20261203"
+    },
+    {
+      "service_id": "weatherkit",
+      "name": "WeatherKit",
+      "icon_id": "service_fallback",
+      "status": "service_fallback",
+      "reason": "no_verified_local_brand_asset",
+      "record_origin": "v18_incremental_20261203"
+    },
+    {
+      "service_id": "visa",
+      "name": "Visa",
+      "icon_id": "visa",
+      "status": "local_brand",
+      "record_origin": "v18_incremental_20261203"
+    },
+    {
+      "service_id": "mastercard",
+      "name": "Mastercard",
+      "icon_id": "mastercard",
+      "status": "local_brand",
+      "record_origin": "v18_incremental_20261203"
+    },
+    {
+      "service_id": "tencent_cloud",
+      "name": "Tencent Cloud",
+      "icon_id": "tencent_cloud",
+      "status": "local_brand",
+      "record_origin": "v18_incremental_20261203"
+    },
+    {
+      "service_id": "foodpanda",
+      "name": "foodpanda",
+      "icon_id": "service_fallback",
+      "status": "service_fallback",
+      "reason": "no_verified_local_brand_asset",
+      "record_origin": "v18_incremental_20261203"
+    },
+    {
+      "service_id": "grabfood",
+      "name": "GrabFood",
+      "icon_id": "service_fallback",
+      "status": "service_fallback",
+      "reason": "no_verified_local_brand_asset",
+      "record_origin": "v18_incremental_20261203"
+    },
+    {
+      "service_id": "taobao_shangou",
+      "name": "淘宝闪购",
+      "icon_id": "service_fallback",
+      "status": "service_fallback",
+      "reason": "no_verified_local_brand_asset",
+      "record_origin": "v18_incremental_20261203"
+    },
+    {
+      "service_id": "jd_waimai",
+      "name": "京东外卖",
+      "icon_id": "service_fallback",
+      "status": "service_fallback",
+      "reason": "no_verified_local_brand_asset",
+      "record_origin": "v18_incremental_20261203"
+    }
+  ],
+  "payment_icon_entries": [
+    {
+      "service_id": "unionpay",
+      "name": "UnionPay",
+      "icon_id": "unionpay",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "visa_intelligent_commerce",
+      "name": "Visa Intelligent Commerce",
+      "icon_id": "visa",
+      "status": "vendor_brand"
+    },
+    {
+      "service_id": "mastercard_agent_pay",
+      "name": "Mastercard Agent Pay",
+      "icon_id": "mastercard",
+      "status": "vendor_brand"
+    },
+    {
+      "service_id": "alipay",
+      "name": "Alipay",
+      "icon_id": "creditcard",
+      "status": "service_fallback",
+      "reason": "no_verified_local_brand_asset"
+    },
+    {
+      "service_id": "wechat_pay",
+      "name": "WeChat Pay",
+      "icon_id": "creditcard",
+      "status": "service_fallback",
+      "reason": "no_verified_local_brand_asset"
+    },
+    {
+      "service_id": "apple_pay",
+      "name": "Apple Pay",
+      "icon_id": "creditcard",
+      "status": "service_fallback",
+      "reason": "no_verified_local_brand_asset"
+    },
+    {
+      "service_id": "paypal",
+      "name": "PayPal",
+      "icon_id": "paypal",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "stripe",
+      "name": "Stripe",
+      "icon_id": "stripe",
+      "status": "local_brand"
+    },
+    {
+      "service_id": "shopify",
+      "name": "Shopify",
+      "icon_id": "shopify",
+      "status": "local_brand"
+    }
+  ],
+  "scope": "The denominator and counts cover the original rows. Focus and payment icon entries supplement the baseline. Static identity mapping only. Not verified MCP availability, true UI rendering, or exhaustive actual domain/favicon coverage. Pending assets remain visible; no fake brand."
+}

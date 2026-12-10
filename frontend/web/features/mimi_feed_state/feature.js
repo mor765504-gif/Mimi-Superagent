@@ -134,6 +134,7 @@ function paint(ctx) {
   const ids = idsNow(ctx), known = ids.every(id => s.states.has(id));
   const text = s.error ? t('failed')+errorText(s.error) : (!known ? t('waiting') : `${t('count')}${ids.filter(id => !s.states.get(id).read_at).length}${t('unread')}`);
   if (note.textContent !== text) note.textContent = text;
+  s.region.hidden = !s.error && ids.length === 0 && !sub;
   for (const button of body.querySelectorAll('[data-act="rate"]')) {
     const rating = s.states.get(button.dataset.id)?.rating;
     const pressed = String(rating === button.dataset.v);

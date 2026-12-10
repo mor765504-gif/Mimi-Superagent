@@ -31,10 +31,10 @@
 | 来源 | 固定 SHA 源文件 | 读取符号与实际用途 |
 |---|---|---|
 | UI | [docs/ui/workshop-panel.html](https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html) | `TASKS / RUNS / taskHTML / chainHTML / advance / logTo / task=accept` |
-| Core | [engineering/parallel_control/integration.py](https://github.com/mor765504-gif/Mimi-Superagent) | `Integration.prepare_candidate / verify_candidate；EvidenceRecord.candidate_sha 来自 combined_sha` |
-| Core | [engineering/parallel_control/store.py](https://github.com/mor765504-gif/Mimi-Superagent) | `Store._acceptance / _apply；RecordEvidence 与 INTEGRATION_READY→ACCEPTED` |
-| Core | [engineering/parallel_control/contracts.py](https://github.com/mor765504-gif/Mimi-Superagent) | `EvidenceRecord / CandidateRun；候选、环境、命令、摘要与有效期字段` |
-| Core | [engineering/parallel_control/runners.py](https://github.com/mor765504-gif/Mimi-Superagent) | `codex_binding；只读 acceptance runner 配置` |
+| Core | [engineering/parallel_control/integration.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/integration.py) | `Integration.prepare_candidate / verify_candidate；EvidenceRecord.candidate_sha 来自 combined_sha` |
+| Core | [engineering/parallel_control/store.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/store.py) | `Store._acceptance / _apply；RecordEvidence 与 INTEGRATION_READY→ACCEPTED` |
+| Core | [engineering/parallel_control/contracts.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/contracts.py) | `EvidenceRecord / CandidateRun；候选、环境、命令、摘要与有效期字段` |
+| Core | [engineering/parallel_control/runners.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/runners.py) | `codex_binding；只读 acceptance runner 配置` |
 
 ## 4. 允许写集与共享唯一所有者
 

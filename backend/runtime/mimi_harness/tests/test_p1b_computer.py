@@ -1,14 +1,22 @@
 """P1-B Computer Use, 3-Tier On-Demand Web Runtime, noVNC Takeover Lock, and Profile Importer Tests."""
 from __future__ import annotations
 
+import base64
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 from pathlib import Path
 import secrets
+import struct
+import sys
 import tempfile
+import threading
 import unittest
+import zlib
 
 from runtime.mimi_harness.computer.cua_desktop import (
+    CuaBrowserRuntimeBridge,
     CuaDesktopAdapter,
+    HttpCuaDriverRpc,
     UserTakeoverActiveError,
     VncTakeoverSession,
     render_linux_desktop_dockerfile,
@@ -153,6 +161,138 @@ class TestP1BComputerUse(unittest.TestCase):
         storage_state = json.loads((self.root / "vm-browser-profile" / "storage_state.json").read_text())
         self.assertEqual(len(storage_state["cookies"]), 1)
         self.assertEqual(storage_state["cookies"][0]["value"], "gh-token-123")
+
+    def test_http_cua_rpc_loopback_guard_and_browser_runtime_pointer_contract(self) -> None:
+        # Reject non-loopback plain HTTP URLs so RPC tokens cannot leak unencrypted.
+        with self.assertRaises(ValueError):
+            HttpCuaDriverRpc("http://198.51.100.10:18790", bearer_token="tok")
+
+        def _make_png(width: int = 8, height: int = 6) -> bytes:
+            raw_scanlines = b"".join(b"\x00" + (b"\x10\x20\x30" * width) for _ in range(height))
+            def chunk(kind: bytes, data: bytes) -> bytes:
+                return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+            ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+            return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw_scanlines)) + chunk(b"IEND", b"")
+
+        png_b64 = base64.b64encode(_make_png(8, 6)).decode("ascii")
+        seen_rpc: list[tuple[str, dict]] = []
+
+        class _MockVmHandler(BaseHTTPRequestHandler):
+            def log_message(self, fmt: str, *args) -> None:
+                return
+
+            def do_GET(self) -> None:
+                if self.path != "/health":
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                raw = json.dumps({"ok": True, "display": ":1", "vnc_live": True}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_POST(self) -> None:
+                if self.headers.get("Authorization") != "Bearer vm-test-token":
+                    self.send_response(401)
+                    self.end_headers()
+                    return
+                ln = int(self.headers.get("Content-Length") or "0")
+                req = json.loads(self.rfile.read(ln).decode("utf-8"))
+                seen_rpc.append((req["method"], req.get("params") or {}))
+                if req["method"] == "screenshot":
+                    data = {"mime": "image/png", "width": 8, "height": 6, "data_base64": png_b64}
+                else:
+                    data = {"ok": True, "method": req["method"]}
+                raw = json.dumps({"ok": True, "data": data}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+        srv = HTTPServer(("127.0.0.1", 0), _MockVmHandler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            rpc = HttpCuaDriverRpc(f"http://127.0.0.1:{srv.server_port}", bearer_token="vm-test-token")
+            self.assertEqual(rpc.health()["display"], ":1")
+
+            desktop = CuaDesktopAdapter(
+                vnc_session=VncTakeoverSession(display=":1", vnc_port=5901, novnc_port=6080, session_id="s-vm"),
+                driver_rpc=rpc,
+            )
+            bridge = CuaBrowserRuntimeBridge(cua_desktop=desktop, default_viewport=(8, 6))
+
+            repo_root = Path(__file__).resolve().parents[3]
+            frontend_dir = str(repo_root / "frontend")
+            if frontend_dir not in sys.path:
+                sys.path.insert(0, frontend_dir)
+            from server.features.browser_runtime.feature import (
+                frame as valid_browser_frame,
+                state as valid_browser_state,
+                valid_pointer,
+                valid_pointer_batch,
+            )
+
+            auth = {"authenticated": True, "principal": "owner", "profile": "default"}
+            st = bridge.call("open", {"session_id": "s-vm"}, auth)
+            self.assertTrue(valid_browser_state(st))
+            handle = st["handle"]
+
+            desktop.move(3, 4)
+            desktop.click(5, 2)
+
+            fr = bridge.call("frame", {"handle": handle, "generation": st["generation"]}, auth)
+            self.assertTrue(valid_browser_frame(fr))
+            self.assertEqual(fr["frame"]["width"], 8)
+
+            ptr = bridge.pointer_state({"handle": handle, "generation": st["generation"]}, auth)
+            self.assertTrue(valid_pointer(ptr))
+            self.assertEqual(ptr["owner"], "agent")
+            self.assertTrue(ptr["guest_cursor_suppressed"])
+
+            batch = bridge.get_pointer_events(handle=handle, generation=st["generation"], since_seq=0, identity=auth)
+            self.assertTrue(valid_pointer_batch(batch, handle=handle, generation=st["generation"], since_seq=0))
+            self.assertEqual([ev["source_kind"] for ev in batch["events"]], ["observed_execution", "observed_execution"])
+            self.assertEqual((batch["pointer"]["x"], batch["pointer"]["y"], batch["pointer"]["state"]), (5.0, 2.0, "click"))
+
+            taken = bridge.call("takeover", {"handle": handle, "generation": st["generation"]}, auth)
+            self.assertEqual(taken["generation"], st["generation"] + 1)
+            self.assertEqual(taken["control"], "self")
+            with self.assertRaises(UserTakeoverActiveError):
+                desktop.click(1, 1)
+            ptr_taken = bridge.pointer_state({"handle": handle, "generation": taken["generation"]}, auth)
+            self.assertTrue(valid_pointer(ptr_taken))
+            self.assertEqual(ptr_taken["owner"], "human")
+            self.assertFalse(ptr_taken["guest_cursor_suppressed"])
+
+            released = bridge.call("release", {"handle": handle, "generation": taken["generation"]}, auth)
+            self.assertEqual(released["generation"], taken["generation"] + 1)
+            self.assertEqual(released["control"], "agent")
+
+            # ProfileImporter remote sync hook reports remote_synced=True
+            remote_synced_payloads: list[dict] = []
+            imp = ProfileImporter(
+                self.root / "vm-remote-sync",
+                remote_sync_fn=lambda p: (remote_synced_payloads.append(p), {"ok": True})[1],
+            )
+            bundle = BrowserStateBundle(
+                source_browser="chrome",
+                profile_name="Default",
+                allowed_domains=("example.com",),
+                cookies=({"name": "mimi", "value": "v1", "domain": ".example.com", "path": "/"},),
+            )
+            env_key = secrets.token_bytes(32)
+            env = imp.encrypt_bundle(bundle, env_key)
+            meta = imp.import_into_vm_context(env, env_key)
+            self.assertTrue(meta["remote_synced"])
+            self.assertEqual(len(remote_synced_payloads), 1)
+            self.assertTrue(any(m == "mouse_click" for m, _ in seen_rpc))
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
 
 if __name__ == "__main__":

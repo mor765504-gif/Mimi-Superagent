@@ -1,8 +1,8 @@
 [
   {
     "profile": {
-      "source_id": "University_my_public_scope_pending",
-      "authority": "University",
+      "source_id": "monash_my_public_scope_pending",
+      "authority": "Monash",
       "jurisdiction": "MY",
       "campus": "Malaysia",
       "topic": null,
@@ -15,7 +15,7 @@
     },
     "scope": {
       "region": null,
-      "institution": "University",
+      "institution": "Monash",
       "campus": "Malaysia",
       "course": null,
       "academic_year": null,

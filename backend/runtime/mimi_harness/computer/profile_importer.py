@@ -20,7 +20,7 @@ import os
 from pathlib import Path
 import secrets
 import time
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any, Callable, Mapping, Optional, Sequence
 from urllib.parse import urlsplit
 
 
@@ -79,9 +79,15 @@ class ProfileImporter:
         "device-bound or hardware-attested sessions may still require re-authentication in the VM."
     )
 
-    def __init__(self, vm_profile_dir: str | Path) -> None:
+    def __init__(
+        self,
+        vm_profile_dir: str | Path,
+        *,
+        remote_sync_fn: Optional[Callable[[dict[str, Any]], dict[str, Any]]] = None,
+    ) -> None:
         self.vm_profile_dir = Path(vm_profile_dir).expanduser().resolve()
         self.vm_profile_dir.mkdir(parents=True, exist_ok=True)
+        self._remote_sync_fn = remote_sync_fn
         self._state_marker = self.vm_profile_dir / "mimi_profile_import_meta.json"
         self._storage_state_path = self.vm_profile_dir / "storage_state.json"
         self._indexeddb_path = self.vm_profile_dir / "indexeddb_snapshot.json"
@@ -196,6 +202,14 @@ class ProfileImporter:
         if bundle.indexed_db:
             self._write_private_json(self._indexeddb_path, dict(bundle.indexed_db))
 
+        remote_synced = False
+        if self._remote_sync_fn is not None:
+            sync_res = self._remote_sync_fn({
+                "storage_state": playwright_storage_state,
+                "indexed_db": dict(bundle.indexed_db),
+            })
+            remote_synced = bool((sync_res or {}).get("ok", True))
+
         meta = {
             "imported_at": time.time(),
             "source_browser": bundle.source_browser,
@@ -205,6 +219,7 @@ class ProfileImporter:
             "local_storage_origins": len(origins),
             "indexed_db_origins": len(bundle.indexed_db),
             "continuous_sync": False,
+            "remote_synced": remote_synced,
             "notice": self.DEVICE_BOUND_NOTICE,
         }
         self._write_private_json(self._state_marker, meta)

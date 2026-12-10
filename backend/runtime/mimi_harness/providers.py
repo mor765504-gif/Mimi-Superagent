@@ -286,6 +286,8 @@ def build_wire_request(
             "messages": chat_msgs,
             "stream": stream,
         }
+        if stream and proto != "ollama_native":
+            body["stream_options"] = {"include_usage": True}
         if tools:
             body["tools"] = [
                 {
@@ -433,6 +435,8 @@ class UnifiedProviderClient:
 
         completed = False
         tool_buffers: dict[int, dict[str, Any]] = {}
+        anthropic_usage: dict[str, Any] = {}
+        usage_emitted = False
         try:
             with httpx.Client(timeout=self.timeout_seconds) as client:
                 with client.stream("POST", url, headers=headers, json=body) as resp:
@@ -475,6 +479,10 @@ class UnifiedProviderClient:
                                     },
                                 )
                         elif ev_type in ("response.failed", "error"):
+                            err_usage = (ev.get("response") or {}).get("usage") if isinstance(ev.get("response"), dict) else ev.get("usage")
+                            if isinstance(err_usage, dict) and err_usage and not usage_emitted:
+                                usage_emitted = True
+                                yield ProviderChunk(kind="usage", usage=err_usage)
                             err_obj = (ev.get("response") or {}).get("error") if isinstance(ev.get("response"), dict) else ev.get("error")
                             err_msg = (
                                 err_obj.get("message")
@@ -483,12 +491,24 @@ class UnifiedProviderClient:
                             )
                             yield ProviderChunk(kind="error", error=str(err_msg))
                             return
-                        elif ev_type in ("response.completed", "response.done"):
-                            completed = True
+                        elif ev_type in ("response.completed", "response.done", "response.incomplete"):
+                            if ev_type != "response.incomplete":
+                                completed = True
                             usage = (ev.get("response") or {}).get("usage") if isinstance(ev.get("response"), dict) else None
                             if usage:
+                                usage_emitted = True
                                 yield ProviderChunk(kind="usage", usage=usage)
-                        # OpenAI Chat Completions SSE
+                        # OpenAI Chat Completions SSE (also capture final usage-only chunk where choices=[])
+                        elif isinstance(ev.get("usage"), dict) and ("choices" in ev or "object" in ev or "model" in ev) and ev_type not in ("message_delta", "message_start"):
+                            if "choices" in ev and isinstance(ev["choices"], list) and ev["choices"]:
+                                choice = ev["choices"][0]
+                                delta = choice.get("delta") or {}
+                                if isinstance(delta.get("content"), str) and delta["content"]:
+                                    yield ProviderChunk(kind="text_delta", text=delta["content"])
+                                if choice.get("finish_reason"):
+                                    completed = True
+                            usage_emitted = True
+                            yield ProviderChunk(kind="usage", usage=ev["usage"])
                         elif "choices" in ev and isinstance(ev["choices"], list) and ev["choices"]:
                             choice = ev["choices"][0]
                             delta = choice.get("delta") or {}
@@ -507,12 +527,23 @@ class UnifiedProviderClient:
                             if choice.get("finish_reason"):
                                 completed = True
                         # Anthropic SSE
+                        elif ev_type == "message_start":
+                            msg_usage = (ev.get("message") or {}).get("usage")
+                            if isinstance(msg_usage, dict):
+                                anthropic_usage.update(msg_usage)
                         elif ev_type == "content_block_delta":
                             delta = ev.get("delta") or {}
                             if delta.get("type") == "text_delta" and isinstance(delta.get("text"), str):
                                 yield ProviderChunk(kind="text_delta", text=delta["text"])
+                        elif ev_type == "message_delta":
+                            d_usage = ev.get("usage")
+                            if isinstance(d_usage, dict):
+                                anthropic_usage.update(d_usage)
                         elif ev_type == "message_stop":
                             completed = True
+                            if anthropic_usage and not usage_emitted:
+                                usage_emitted = True
+                                yield ProviderChunk(kind="usage", usage=dict(anthropic_usage))
                         # Gemini SSE
                         elif "candidates" in ev and isinstance(ev["candidates"], list) and ev["candidates"]:
                             cand = ev["candidates"][0]
@@ -522,9 +553,22 @@ class UnifiedProviderClient:
                                     yield ProviderChunk(kind="text_delta", text=part["text"])
                             if cand.get("finishReason"):
                                 completed = True
+                            if isinstance(ev.get("usageMetadata"), dict):
+                                usage_emitted = True
+                                yield ProviderChunk(kind="usage", usage=ev["usageMetadata"])
+                        elif isinstance(ev.get("usageMetadata"), dict):
+                            usage_emitted = True
+                            yield ProviderChunk(kind="usage", usage=ev["usageMetadata"])
         except Exception as exc:
+            if anthropic_usage and not usage_emitted:
+                usage_emitted = True
+                yield ProviderChunk(kind="usage", usage=dict(anthropic_usage))
             yield ProviderChunk(kind="interrupted", error=f"{type(exc).__name__}: {exc}")
             return
+
+        if anthropic_usage and not usage_emitted:
+            usage_emitted = True
+            yield ProviderChunk(kind="usage", usage=dict(anthropic_usage))
 
         for idx in sorted(tool_buffers.keys()):
             tb = tool_buffers[idx]

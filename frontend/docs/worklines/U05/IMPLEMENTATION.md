@@ -32,11 +32,11 @@
 | 来源文件（固定 SHA） | 符号与复用范围 | 来源限制 |
 |---|---|---|
 | [docs/ui/workshop-panel.html](https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html) | `settingsPanel / renderPanel / send / memory / add-mem / del-mem`；保留现有布局、样式、丸子与交互入口；样例对象不是领域状态权威。 | UI 固定源 |
-| [core/assisthub_core/context.py](https://github.com/mor765504-gif/Mimi-Superagent) | `get_context / get_memory_snapshot / upsert_context / withdraw_context`；真正定义记忆快照、active facts/tombstones 与 scope_revision；持久事实命令 | main |
-| [core/assisthub_core/memory_service.py](https://github.com/mor765504-gif/Mimi-Superagent) | `MemoryService.call / call_bound / bound_port`；可信 selector/owner/scope 分派；调用 context.get_memory_snapshot 并验证权限、revision 与 authority | main |
-| [deploy/hermes/plugins/mimi_memory/provider.py](https://github.com/mor765504-gif/Mimi-Superagent) | `MimiMemoryProvider.handle_tool_call / system_prompt_block`；mimi_memory_recall/remember/forget 工具分派与 prompt 消费；PR368 候选补下一轮刷新 | main |
-| [deploy/hermes/plugins/mimi_memory/provider.py](https://github.com/mor765504-gif/Mimi-Superagent) | `MimiMemoryProvider.handle_tool_call / system_prompt_block`；mimi_memory_recall/remember/forget 工具分派与 prompt 消费；PR368 候选补下一轮刷新 | PR 368；open，未合入 main |
-| [core/assisthub_core/context.py](https://github.com/mor765504-gif/Mimi-Superagent) | `get_context / get_memory_snapshot / upsert_context / withdraw_context`；真正定义记忆快照、active facts/tombstones 与 scope_revision；持久事实命令 | 2026-10-25 缓存：PR361 open；PR368 基于此 head |
+| [core/assisthub_core/context.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/context.py) | `get_context / get_memory_snapshot / upsert_context / withdraw_context`；真正定义记忆快照、active facts/tombstones 与 scope_revision；持久事实命令 | main |
+| [core/assisthub_core/memory_service.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/memory_service.py) | `MemoryService.call / call_bound / bound_port`；可信 selector/owner/scope 分派；调用 context.get_memory_snapshot 并验证权限、revision 与 authority | main |
+| [deploy/hermes/plugins/mimi_memory/provider.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/deploy/hermes/plugins/mimi_memory/provider.py) | `MimiMemoryProvider.handle_tool_call / system_prompt_block`；mimi_memory_recall/remember/forget 工具分派与 prompt 消费；PR368 候选补下一轮刷新 | main |
+| [deploy/hermes/plugins/mimi_memory/provider.py](https://github.com/mor765504-gif/assisthub/blob/7d00409af372d72d84f847e8b65a3c150202171c/deploy/hermes/plugins/mimi_memory/provider.py) | `MimiMemoryProvider.handle_tool_call / system_prompt_block`；mimi_memory_recall/remember/forget 工具分派与 prompt 消费；PR368 候选补下一轮刷新 | PR 368；open，未合入 main |
+| [core/assisthub_core/context.py](https://github.com/mor765504-gif/assisthub/blob/458faa35c6a2a28f3351794e717675ae30cbc40b/core/assisthub_core/context.py) | `get_context / get_memory_snapshot / upsert_context / withdraw_context`；真正定义记忆快照、active facts/tombstones 与 scope_revision；持久事实命令 | 2026-10-25 缓存：PR361 open；PR368 基于此 head |
 
 ## 4. 写集与唯一所有者
 

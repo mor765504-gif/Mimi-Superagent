@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mimi</string>
+    <string name="phone_agent_activity_label">Mimi Device Bridge</string>
+    <string name="accessibility_service_label">Mimi Device Execution Bridge</string>
+    <string name="accessibility_service_description">Allows explicitly paired Mimi tasks to observe and act only inside user-allowlisted apps. Protected screens, QQ, and WeChat private chats are always blocked.</string>
+    <string name="payment_return_pending">Handoff returned. Waiting for merchant verification.</string>
+    <string name="vault_approval_title">Approve Mimi vault access</string>
+</resources>

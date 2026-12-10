@@ -40,42 +40,42 @@
   "existing_gap": "今天面板需按真实业务字段重算摘要，样例 8 点与周末规则不能覆盖真实配置，PR374 退休源修复仍未合入。",
   "backend_evidence": [
     {
-      "repo": "mor765504-gif/Mimi-Superagent",
+      "repo": "mor765504-gif/assisthub",
       "path": "core/assisthub_core/tools/brief.py",
       "symbol": "tasks_section / waiting_section / schedule_section",
       "api": "get_brief 聚合：schedule、tasks、waiting、actions、system、ai_cost、revision、notification",
       "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
-      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/tools/brief.py",
       "branch": "main",
       "note": ""
     },
     {
-      "repo": "mor765504-gif/Mimi-Superagent",
+      "repo": "mor765504-gif/assisthub",
       "path": "core/assisthub_core/tools/registry.py",
       "symbol": "get_brief / _dispatch_get_brief",
       "api": "Core 工具 get_brief",
       "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
-      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/tools/registry.py",
       "branch": "main",
       "note": ""
     },
     {
-      "repo": "mor765504-gif/Mimi-Superagent",
+      "repo": "mor765504-gif/assisthub",
       "path": "deploy/hermes/cron/morning-brief.md",
       "symbol": "morning brief instructions",
       "api": "现有早报 cron prompt；main 指定 07:45",
       "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
-      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/deploy/hermes/cron/morning-brief.md",
       "branch": "main",
       "note": ""
     },
     {
-      "repo": "mor765504-gif/Mimi-Superagent",
+      "repo": "mor765504-gif/assisthub",
       "path": "deploy/hermes/cron/morning-brief.md",
       "symbol": "morning brief instructions",
       "api": "删除退休源读取的 prompt 修复",
       "ref": "b3cf0b6f4968a3965933b536a1b36d4b7fe37c36",
-      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/b3cf0b6f4968a3965933b536a1b36d4b7fe37c36/deploy/hermes/cron/morning-brief.md",
       "branch": "PR 374；open，未合入 main",
       "note": ""
     }
@@ -93,7 +93,7 @@
   "lab_adapter_scope": "server/features仅写浏览器到既有/同线新增后端的适配、身份绑定和状态投影；不在lab成为新的领域状态权威。",
   "backend_reuse_rule": "backend_evidence中“不是/不等于”条目是排除误配的邻近证据，不能当成可直接复用实现；生产复用只取其实际存在的子能力。",
   "same_line_backend_work": {
-    "repo": "mor765504-gif/Mimi-Superagent",
+    "repo": "mor765504-gif/assisthub",
     "proposed_paths": [
       "core/assisthub_core/tools/brief.py",
       "deploy/hermes/cron/morning-brief.md"
@@ -122,42 +122,42 @@
       "scope": "固定钟点日程/日期分钟计划分开；日历投影冲突",
       "backend_evidence": [
         {
-          "repo": "mor765504-gif/Mimi-Superagent",
+          "repo": "mor765504-gif/assisthub",
           "path": "core/assisthub_core/events.py",
           "symbol": "record_event / confirm_event / cancel_event",
           "api": "Core canonical event commands",
           "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
-          "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+          "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/events.py",
           "branch": "main",
           "note": ""
         },
         {
-          "repo": "mor765504-gif/Mimi-Superagent",
+          "repo": "mor765504-gif/assisthub",
           "path": "core/assisthub_core/day_plans.py",
           "symbol": "grouped / move_day_plan / unfinished",
           "api": "日期与分钟预算计划；不是固定钟点日程",
           "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
-          "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+          "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/day_plans.py",
           "branch": "main",
           "note": ""
         },
         {
-          "repo": "mor765504-gif/Mimi-Superagent",
+          "repo": "mor765504-gif/assisthub",
           "path": "core/assisthub_core/tools/registry.py",
           "symbol": "get_schedule / plan_schedule / move_day_plan",
           "api": "Core schedule 查询与规划工具",
           "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
-          "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+          "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/tools/registry.py",
           "branch": "main",
           "note": ""
         },
         {
-          "repo": "mor765504-gif/Mimi-Superagent",
+          "repo": "mor765504-gif/assisthub",
           "path": "adapters/gcal_projection/google.py",
           "symbol": "CalendarClient.update / CalendarClient.delete / GoogleApi / GooglePreconditionFailed",
           "api": "Google Calendar 投影写入；If-Match etag / HTTP 412 漂移保护",
           "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
-          "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+          "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/adapters/gcal_projection/google.py",
           "branch": "main",
           "note": ""
         }

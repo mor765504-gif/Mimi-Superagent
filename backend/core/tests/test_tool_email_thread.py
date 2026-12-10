@@ -18,8 +18,8 @@ def b64(text):
 THREAD = {"id": "t1", "messages": [
     {"id": "m1", "threadId": "t1", "internalDate": "1758600000000", "payload": {
         "mimeType": "multipart/mixed",
-        "headers": [{"name": "From", "value": "Frances <frances@example.edu>"},
-                    {"name": "To", "value": "me@student.example.edu"},
+        "headers": [{"name": "From", "value": "Frances <frances@monash.edu>"},
+                    {"name": "To", "value": "me@student.monash.edu"},
                     {"name": "Subject", "value": "Re: Clarification on Two-Term Exchange"},
                     {"name": "Date", "value": "Tue, 23 Sep 2026 10:15:00 +1000"}],
         "parts": [{"mimeType": "multipart/alternative", "parts": [

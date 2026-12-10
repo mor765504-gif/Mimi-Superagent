@@ -1,4 +1,5 @@
 import {translator} from '../../shared/i18n.js';
+import {renderRuntimeConsole} from '../../shared/workshop/monitor.js';
 export const copy = {
   "待办": [
     "待办",
@@ -208,6 +209,14 @@ copy["条目已变化，请刷新"] = ["条目已变化，请刷新", "Item chan
 copy["新建待办"] = ["新建待办", "New task"];
 copy["任务名称"] = ["任务名称", "Task name"];
 copy["保存"] = ["保存", "Save"];
+copy["取消"] = ["取消", "Cancel"];
+copy["输入任务名称"] = ["输入任务名称", "Enter task name"];
+copy["等待回复的事项"] = ["等待回复的事项", "What are you waiting on?"];
+copy["联系人或团队"] = ["联系人或团队（可选）", "Person or team (optional)"];
+copy["如 微信 / 邮件 / 飞书"] = ["如 微信 / 邮件 / 飞书（可选）", "e.g. Email / WeChat (optional)"];
+copy["期待日期（可选）"] = ["期待日期（可选）", "Expected date (optional)"];
+copy["如 2026-12-10"] = ["如 2026-12-10", "e.g. 2026-12-10"];
+copy["更新于 "] = ["更新于 ", "Updated "];
 copy["request_conflict"] = ["请求与上次不同；请先核对最新状态。", "Request differs from the previous request. Read latest state before retrying."];
 copy["not_found"] = ["条目已不存在。", "Item no longer exists."];
 copy["deleted"] = ["条目已删除。", "Item was deleted."];
@@ -225,7 +234,7 @@ const time = value => {
   if (!value || /^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
   const parsed=new Date(value);
   if (!Number.isFinite(parsed.getTime())) return value;
-  return new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(parsed)+' UTC+8';
+  return new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(parsed);
 };
 const names = {task:'待办',waiting:'等待回复',event:'日程追踪',subscription:'续费提醒'};
 export function subtitle(item) {
@@ -233,20 +242,32 @@ export function subtitle(item) {
   if (item.domain === 'task') return [r.due_at || text("无截止日期"),r.snoozed_until && text("稍后至 ")+time(r.snoozed_until),text(r.status)].filter(Boolean).join(' · ');
   if (item.domain === 'waiting') return [r.counterparty || text("对方未记录"),r.channel || text("渠道未记录"),text(r.status),text(item.group),r.expect_by && text("期待 ")+time(r.expect_by)].filter(Boolean).join(' · ');
   if (item.domain === 'event') return `${time(r.starts_at)} · ${item.done ? text("追踪已处理") : text("待关注")} · ${text(r.status)}`;
-  return `${time(item.renewal_at) || text('续费日期未知')} · ${text('reminderLead',r.lead_days)} · ${text(r.status)} (${text('policyOnly')})`;
+  return [time(item.renewal_at) || text('续费日期未知'), r.lead_days != null ? text('reminderLead', r.lead_days) : null, `${text(r.status)} (${text('policyOnly')})`].filter(Boolean).join(' · ');
 }
 export function renderTracking(client, state) {
   const all = client.items, rows = state.expanded ? all : all.slice(0,3);
-  let h = `<div data-mimi-tasks-content><p class="d-meta">${esc(client.asOf ? text("来源 ")+client.asOf : text("正在读取待办"))}</p>`;
+  let h = `<div data-mimi-tasks-content>`;
+  if (client.asOf) h += `<p class="d-meta">${esc(text("更新于 ") + time(client.asOf))}</p>`;
+  else if (!state.loaded) h += `<p class="d-meta">${esc(text("正在读取待办"))}</p>`;
   if (state.error) h += `<p class="err" role="alert">${esc(text(state.error))}</p>`;
   if (state.unknown) h += `<p class="err" role="status">${text("unknownResult")}</p>`;
   if (state.loaded && all.every(item=>item.done) && !state.error) h += `<p class="empty-line">${text("都处理完了。")}</p>`;
   h += rows.map(t => `<div class="item ${t.done?'done':''}" data-track-row="${esc(t.id)}"><button class="chk ${t.done?'on':''}" data-act="track" data-id="${esc(t.id)}" role="checkbox" aria-checked="${t.done}" aria-label="${t.done?text("恢复"):text("处理")} ${esc(t.title)}" ${client.isPending(t.id)?'disabled aria-busy="true"':''}>${t.done?'<svg class="ico s" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4 10-10" fill="none" stroke="currentColor" stroke-width="2"/></svg>':''}</button><span class="t"><b>${esc(t.title)}</b><span>${esc(text(names[t.domain]))} · ${esc(subtitle(t))}</span><button class="linkish" data-act="track-details" data-id="${esc(t.id)}">${text("操作与详情")}</button></span></div>${state.detail===t.id ? details(t,state) : ''}`).join('');
+  h += `<div class="today-actions">`;
   if (all.length>3) h += `<button class="linkish" data-act="more-track">${state.expanded?text("收起"):text('more',all.length-3)}</button>`;
   h += `<button class="linkish" data-act="tracking-refresh">${text("刷新待办")}</button><button class="linkish" data-act="waiting-new">${text("记录等待回复")}</button>`;
-  h += `<button class="linkish" data-act="task-new">${text('新建待办')}</button>`;
-  if (state.newTask) h += `<form data-tracking-form="record_task"><div class="field"><label>${text('任务名称')}<input name="title" value="${esc(state.taskDraft?.title || '')}" required></label></div><button class="primary" type="submit">${text('保存')}</button><button type="button" class="linkish" data-act="tracking-confirm-read" data-id="new-task">${text('核对最新状态并结束上次重试')}</button></form>`;
-  if (state.newWaiting) h += `<form data-tracking-form="record_waiting"><div class="field"><label>${text("等待事项")}<input name="subject" value="${esc(state.waitingDraft?.subject || '')}" required></label></div><div class="field"><label>${text("对方")}<input name="counterparty" value="${esc(state.waitingDraft?.counterparty || '')}"></label></div><div class="field"><label>${text("渠道")}<input name="channel" value="${esc(state.waitingDraft?.channel || '')}"></label></div><div class="field"><label>${text("期待日期（日期或带时区的时间）")}<input name="expect_by" value="${esc(state.waitingDraft?.expect_by || '')}"></label></div><button class="primary" type="submit">${text("记录")}</button><button type="button" class="linkish" data-act="tracking-confirm-read" data-id="new-waiting">${text("核对最新状态并结束上次重试")}</button></form>`;
+  h += `<button class="linkish" data-act="task-new">${text('新建待办')}</button></div>`;
+  const retryBtn = (intentId) => (state.unknown || state.error) ? `<button type="button" class="linkish" data-act="tracking-confirm-read" data-id="${esc(intentId)}">${text('核对最新状态并结束上次重试')}</button>` : '';
+  if (state.newTask) h += `<form class="today-form" data-tracking-form="record_task"><div class="field"><label>${text('任务名称')}<input name="title" placeholder="${esc(text('输入任务名称'))}" value="${esc(state.taskDraft?.title || '')}" required></label></div><div class="today-actions"><button class="primary" type="submit">${text('保存')}</button><button type="button" class="linkish" data-act="task-new">${text('取消')}</button>${retryBtn('new-task')}</div></form>`;
+  if (state.newWaiting) h += `<form class="today-form" data-tracking-form="record_waiting"><div class="field"><label>${text("等待事项")}<input name="subject" placeholder="${esc(text('等待回复的事项'))}" value="${esc(state.waitingDraft?.subject || '')}" required></label></div><div class="field"><label>${text("对方")}<input name="counterparty" placeholder="${esc(text('联系人或团队'))}" value="${esc(state.waitingDraft?.counterparty || '')}"></label></div><div class="field"><label>${text("渠道")}<input name="channel" placeholder="${esc(text('如 微信 / 邮件 / 飞书'))}" value="${esc(state.waitingDraft?.channel || '')}"></label></div><div class="field"><label>${text("期待日期（可选）")}<input name="expect_by" placeholder="${esc(text('如 2026-12-10'))}" value="${esc(state.waitingDraft?.expect_by || '')}"></label></div><div class="today-actions"><button class="primary" type="submit">${text("记录")}</button><button type="button" class="linkish" data-act="waiting-new">${text('取消')}</button>${retryBtn('new-waiting')}</div></form>`;
+  h += renderRuntimeConsole(state.consoleSnapshot ?? null, {
+    open: state.consoleOpen === true,
+    actionMode: 'console',
+    pending: state.consolePending ?? null,
+    events: state.consoleEvents ?? [],
+    unavailableReason: state.consoleReason ?? null,
+    error: state.consoleError ?? null,
+  });
   return h + '</div>';
 }
 function details(t,state) {

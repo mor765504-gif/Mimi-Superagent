@@ -97,10 +97,10 @@ def _validate_entry(entry):
     # Explicit topic designation is required to identify an otherwise missing year.
     if scope['topic'] == 'academic_year_rules' and scope['academic_year'] is None:
         raise ValueError('year-specific rules require academic_year')
-    if scope['institution'] == 'University':
+    if scope['institution'] == 'Monash':
         expected = {'Malaysia': 'MY', 'Australia': 'AU'}
         if scope['campus'] not in expected or p.jurisdiction != expected[scope['campus']]:
-            raise ValueError('University entries must declare one MY/AU campus and jurisdiction')
+            raise ValueError('Monash entries must declare one MY/AU campus and jurisdiction')
     return entry
 
 

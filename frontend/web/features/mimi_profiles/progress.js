@@ -7,12 +7,25 @@ export function installManagedProgress(ctx) {
  button.type='button';button.onclick=()=>refresh();panel.append(title,body,button);
  let disposed=false, generation=0, selection=null, timer=null, cached=null, error=false, fingerprint=null;
  const expanded=new Map();
+ const sessionCache=new Map();
+ const cacheKey=sel=>sel?`${sel.view}:${sel.sid}`:null;
+ function saveCurrentCache(){
+  const key=cacheKey(selection);
+  if(!key||!cached)return;
+  sessionCache.set(key,{cached,fingerprint,expanded:new Map(expanded)});
+ }
  const en=()=>doc.documentElement.lang.toLowerCase().startsWith('en');
  const say=(zh,english)=>en()?english:zh;
  function mount(){const thread=ctx.slots.thread;if(thread?.parentElement && panel.parentElement!==thread.parentElement)thread.parentElement.insertBefore(panel,thread);}
  function label(parent,text){const e=doc.createElement('div');e.textContent=text;parent.append(e);}
  function render(){
-  mount();panel.hidden=!selection;if(!selection)return;
+  mount();
+  if(!selection || (!error && !cached?.tasks?.length)){
+   panel.hidden=true;
+   body.replaceChildren();
+   return;
+  }
+  panel.hidden=false;
   let focusKey=null;
   for(const d of body.querySelectorAll('details[data-progress-key]')){
    expanded.set(d.dataset.progressKey,d.open);
@@ -20,7 +33,6 @@ export function installManagedProgress(ctx) {
   }
   title.textContent=say('后台任务','Background tasks');button.textContent=say('刷新进度','Refresh progress');body.replaceChildren();
   if(error){label(body,say('最新进度暂不可用，请刷新重试。','Latest progress is unavailable. Refresh to retry.'));const details=doc.createElement('details'), summary=doc.createElement('summary');summary.textContent=say('任务说明','About this task');details.append(summary);label(details,say('离开此页面本身不会取消任务。','Leaving this view does not itself cancel work.'));body.append(details);return;}
-  if(!cached?.tasks?.length){label(body,say('此会话暂无可读取的后台任务。','No background tasks available for this session.'));return;}
   for(const task of cached.tasks){
    const row=doc.createElement('div');row.className='mimi-progress-row';
    const goal=doc.createElement('strong');goal.textContent=task.goal ?? say('任务标题未知','Task title unknown');row.append(goal);
@@ -51,15 +63,25 @@ export function installManagedProgress(ctx) {
   const token=++generation, chosen={...selection};
   try{const data=await ctx.http('/api/features/mimi_progress/sessions/'+encodeURIComponent(chosen.sid));
    if(disposed||token!==generation||!selection||selection.sid!==chosen.sid||selection.view!==chosen.view)return;
-   const next=JSON.stringify(data);if(error||next!==fingerprint){cached=data;fingerprint=next;error=false;render();}
+   const next=JSON.stringify(data);if(error||next!==fingerprint){cached=data;fingerprint=next;error=false;saveCurrentCache();render();}
   }catch{if(disposed||token!==generation)return;if(!error){error=true;render();}}
   if(!disposed&&token===generation)timer=setTimeout(refresh,5000);
  }
  function select(p){if(!p || !['mimi','a3'].includes(p.view)||p.view!==ctx.prototype.get('view')||!p.session_id)return;
   if(selection?.view===p.view&&selection?.sid===p.session_id)return;
-  generation++;selection={view:p.view,sid:p.session_id};cached=null;fingerprint=null;error=false;expanded.clear();body.replaceChildren();panel.hidden=true;void refresh();
+  saveCurrentCache();
+  generation++;selection={view:p.view,sid:p.session_id};error=false;
+  const restored=sessionCache.get(cacheKey(selection));
+  if(restored){
+   cached=restored.cached;fingerprint=restored.fingerprint;
+   expanded.clear();for(const [k,v] of restored.expanded)expanded.set(k,v);
+   render();
+  }else{
+   cached=null;fingerprint=null;expanded.clear();body.replaceChildren();panel.hidden=true;
+  }
+  void refresh();
  }
- const off=[ctx.on('chat:session',select),ctx.on('chat:projection',select),ctx.on('shell:view',()=>{generation++;selection=null;cached=null;fingerprint=null;expanded.clear();clearTimeout(timer);panel.hidden=true;body.replaceChildren();}),ctx.on('shell:render-thread',mount)];
+ const off=[ctx.on('chat:session',select),ctx.on('chat:projection',select),ctx.on('shell:view',()=>{saveCurrentCache();generation++;selection=null;cached=null;fingerprint=null;expanded.clear();clearTimeout(timer);panel.hidden=true;body.replaceChildren();}),ctx.on('shell:render-thread',mount)];
  const language=()=>{if(selection)render();};doc.addEventListener('mimi:language',language);panel.hidden=true;
- return ()=>{disposed=true;generation++;clearTimeout(timer);off.forEach(fn=>fn());doc.removeEventListener('mimi:language',language);panel.remove();css.remove();};
+ return ()=>{disposed=true;generation++;clearTimeout(timer);sessionCache.clear();off.forEach(fn=>fn());doc.removeEventListener('mimi:language',language);panel.remove();css.remove();};
 }

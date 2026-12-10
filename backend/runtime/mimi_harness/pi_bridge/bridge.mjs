@@ -317,6 +317,9 @@ async function handleStreamTurn(req) {
       emit({ kind: 'completed', finish_reason: ev.reason || 'stop' });
       return;
     } else if (ev.type === 'error') {
+      if (ev.error?.usage) {
+        emit({ kind: 'usage', usage: ev.error.usage });
+      }
       const msg = ev.error?.errorMessage || `pi_stream_error:${ev.reason}`;
       emit({ kind: ev.reason === 'aborted' ? 'interrupted' : 'error', error: msg });
       return;

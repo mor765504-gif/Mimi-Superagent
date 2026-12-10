@@ -1,0 +1,358 @@
+/* WP-1E: Simplified Right Browser Panel Layout (preserves root.children[0..10] DOM order) */
+
+.enterprise-surface [data-enterprise-feature="browser_runtime"] {
+  gap: 8px;
+}
+
+.enterprise-surface [data-enterprise-feature="browser_runtime"] > h2 {
+  margin: 2px 0;
+  font-size: 14px;
+}
+
+.brw-preview-root {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.brw-preview-root .brw-heading {
+  order: 1;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.enterprise-surface .brw-preview-root button:not(.ghost):not(.iconbtn),
+.brw-preview-root button {
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.brw-preview-root button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.today-in > nav[aria-label="企业领域"]:not([hidden]),
+.today-in > nav[aria-label="Enterprise domains"]:not([hidden]),
+#panel > nav[aria-label="企业领域"]:not([hidden]),
+#panel > nav[aria-label="Enterprise domains"]:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 8px 8px;
+}
+
+.today-in > nav[aria-label="企业领域"] > button,
+.today-in > nav[aria-label="Enterprise domains"] > button,
+#panel > nav[aria-label="企业领域"] > button,
+#panel > nav[aria-label="Enterprise domains"] > button {
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--sheet);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.today-in > nav[aria-label="企业领域"] > button[aria-pressed="true"],
+.today-in > nav[aria-label="Enterprise domains"] > button[aria-pressed="true"],
+#panel > nav[aria-label="企业领域"] > button[aria-pressed="true"],
+#panel > nav[aria-label="Enterprise domains"] > button[aria-pressed="true"] {
+  background: var(--mist);
+  border-color: var(--accent, var(--line));
+  color: var(--ink);
+}
+
+.enterprise-surface .brw-preview-root button:not(.ghost):not(.iconbtn):hover:not(:disabled),
+.brw-preview-root button:hover:not(:disabled) {
+  background: var(--mist);
+}
+
+.brw-preview-root button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Contextual primary action (order: 2) */
+.enterprise-surface .brw-preview-root .brw-btn-open,
+.enterprise-surface .brw-preview-root .brw-btn-take,
+.enterprise-surface .brw-preview-root .brw-btn-release,
+.brw-preview-root .brw-btn-open,
+.brw-preview-root .brw-btn-take,
+.brw-preview-root .brw-btn-release {
+  order: 2;
+}
+
+.enterprise-surface .brw-preview-root[data-brw-state="closed"] .brw-btn-take,
+.enterprise-surface .brw-preview-root[data-brw-state="closed"] .brw-btn-release,
+.brw-preview-root[data-brw-state="closed"] .brw-btn-take,
+.brw-preview-root[data-brw-state="closed"] .brw-btn-release {
+  display: none;
+}
+
+.enterprise-surface .brw-preview-root[data-brw-state="agent"] .brw-btn-open,
+.enterprise-surface .brw-preview-root[data-brw-state="agent"] .brw-btn-release,
+.brw-preview-root[data-brw-state="agent"] .brw-btn-open,
+.brw-preview-root[data-brw-state="agent"] .brw-btn-release {
+  display: none;
+}
+
+.enterprise-surface .brw-preview-root[data-brw-state="self"] .brw-btn-open,
+.enterprise-surface .brw-preview-root[data-brw-state="self"] .brw-btn-take,
+.brw-preview-root[data-brw-state="self"] .brw-btn-open,
+.brw-preview-root[data-brw-state="self"] .brw-btn-take {
+  display: none;
+}
+
+/* Overflow toggle button (order: 3) */
+.enterprise-surface .brw-preview-root .brw-btn-more,
+.brw-preview-root .brw-btn-more {
+  order: 3;
+  min-width: 28px;
+  padding: 0 8px;
+  letter-spacing: 0.04em;
+}
+
+/* Secondary actions hidden unless overflow expanded */
+.enterprise-surface .brw-preview-root .brw-btn-close:not(.ghost),
+.enterprise-surface .brw-preview-root .brw-btn-refresh:not(.ghost),
+.enterprise-surface .brw-preview-root .brw-btn-check:not(.ghost),
+.enterprise-surface .brw-preview-root .brw-btn-mode:not(.ghost),
+.brw-preview-root .brw-btn-close,
+.brw-preview-root .brw-btn-refresh,
+.brw-preview-root .brw-btn-check,
+.brw-preview-root .brw-btn-mode {
+  display: none;
+  order: 4;
+}
+
+.enterprise-surface .brw-preview-root[data-brw-more="true"] .brw-btn-close:not(.ghost),
+.enterprise-surface .brw-preview-root[data-brw-more="true"] .brw-btn-refresh:not(.ghost),
+.enterprise-surface .brw-preview-root[data-brw-more="true"] .brw-btn-check:not(.ghost),
+.enterprise-surface .brw-preview-root[data-brw-more="true"] .brw-btn-mode:not(.ghost),
+.brw-preview-root[data-brw-more="true"] .brw-btn-close,
+.brw-preview-root[data-brw-more="true"] .brw-btn-refresh,
+.brw-preview-root[data-brw-more="true"] .brw-btn-check,
+.brw-preview-root[data-brw-more="true"] .brw-btn-mode {
+  display: inline-flex;
+}
+
+/* Key input row hidden unless self control + overflow expanded */
+.enterprise-surface .brw-preview-root .brw-key-input,
+.enterprise-surface .brw-preview-root .brw-btn-key:not(.ghost),
+.brw-preview-root .brw-key-input,
+.brw-preview-root .brw-btn-key {
+  display: none;
+  order: 5;
+}
+
+.enterprise-surface .brw-preview-root[data-brw-state="self"][data-brw-more="true"] .brw-key-input,
+.brw-preview-root[data-brw-state="self"][data-brw-more="true"] .brw-key-input {
+  display: block;
+  flex: 1 1 140px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.enterprise-surface .brw-preview-root[data-brw-state="self"][data-brw-more="true"] .brw-btn-key:not(.ghost),
+.brw-preview-root[data-brw-state="self"][data-brw-more="true"] .brw-btn-key {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+/* Transport honesty badge (order: 2, strictly distinguishes WebRTC vs PNG polling) */
+.brw-preview-root .brw-transport-badge {
+  order: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--sheet);
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.brw-preview-root[data-brw-transport="closed"] .brw-transport-badge {
+  display: none;
+}
+
+.brw-preview-root[data-brw-transport="selkies-webrtc"] .brw-transport-badge::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #22c55e;
+  flex: 0 0 auto;
+}
+
+/* Live browser canvas & WebRTC video dominate the wide split viewport */
+.brw-preview-root .brw-canvas,
+.brw-preview-root .brw-video {
+  order: 10;
+  flex: 1 0 100%;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  height: auto;
+  max-height: 62vh;
+  border-radius: 14px;
+  display: block;
+  object-fit: contain;
+  border: 1px solid var(--line);
+  background: var(--mist);
+  outline: none;
+}
+
+.brw-preview-root .brw-video:focus-visible {
+  border-color: var(--accent, #72246c);
+}
+
+.brw-preview-root .brw-canvas:not([src]),
+.brw-preview-root .brw-canvas[hidden],
+.brw-preview-root[data-brw-transport="selkies-webrtc"] .brw-canvas {
+  display: none;
+}
+
+.brw-preview-root .brw-video[hidden],
+.brw-preview-root:not([data-brw-transport="selkies-webrtc"]) .brw-video {
+  display: none;
+}
+
+/* Flat Unified noVNC + First-Launch Profile Importer section (zero nested card chrome) */
+/* Deduplicate panels when unified mountBrowser preview is active */
+.enterprise-surface [data-enterprise-feature="browser_runtime"]:has(.brw-preview-root) .brw-vnc-head,
+.enterprise-surface [data-enterprise-feature="browser_runtime"]:has(.brw-preview-root) [data-browser-handoff-status],
+.enterprise-surface [data-enterprise-feature="browser_runtime"]:has(.brw-preview-root) > h2 {
+  display: none;
+}
+
+.brw-preview-root:not([data-brw-more="true"]) .brw-transport-badge {
+  display: none;
+}
+
+.brw-vnc-panel {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.brw-vnc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.brw-vnc-head button {
+  flex: 0 0 auto;
+  width: auto;
+}
+
+.brw-vnc-note {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.brw-import-banner {
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--mist);
+  border: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.brw-import-acts {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.brw-import-acts button,
+.brw-import-foot button {
+  flex: 0 0 auto;
+  width: auto;
+  min-height: 30px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+.brw-import-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.brw-import-foot > span {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.brw-import-feedback {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.brw-import-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.brw-vnc-panel button.mini,
+:root[data-theme="dark"] .brw-vnc-panel button.mini:not(.on) {
+  background: var(--sheet);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  box-shadow: none;
+}
+
+.brw-vnc-panel button.mini.on,
+:root[data-theme="dark"] .brw-vnc-panel button.mini.on {
+  background: var(--primary-solid, var(--accent, #5C7CF6));
+  color: var(--on-primary-solid, #FFFFFF);
+  border-color: transparent;
+  box-shadow: none;
+}

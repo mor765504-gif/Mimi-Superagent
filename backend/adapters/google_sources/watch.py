@@ -9,7 +9,7 @@ calendar projection then picks the new commitments up.
   --once                 one pass, then exit (for tests and a manual run)
   --backfill-days N      first read every university mail of the last N days (skips mail
                          already read), then carry on watching
-  --backfill-since DATE  backfill from YYYY-MM-DD inclusive (local calendar date)
+  --backfill-since DATE  backfill from YYYY-MM-DD inclusive (Malaysia calendar date)
 
 State (no secrets): ASSISTHUB_MAIL_STATE, default /var/lib/assisthub-mail/state.json:
 the last history id and which message ids were already read by the model. Next to it,

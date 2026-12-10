@@ -32,9 +32,9 @@
 |---|---|---|
 | UI | [docs/ui/workshop-panel.html](https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html) | `FLAGS / openFlag / needYou / flag-ev / flag / flag-undo` |
 | Monitor | [tools/agent-monitor/agent_monitor.py](https://github.com/mor765504-gif/research-agent-v2/blob/4a92006e515147d994491a19c196cc3ad76f47e6/tools/agent-monitor/agent_monitor.py) | `Watcher.evaluate / collect_control；anomalies 与最近决定投影` |
-| Core | [engineering/parallel_control/monitor.py](https://github.com/mor765504-gif/Mimi-Superagent) | `classify_event / EventConsumer.consume / P1Monitor.poll；incident/evidence 去重` |
-| Core | [engineering/parallel_control/contracts.py](https://github.com/mor765504-gif/Mimi-Superagent) | `AppendObservation；只提供追加观察，不是完整决定 CRUD` |
-| Core | [engineering/parallel_control/store.py](https://github.com/mor765504-gif/Mimi-Superagent) | `Store._apply / snapshot；现有持久追加与 decision_refs 投影` |
+| Core | [engineering/parallel_control/monitor.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/monitor.py) | `classify_event / EventConsumer.consume / P1Monitor.poll；incident/evidence 去重` |
+| Core | [engineering/parallel_control/contracts.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/contracts.py) | `AppendObservation；只提供追加观察，不是完整决定 CRUD` |
+| Core | [engineering/parallel_control/store.py](https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/store.py) | `Store._apply / snapshot；现有持久追加与 decision_refs 投影` |
 
 ## 4. 允许写集与共享唯一所有者
 

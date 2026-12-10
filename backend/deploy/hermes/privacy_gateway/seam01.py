@@ -11,9 +11,14 @@ from threading import RLock
 from typing import Any, Callable
 
 import asyncio
+import hashlib
+import os
+from pathlib import Path
+from typing import Sequence
 
-from .adapters import build_detector
+from .adapters import DEFAULT_REGEX_PATTERNS, build_detector
 from .gateway import Gateway, Hit, PREFIX, PrivacyRefusal, SECRET_LABELS, Scope, TOKEN, Vault, _unique_pairs
+from .persistent_vault import PersistentVault
 
 try:
     from deploy.mimi_cli.chat_cli import RedactionContext as _BaseRedactionContext
@@ -65,8 +70,6 @@ _SAFE_PASSTHROUGH_KEYS = frozenset({
     "presence_penalty",
     "frequency_penalty",
     "seed",
-    "tool_choice",
-    "response_format",
     "parallel_tool_calls",
     "stream_options",
     "subsystem",
@@ -74,6 +77,44 @@ _SAFE_PASSTHROUGH_KEYS = frozenset({
     "timeout",
     "max_tool_rounds",
 })
+
+SUPPORTED_PRIVACY_TRANSPORTS = frozenset({
+    "http_json",
+    "openai_chat_completions",
+    "openai_responses",
+    "codex_responses",
+    "anthropic_messages",
+    "auxiliary_json",
+})
+
+_FORBIDDEN_WHOLE_DECRYPT_FIELDS = frozenset({
+    "shell",
+    "command",
+    "cmd",
+    "script",
+    "code",
+    "eval",
+    "sql",
+    "raw_json",
+    "raw_body",
+})
+
+_BINARY_ATTACHMENT_KEYS = frozenset({
+    "bytes",
+    "raw_bytes",
+    "binary",
+    "image_url",
+    "input_image",
+    "audio",
+    "input_audio",
+    "file_bytes",
+})
+
+_SECRET_AUDIT_PATTERNS = tuple(
+    re.compile(DEFAULT_REGEX_PATTERNS[lbl])
+    for lbl in ("API_KEY", "SECRET", "PRIVATE_KEY", "JWT", "BEARER_TOKEN")
+    if lbl in DEFAULT_REGEX_PATTERNS
+)
 
 _MAX_MIMI_TOKEN_LEN = len(PREFIX) + 32 + 1 + 32 + 2  # <<MIMIPII_ + LABEL(32) + : + hex(32) + >> = 77
 _PARTIAL_AFTER_PREFIX_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,31}(?::[a-f0-9]{0,32}>?)?$")
@@ -121,23 +162,166 @@ class GatewayRedactionContext(_BaseRedactionContext):
     _stream_restorer: Any = field(default=None, repr=False)
 
 
+class _PersistentVaultProxy:
+    """Vault-compatible adapter backed by encrypted PersistentVault (PG07)."""
+
+    def __init__(
+        self,
+        store: PersistentVault,
+        principal: str,
+        profile: str,
+        account: str,
+        *,
+        ttl_seconds: float | None = None,
+    ):
+        self._store = store
+        self._principal = principal
+        self._profile = profile
+        self._account = account
+        self._ttl_seconds = ttl_seconds
+        self._closed = False
+        self._active_lineage = "session"
+        self._active_generation = 0
+
+    def bind_context(self, lineage: str, generation: int) -> None:
+        self._active_lineage = lineage
+        self._active_generation = generation
+
+    def _check(self, scope: Scope) -> None:
+        if self._closed or (scope.principal, scope.profile, scope.account) != (
+            self._principal,
+            self._profile,
+            self._account,
+        ):
+            raise PrivacyRefusal("inactive or mismatched scope")
+        self._store.check_scope(
+            self._principal,
+            self._profile,
+            self._account,
+            generation=self._active_generation,
+        )
+
+    def close(self) -> None:
+        self._closed = True
+        self._store.revoke(self._principal, self._profile, self._account, min_generation=None)
+
+    def issue(self, scope: Scope, label: str, value: str) -> str:
+        self._check(scope)
+        return self._store.issue(
+            self._principal,
+            self._profile,
+            self._account,
+            label=label,
+            value=value,
+            lineage=self._active_lineage,
+            generation=self._active_generation,
+            ttl_seconds=self._ttl_seconds,
+        )
+
+    def resolve(self, scope: Scope, token: str, allow: Callable[[str, str], bool]) -> str:
+        self._check(scope)
+        return self._store.resolve(
+            self._principal,
+            self._profile,
+            self._account,
+            token=token,
+            generation=self._active_generation,
+            allow=allow,
+            lineage=self._active_lineage,
+            require_lineage=False,
+        )
+
+    def has_token(self, scope: Scope, token: str) -> bool:
+        self._check(scope)
+        return self._store.has_token(
+            self._principal,
+            self._profile,
+            self._account,
+            token=token,
+            generation=self._active_generation,
+        )
+
+    def token_label(self, scope: Scope, token: str) -> str | None:
+        self._check(scope)
+        return self._store.token_label(
+            self._principal,
+            self._profile,
+            self._account,
+            token=token,
+            generation=self._active_generation,
+        )
+
+    def active_items(self, generation: int) -> tuple[tuple[str, str], ...]:
+        return self._store.active_items(
+            self._principal,
+            self._profile,
+            self._account,
+            generation=generation,
+        )
+
+    def active_values(self, generation: int) -> tuple[str, ...]:
+        return self._store.active_values(
+            self._principal,
+            self._profile,
+            self._account,
+            generation=generation,
+        )
+
+    def revoke(self, min_generation: int | None = None) -> None:
+        if min_generation is None:
+            self._closed = True
+        self._store.revoke(self._principal, self._profile, self._account, min_generation=min_generation)
+
+    def delete(self) -> bool:
+        self._closed = True
+        return self._store.delete_scope(self._principal, self._profile, self._account)
+
+
 class _ScopedVaultState:
     """Thread-safe session vault tracking generation fencing and revocation."""
 
-    def __init__(self, principal: str, profile: str, account: str, max_entries: int):
+    def __init__(
+        self,
+        principal: str,
+        profile: str,
+        account: str,
+        max_entries: int,
+        *,
+        persistent_vault: PersistentVault | None = None,
+        ttl_seconds: float | None = None,
+    ):
         self.key = (principal, profile, account)
         self.vault_scope = Scope(principal, profile, account, "session", 0)
-        self.vault = Vault(self.vault_scope, max_entries=max_entries)
+        self._persistent = persistent_vault
+        if persistent_vault is not None:
+            self.vault = _PersistentVaultProxy(
+                persistent_vault,
+                principal,
+                profile,
+                account,
+                ttl_seconds=ttl_seconds,
+            )
+        else:
+            self.vault = Vault(self.vault_scope, max_entries=max_entries)
         self.min_valid_generation = 0
         self.token_generations: dict[str, int] = {}
         self.revoked = False
 
+    def bind(self, lineage: str, generation: int) -> None:
+        if isinstance(self.vault, _PersistentVaultProxy):
+            self.vault.bind_context(lineage, generation)
+
     def check_generation(self, generation: int) -> None:
         if self.revoked or self.vault._closed or generation < self.min_valid_generation:
             raise PrivacyRefusal("inactive or revoked scope")
+        if isinstance(self.vault, _PersistentVaultProxy):
+            self.vault.bind_context(self.vault._active_lineage, generation)
+            self.vault._store.check_scope(*self.key, generation=generation)
 
     def is_known_token(self, token: str, generation: int) -> bool:
         self.check_generation(generation)
+        if isinstance(self.vault, _PersistentVaultProxy):
+            return self.vault.has_token(self.vault_scope, token)
         if not self.vault.has_token(self.vault_scope, token):
             return False
         issued_gen = self.token_generations.get(token)
@@ -148,7 +332,23 @@ class _ScopedVaultState:
     def record_token(self, token: str, generation: int) -> None:
         self.token_generations.setdefault(token, generation)
 
+    def active_items(self, generation: int) -> tuple[tuple[str, str], ...]:
+        self.check_generation(generation)
+        if isinstance(self.vault, _PersistentVaultProxy):
+            return self.vault.active_items(generation)
+        with self.vault._lock:
+            return tuple((entry.label, entry.value) for entry in self.vault._entries.values())
+
+    def active_values(self, generation: int) -> tuple[str, ...]:
+        self.check_generation(generation)
+        if isinstance(self.vault, _PersistentVaultProxy):
+            return self.vault.active_values(generation)
+        with self.vault._lock:
+            return tuple(self.vault._by_value.keys())
+
     def revoke(self, min_generation: int | None = None) -> None:
+        if isinstance(self.vault, _PersistentVaultProxy):
+            self.vault.revoke(min_generation)
         if min_generation is None:
             self.revoked = True
             self.vault.close()
@@ -158,6 +358,14 @@ class _ScopedVaultState:
             stale = [tok for tok, g in self.token_generations.items() if g < self.min_valid_generation]
             for tok in stale:
                 self.token_generations.pop(tok, None)
+
+    def delete(self) -> bool:
+        self.revoked = True
+        self.token_generations.clear()
+        if isinstance(self.vault, _PersistentVaultProxy):
+            return self.vault.delete()
+        self.vault.close()
+        return True
 
 
 class StreamingRestorer:
@@ -334,6 +542,10 @@ class MimiPrivacyHook:
         tool_allow: Callable[[str, str, str], bool] | None = None,
         default_authority_check: Callable[[str, dict, Any], bool] | None = None,
         require_authority_for_restore: bool = True,
+        persistent_vault: PersistentVault | None = None,
+        vault_dir: Path | str | None = None,
+        vault_master_key: bytes | None = None,
+        default_ttl_seconds: float | None = None,
     ):
         if detect is None:
             try:
@@ -349,6 +561,22 @@ class MimiPrivacyHook:
         self._tool_allow = tool_allow or (lambda _tool, _token, _label: True)
         self._default_authority_check = default_authority_check
         self._require_authority_for_restore = require_authority_for_restore
+        if persistent_vault is not None:
+            self._persistent_vault: PersistentVault | None = persistent_vault
+        elif vault_dir is not None:
+            self._persistent_vault = PersistentVault(
+                vault_dir,
+                master_key=vault_master_key,
+                max_entries=max_entries,
+            )
+        else:
+            env_dir = os.environ.get("MIMI_PRIVACY_VAULT_DIR", "").strip()
+            self._persistent_vault = (
+                PersistentVault(env_dir, master_key=vault_master_key, max_entries=max_entries)
+                if env_dir
+                else None
+            )
+        self._default_ttl_seconds = default_ttl_seconds
         self._vaults: dict[tuple[str, str, str], _ScopedVaultState] = {}
         self._lock = RLock()
 
@@ -370,8 +598,16 @@ class MimiPrivacyHook:
         with self._lock:
             state = self._vaults.get(key)
             if state is None:
-                state = _ScopedVaultState(principal, profile, account, self._max_entries)
+                state = _ScopedVaultState(
+                    principal,
+                    profile,
+                    account,
+                    self._max_entries,
+                    persistent_vault=self._persistent_vault,
+                    ttl_seconds=self._default_ttl_seconds,
+                )
                 self._vaults[key] = state
+            state.bind(lineage, generation)
             state.check_generation(generation)
             return state, generation
 
@@ -381,9 +617,42 @@ class MimiPrivacyHook:
         with self._lock:
             state = self._vaults.get(ctx._scope_key)
             if state is None:
-                raise PrivacyRefusal("inactive or mismatched scope")
+                if self._persistent_vault is not None and len(ctx._scope_key) == 3 and all(ctx._scope_key):
+                    principal, profile, account = ctx._scope_key
+                    state = _ScopedVaultState(
+                        principal,
+                        profile,
+                        account,
+                        self._max_entries,
+                        persistent_vault=self._persistent_vault,
+                        ttl_seconds=self._default_ttl_seconds,
+                    )
+                    self._vaults[ctx._scope_key] = state
+                else:
+                    raise PrivacyRefusal("inactive or mismatched scope")
+            state.bind(ctx.lineage or "session", ctx._generation)
             state.check_generation(ctx._generation)
             return state
+
+    def rebind_context(
+        self,
+        scope: dict,
+        *,
+        placeholders: dict[str, str] | None = None,
+    ) -> GatewayRedactionContext:
+        """Re-hydrate a GatewayRedactionContext in a new worker/restart against PersistentVault."""
+        state, generation = self._get_or_create_state(scope)
+        return GatewayRedactionContext(
+            principal=scope["principal"],
+            profile=scope["profile"],
+            account=scope["account"],
+            lineage=scope["lineage"],
+            auth_generation=str(generation),
+            placeholders=dict(placeholders or {}),
+            gateway_coverage=copy.deepcopy(GATEWAY_COVERAGE),
+            _scope_key=state.key,
+            _generation=generation,
+        )
 
     def revoke(
         self,
@@ -398,9 +667,34 @@ class MimiPrivacyHook:
             state = self._vaults.get(key)
             if state is not None:
                 state.revoke(min_generation)
+            elif self._persistent_vault is not None:
+                self._persistent_vault.revoke(principal, profile, account, min_generation=min_generation)
 
-    def _make_gateway(self, state: _ScopedVaultState) -> Gateway:
-        return Gateway(state.vault, self._detect, self._known)
+    def delete_scope(
+        self,
+        *,
+        principal: str,
+        profile: str,
+        account: str,
+    ) -> bool:
+        key = (principal, profile, account)
+        with self._lock:
+            state = self._vaults.pop(key, None)
+            if state is not None:
+                return state.delete()
+            if self._persistent_vault is not None:
+                return self._persistent_vault.delete_scope(principal, profile, account)
+            return False
+
+    def _make_gateway(self, state: _ScopedVaultState, generation: int | None = None) -> Gateway:
+        known_items = list(self._known)
+        seen_vals = {val for _lbl, val in known_items}
+        if generation is not None:
+            for lbl, val in sorted(state.active_items(generation), key=lambda item: len(item[1]), reverse=True):
+                if val and val not in seen_vals:
+                    known_items.append((lbl, val))
+                    seen_vals.add(val)
+        return Gateway(state.vault, self._detect, tuple(known_items))
 
     async def _mask_string(
         self,
@@ -531,7 +825,7 @@ class MimiPrivacyHook:
             elif isinstance(content, list):
                 masked_parts = []
                 for part in content:
-                    if not isinstance(part, dict) or part.get("type") != "text" or not isinstance(part.get("text"), str):
+                    if not isinstance(part, dict) or part.get("type") not in ("text", "input_text", "output_text") or not isinstance(part.get("text"), str):
                         raise PrivacyRefusal("non-text content not supported")
                     part_copy = dict(part)
                     part_copy["text"] = await self._mask_string(gw, state, generation, part["text"], seen_tokens)
@@ -581,7 +875,7 @@ class MimiPrivacyHook:
     ) -> dict:
         if not isinstance(payload, dict):
             raise PrivacyRefusal("payload must be an object")
-        gw = self._make_gateway(state)
+        gw = self._make_gateway(state, generation)
         redacted: dict[str, Any] = {}
         for key, value in payload.items():
             if not isinstance(key, str) or PREFIX in key:
@@ -598,6 +892,23 @@ class MimiPrivacyHook:
                 redacted["tools"] = [
                     await self._mask_tool_definition(gw, state, generation, tool_def, seen_tokens) for tool_def in value
                 ]
+            elif key == "attachments":
+                if not isinstance(value, list):
+                    raise PrivacyRefusal("attachments must be a list")
+                masked_attachments = []
+                for item in value:
+                    if isinstance(item, dict):
+                        if any(bk in item for bk in _BINARY_ATTACHMENT_KEYS):
+                            raise PrivacyRefusal("unconvertible binary or non-text attachment")
+                        data_val = item.get("data")
+                        if isinstance(data_val, str) and data_val.strip().lower().startswith("data:") and not (
+                            isinstance(item.get("extracted_text"), str) or isinstance(item.get("text"), str)
+                        ):
+                            raise PrivacyRefusal("unconvertible binary or non-text attachment")
+                    masked_attachments.append(
+                        await self._mask_json_value(gw, state, generation, item, seen_tokens)
+                    )
+                redacted["attachments"] = masked_attachments
             elif key in _SAFE_PASSTHROUGH_KEYS:
                 if _contains_prefix(value):
                     raise PrivacyRefusal("invalid or reserved input text")
@@ -610,6 +921,42 @@ class MimiPrivacyHook:
                 redacted[key] = await self._mask_json_value(gw, state, generation, value, seen_tokens)
         state.check_generation(generation)
         return redacted
+
+    def audit_wire_bytes(self, wire_bytes: bytes, ctx: GatewayRedactionContext) -> None:
+        """Verify serialized outbound JSON wire bytes contain zero vault plaintext or raw secrets."""
+        if not isinstance(wire_bytes, (bytes, bytearray)):
+            raise PrivacyRefusal("outbound wire payload must be bytes")
+        try:
+            wire_text = bytes(wire_bytes).decode("utf-8")
+        except UnicodeDecodeError:
+            raise PrivacyRefusal("outbound wire payload must be utf-8") from None
+        state = self._state_for_ctx(ctx)
+        with self._lock:
+            state.check_generation(ctx._generation)
+            for raw_secret in state.active_values(ctx._generation):
+                if raw_secret and (raw_secret in wire_text or json.dumps(raw_secret)[1:-1] in wire_text):
+                    raise PrivacyRefusal("outbound wire audit failed")
+        for pat in _SECRET_AUDIT_PATTERNS:
+            if pat.search(wire_text):
+                raise PrivacyRefusal("outbound wire audit failed")
+
+    def prepare_request(
+        self,
+        payload: dict,
+        *,
+        scope: dict,
+        transport: str = "http_json",
+    ) -> tuple[dict, bytes, GatewayRedactionContext]:
+        """Redact, serialize, and audit final outbound JSON wire bytes; fail closed on unsupported transport."""
+        if transport not in SUPPORTED_PRIVACY_TRANSPORTS:
+            raise PrivacyRefusal("unsupported transport for privacy mode")
+        redacted, ctx = self.redact_request(payload, scope=scope)
+        try:
+            wire_bytes = json.dumps(redacted, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        except (TypeError, ValueError):
+            raise PrivacyRefusal("unable to serialize redacted request") from None
+        self.audit_wire_bytes(wire_bytes, ctx)
+        return redacted, wire_bytes, ctx
 
     def redact_request(self, payload: dict, *, scope: dict) -> tuple[dict, GatewayRedactionContext]:
         """Redact a primary or auxiliary LLM payload before wire egress; fail closed on error."""
@@ -762,11 +1109,21 @@ class MimiPrivacyHook:
         args: dict,
         ctx: RedactionContext,
         authority_check,
+        *,
+        target_fields: Sequence[str] | None = None,
     ) -> dict:
-        """Restore placeholders in tool arguments ONLY when live authority_check approves."""
+        """Restore placeholders in targeted tool arguments ONLY when live authority_check approves."""
         if not isinstance(args, dict):
             raise PrivacyRefusal("tool arguments must be an object")
         args_copy = copy.deepcopy(args)
+        allowed_fields = frozenset(target_fields) if target_fields is not None else None
+        for key, value in args_copy.items():
+            if not _contains_prefix(value):
+                continue
+            if allowed_fields is not None and key not in allowed_fields:
+                raise PermissionError(f"tool_field_not_authorized:{tool_name}:{key}")
+            if allowed_fields is None and isinstance(key, str) and key.lower() in _FORBIDDEN_WHOLE_DECRYPT_FIELDS:
+                raise PermissionError(f"tool_whole_decrypt_forbidden:{tool_name}:{key}")
         checker = authority_check if authority_check is not None else self._default_authority_check
         if checker is not None:
             try:
@@ -783,7 +1140,9 @@ class MimiPrivacyHook:
         state = self._state_for_ctx(ctx)
         with self._lock:
             state.check_generation(ctx._generation)
-            return self._restore_json_for_tool(state, ctx._generation, tool_name, args_copy)
+            restored = self._restore_json_for_tool(state, ctx._generation, tool_name, args_copy)
+            state.check_generation(ctx._generation)
+            return restored
 
 
 def build_seam01_hook(**kwargs) -> MimiPrivacyHook:

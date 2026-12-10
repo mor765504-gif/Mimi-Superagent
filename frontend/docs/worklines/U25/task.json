@@ -33,12 +33,12 @@
   "existing_gap": "需按认证 owner/session/message_id 绑定轻量评价持久层，已有领域反馈只能借鉴幂等与 revision 方式。",
   "backend_evidence": [
     {
-      "repo": "mor765504-gif/Mimi-Superagent",
+      "repo": "mor765504-gif/assisthub",
       "path": "db/migrations/011_personal_feedback.sql",
       "symbol": "feedback_events",
       "api": "task/assignment 领域反馈；不支持 message up/down",
       "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
-      "url": "https://github.com/mor765504-gif/Mimi-Superagent",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/db/migrations/011_personal_feedback.sql",
       "branch": "main",
       "note": ""
     },
@@ -78,7 +78,7 @@
   "lab_adapter_scope": "server/features仅写浏览器到既有/同线新增后端的适配、身份绑定和状态投影；不在lab成为新的领域状态权威。",
   "backend_reuse_rule": "backend_evidence中“不是/不等于”条目是排除误配的邻近证据，不能当成可直接复用实现；生产复用只取其实际存在的子能力。",
   "same_line_backend_work": {
-    "repo": "mor765504-gif/Mimi-Superagent",
+    "repo": "mor765504-gif/assisthub",
     "proposed_paths": [
       "core/assisthub_core/chat_feedback.py（拟新增）",
       "core/assisthub_core/schema_v*.sql（拟新增，版本由I0分配；I0更新store.py:MIGRATIONS与contracts.py:SCHEMA_VERSION）"

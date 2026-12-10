@@ -45,5 +45,5 @@ export function renderLucideIconSvg(name, { size = 16, className = 'gu-lucide' }
   const clean = String(name || 'dot').trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
   const inner = LUCIDE_ICON_PATHS[clean] || LUCIDE_ICON_PATHS.dot;
   const px = Math.max(12, Math.min(64, Math.round(Number(size) || 16)));
-  return `<svg class="${className}" data-lucide="${clean}" xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+  return `<svg class="${className}" data-lucide="${clean}" xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
 }
