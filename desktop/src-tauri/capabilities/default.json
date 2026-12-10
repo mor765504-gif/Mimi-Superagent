@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Local launcher capability for Mimi Desktop Shell",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "allow-get-bootstrap-state",
+    "allow-clear-saved-config",
+    "allow-probe-server",
+    "allow-begin-connect"
+  ]
+}

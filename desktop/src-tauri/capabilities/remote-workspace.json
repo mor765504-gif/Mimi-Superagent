@@ -1,0 +1,21 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "remote-workspace",
+  "description": "Least-privilege capability for the user-selected Mimi Core/Remote workspace origin",
+  "windows": ["main"],
+  "local": false,
+  "remote": {
+    "urls": [
+      "https://*",
+      "https://*:*",
+      "http://*",
+      "http://*:*"
+    ]
+  },
+  "permissions": [
+    "allow-mimi-consume-pending-auth",
+    "allow-mimi-auth-succeeded",
+    "allow-mimi-auth-failed",
+    "allow-mimi-switch-server"
+  ]
+}

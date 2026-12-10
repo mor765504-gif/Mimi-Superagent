@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <title>秘秘</title>
+  <link rel="icon" type="image/png" href="./mimi-icon.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="shell-backdrop" aria-hidden="true">
+    <div class="orb orb-primary"></div>
+    <div class="orb orb-secondary"></div>
+  </div>
+
+  <main class="launcher" role="main">
+    <header class="launcher-header">
+      <div class="brand-row">
+        <img class="brand-mark" src="./mimi-icon.png" alt="秘秘" width="48" height="48" />
+        <div class="brand-copy">
+          <h1><span data-i18n="brandName">秘秘</span> <span class="badge" data-i18n="brandBadge">桌面端</span></h1>
+          <p class="subtitle" data-i18n="subtitle">连接到你的秘秘主机，进入统一工作区</p>
+        </div>
+      </div>
+      <div class="theme-pills" role="group" aria-label="主题强调色">
+        <button type="button" class="pill active" data-accent="mist-blue" title="云雾蓝 · Mist Blue">
+          <span class="swatch swatch-mist" aria-hidden="true"></span>
+          <span data-i18n="accentMist">云雾蓝</span>
+        </button>
+        <button type="button" class="pill" data-accent="quiet-violet" title="静谧紫 · Quiet Violet">
+          <span class="swatch swatch-violet" aria-hidden="true"></span>
+          <span data-i18n="accentViolet">静谧紫</span>
+        </button>
+      </div>
+    </header>
+
+    <section class="card" aria-label="连接秘秘主机">
+      <form id="connect-form" novalidate>
+        <div class="field">
+          <label for="server-url" data-i18n="serverUrlLabel">服务器地址</label>
+          <input
+            id="server-url"
+            name="serverUrl"
+            type="url"
+            inputmode="url"
+            autocomplete="url"
+            placeholder="https://mimi.example.com:18443 或 http://127.0.0.1:18260"
+            required
+          />
+          <p class="hint" data-i18n="serverUrlHint">支持 HTTPS 远程主机、局域网或本机运行的秘秘服务。</p>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="auth-mode" data-i18n="authModeLabel">连接方式</label>
+            <div class="select-wrap">
+              <select id="auth-mode" name="authMode">
+                <option value="auto" data-i18n="authAuto">自动识别</option>
+                <option value="remote" data-i18n="authRemote">HTTPS 远程</option>
+                <option value="local" data-i18n="authLocal">局域网 / 本机</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label for="device-name" data-i18n="deviceNameLabel">设备名称</label>
+            <input
+              id="device-name"
+              name="deviceName"
+              type="text"
+              maxlength="64"
+              placeholder="我的电脑"
+            />
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="password" data-i18n="passwordLabel">访问密码</label>
+          <input
+            id="password"
+            name="password"
+            type="password"
+            autocomplete="current-password"
+            placeholder="输入主机访问密码"
+          />
+          <p class="hint" data-i18n="passwordHint">仅用于本次安全验证，绝不写入本地配置或日志。</p>
+        </div>
+
+        <div id="status-banner" class="status-banner hidden" role="status" aria-live="polite"></div>
+
+        <div class="actions">
+          <button id="connect-btn" class="btn-primary" type="submit">
+            <span class="btn-label" data-i18n="connectBtn">进入工作区</span>
+          </button>
+          <button id="probe-btn" class="btn-secondary" type="button" data-i18n="probeBtn">检测连通性</button>
+        </div>
+      </form>
+
+      <footer class="saved-bar" id="saved-bar">
+        <div class="saved-meta">
+          <span class="dot" id="host-dot" aria-hidden="true"></span>
+          <span id="saved-label">尚未记录上次连接的服务器</span>
+        </div>
+        <button id="clear-btn" class="btn-link" type="button" hidden data-i18n="clearBtn">忘记地址</button>
+      </footer>
+    </section>
+
+    <footer class="shell-foot">
+      <span data-i18n="footVersion">秘秘桌面端 · v1.8.0</span>
+      <span id="platform-tag">Ctrl+Shift+S 切换服务器 · Ctrl+R 刷新</span>
+    </footer>
+  </main>
+
+  <script type="module" src="./connect.js"></script>
+</body>
+</html>
