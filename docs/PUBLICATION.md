@@ -1,10 +1,10 @@
 # Publication and Version Status / 发布与版本状态
 
-[English README](../README.md) · [中文 README](../README.zh-CN.md) · [macOS Download (`v0.1.18`)](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v0.1.18) · [Engineering Evidence](releases/v18.0.0-alpha.1-evidence.md) · [Historical Archive](releases/HISTORICAL-ARCHIVE.md)
+[English README](../README.md) · [中文 README](../README.zh-CN.md) · [Desktop Developer Preview (`v0.1.18-1812`)](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v0.1.18-1812) · [Engineering Evidence](releases/v18.0.0-alpha.1-evidence.md) · [Historical Archive](releases/HISTORICAL-ARCHIVE.md)
 
 ## Current Release Status / 当前版本状态
 
-- **Current macOS Developer Preview**: [Mimi 0.1.18](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v0.1.18) · [Apple Silicon DMG](https://github.com/mor765504-gif/Mimi-Superagent/releases/download/v0.1.18/Mimi-v0.1.18-macos-arm64.dmg). This is a macOS-only update; the original Alpha 01 evidence below remains tied to its original build.
+- **Current Desktop Developer Preview**: [`v0.1.18-1812`](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v0.1.18-1812) offers macOS Apple silicon (arm64) and Windows x64 installers. Automated packaging checks passed; a real task after a clean install has not been verified on either platform. This is not a stable release. The original Alpha 01 evidence below applies only to its original build.
 - **Published Developer Preview (Pre-release)**: [`v18.0.0-alpha.1`](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v18.0.0-alpha.1) — **Mimi · 秘秘 Alpha 01 | Developer Preview** (`prerelease: true`).
 - **Frozen Dual-Repo RC**:
   - `mor765504-gif/Mimi-Superagent` (`v18/plan-int`): `95174ed794445cc74b35e083226288313f6d71a4`

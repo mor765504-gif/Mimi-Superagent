@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Downloads-Temporarily_Paused-D97706?style=flat-square" alt="Downloads temporarily paused" />
+  <img src="https://img.shields.io/badge/Downloads-Developer_Preview-D97706?style=flat-square" alt="Developer Preview downloads" />
   <a href="docs/releases/v18.0.0-alpha.1-evidence.md#ios-internal-testflight-status"><img src="https://img.shields.io/badge/iOS_TestFlight-Pending_Xcode_Cloud-D97706?style=flat-square" alt="iOS TestFlight Pending Xcode Cloud" /></a>
 </p>
 
@@ -37,7 +37,7 @@
 
 ## 下载状态
 
-因兼容性问题，MIMI 暂时下架软件下载方式，暂停提供安装包下载及安装服务。我们正在处理相关兼容性问题。若仍希望了解技术实现或参考源代码，可继续浏览本仓库及下方技术文档。此调整仅涉及软件下载入口，不代表项目停止开发或代码停止开放。
+[Mimi v0.1.18-1812 开发者预览](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v0.1.18-1812)提供 macOS（Apple 芯片）和 Windows（x64）安装包。自动打包检查已通过；尚未验证全新安装后能否跑通真实任务，不建议作为日常主力。欢迎通过 [GitHub Issues](https://github.com/mor765504-gif/Mimi-Superagent/issues) 反馈。源码和协作入口照常开放。
 
 - **iOS（内部 TestFlight）**：当前为 `WAIT_USER_XCODE_CLOUD_LINK`，暂不开放公开 Beta。
 
@@ -73,7 +73,7 @@ export PYTHONPATH="$MIMI_SOURCE/backend:$MIMI_SOURCE/backend/core"
   --state-root "$MIMI_HOME/cli-state"
 ```
 
-上述为源码与 CLI 入口。因兼容性问题，桌面安装包暂时停止提供下载；如需研究技术实现，可继续浏览本仓库源代码与文档。已有安装请勿重复执行初始化。终端对话入口不代表完整工作区能力均已接入 CLI。[CLI 文档](backend/deploy/mimi_cli/README.md) · [已知限制](docs/PUBLICATION.md)
+上述为源码与 CLI 入口。桌面安装包另见[开发者预览](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v0.1.18-1812)；如需研究技术实现，可继续浏览本仓库源代码与文档。已有安装请勿重复执行初始化。终端对话入口不代表完整工作区能力均已接入 CLI。[CLI 文档](backend/deploy/mimi_cli/README.md) · [已知限制](docs/PUBLICATION.md)
 
 ## 为什么做秘秘
 
@@ -161,7 +161,7 @@ MGRS 作为独立规范发布，秘秘是这些治理原则逐步落实到产品
 
 工程验收记录已与用户下载入口分离；2026-11-28 至 2026-12-01 的冻结前历史候选已完整归档且不删除原始证据：
 
-- [Alpha 01 工程验收记录](docs/releases/v18.0.0-alpha.1-evidence.md)：版本验收数据、校验信息与公开证据包（安装包暂不提供下载）
+- [Alpha 01 工程验收记录](docs/releases/v18.0.0-alpha.1-evidence.md)：版本验收数据、校验信息与公开证据包
 - [Alpha 01 公开工程验收报告](docs/releases/v18.0.0-alpha.1-evidence.md)：七闭环实测数据、同 SHA 证明与三轮独立终审轨迹
 - [历史候选归档索引](docs/releases/HISTORICAL-ARCHIVE.md)：冻结前候选归档清单（不作为最新版本）
 - [版本状态与已知限制](docs/PUBLICATION.md) · [产品指南](docs/guide/OVERVIEW.zh-CN.md) · [macOS 运维指南](docs/OPERATIONS.zh-CN.md#macos-秘秘准备版) · [隐私与数据控制](docs/PRIVACY-WITHDRAWAL.md)

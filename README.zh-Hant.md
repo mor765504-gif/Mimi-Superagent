@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Downloads-Temporarily_Paused-D97706?style=flat-square" alt="Downloads temporarily paused" />
+  <img src="https://img.shields.io/badge/Downloads-Developer_Preview-D97706?style=flat-square" alt="Developer Preview downloads" />
   <a href="docs/releases/v18.0.0-alpha.1-evidence.md#ios-internal-testflight-status"><img src="https://img.shields.io/badge/iOS_TestFlight-Pending_Xcode_Cloud-D97706?style=flat-square" alt="iOS TestFlight Pending Xcode Cloud" /></a>
 </p>
 
@@ -37,7 +37,7 @@
 
 ## 下載狀態
 
-因兼容性問題，MIMI 暫時下架軟件下載方式，暫停提供安裝包下載及安裝服務。我們正在處理相關兼容性問題。若仍希望了解技術實現或參考源代碼，可繼續瀏覽本倉庫及下方技術文檔。此調整僅涉及軟件下載入口，不代表項目停止開發或代碼停止開放。
+[Mimi v0.1.18-1812 開發者預覽](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v0.1.18-1812)提供 macOS（Apple 晶片）及 Windows（x64）安裝套件。自動打包檢查已通過；尚未驗證全新安裝後能否完成實際任務，不建議作為日常主力。歡迎透過 [GitHub Issues](https://github.com/mor765504-gif/Mimi-Superagent/issues) 回報。原始碼及協作入口照常開放。
 
 - **iOS（內部 TestFlight）**：目前為 `WAIT_USER_XCODE_CLOUD_LINK`，暫不開放公開 Beta。
 
@@ -161,7 +161,7 @@ MGRS 作為獨立規範發布，秘秘是這些治理原則逐步落實到產品
 
 工程驗收記錄已與用戶下載入口分離；2026-11-28 至 2026-12-01 的凍結前歷史候選已完整歸檔且不刪除原始證據：
 
-- [Alpha 01 公開工程驗收報告](docs/releases/v18.0.0-alpha.1-evidence.md)：版本驗收數據、校驗信息與公開證據包（安裝包暫不提供下載）
+- [Alpha 01 公開工程驗收報告](docs/releases/v18.0.0-alpha.1-evidence.md)：版本驗收數據、校驗信息與公開證據包
 - [Alpha 01 公開工程驗收報告](docs/releases/v18.0.0-alpha.1-evidence.md)：七閉環實測數據、同 SHA 證明與三輪獨立終審軌跡
 - [歷史候選歸檔索引](docs/releases/HISTORICAL-ARCHIVE.md)：凍結前候選歸檔清單（不作為最新版本）
 - [版本狀態與已知限制](docs/PUBLICATION.md) · [產品指南](docs/guide/OVERVIEW.zh-CN.md) · [macOS 運維指南](docs/OPERATIONS.zh-CN.md#macos-秘秘准备版) · [隱私與數據控制](docs/PRIVACY-WITHDRAWAL.md)

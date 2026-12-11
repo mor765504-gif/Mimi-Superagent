@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Downloads-Temporarily_Paused-D97706?style=flat-square" alt="Downloads temporarily paused" />
+  <img src="https://img.shields.io/badge/Downloads-Developer_Preview-D97706?style=flat-square" alt="Developer Preview downloads" />
   <a href="docs/releases/v18.0.0-alpha.1-evidence.md#ios-internal-testflight-status"><img src="https://img.shields.io/badge/iOS_TestFlight-Pending_Xcode_Cloud-D97706?style=flat-square" alt="iOS TestFlight Pending Xcode Cloud" /></a>
 </p>
 
@@ -37,7 +37,7 @@ Give Mimi a goal. Follow the work as it unfolds, change direction when needed, a
 
 ## Download availability
 
-Due to compatibility issues, MIMI downloads are temporarily unavailable. Installer downloads and new installations are paused while the compatibility issues are being addressed. If you would still like to review the technical implementation or reference the source code, you can continue browsing this repository and its technical documentation. This change affects software downloads only; it does not mean that development or source-code access has stopped.
+[Mimi v0.1.18-1812 Developer Preview](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v0.1.18-1812) provides installers for macOS (Apple silicon) and Windows (x64). Automated packaging checks passed; a real task after a clean installation has not been verified. We do not recommend it as your primary daily workspace. Feedback is welcome in [GitHub Issues](https://github.com/mor765504-gif/Mimi-Superagent/issues). The source and contribution channels remain open.
 
 - **iOS (Internal TestFlight)**: Currently `WAIT_USER_XCODE_CLOUD_LINK`; no public Beta is available.
 
@@ -73,7 +73,7 @@ Once the provider is configured, you can also chat directly in the terminal (reu
   --state-root "$MIMI_HOME/cli-state"
 ```
 
-The commands above cover source and CLI entry points. Due to compatibility issues, desktop installers are temporarily unavailable. You can continue browsing this repository and its documentation to review the implementation. Do not reinitialize an existing installation. Terminal chat does not establish that all workspace capabilities are exposed through the CLI. [CLI documentation](backend/deploy/mimi_cli/README.md) · [Known limitations](docs/PUBLICATION.md)
+The commands above cover source and CLI entry points. Desktop installers are available separately as a [Developer Preview](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v0.1.18-1812). You can continue browsing this repository and its documentation to review the implementation. Do not reinitialize an existing installation. Terminal chat does not establish that all workspace capabilities are exposed through the CLI. [CLI documentation](backend/deploy/mimi_cli/README.md) · [Known limitations](docs/PUBLICATION.md)
 
 ## Why Mimi exists
 
@@ -161,7 +161,7 @@ The first client targets are macOS and iOS. [**Mimi · 秘秘 Alpha 01 | Develop
 
 Engineering verification records are separated from the user download page, and pre-freeze candidates (2026-11-28 to 2026-12-01) are archived intact without deleting original evidence:
 
-- [Alpha 01 Engineering Verification Record](docs/releases/v18.0.0-alpha.1-evidence.md): verification data, checksums, and public evidence bundle (installer downloads are temporarily paused)
+- [Alpha 01 Engineering Verification Record](docs/releases/v18.0.0-alpha.1-evidence.md): verification data, checksums, and public evidence bundle
 - [Alpha 01 Engineering Verification Record](docs/releases/v18.0.0-alpha.1-evidence.md): 7-loop acceptance results, same-SHA chain & 3-round independent audit
 - [Historical Candidate Archive](docs/releases/HISTORICAL-ARCHIVE.md): superseded pre-freeze candidates (archived, not latest)
 - [Release status and known limitations](docs/PUBLICATION.md) · [Product guide](docs/guide/OVERVIEW.en.md) · [macOS operations](docs/OPERATIONS.md#macos-mimi-preparation) · [Privacy and data controls](docs/PRIVACY-WITHDRAWAL.md)

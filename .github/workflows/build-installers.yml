@@ -127,7 +127,7 @@ jobs:
           else
             gh release create "$TAG" "${ASSETS[@]}" release-assets/SHA256SUMS.txt \
               --repo "$GH_REPO" \
-              --title "Mimi $TAG" \
-              --notes "Desktop installers for Windows x64 (.exe / .msi) and macOS Apple Silicon arm64 (.dmg / .zip)." \
-              --latest
+              --title "Mimi $TAG | Developer Preview" \
+              --notes "Developer Preview for Windows x64 (.exe / .msi) and macOS Apple Silicon arm64 (.dmg / .zip). Packaging checks do not verify real-task usability after a clean install. Not recommended for daily use." \
+              --prerelease --latest=false
           fi
