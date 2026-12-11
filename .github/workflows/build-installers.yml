@@ -127,7 +127,7 @@ jobs:
           else
             gh release create "$TAG" "${ASSETS[@]}" release-assets/SHA256SUMS.txt \
               --repo "$GH_REPO" \
-              --title "Mimi $TAG | Developer Preview" \
-              --notes "Developer Preview for Windows x64 (.exe / .msi) and macOS Apple Silicon arm64 (.dmg / .zip). Packaging checks do not verify real-task usability after a clean install. Not recommended for daily use." \
+              --title "Mimi $TAG · Developer Preview" \
+              --notes "Installers for macOS (Apple silicon) and Windows (x64) are available for developer testing. Automated packaging checks have passed, but real tasks after a clean installation have not yet been verified. This is not recommended as a primary daily workspace. Feedback is welcome in GitHub Issues: https://github.com/$GH_REPO/issues. iOS is not open for public testing at this time." \
               --prerelease --latest=false
           fi

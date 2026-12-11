@@ -37,9 +37,11 @@ Give Mimi a goal. Follow the work as it unfolds, change direction when needed, a
 
 ## Download availability
 
-[Mimi v0.1.18-1812 Developer Preview](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v0.1.18-1812) provides installers for macOS (Apple silicon) and Windows (x64). Automated packaging checks passed; a real task after a clean installation has not been verified. We do not recommend it as your primary daily workspace. Feedback is welcome in [GitHub Issues](https://github.com/mor765504-gif/Mimi-Superagent/issues). The source and contribution channels remain open.
+[Mimi v0.1.18-1812 · Developer Preview](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v0.1.18-1812)
 
-- **iOS (Internal TestFlight)**: Currently `WAIT_USER_XCODE_CLOUD_LINK`; no public Beta is available.
+Installers for macOS (Apple silicon) and Windows (x64) are available for developer testing. Automated packaging checks have passed, but real tasks after a clean installation have not yet been verified. This is not recommended as a primary daily workspace. Feedback is welcome in [GitHub Issues](https://github.com/mor765504-gif/Mimi-Superagent/issues). iOS is not open for public testing at this time.
+
+Source code and contribution channels remain open. Internal iOS TestFlight status: `WAIT_USER_XCODE_CLOUD_LINK`.
 
 ## Source setup · CLI installation
 

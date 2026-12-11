@@ -37,9 +37,11 @@
 
 ## 下載狀態
 
-[Mimi v0.1.18-1812 開發者預覽](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v0.1.18-1812)提供 macOS（Apple 晶片）及 Windows（x64）安裝套件。自動打包檢查已通過；尚未驗證全新安裝後能否完成實際任務，不建議作為日常主力。歡迎透過 [GitHub Issues](https://github.com/mor765504-gif/Mimi-Superagent/issues) 回報。原始碼及協作入口照常開放。
+[Mimi v0.1.18-1812 · Developer Preview](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v0.1.18-1812)
 
-- **iOS（內部 TestFlight）**：目前為 `WAIT_USER_XCODE_CLOUD_LINK`，暫不開放公開 Beta。
+macOS（Apple 晶片）和 Windows（x64）安裝套件可供開發者試用。已通過自動打包檢查，尚未在全新安裝後驗證實際任務，不建議作為日常主力。歡迎在 [GitHub Issues](https://github.com/mor765504-gif/Mimi-Superagent/issues) 提交回饋。iOS 暫不開放公開測試。
+
+原始碼和協作入口照常開放。iOS 內部 TestFlight 目前為 `WAIT_USER_XCODE_CLOUD_LINK`。
 
 ## 源碼啟動 · CLI 安裝
 

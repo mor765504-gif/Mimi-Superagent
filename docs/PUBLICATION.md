@@ -4,7 +4,8 @@
 
 ## Current Release Status / 当前版本状态
 
-- **Current Desktop Developer Preview**: [`v0.1.18-1812`](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v0.1.18-1812) offers macOS Apple silicon (arm64) and Windows x64 installers. Automated packaging checks passed; a real task after a clean install has not been verified on either platform. This is not a stable release. The original Alpha 01 evidence below applies only to its original build.
+- **Current Desktop Developer Preview**: [`v0.1.18-1812`](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v0.1.18-1812). Installers for macOS (Apple silicon) and Windows (x64) are available for developer testing. Automated packaging checks have passed, but real tasks after a clean installation have not yet been verified. This is not recommended as a primary daily workspace. Feedback is welcome in [GitHub Issues](https://github.com/mor765504-gif/Mimi-Superagent/issues). iOS is not open for public testing at this time. The original Alpha 01 evidence below applies only to its original build.
+  - macOS（Apple 芯片）和 Windows（x64）安装包可供开发者试用。已通过自动打包检查，尚未在全新安装后验证真实任务，不建议作为日常主力。欢迎在 [GitHub Issues](https://github.com/mor765504-gif/Mimi-Superagent/issues) 提交反馈。iOS 暂不开放公开测试。
 - **Published Developer Preview (Pre-release)**: [`v18.0.0-alpha.1`](https://github.com/mor765504-gif/Mimi-Superagent/releases/tag/v18.0.0-alpha.1) — **Mimi · 秘秘 Alpha 01 | Developer Preview** (`prerelease: true`).
 - **Frozen Dual-Repo RC**:
   - `mor765504-gif/Mimi-Superagent` (`v18/plan-int`): `95174ed794445cc74b35e083226288313f6d71a4`
