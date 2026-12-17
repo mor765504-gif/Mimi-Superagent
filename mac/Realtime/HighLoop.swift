@@ -480,6 +480,12 @@ import QuartzCore
             }
             return false
         }
+        // Frame delivery and encoding never grant a network request. While
+        // a policy owns execution, only its queued, scoped review may ask.
+        if task.plan != nil || task.semantic != nil {
+            guard role == .review, let node = task.node(key.step),
+                  node.blockedNeed == key, node.phase == .blocked else { return false }
+        }
         switch role {
         case .review: guard queue.review == nil && queue.owner == nil else { return false }
         case .successor: guard queue.successor == nil, let parent,queue.owner === parent else { return false }
@@ -519,7 +525,11 @@ import QuartzCore
         guard owns(turn) else { return false }
         let (stream, sink) = AsyncThrowingStream<[RTCommand], Error>.makeStream()
         let prompt = goal
-        let context = [note, task.ledger].compactMap { $0 }.joined(separator:" ")
+        let predecessor = key.predecessorAction.flatMap { task.history[$0] }
+        let lifetime = predecessor?.method == .explicit && predecessor?.operation == "click"
+            ? "The preceding click was one-shot. No ongoing rule is active. Evaluate the remaining goal, including whether future instances share a reliable predicate."
+            : nil
+        let context = [note, lifetime, task.ledger].compactMap { $0 }.joined(separator:" ")
         let producer = Task { [model] in
             try await model.flow(
                 goal: prompt, frame: sample, requestID: id, observation: context.isEmpty ? nil : context, sink: sink)

@@ -364,10 +364,11 @@ extension ModelTests {
             let tools = next["tools"] as! [[String:Any]]
             precondition(tools.count == 12 && tools.contains { $0["name"] as? String == "target_plan" } && tools.allSatisfy { $0["type"] as? String == "function" && $0["name"] != nil })
             let input = next["input"] as! [[String:Any]]
-            precondition(input.count == 6 && input[1]["type"] as? String == "reasoning")
+            precondition(input.count == 7 && input[1]["type"] as? String == "reasoning")
             precondition(input[4]["call_id"] as? String == "c" && (input[4]["output"] as! String).contains("1/1"))
-            let parts = input[5]["output"] as! [[String:Any]]
-            precondition(input[5]["call_id"] as? String == "k" && (parts[0]["text"] as! String).contains("0/1"))
+            precondition((input[4]["output"] as! String).contains("registered no ongoing rule"))
+            let parts = input[6]["content"] as! [[String:Any]]
+            precondition(input[5]["call_id"] as? String == "k" && (input[5]["output"] as! String).contains("0/1"))
             precondition(parts.last?["image_url"] as? String == "data:image/png;base64,AQ==")
             for i in 2...13 {
                 for j in [1, 0, 1] {
@@ -376,7 +377,14 @@ extension ModelTests {
                 try model.commit(result, completed:2, request:i, goal:"fixture")
             }
             let retained = try body()["input"] as! [[String:Any]]
-            precondition(retained.count == 1 + 13 * 5)
+            precondition(retained.count == 2 + 13 * 5)
+            precondition((Array(retained.prefix(input.count-1)) as NSArray).isEqual(Array(input.dropLast()) as NSArray))
+            let changing = try model.makeRequest(goal:"fixture",width:8,height:4,base64:"Ag==")
+            let updated = try JSONSerialization.jsonObject(with:changing.httpBody!) as! [String:Any]
+            let newInput = updated["input"] as! [[String:Any]]
+            precondition((Array(newInput.dropLast()) as NSArray).isEqual(Array(retained.dropLast()) as NSArray))
+            let encoded = String(decoding:changing.httpBody!,as:UTF8.self)
+            precondition(encoded.components(separatedBy:"input_image").count == 2 && encoded.contains("Ag==") && !encoded.contains("AQ=="))
             model.noteReceipt(request:14, action:28, command:result.commands[0], ok:true, down:1)
             do { try model.commit(result, completed:2, request:14, goal:"fixture"); fatalError("missing receipt") } catch {}
             model.noteReceipt(request:16,action:30,command:result.commands[0],ok:false,down:1)
@@ -387,8 +395,8 @@ extension ModelTests {
             precondition(continuation.count == retained.count+1)
             precondition(continuation[0]["content"] as? String == "fixture")
             let parts2 = continuation.last!["content"] as! [[String:Any]]
-            precondition(parts2[0]["text"] as? String == "corrected")
-            precondition((parts2[1]["text"] as! String).contains("click #28"))
+            precondition(continuation[continuation.count-2]["content"] as? String == "corrected")
+            precondition((parts2[0]["text"] as! String).contains("click #28"))
             model.noteReceipt(request:15,action:29,command:result.commands[0],ok:true,down:1)
             try model.commit(result,completed:1,request:15,goal:"corrected")
             let continued = try model.makeRequest(goal:"corrected",width:8,height:4,base64:"AQ==")
@@ -443,7 +451,8 @@ extension ModelTests {
             precondition(plans.commands.map(\.text) == ["Next","Finish"])
             precondition((try? RTResponseItems().receive(item)) == nil)
             precondition((try? RTToolStream.plan(id:"p",arguments:args.replacingOccurrences(of:"click",with:"verify"))) == nil)
-            precondition((newBody["input"] as! [[String:Any]]).count == 1)
+            let firstInput = newBody["input"] as! [[String:Any]]
+            precondition(firstInput.count == 2 && firstInput[0]["content"] as? String == "separate")
         }
         var empty = RTActionStream(width:8, height:4, wire:try RTWire(["MIMI_RT_API":"responses"]))
         empty.items = RTResponseItems()

@@ -297,6 +297,44 @@ private final class HeldResponse: URLProtocol {
         precondition(events.filter { $0["kind"] as? String == "receipt" }.count == 3)
         await until { events.contains { $0["kind"] as? String == "network" } }
         try checkAudit(audit)
+        // A coordinate decision does not authorize repetition. When the
+        // provider later supplies a rule, further matches stay local.
+        do {
+            let io = RecordedSurface()
+            let transport = RTModel(key:"fixture",environment:[:],configuration:config,
+                                    toolsEnabled:true,desktop:false,effort:.none)
+            var trace = [[String:Any]]()
+            let run = RTRuntime(surface:io,model:transport,goal:"Process matching items until none remain",
+                bindRule:{ predicate,source,box in
+                    RTRegionBinding(rule:predicate,source:source,anchor:box,workspace:false)?.adapter(io)
+                },emit:{trace.append($0)},confirm:{_,_ in true})
+            try await run.start()
+            io.showFrame(image(1,8,rgb))
+            let single = await requests.next()!
+            single.click(19)
+            single.complete()
+            await until { io.posts.count == 1 }
+            io.callbacks[0](true,io.downTimes[0])
+            await until { trace.contains { $0["kind"] as? String == "reconciled" } }
+            io.showFrame(image(2,8,rgb))
+            await until { run.context.vision.current?.seq == 2 }
+            precondition(run.context.requestID == 1 && run.context.plan == nil)
+            io.showFrame(image(3,55,other))
+            let second = await requests.next()!
+            second.sendPlan(args)
+            second.complete()
+            await until { io.posts.count == 2 }
+            io.callbacks[1](true,io.downTimes[1])
+            io.showFrame(image(4,22,rgb,ring:true))
+            await until { io.posts.count == 3 }
+            io.callbacks[2](true,io.downTimes[2])
+            io.showFrame(image(5,-1,rgb))
+            await until { run.context.completed }
+            precondition(run.context.requestID == 2)
+            let methods = trace.filter { $0["kind"] as? String == "post" }.compactMap { $0["method"] as? String }
+            precondition(methods == ["explicit","slq","slq"])
+            print("Fixture click to persistent rule: 3 recorded inputs / 2 requests PASS")
+        }
         // Distinguish wire failures using the URLSession delegate and the exported event.
         for mode in ["item_rejected","stream_missing_completion","output_mismatch","stream_trailer_failure"] {
             let stub = RecordedSurface(), log = RTSessionAudit()

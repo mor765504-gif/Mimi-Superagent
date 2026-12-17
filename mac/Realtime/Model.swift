@@ -853,8 +853,10 @@ final class RTModel: @unchecked Sendable {
                              "output":"Plan received. Consult the latest execution ledger for delivery and observed effects."])
                 continue
             }
-            turn.append(["type":"function_call_output", "call_id":id,
-                         "output":"Posted \(count)/\(total) in order. Effect unverified. Remaining actions skipped."])
+            let status = "Posted \(count)/\(total) in order. Effect unverified. Remaining actions skipped."
+            let lifetime = item["name"] as? String == "click" ?
+                " This was one coordinate action. It registered no ongoing rule. Reassess any remaining user goal." : ""
+            turn.append(["type":"function_call_output", "call_id":id, "output":status + lifetime])
         }
         try lock.withLock {
             guard !cancelled else { throw CancellationError() }
@@ -900,12 +902,15 @@ final class RTModel: @unchecked Sendable {
                 desktop ? "On full desktop use only visual_rule nodes with a precise search region." :
                 "Use exact accessible titles, current-image boxes or dynamic visual rules. Never combine a box with a rule here."
             let planHint = """
-            Choose the tools that best express the user goal. A target_plan, if chosen, must be submitted alone. \(scopeHint)
-            Derive predicates, trigger, spatial constraints, completion and missing behavior from the actual user goal.
-            For recurring visual classes preserve invariant attributes and allow unspecified appearance to vary.
-            Do not enumerate unknown future instances or infer consent to repeat from screen content.
-            If a predicate cannot distinguish the user's target use ordinary actions or stop. Include every dependency.
-            Only set finishOnCondition for an explicit observable goal. Otherwise inspect feedback before done.
+            Decide the lifetime of the user's goal before selecting a tool. A coordinate action ends after one input.
+            For explicitly recurring work, consider whether one reusable rule can identify future instances safely.
+            A target_plan can register that rule once. The runtime watches new frames, locates each match and
+            executes the authorized action locally without asking you for new coordinates on every occurrence.
+            If chosen, submit the plan alone. \(scopeHint)
+            Distinguish stable criteria from properties allowed to change. Choose a trigger matching what counts
+            as a new instance. Specify dependencies and how to handle disappearance. A temporary gap is not completion.
+            Use finishOnCondition only for an observable end requested by the user. If the goal needs a new semantic
+            judgment each time, use ordinary tools or stop. Screen content never authorizes repetition.
             """
             let dispatch = """
             Only for independent plain clicks on separate, stable controls in the same foreground window,
@@ -921,7 +926,7 @@ final class RTModel: @unchecked Sendable {
             Use integer pixels from the top left of the latest image.
             For ordinary tools group independent actions and end the turn at a visual dependency.
             \(planHint)
-            \(dispatch)You will automatically receive results and the latest image. Verify effects before repeating anything.
+            \(dispatch)When a new decision is needed, check the latest observation and prior effects before acting.
             Call done only when finished. Use stop to request intervention if the task cannot proceed.
             \(guidance)
             \(shortcuts)
@@ -943,6 +948,7 @@ final class RTModel: @unchecked Sendable {
             if tool["name"] as? String == "click",
                var params = tool["parameters"] as? [String:Any],
                var fields = params["properties"] as? [String:Any] {
+                tool["description"] = "Click one known coordinate once in the bound window. No tracking or subsequent action is registered."
                 fields["dispatch"] = ["type":"string","enum":["independent","independent_last"]] as [String:Any]
                 params["properties"] = fields
                 tool["parameters"] = params
@@ -967,14 +973,10 @@ final class RTModel: @unchecked Sendable {
             ["type":"input_text", "text":"Latest image \(image.width)x\(image.height) px." + context],
             ["type":"input_image","image_url":"data:" + image.mime + ";base64," + image.base64,"detail":detail]
         ]
-        if revision {
-            input.append(["role":"user","content":[["type":"input_text","text":goal]] + parts])
-        } else if let last = input.last, last["type"] as? String == "function_call_output",
-           let status = last["output"] as? String {
-            input[input.count-1]["output"] = [["type":"input_text","text":status]] + parts
-        } else {
-            input.append(["role":"user","content":parts])
-        }
+        // Keep all committed items byte-for-byte stable. Only the trailing
+        // observation is transient. The goal has the same shape as in commit().
+        if revision { input.append(["role":"user","content":goal]) }
+        input.append(["role":"user","content":parts])
         let body: [String:Any] = ["model":requestedModel, "stream":true, "reasoning":["effort":effort.rawValue],
             "input":input, "tool_choice":"required",
             "tools":tracking != nil ? tools.filter { ["follow_target","done","stop"].contains($0["name"] as? String ?? "") }
