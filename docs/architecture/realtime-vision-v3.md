@@ -9,7 +9,7 @@
 例如，在只需要投递顺序、不要求确认中间效果的任务中，先双击“打开”，再点击“应用”，最后检查“关闭”控件是否存在。
 
 ```json
-{"steps":[{"title":"打开","operation":"doubleClick","releaseOnDelivery":true},{"title":"应用","operation":"click","releaseOnDelivery":true},{"title":"关闭","operation":"verify"}]}
+{"steps":[{"operation":"doubleClick","releaseOnDelivery":true,"target":{"description":"打开","binding":"ax_title","exact_title":"打开"},"trigger":"once","on_missing":"review","on_ambiguous":"review"},{"operation":"click","releaseOnDelivery":true,"target":{"description":"应用","binding":"ax_title","exact_title":"应用"},"trigger":"once","on_missing":"review","on_ambiguous":"review"},{"operation":"verify","target":{"description":"关闭","binding":"ax_title","exact_title":"关闭"},"trigger":"once","on_missing":"review","on_ambiguous":"review"}]}
 ```
 
 ### 视觉绑定与跨窗口计划
@@ -19,7 +19,7 @@
 工作空间每个节点都需要视觉框。以请求帧中的窗口层次确定目标窗口，投递前复查当前窗口和实际路由。全屏自由桌面还允许以显示器为范围的动态规则，不能用工作空间的窗口锚点。示例中两个独立操作分别绑定到各自的源窗口，汇合后检查原始图像中已有的第三个对象是否仍然可见。
 
 ```json
-{"steps":[{"title":"左侧选项","box":[20,30,50,60],"operation":"click","after":[],"releaseOnDelivery":true},{"title":"右侧选项","box":[660,30,690,60],"operation":"click","after":[],"releaseOnDelivery":true},{"title":"应用","box":[700,400,760,435],"operation":"verify","after":[0,1]}]}
+{"steps":[{"operation":"click","after":[],"releaseOnDelivery":true,"target":{"description":"左侧选项","binding":"template","box":[20,30,50,60]},"trigger":"once","on_missing":"review","on_ambiguous":"review"},{"operation":"click","after":[],"releaseOnDelivery":true,"target":{"description":"右侧选项","binding":"template","box":[660,30,690,60]},"trigger":"once","on_missing":"review","on_ambiguous":"review"},{"operation":"verify","after":[0,1],"target":{"description":"应用","binding":"template","box":[700,400,760,435]},"trigger":"once","on_missing":"review","on_ambiguous":"review"}]}
 ```
 
 独立节点在后台准备，物理输入独占投递通道。每个动作保留 ID、版本、帧、依赖与回执。后继节点只能由下列证据释放。
@@ -28,7 +28,7 @@
 |---|---|
 | 单次操作，显式 `releaseOnDelivery` | 收到成功回执且看到晚于按下的新帧。只表示顺序依赖，不推断业务效果。 |
 | 单次操作，声明 `expected` | 收到成功回执后在新画面匹配指定的可见状态。只证明状态出现，不主张因果关系。 |
-| 持续操作 | 只有声明 `missing=advance`、此前已投递、后续可观察的搜索区无匹配时才可推进。 |
+| 持续操作 | 只有声明 `on_missing=advance`、此前已投递、后续可观察的搜索区无匹配时才可推进。 |
 | `verify` | 在最新有效画面确认目标存在，无物理输入。 |
 
 缺少出边条件、持续等待后仍声明后继、成环或依赖越界的计划会被拒绝。支持单击、双击、右键和检查节点，持续规则只授权单击。键盘、拖动和滚动继续使用普通工具。无显式完成条件时由模型检查最终结果。唯一汇合终点可声明 `finishOnCondition`，必须经过明确的可观察检查和流式输出核对才能完成。普通变化不会被记录为 L2 成功。
@@ -61,9 +61,9 @@ L0 保留当前帧与前一帧，L1 保留变化区域和目标记录，L2 保�
 
 ### 动态视觉语义
 
-正常入口只需用户指令和授权范围，不需要填按钮名。[模型协议](../../mac/Realtime/ToolCalls.swift)允许模型在 `target_plan` 节点上返回 [视觉规则](../../mac/Realtime/Intent.swift)。单窗口还支持辅助功能名称、像素模板。用户手动填入按钮全名时沿用限制在该按钮的 `follow_target`。所有路径使用同一任务队列和物理执行器。
+正常入口只需用户指令和授权范围，不需要填按钮名。[模型协议](../../mac/Realtime/ToolCalls.swift)允许模型在 `target_plan` 节点上用 `target.binding=visual_rule` 和 `target.predicate` 返回 [视觉规则](../../mac/Realtime/Intent.swift)。单窗口还支持辅助功能名称、像素模板。用户手动填入按钮全名时沿用限制在该按钮的 `follow_target`。所有路径使用同一任务队列和物理执行器。
 
-- `metric`、`range` 与可选的 `reference` 定义色度、亮度或到指定 RGB 的最大通道差。数值使用 0 到 1，亮度直接使用编码 RGB 加权。区域使用相对授权窗口或显示器的归一化左、上、右、下边界。工作空间还需要请求图像上的框来绑定窗口。
+- `metric`、`range` 与可选的 `reference` 定义色度、亮度或到指定 RGB 的最大通道差。数值使用 0 到 1，亮度直接使用编码 RGB 加权。区域使用相对授权窗口或显示器的归一化左、上、右、下边界。工作空间规则另用请求图像的 `anchor_box` 绑定窗口。触发和缺失策略由节点的 `trigger`、`on_missing`、`on_ambiguous` 声明，歧义只能复核。旧格式只用于兼容，不能在一步内混用。
 - [区域绑定](../../mac/Realtime/RegionBinding.swift)复用未变化扫描行的前景区间，重新合并八连通分量。模型可按区域面积占比、轮廓填充率、宽高比过滤。没有预设颜色、应用或靶场坐标。遮挡、多个匹配、无匹配分别处理。
 - 唯一匹配进入[空间求解器](../../mac/Realtime/SpatialSolver.swift)。仅在模型明确两个区域等价且恰有两块时使用研究基线 S，保留分量标签和孔洞。中心重合时以合并外框长边归一化。L 按切比雪夫内距选择安全点，Q 使用实际采集像素中心，再由 Surface 换算物理落点。固定模板与命名控件仍用明确的框中心。没有使用 Skydive 屏宽经验表。双区域系数的泛化能力未验证。
 - `once` 为单次，`appearance` 需要观察到间隔消失，`replacement` 还识别轮廓或内部像素改变，`relocation` 进一步允许位置变化触发。动作实例和目标类别分离。静止画面不重放。相同物体被动画或抗锯齿改变时，替换策略可能再次触发。未采集到的间隔无法还原。
@@ -151,6 +151,14 @@ PYTHONPATH=backend:. python3 -m tools.realtime.pipeline_probe --runs 30 --paired
 
 ## 持续点击入口与截止边界
 
-明确以持续点击、反复点击、重复点击或 keep clicking 等开头的指令，普通工具入口收窄为带持续规则的 target_plan、done、stop。这个语法判定仅限制工具，不能决定目标、阈值或授权。未覆盖的自然语言表达仍会走自动选择。诊断可区分要求持续注册、收到的工具类型、工具项拒绝、注册、步骤绑定及本地投递。不记录参数原文。验收先核对这些事件，未激活就不作持续路径性能比较。
+普通入口对相同授权范围提供相同的静态指令、普通工具和 target_plan。由模型选择工具，指令用词不改变工具集合。手动指定按钮时只开放 follow_target、done 和 stop。持续语义验收须核实模型自主注册，且注册节点实际驱动后续不同实例的输入。普通坐标命中不计入这项能力。
+
+V3 full 缓存仅复用同几何、有效 BGRA 完全一致的画面。候选与活动跟踪都区分唯一、缺失、歧义和不可观察。分割、模板、AX 向 RTSpatialJob 交付证据。审批只绑定相同任务、节点、实例、阶段和求解。postBound 在实际首包前锁外复查覆盖域与作用域，锁内核对捕获身份、撤销代和截止。明确未发记 not_sent，并结算对应动画事件。未知和部分发送保留账本。
+
+需求按观察和效果版本准入。局部受阻时复核只接收证据，不能直接投递或宣告完成。独立且范围可证的窗口可继续操作。无法确认范围时保守等待。单节点修订只在唯一受阻且授权不扩大的情况下合入，其他情况可能停在等待新证据。无绑定的全画面观察仍可能受无关动画影响。
+
+诊断格式 2 通过 task_id、demand_id、request_id、intent_id、instance_id、solve_id、action_id 还原来源。solve_seq 是求解来源，validated_seq 是复核帧。确认真实下发要看 receipt，不能只数 post。stopped 与 drain_finished 分别表示停止与收口。独立效果和画面变化分别记录。导出不会包含目标名称、调用参数、坐标、按键、图像或掩膜。
 
 普通点击在没有相关新观察时不提交下一轮。静默无变化会等待新观察或用户改口。界面可选执行时长自会话启动起算，留空无时限。独立计分器的计时从热身后第一帧开始，两者起点不同。计分器到期关闭窗口，不能保证应用在同一瞬间收到关闭事件。拖动中止时仍需释放已按下的鼠标。
+
+[本次契约、逐接口对照及离线验收](../history/realtime-vision-v3-20261218/contract/README.md)
