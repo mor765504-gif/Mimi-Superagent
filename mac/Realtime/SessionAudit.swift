@@ -46,7 +46,7 @@ import CoreFoundation
         "stream_item_rejected", "stream_unknown_event", "missing_reports", "server_created", "model_mismatch"
     ]
     private static let tags: [String:Set<String>] = [
-        "keyboard_failure": ["route", "missing_focus", "focus_guard", "focus_changed", "window_scope", "permission", "foreground", "packet", "capture", "deadline"],
+        "keyboard_failure": ["route", "missing_focus", "focus_guard", "focus_changed", "window_scope", "window_metadata", "window_owner", "window_geometry", "window_hidden", "window_missing", "window_occluded", "permission", "foreground", "packet", "capture", "deadline"],
         "role": [
             "owner", "successor", "review"
         ],

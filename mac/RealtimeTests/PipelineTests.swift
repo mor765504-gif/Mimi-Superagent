@@ -55,6 +55,12 @@ private final class HeldResponse: URLProtocol {
         }
         client!.urlProtocolDidFinishLoading(self)
     }
+    func done() {
+        let item: [String:Any] = ["type":"function_call","name":"done","call_id":"check","arguments":"{}"]
+        send(["type":"response.output_item.done","output_index":0,"item":item])
+        items.append(item)
+        complete()
+    }
     func complete() {
         send([
             "type": "response.completed", "response": ["output": items, "status": "completed"] as [String: Any],
@@ -297,6 +303,39 @@ private final class HeldResponse: URLProtocol {
         precondition(events.filter { $0["kind"] as? String == "receipt" }.count == 3)
         await until { events.contains { $0["kind"] as? String == "network" } }
         try checkAudit(audit)
+        // Absence alone cannot satisfy a semantic end condition.
+        for mode in ["done","reappeared","input"] {
+            let io = RecordedSurface()
+            let transport = RTModel(key:"fixture",environment:[:],configuration:config,toolsEnabled:true,effort:.none)
+            var rows = [[String:Any]]()
+            let test = RTRuntime(surface:io,model:transport,goal:"Repeated action until an explicit end signal",
+                bindRule:{ rule,source,box in
+                    RTRegionBinding(rule:rule,source:source,anchor:box,workspace:false)?.adapter(io)
+                },emit:{rows.append($0)},confirm:{_,_ in true})
+            try await test.start()
+            io.showFrame(image(1,8,rgb))
+            let first = await requests.next()!
+            let check = args.replacingOccurrences(of:"advance",with:"check_goal")
+            precondition((try? RTToolStream.plan(id:"bad",arguments:check)) == nil)
+            first.sendPlan(check.replacingOccurrences(of:"true",with:"false"))
+            first.complete()
+            await until { io.posts.count == 1 }
+            io.callbacks[0](true,io.downTimes[0])
+            io.showFrame(image(2,-1,rgb))
+            let review = await requests.next()!
+            precondition(!test.context.completed && rows.contains { $0["role"] as? String == "review" })
+            if mode == "reappeared" {
+                io.showFrame(image(3,56,other))
+                await until { io.posts.count == 2 }
+            }
+            if mode == "input" { review.click(40); review.complete() } else { review.done() }
+            await until { rows.contains { $0["kind"] as? String == "decision" && $0["request_id"] as? Int == 2 } }
+            precondition(test.context.completed == (mode == "done"))
+            precondition(io.posts.count == (mode == "reappeared" ? 2 : 1))
+            if mode == "reappeared" { io.callbacks[1](true,io.downTimes[1]) }
+            test.stop("manual")
+        }
+        print("Read-only goal check, stale done and input rejection PASS")
         // A coordinate decision does not authorize repetition. When the
         // provider later supplies a rule, further matches stay local.
         do {

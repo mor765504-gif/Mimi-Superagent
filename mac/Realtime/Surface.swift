@@ -545,6 +545,44 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
     event.postToPid(owner)
   }
 
+  // Key routing is established by focused() and the bound window, never
+  // by a synthetic pointer hit. Keep the single-window occlusion guard.
+  static func keyboardWindowFailure(_ rect: CGRect, pid: Int32, id: UInt32,
+    rows: [[String:Any]], system: (Int32,Int,CGRect) -> Bool) -> String? {
+    for row in rows {
+      guard let number = row[kCGWindowNumber as String] as? UInt32,
+            let dict = row[kCGWindowBounds as String] as? NSDictionary,
+            let area = CGRect(dictionaryRepresentation:dict) else { return "window_metadata" }
+      if number == id {
+        guard row[kCGWindowOwnerPID as String] as? Int32 == pid else { return "window_owner" }
+        guard area == rect else { return "window_geometry" }
+        guard (row[kCGWindowAlpha as String] as? Double ?? 0) > 0 else { return "window_hidden" }
+        return nil
+      }
+      if !area.intersects(rect) { continue }
+      if let alpha = row[kCGWindowAlpha as String] as? Double, alpha == 0 { continue }
+      guard let owner = row[kCGWindowOwnerPID as String] as? Int32,
+            let layer = row[kCGWindowLayer as String] as? Int else { return "window_metadata" }
+      guard system(owner,layer,area) else { return "window_occluded" }
+    }
+    return "window_missing"
+  }
+
+  @MainActor private func keyboardScopeFailure(_ rect:CGRect, route:UInt32?) -> String? {
+    if displayID != nil {
+      guard workspace.isEmpty || (route != nil && keyboardWindow == route) else { return "route" }
+      return valid(rect) ? nil : "window_geometry"
+    }
+    guard let rows = CGWindowListCopyWindowInfo(.optionOnScreenOnly,kCGNullWindowID) as? [[String:Any]]
+    else { return "window_metadata" }
+    return Self.keyboardWindowFailure(rect,pid:pid,id:windowID,rows:rows) { owner,layer,area in
+      guard let display = NSScreen.screens.compactMap({ $0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32 })
+        .first(where:{ CGDisplayBounds($0) == area && area.contains(rect) }) else { return false }
+      return Self.systemSurface(bundle:NSRunningApplication(processIdentifier:owner)?.bundleIdentifier,
+                                layer:layer,area:area,display:CGDisplayBounds(display))
+    }
+  }
+
   // Front to back. Even a recognized display surface needs a separate mouse-down hit test.
   private func valid(_ rect: CGRect, at point: CGPoint? = nil, unobstructed: Bool = false) -> Bool {
     if let displayID {
@@ -777,7 +815,8 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
         CGPoint(x: rect.minX + (CGFloat(x) + 0.5) * rect.width / CGFloat(source.width),
           y: rect.minY + (CGFloat(y) + 0.5) * rect.height / CGFloat(source.height))
       }
-      let start = keyboard ? CGPoint(x: rect.midX, y: rect.midY) : point(c.x, c.y)
+      let scopedKeys = keyboard && focusGuard != nil
+      let start = keyboard ? (scopedKeys ? .zero : CGPoint(x:rect.midX,y:rect.midY)) : point(c.x,c.y)
       let end = c.op == "drag" ? point(c.x2, c.y2) : start
       let route = workspace.isEmpty ? nil : (keyboard ? keyboardWindow : taskWindow(at:start))
       let owner = route.flatMap { workspace[$0] }
@@ -912,6 +951,13 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
           guard let focus, let current = self.focused(rect), CFEqual(focus, current)
           else { completion(.finished(ok: false, down: first)); return }
         }
+        if scopedKeys {
+          if let failure = self.keyboardScopeFailure(rect,route:route) {
+            self.keyboardFailureStage = failure
+            completion(.finished(ok:false,down:first))
+            return
+          }
+        } else {
         if keyboard { self.keyboardFailureStage = "window_scope" }
         for p in start == end ? [start] : [start,end] {
           let screen = NSPoint(x: p.x, y: CGDisplayBounds(CGMainDisplayID()).height - p.y)
@@ -919,6 +965,7 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
             rect.contains(p), self.valid(rect, at: p, unobstructed: keyboard || c.op == "drag"),
             self.displayID != nil || NSWindow.windowNumber(at: screen, belowWindowWithWindowNumber: 0) == Int(self.windowID)
           else { completion(check == nil ? .finished(ok: false, down: first) : .staleBeforeDown); return }
+        }
         }
         if keyboard { self.keyboardFailureStage = "permission" }
         guard CGPreflightScreenCaptureAccess(), CGPreflightPostEventAccess()

@@ -11,7 +11,7 @@ enum RTBindingKind: String, Sendable {
 struct RTVisualRule: Sendable, Equatable, Decodable {
     enum Metric: String, Decodable { case chroma, luminance, rgbDistance }
     enum Trigger: String, Decodable { case once, appearance, replacement, relocation }
-    enum Missing: String, Decodable { case wait, review, advance }
+    enum Missing: String, Decodable { case wait, review, advance, checkGoal = "check_goal" }
     let equivalentPair: Bool?
     let metric: Metric
     let range: [Double]
@@ -40,8 +40,8 @@ struct RTVisualRule: Sendable, Equatable, Decodable {
             "region":vector(4,"Normalized left,top,right,bottom search extent. Include only the intended area."),
             "trigger":["type":"string","enum":["once","appearance","replacement","relocation"],
                 "description":"appearance requires disappearance before another activation; replacement also allows new intrinsic appearance; relocation also treats position changes as new. Repeat only when explicitly requested."] as [String:Any],
-            "missing":["type":"string","enum":["wait","review","advance"],
-                "description":"On absence, wait for appearance, review with model, or finish this step after prior delivery."] as [String:Any]]
+            "missing":["type":"string","enum":["wait","review","advance","check_goal"],
+                "description":"wait for reappearance, review a binding, advance after delivery, or check_goal to ask the model whether the user goal is visibly complete after a recurring action."] as [String:Any]]
         return ["type":"object","properties":properties,"additionalProperties":false,
                 "required":["metric","range","area","region","trigger","missing"]]
     }()
@@ -78,7 +78,7 @@ struct RTVisualRule: Sendable, Equatable, Decodable {
               r.region[0] < r.region[2], r.region[1] < r.region[3],
               (r.metric == .rgbDistance) == (r.reference != nil),
               r.reference.map({ $0.count == 3 && $0.allSatisfy { (0...1).contains($0) } }) ?? true,
-              r.recurring || r.missing != .advance else { throw Invalid.rule }
+              r.recurring || (r.missing != .advance && r.missing != .checkGoal) else { throw Invalid.rule }
         return r
     }
     enum Invalid: Error { case rule }

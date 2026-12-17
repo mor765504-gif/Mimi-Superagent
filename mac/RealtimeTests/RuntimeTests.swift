@@ -355,13 +355,16 @@ struct RTBoundCheck {
             await until { surface.callbacks.count == 1 }
             surface.callbacks[0](true,CACurrentMediaTime())
             await until { surface.callbacks.count == 2 }
-            surface.keyboardFailureStage = "window_scope"
+            surface.frame(RTFrame(seq:2,scene:3))
+            await until { model.offered.last == 2 }
+            precondition(model.calls == [1])
+            surface.keyboardFailureStage = "window_occluded"
             surface.callbacks[1](false,0)
             await until { ended }
             let data = try audit.data()
             let log = try JSONSerialization.jsonObject(with:data) as! [String:Any]
             let rows = log["events"] as! [[String:Any]]
-            precondition(rows.contains { $0["action_id"] as? Int == 2 && $0["keyboard_failure"] as? String == "window_scope" })
+            precondition(rows.contains { $0["action_id"] as? Int == 2 && $0["keyboard_failure"] as? String == "window_occluded" })
             precondition(!String(decoding:data,as:UTF8.self).contains("private"))
             precondition(surface.posts.count == 2 && !runtime.context.completed)
             print("Keyboard failure attribution and no replay PASS")

@@ -184,7 +184,7 @@ struct RTToolStream {
         let step: [String:Any] = ["type":"object","properties":fields,
             "required":["target","operation","trigger","on_missing","on_ambiguous"],"additionalProperties":false]
         return ["type":"function","name":"target_plan",
-            "description":"Register a persistent task plan. A recurring visual_rule node runs locally across frames until its exit condition or revocation. A single node can cover future instances. Submit alone. description is explanatory only. Choose visual_rule with predicate and workspace-only anchor_box (only click may repeat), ax_title with exact_title, or template with a tight distinctive box [left,top,right,bottom] inclusive with the intended click at its center. Boxes refer to the current image. Template and AX require once and on_missing review. after lists zero-based prerequisites, [] for independent roots. Omit after for sequential steps. verify checks presence without clicking. Before a successor, a single gesture needs an expected visual rule (trigger once, matches after delivery) or explicit releaseOnDelivery. Repeating nodes with successors must exit on on_missing=advance.",
+            "description":"Register a persistent task plan. A recurring visual_rule node runs locally across frames until its exit condition or revocation. A single node can cover future instances. Submit alone. description is explanatory only. Choose visual_rule with predicate and workspace-only anchor_box (only click may repeat), ax_title with exact_title, or template with a tight distinctive box [left,top,right,bottom] inclusive with the intended click at its center. Boxes refer to the current image. Template and AX require once and on_missing review. after lists zero-based prerequisites, [] for independent roots. Omit after for sequential steps. verify checks presence without clicking. Before a successor, a single gesture needs an expected visual rule (trigger once, matches after delivery) or explicit releaseOnDelivery. Repeating nodes with successors must exit on on_missing=advance. Use check_goal only on a sole terminal recurring node without finishOnCondition when the end requires semantic judgment.",
             "parameters":["type":"object","properties":["steps":["type":"array","items":step]],
                           "required":["steps"],"additionalProperties":false] as [String:Any]]
     }
@@ -301,6 +301,11 @@ struct RTToolStream {
                     throw ToolError.invalid
                 }
             }
+        }
+        if commands.contains(where: { $0.rule?.missing == .checkGoal }) {
+            let sinks = edges.indices.filter { edges[$0].isEmpty }
+            guard sinks.count == 1, commands[sinks[0]].rule?.missing == .checkGoal,
+                  !commands[sinks[0]].finishOnCondition else { throw ToolError.invalid }
         }
         // A local finish must be the sole sink: every other node is its ancestor.
         if commands.contains(where: { $0.finishOnCondition }) {

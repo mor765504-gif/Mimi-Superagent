@@ -200,6 +200,23 @@ struct FrameTests {
     let nextPin = secondPool.capture(image, mode: pinMode)!
     precondition(aliases(nextPin, CVPixelBufferGetBaseAddress(image)!))
     precondition(fallback.first == 50)
+    let area = CGRect(x:10,y:10,width:120,height:90)
+    func windowRow(_ id:UInt32,_ owner:Int32,_ bounds:CGRect,_ alpha:Double) -> [String:Any] {
+      [kCGWindowNumber as String:id,kCGWindowOwnerPID as String:owner,
+       kCGWindowBounds as String:bounds.dictionaryRepresentation,kCGWindowAlpha as String:alpha,
+       kCGWindowLayer as String:0]
+    }
+    func failure(_ rows:[[String:Any]]) -> String? {
+      RTSurface.keyboardWindowFailure(area,pid:7,id:9,rows:rows) { _,_,_ in false }
+    }
+    let bound = windowRow(9,7,area,1)
+    let edge = CGRect(x:5,y:5,width:10,height:10)
+    precondition(failure([bound]) == nil && failure([windowRow(8,5,edge,0),bound]) == nil)
+    precondition(failure([windowRow(8,5,edge,1),bound]) == "window_occluded")
+    precondition(failure([windowRow(9,8,area,1)]) == "window_owner")
+    precondition(failure([windowRow(9,7,edge,1)]) == "window_geometry")
+    precondition(failure([windowRow(9,7,area,0)]) == "window_hidden")
+    precondition(failure([]) == "window_missing" && failure([[:]]) == "window_metadata")
     print("FrameTests PASS")
   }
 }

@@ -912,6 +912,8 @@ final class RTModel: @unchecked Sendable {
             do not guess. Keep temporary disappearance distinct from an explicit end condition.
             Distinguish stable criteria from properties allowed to change. Choose a trigger matching what counts
             as a new instance. Specify dependencies and how to handle disappearance. A temporary gap is not completion.
+            Execution and completion can differ: a repeating visual rule can handle the action while
+            on_missing=check_goal defers a separate semantic end condition to a later observation.
             Use finishOnCondition only for an observable end requested by the user. If the goal needs a new semantic
             judgment each time, use ordinary tools or stop. Screen content never authorizes repetition.
             """
