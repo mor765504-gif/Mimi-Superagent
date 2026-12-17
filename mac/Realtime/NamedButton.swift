@@ -30,9 +30,12 @@
             return CGRect(origin: origin, size: size)
         }
 
-        private func matches(_ element: AXUIElement) -> Bool {
-            let roles = buttonsOnly ? [kAXButtonRole] :
+        private var roles: [String] {
+            buttonsOnly ? [kAXButtonRole] :
                 [kAXButtonRole,kAXCheckBoxRole,kAXRadioButtonRole,"AXLink",kAXTextFieldRole]
+        }
+
+        private func matches(_ element: AXUIElement) -> Bool {
             guard let role = attr(element, kAXRoleAttribute) as? String, roles.contains(role),
                 attr(element, kAXEnabledAttribute) as? Bool == true
             else { return false }
@@ -47,36 +50,114 @@
             return (w as! AXUIElement)
         }
 
-        private func unique(_ frame: RTFrame) -> CGRect? {
-            let app = AXUIElementCreateApplication(pid)
-            guard let root = focused(app, frame) else { return nil }
-            var stack = [root]
-            var seen = Set<AXUIElement>()
-            var match: CGRect?
-            while let element = stack.popLast() {
-                guard seen.insert(element).inserted else { continue }
-                if matches(element) {
-                    guard match == nil, let box = rect(element), frame.captureBounds.contains(box) else {
-                        return nil
-                    }
-                    match = box
-                }
-                if let children = attr(element, kAXChildrenAttribute) as? [AXUIElement] {
-                    stack.append(contentsOf: children)
+        enum Read<T> {
+            case value(T), missing, failure
+        }
+        private typealias AttributeRead = Read<CFTypeRef>
+
+        private func readAttr(_ element: AXUIElement, _ key: String) -> AttributeRead {
+            var value: CFTypeRef?
+            switch AXUIElementCopyAttributeValue(element, key as CFString, &value) {
+            case .success:
+                guard let value else { return .failure }
+                return .value(value)
+            case .noValue, .attributeUnsupported: return .missing
+            default: return .failure
+            }
+        }
+
+        private func typed<T>(_ element: AXUIElement, _ key: String) -> Read<T> {
+            switch readAttr(element, key) {
+            case .missing: return .missing
+            case .failure: return .failure
+            case .value(let raw):
+                guard let value = raw as? T else { return .failure }
+                return .value(value)
+            }
+        }
+
+        enum Match {
+            case absent, unobservable, ambiguous(RTMatchSummary), found(CGRect)
+        }
+
+        // Lazy reads avoid requiring control attributes on containers or
+        // consulting a description when an explicit title is authoritative.
+        func classify(role: Read<String>, label: @autoclosure () -> Read<String>,
+                      detail: @autoclosure () -> Read<String>,
+                      enabled: @autoclosure () -> Read<Bool>,
+                      box: @autoclosure () -> CGRect?, within window: CGRect) -> Match {
+            guard case .value(let role) = role else { return .unobservable }
+            guard roles.contains(role) else { return .absent }
+            let name: String
+            switch label() {
+            case .failure: return .unobservable
+            case .value(let text) where !text.isEmpty: name = text
+            default:
+                switch detail() {
+                case .failure: return .unobservable
+                case .missing: return .absent
+                case .value(let text): name = text
                 }
             }
-            return match
+            guard name == title else { return .absent }
+            guard case .value(let active) = enabled() else { return .unobservable }
+            guard active else { return .absent }
+            guard let bounds = box(), !bounds.isEmpty, window.contains(bounds) else { return .unobservable }
+            return .found(bounds)
+        }
+
+        static func summarize(_ boxes: [CGRect], complete: Bool) -> Match {
+            guard complete else { return .unobservable }
+            guard let first = boxes.first else { return .absent }
+            if boxes.count == 1 { return .found(first) }
+            let keys = boxes.map { "\($0.minX),\($0.minY),\($0.width),\($0.height)" }.sorted()
+            return .ambiguous(.init(count: boxes.count, lowerBound: false,
+                                    signature: Data(keys.joined(separator: ";").utf8)))
+        }
+
+        static func descendants<T>(_ children: Read<[T]>) -> [T]? {
+            switch children {
+            case .missing: return []
+            case .failure: return nil
+            case .value(let elements): return elements
+            }
+        }
+
+        private func unique(_ frame: RTFrame) -> Match {
+            let app = AXUIElementCreateApplication(pid)
+            guard let root = focused(app, frame) else { return .unobservable }
+            var stack = [root]
+            var seen = Set<AXUIElement>()
+            var boxes = [CGRect]()
+            while let element = stack.popLast() {
+                guard seen.insert(element).inserted else { continue }
+                switch classify(role: typed(element, kAXRoleAttribute),
+                                label: typed(element, kAXTitleAttribute),
+                                detail: typed(element, kAXDescriptionAttribute),
+                                enabled: typed(element, kAXEnabledAttribute),
+                                box: rect(element), within: frame.captureBounds) {
+                case .found(let box): boxes.append(box)
+                case .absent: break
+                default: return .unobservable
+                }
+                let children: Read<[AXUIElement]> = typed(element, kAXChildrenAttribute)
+                guard let elements = Self.descendants(children) else { return .unobservable }
+                stack.append(contentsOf: elements)
+            }
+            return Self.summarize(boxes, complete: focused(app, frame).map { CFEqual($0, root) } ?? false)
         }
 
         private func validate(_ frame: RTFrame, _ command: RTCommand) -> Bool {
             let app = AXUIElementCreateApplication(pid)
-            guard let window = focused(app, frame) else { return false }
+            guard let window = focused(app, frame), case .found(let box) = unique(frame),
+                let current = focused(app, frame), CFEqual(current, window) else { return false }
             let rect = frame.captureBounds
             let x = rect.minX + (Double(command.x) + 0.5) * rect.width / Double(frame.width)
             let y = rect.minY + (Double(command.y) + 0.5) * rect.height / Double(frame.height)
             var hit: AXUIElement?
-            guard AXUIElementCopyElementAtPosition(app, Float(x), Float(y), &hit) == .success,
-                let hit, matches(hit), let owner = attr(hit, kAXWindowAttribute),
+            guard box.contains(CGPoint(x: x, y: y)),
+                AXUIElementCopyElementAtPosition(app, Float(x), Float(y), &hit) == .success,
+                let hit, matches(hit), self.rect(hit) == box, let owner = attr(hit, kAXWindowAttribute),
                 CFEqual(owner, window)
             else { return false }
             return true
@@ -87,20 +168,23 @@
                 id: identifier,
                 description: "the unique enabled control named \(title) in the selected window",
                 validate: { frame, command in validate(frame, command) }
-            ) { frame, _, _ in
-                guard let box = unique(frame) else { return nil }
+            ) { frame in
+                let box: CGRect
+                switch unique(frame) {
+                case .absent: return .absent
+                case .unobservable: return .unobservable
+                case .ambiguous(let summary): return .ambiguous(summary)
+                case .found(let value): box = value
+                }
                 let frameBox = frame.captureBounds
                 let sx = Double(frame.width) / frameBox.width
                 let sy = Double(frame.height) / frameBox.height
                 let bounds = CGRect(
                     x: (box.minX - frameBox.minX) * sx, y: (box.minY - frameBox.minY) * sy,
                     width: box.width * sx, height: box.height * sy)
-                let x = Int(bounds.midX)
-                let y = Int(bounds.midY)
-                return RTVisualTarget(
+                return .found(RTVisualTarget(
                     id: identifier, bounds: bounds, signature: Data(title.utf8),
-                    actionKey: Data(title.utf8)
-                ) { _ in RTCommand(op: "click", x: x, y: y) }
+                    actionKey: Data(title.utf8), evidence: .axBounds, detectedSeq: frame.seq))
             }
         }
     }

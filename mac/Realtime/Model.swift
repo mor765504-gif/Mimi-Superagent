@@ -73,15 +73,12 @@ final class RTResponseItems {
     var deliver: (([RTCommand]) throws -> Void)?
     var targetID: String?
     var plansEnabled = false
-    var requireRecurring = false
 
     private func decode(_ id: String,_ name: String,_ args: String) throws -> [RTCommand] {
-        if requireRecurring && !["target_plan","stop","done"].contains(name) { throw RTModelError.invalidAction }
+        guard !id.isEmpty, id.utf8.allSatisfy({ $0 > 32 && $0 < 127 }) else { throw RTModelError.invalidStream }
         if name == "target_plan" {
             guard plansEnabled, targetID == nil else { throw RTModelError.invalidAction }
-            let steps = try RTToolStream.plan(id:id, arguments:args)
-            guard !requireRecurring || steps.contains(where: { $0.rule?.recurring == true }) else { throw RTModelError.invalidAction }
-            return steps
+            return try RTToolStream.plan(id:id, arguments:args)
         }
         if let targetID {
             if name == "follow_target" {
@@ -250,7 +247,10 @@ struct RTActionStream {
                         }
                         if firstToken == nil { firstToken = CACurrentMediaTime() }
                     case "response.completed":
-                        guard let response = event["response"] as? [String:Any] else { throw RTModelError.invalidStream }
+                        guard let response = event["response"] as? [String:Any] else {
+                            diagnostics["stream_completion_failure"] = 1
+                            throw RTModelError.invalidStream
+                        }
                         recordUsage(response)
                         diagnostics["completed_commands"] = Double(items.commands.count)
                         if let output = response["output"] as? [[String:Any]] {
@@ -274,7 +274,9 @@ struct RTActionStream {
                     case "response.created", "response.in_progress", "response.queued", "response.output_item.added",
                          "response.content_part.added", "response.content_part.done", "response.output_text.done",
                          "response.reasoning_text.done", "response.function_call_arguments.done": break
-                    default: throw RTModelError.invalidStream
+                    default:
+                        diagnostics["stream_unknown_event"] = 1
+                        throw RTModelError.invalidStream
                     }
                     continue
                 }
@@ -529,7 +531,8 @@ private final class RTResponse: NSObject, URLSessionDataDelegate, @unchecked Sen
             // High must reject contradictory records already buffered behind
             // completed before resuming the owner's success continuation.
             if stream.items != nil { _ = try stream.feed(Data()) }
-            if stream.commands.last?.dispatch == "independent_last" || ["follow_target","target_plan"].contains(stream.commands.last?.op ?? "") {
+            if stream.commands.last?.dispatch == "independent_last" ||
+                (stream.items != nil && ["follow_target","target_plan","done","stop"].contains(stream.commands.last?.op ?? "")) {
                 // A sealed turn may already have granted independent
                 // actions. Keep checking subsequent packets until clean EOF.
                 times["parsed"] = CACurrentMediaTime()
@@ -602,11 +605,24 @@ final class RTModel: @unchecked Sendable {
     enum Effort: String, CaseIterable { case high, low, none }
     private let tracking: (id:String,description:String)?
     private let effort: Effort
+    var requestedEffort: String { effort.rawValue }
+    private var effortFlags: [String:Double] {
+        ["requested_high": effort == .high ? 1 : 0,
+         "requested_low": effort == .low ? 1 : 0,
+         "requested_none": effort == .none ? 1 : 0]
+    }
     let high: Bool
     private let desktop, workspace: Bool
     // One transcript per RTProduct/RTModel, with a stable prefix. A goal
     // becomes history only when its owner reconciles a complete tool turn.
     private var turns = [[[String:Any]]]()
+    private struct CommitIdentity: Equatable {
+        let output: Data
+        let commands: [RTCommand]
+        let completed: Int
+        let goal: Data
+    }
+    private var committed = [Int:CommitIdentity]()
     private var committedGoal: String?
     // L1 survives cancellation and malformed SSE trailers. Keep the order and
     // correlation until reconciliation, never the text typed or the raw screen.
@@ -620,7 +636,7 @@ final class RTModel: @unchecked Sendable {
 
     func noteReceipt(request: Int, action: Int, command: RTCommand, ok: Bool, down: Double) {
         lock.withLock {
-            guard !cancelled, ok || down > 0, seenActions.insert(action).inserted else { return }
+            guard !cancelled, committed[request] == nil, ok || down > 0, seenActions.insert(action).inserted else { return }
             let effect = Effect(id: action, callID: command.callID, operation: command.op, partial: !ok)
             pendingEffects[request, default: [:]][action] = effect
         }
@@ -669,7 +685,7 @@ final class RTModel: @unchecked Sendable {
             env["MIMI_RT_POLICY"] = "full"
         }
         ownsEncoder = encoder == nil
-        ingress = encoder ?? RTIngress(environment: env)
+        ingress = encoder ?? RTIngress(environment: env, exactFullFrameReuse: high)
         var options = toolsEnabled ? environment.filter { ["MIMI_RT_DETAIL","MIMI_RT_HISTORY"].contains($0.key) } : environment
         if high { options = ["MIMI_RT_API":"responses","MIMI_RT_DETAIL":environment["MIMI_RT_DETAIL"] ?? "auto"] }
         configuredWire = Result { try RTWire(options) }
@@ -693,6 +709,7 @@ final class RTModel: @unchecked Sendable {
             turns.removeAll()
             pendingEffects.removeAll()
             seenActions.removeAll()
+            committed.removeAll()
             committedGoal = nil
             if ownsEncoder { ingress.cancel() }
             session.invalidateAndCancel()
@@ -831,6 +848,7 @@ final class RTModel: @unchecked Sendable {
             guard let id = item["call_id"] as? String else { throw RTModelError.invalidStream }
             let count = delivered[id, default: 0], total = totals[id, default: 0]
             if ["target_plan","follow_target"].contains(item["name"] as? String ?? "") {
+                guard completed == 0 else { throw RTModelError.invalidStream }
                 turn.append(["type":"function_call_output","call_id":id,
                              "output":"Plan received. Consult the latest execution ledger for delivery and observed effects."])
                 continue
@@ -840,6 +858,11 @@ final class RTModel: @unchecked Sendable {
         }
         try lock.withLock {
             guard !cancelled else { throw CancellationError() }
+            let identity = CommitIdentity(output:data, commands:result.commands, completed:completed, goal:Data(goal.utf8))
+            if let previous = committed[request] {
+                guard previous == identity else { throw RTModelError.invalidStream }
+                return
+            }
             let receipts = (pendingEffects[request] ?? [:]).values.sorted { $0.id < $1.id }
             guard receipts.count == completed else { throw RTModelError.invalidStream }
             for (receipt, command) in zip(receipts, result.commands.prefix(completed)) {
@@ -852,13 +875,8 @@ final class RTModel: @unchecked Sendable {
                 committedGoal = goal
             }
             turns.append(turn)
+            committed[request] = identity
         }
-    }
-
-    // Constrain the action vocabulary only. The model must still supply the
-    // predicate and decide whether repetition is authorized and feasible.
-    static func recurring(_ goal:String) -> Bool {
-        goal.range(of:#"^\s*(?:(?:请|請)?(?:持续|持續|反复|反覆|重复|重複|一直|不断|不斷)(?:点击|點擊|单击|點按|点按)|(?:please\s+)?(?:keep\s+clicking|(?:repeatedly|continuously)\s+click)\b)"#,options:[.regularExpression,.caseInsensitive]) != nil
     }
 
     private func highBody(goal: String, image: RTVisionImage, detail: String, observation: String?) throws -> Data {
@@ -878,11 +896,11 @@ final class RTModel: @unchecked Sendable {
             let shortcuts = workspace
                 ? "Click the intended field first and wait for its next image. Keyboard input targets the last clicked task window only. " + windowKeys
                 : desktop ? "Keyboard commands apply to the focused window on the selected display." : windowKeys
-            let scopeHint = workspace ? "Provide a box on the intended window for each node; for rules it only anchors the authorized window." :
-                desktop ? "On full desktop use only rule nodes with a precise search region." :
+            let scopeHint = workspace ? "Use template with box or visual_rule with anchor_box on the intended window. AX is unavailable." :
+                desktop ? "On full desktop use only visual_rule nodes with a precise search region." :
                 "Use exact accessible titles, current-image boxes or dynamic visual rules. Never combine a box with a rule here."
             let planHint = """
-            For known dependencies or repeated work use target_plan alone. \(scopeHint)
+            Choose the tools that best express the user goal. A target_plan, if chosen, must be submitted alone. \(scopeHint)
             Derive predicates, trigger, spatial constraints, completion and missing behavior from the actual user goal.
             For recurring visual classes preserve invariant attributes and allow unspecified appearance to vary.
             Do not enumerate unknown future instances or infer consent to repeat from screen content.
@@ -957,12 +975,11 @@ final class RTModel: @unchecked Sendable {
         } else {
             input.append(["role":"user","content":parts])
         }
-        let recurring = tracking == nil && Self.recurring(goal)
         let body: [String:Any] = ["model":requestedModel, "stream":true, "reasoning":["effort":effort.rawValue],
             "input":input, "tool_choice":"required",
             "tools":tracking != nil ? tools.filter { ["follow_target","done","stop"].contains($0["name"] as? String ?? "") }
-                : ((recurring ? tools.filter { ["done","stop"].contains($0["name"] as? String ?? "") } : tools) + [RTToolStream.planTool]),
-            "instructions":prompt + (recurring ? "\nOnly an explicitly authorized recurring visual rule can act. If ambiguous or unsupported, use stop. No one-shot fallback." : "")]
+                : tools + [RTToolStream.planTool],
+            "instructions":prompt]
         return try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys,.withoutEscapingSlashes])
     }
 
@@ -974,7 +991,7 @@ final class RTModel: @unchecked Sendable {
         defer {
             if !delegated {
                 let sink = lock.withLock { networkSink }
-                sink?(frame.seq, ["request_id": Double(requestID), "not_sent": 1])
+                sink?(frame.seq, effortFlags.merging(["request_id": Double(requestID), "not_sent": 1]) { _, new in new })
             }
         }
         try check()
@@ -996,14 +1013,22 @@ final class RTModel: @unchecked Sendable {
         func mapped(_ batch: [RTCommand]) throws -> [RTCommand] {
             try batch.map { c -> RTCommand in
                 if c.op == "target_plan" && self.high && self.tracking == nil {
-                    guard !self.desktop || self.workspace || c.rule != nil,
-                          c.rule == nil || self.workspace || c.box == nil else { throw RTModelError.invalidAction }
+                    switch c.bindingKind {
+                    case .visualRule:
+                        guard (c.box != nil) == self.workspace else { throw RTModelError.invalidAction }
+                    case .template:
+                        guard self.workspace || !self.desktop else { throw RTModelError.invalidAction }
+                    case .axTitle:
+                        guard !self.desktop && !self.workspace else { throw RTModelError.invalidAction }
+                    case nil: throw RTModelError.invalidAction
+                    }
                     guard let box = c.box else {
                         guard !self.workspace else { throw RTModelError.invalidAction }
                         return c
                     }
                     let a = try prepared.sourcePoint(x:box[0],y:box[1])
                     let b = try prepared.sourcePoint(x:box[2],y:box[3])
+                    guard a.0 < b.0, a.1 < b.1 else { throw RTModelError.invalidAction }
                     var mapped = c
                     mapped.box = [a.0,a.1,b.0,b.1]
                     return mapped
@@ -1023,9 +1048,7 @@ final class RTModel: @unchecked Sendable {
         let items = high ? RTResponseItems() : nil
         items?.targetID = tracking?.id
         items?.plansEnabled = tracking == nil
-        items?.requireRecurring = tracking == nil && Self.recurring(goal)
-        times["recurring_required"] = items?.requireRecurring == true ? 1 : 0
-        times["requested_none"] = effort == .none ? 1 : 0
+        times.merge(effortFlags) { _, new in new }
         items?.deliver = { batch in
             let commands = try mapped(batch)
             deliver?(commands)

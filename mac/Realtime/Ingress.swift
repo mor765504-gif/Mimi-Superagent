@@ -45,11 +45,13 @@ final class RTIngress: @unchecked Sendable {
   // Only the utility queue touches decoded history and encoded output.
   private var cache: (frame: RTFrame, output: RTPrepared, speculative: Bool)?
   private let policy, format, preencode: String
+  private let exactFullFrameReuse: Bool
   private let edge, quality: Int
 
   convenience init() { self.init(environment: ProcessInfo.processInfo.environment) }
 
-  init(environment: [String: String]) {
+  init(environment: [String: String], exactFullFrameReuse: Bool = false) {
+    self.exactFullFrameReuse = exactFullFrameReuse
     func setting(_ key: String, _ fallback: String) -> String {
       environment["MIMI_RT_" + key] ?? fallback
     }
@@ -132,9 +134,15 @@ final class RTIngress: @unchecked Sendable {
     if advances, let cache, frame.sameGeometry(as:cache.frame) {
       // Full-frame sessions only need a changed/unchanged answer. Avoid
       // scanning every tile to construct a crop that will never be used.
-      let change = policy == "full"
-        ? (frame.changed(from: cache.frame) ? full : nil)
-        : frame.changedRegion(from: cache.frame)
+      let change: CGRect?
+      if policy == "full" {
+        let changed = exactFullFrameReuse
+          ? !frame.exactlyMatches(cache.frame, in: full)
+          : frame.changed(from: cache.frame)
+        change = changed ? full : nil
+      } else {
+        change = frame.changedRegion(from: cache.frame)
+      }
       if let change {
         if policy != "full", change != full { previous = cache.frame; diff = change }
       } else {

@@ -1,5 +1,10 @@
 import Foundation
 
+@available(macOS 14.0, *)
+enum RTBindingKind: String, Sendable {
+    case visualRule = "visual_rule", template, axTitle = "ax_title"
+}
+
 /// Declarative predicates chosen by the semantic producer. Coordinates here
 /// are fractions of the authorized view, independent of encoder resolution.
 @available(macOS 14, *)
@@ -40,6 +45,22 @@ struct RTVisualRule: Sendable, Equatable, Decodable {
         return ["type":"object","properties":properties,"additionalProperties":false,
                 "required":["metric","range","area","region","trigger","missing"]]
     }()
+
+    static let predicateSchema: [String:Any] = {
+        var result = schema
+        let policy = ["trigger", "missing"]
+        result["properties"] = (schema["properties"] as! [String:Any]).filter { !policy.contains($0.key) }
+        result["required"] = (schema["required"] as! [String]).filter { !policy.contains($0) }
+        return result
+    }()
+
+    static func parsePredicate(_ object: Any, trigger: Trigger, missing: Missing) throws -> RTVisualRule {
+        guard var fields = object as? [String:Any], fields["trigger"] == nil, fields["missing"] == nil
+        else { throw Invalid.rule }
+        fields["trigger"] = trigger.rawValue
+        fields["missing"] = missing.rawValue
+        return try parse(fields)
+    }
 
     static func parse(_ object: Any) throws -> RTVisualRule {
         guard let fields = object as? [String:Any],

@@ -11,13 +11,15 @@ enum RTVisualBinding {
               box[3] < source.height, box[2] > box[0], box[3] > box[1] else { return nil }
         let width = box[2]-box[0]+1, height = box[3]-box[1]+1
         let id = UUID().uuidString
-        return RTVisualAdapter(id:id, description:"visual region", window:window,
+        let search = CGRect(x:0,y:0,width:source.width,height:source.height)
+        return RTVisualAdapter(id:id, description:"visual region", window:window, search:search,
             validate: { [weak surface] frame, action in
                 guard let surface else { return false }
                 guard let window else { return !surface.desktop }
                 return frame.windowAt(x:action.x,y:action.y) == window && surface.clickScope(RTCommand(op:"click",x:action.x,y:action.y),source:frame) == window
-            }) { frame, _, _ in
-                guard frame.sameGeometry(as:source) else { return nil }
+            }) { frame in
+                guard frame.sameGeometry(as:source) else { return .unobservable }
+                var result = RTDetection.unobservable
                 var found: CGPoint?
                 source.withBGRA { original, row in
                     var ref = original.baseAddress!.advanced(by:box[1]*row + box[0]*4)
@@ -43,6 +45,7 @@ enum RTVisualBinding {
                         }
                     }
                     guard let (ax,ay) = anchor else { return }
+                    result = .absent
                     let inset = w == width ? 0 : 1
                     frame.withBGRA { pixels, stride in
                         let mark = ref.advanced(by:ay*row+ax*4)
@@ -58,18 +61,22 @@ enum RTVisualBinding {
                                     break
                                 }
                                 guard equal else { continue }
-                                if found != nil { found = nil; return }
+                                if let first = found {
+                                    let signature = Data("\(Int(first.x)),\(Int(first.y)):\(x+inset),\(y+inset)".utf8)
+                                    result = .ambiguous(.init(count:2,lowerBound:true,signature:signature))
+                                    found = nil
+                                    return
+                                }
                                 found = CGPoint(x:x+inset,y:y+inset)
                             }
                         }
                     }
                 }
-                guard let origin = found else { return nil }
+                guard let origin = found else { return result }
                 let bounds = CGRect(origin:origin,size:CGSize(width:width,height:height))
                 let key = Data(id.utf8)
-                return RTVisualTarget(id:id,bounds:bounds,signature:key,actionKey:key) { _ in
-                    RTCommand(op:"click",x:Int(bounds.midX),y:Int(bounds.midY))
-                }
+                return .found(RTVisualTarget(id:id,bounds:bounds,signature:key,actionKey:key,
+                    evidence:.templateCenter(search:search),detectedSeq:frame.seq))
             }
     }
 }

@@ -4,6 +4,8 @@ import QuartzCore
 @available(macOS 14.0, *)
 extension RuntimeTests {
     static func concurrencyCases() async throws {
+        try await independentReview()
+        try await terminalAccounting()
         let first = RTCommand(op: "click", x: 15, y: 20, callID: "first")
         let second = RTCommand(op: "click", x: 80, y: 75, callID: "second")
         let move = RTCommand(op: "move", x: 65, y: 50, callID: "move")
@@ -173,7 +175,138 @@ extension RuntimeTests {
             await until { m.prefixes == [2] && received.count >= 2 }
             precondition(m.receipts == [posted[1], posted[0]] && received == m.receipts)
             precondition(s.posts.count == 2 && !s.cancelled)
+            // F12. A duplicate after reconciliation must not resurrect a settled prefix.
+            s.callbacks[0](true,down)
+            s.frame(RTFrame(seq:2,scene:1))
+            await until { m.offered.last == 2 }
+            precondition(m.prefixes == [2] && received == [posted[1],posted[0]] && received == m.receipts)
             r.stop("manual")
+        }
+    }
+}
+
+@available(macOS 14, *)
+extension RuntimeTests {
+    // F11. Independent workspace roots A and B, with C requiring both deliveries.
+    static func independentReview() async throws {
+        let s = RTSurface(), m = RTModel()
+        m.high = true
+        s.desktop = true
+        s.holdDown = true
+        var rows = [[String:Any]]()
+        func events(_ kind:String) -> [[String:Any]] { rows.filter { $0["kind"] as? String == kind } }
+        func verified(_ step:Int) -> Bool { events("step_verified").contains { $0["step"] as? Int == step } }
+        let r = RTRuntime(surface:s,model:m,goal:"apply both",bindVisual:{ _,box in
+            let x = box[0], key = String(x)
+            let area = CGRect(x:x,y:10,width:20,height:20)
+            return RTVisualAdapter(id:key,description:key,window:UInt32(x),search:area) { frame in
+                if x == 10 && frame.scene == 1 {
+                    return .ambiguous(RTMatchSummary(count:2,lowerBound:false,signature:Data([1,2])))
+                }
+                return .found(RTVisualTarget(id:key,bounds:area,signature:Data([UInt8(x)]),
+                    actionKey:Data([UInt8(x)]),evidence:.templateCenter(search:area),detectedSeq:frame.seq))
+            }
+        },emit:{ rows.append($0) },confirm:{ _,_ in true })
+        try await r.start()
+        s.frame(RTFrame(seq:1,scene:1))
+        await until { m.calls == [1] }
+        let plan = [10,40,70].map { x -> RTCommand in
+            var node = RTCommand(op:"target_plan",text:"window",callID:"join",dispatch:"click")
+            node.box = [x,10,x+20,30]
+            node.after = x == 70 ? [0,1] : []
+            node.releaseOnDelivery = true
+            return node
+        }
+        m.emit(plan,request:1)
+        m.finish(request:1)
+        await until { m.calls.count == 2 && s.pendingDown != nil }
+        let ids = events("step_registered").compactMap { $0["intent_id"] as? Int }
+        precondition(ids.count == 3 && Set(ids).count == 3)
+        let review = events("request_started").first { $0["role"] as? String == "review" }!
+        let request = review["request_id"] as! Int
+        s.holdDown = false
+        s.pendingDown!()
+        precondition(s.postedWindows == [40] && s.boundDowns.count == 1)
+        func deliver(_ index:Int, seq:Int, scene:Int) async {
+            let down = CACurrentMediaTime()
+            s.callbacks[index](true,down)
+            await until { CACurrentMediaTime() > down && events("receipt").count == index + 1 }
+            s.frame(RTFrame(seq:seq,scene:scene,outside:seq))
+        }
+        await deliver(0,seq:2,scene:1)
+        await until { verified(1) }
+        precondition(!verified(0) && !verified(2) && s.posts.count == 1)
+        m.emit([RTCommand(op:"done")],request:request)
+        m.finish(request:request)
+        await until { events("decision").contains { $0["request_id"] as? Int == request } }
+        precondition(events("task_completed").isEmpty && s.posts.count == 1)
+        s.frame(RTFrame(seq:3,scene:2))
+        await until { s.callbacks.count == 2 }
+        precondition(s.postedWindows == [40,10] && !verified(2))
+        await deliver(1,seq:4,scene:2)
+        await until { s.callbacks.count == 3 }
+        precondition(verified(0) && verified(1) && s.postedWindows == [40,10,70])
+        await deliver(2,seq:5,scene:2)
+        await until { verified(2) }
+        precondition(events("receipt").count == 3 && s.boundDowns.count == 3)
+        if let path = ProcessInfo.processInfo.environment["MIMI_AUDIT_FIXTURE"] {
+            let audit = RTSessionAudit()
+            rows.forEach { audit.record($0) }
+            try audit.data().write(to:URL(fileURLWithPath:path+".review"),options:.withoutOverwriting)
+        }
+        r.stop("manual")
+    }
+
+    // F14. The fake stream controls delivery and EOF independently of usage reporting.
+    static func terminalAccounting() async throws {
+        for mode in ["stop","empty","done","missingReport","missingTail","partial"] {
+            let s = RTSurface(), m = RTModel()
+            m.high = true
+            var rows = [[String:Any]]()
+            func event(_ kind:String) -> [String:Any]? { rows.first { $0["kind"] as? String == kind } }
+            let r = RTRuntime(surface:s,model:m,goal:"finish",emit:{ rows.append($0) },confirm:{ _,_ in true })
+            try await r.start()
+            s.frame(RTFrame(seq:1,scene:1))
+            await until { m.calls == [1] }
+            let input = mode == "missingTail" || mode == "partial"
+            if input {
+                m.emit([RTCommand(op:"click",x:10,y:10)],request:1)
+                await until { s.callbacks.count == 1 }
+                s.callbacks[0](mode != "partial",CACurrentMediaTime())
+                await until { event("receipt") != nil }
+                if mode == "missingTail" { m.reject(request:1) }
+                else { m.finish(request:1) }
+            } else {
+                if mode != "empty" {
+                    m.emit([RTCommand(op:mode == "stop" ? "stop" : "done")],request:1)
+                }
+                m.finish(request:1)
+            }
+            if mode == "stop" || mode == "empty" {
+                await until { event("waiting_for_frame") != nil }
+                s.frame(RTFrame(seq:2,scene:1))
+                await until { m.offered.last == 2 }
+                precondition(!s.cancelled && m.calls == [1])
+                r.stop("manual")
+            }
+            await until { event("stopped") != nil }
+            if mode == "done" || mode == "missingReport" {
+                precondition(event("task_completed")?["source"] as? String == "model")
+            } else { precondition(event("task_completed") == nil) }
+            if input {
+                let expected = mode == "partial" ? "partial_input" : "model_failed"
+                precondition(event("stopped")?["reason"] as? String == expected)
+            }
+            s.frame(RTFrame(seq:3,scene:3))
+            if mode != "missingReport" {
+                m.network?(1,["request_id":1,"total_tokens":7])
+                await until { event("network") != nil }
+                precondition(event("network")?["total_tokens"] as? Double == 7)
+            }
+            await until { event("drain_finished") != nil }
+            precondition(event("drain_finished")?["missing_reports"] as? Int == (mode == "missingReport" ? 1 : 0))
+            if mode == "missingReport" { precondition(event("network") == nil) }
+            precondition(m.calls == [1] && s.posts.count == (input ? 1 : 0))
         }
     }
 }

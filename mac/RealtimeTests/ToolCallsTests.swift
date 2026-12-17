@@ -11,6 +11,67 @@ struct ToolCallsTests {
 
     @available(macOS 14.0, *)
     static func run() throws {
+        func plan(_ steps: [Dict]) throws -> [RTCommand] {
+            let bytes = try JSONSerialization.data(withJSONObject:["steps":steps])
+            return try RTToolStream.plan(id:"p",arguments:String(decoding:bytes,as:UTF8.self))
+        }
+        func invalid(_ steps: [Dict]) {
+            precondition((try? plan(steps)) == nil)
+        }
+        let predicate: Dict = ["metric":"chroma","range":[0.35,1],"area":[0.005,0.4],"region":[0,0,1,1]]
+        let visual: Dict = ["description":"spot","binding":"visual_rule","predicate":predicate]
+        let step: Dict = ["target":visual,"operation":"click","trigger":"replacement",
+                          "on_missing":"advance","on_ambiguous":"review"]
+        var rule = predicate
+        rule["trigger"] = "replacement"
+        rule["missing"] = "advance"
+        let legacy = try plan([["title":"spot","operation":"click","rule":rule]])
+        let modern = try plan([step])
+        precondition(legacy == modern && modern[0].bindingKind == .visualRule)
+        func replacing(_ input: Dict, _ key: String, _ value: Any) -> Dict {
+            var copy = input
+            copy[key] = value
+            return copy
+        }
+        for target in [replacing(visual,"predicate",Dict()),replacing(visual,"predicate",rule),
+                       replacing(visual,"box",[1,2,3,4]),replacing(visual,"exact_title","x"),
+                       replacing(visual,"description"," "),replacing(visual,"extra",true)] {
+            invalid([replacing(step,"target",target)])
+        }
+        for (key,value) in [("operation","rightClick"),("title","legacy"),("on_ambiguous","wait"),("extra","x")] {
+            invalid([replacing(step,key,value)])
+        }
+        let template: Dict = ["description":"icon","binding":"template","box":[1,2,3,4]]
+        let once: Dict = ["target":template,"operation":"doubleClick","trigger":"once",
+                          "on_missing":"review","on_ambiguous":"review"]
+        let ax: Dict = ["description":"button","binding":"ax_title","exact_title":" Go "]
+        let named = replacing(once,"target",ax)
+        let button = try plan([named])[0]
+        precondition(button.text == " Go " && button.targetDescription == "button" && button.bindingKind == .axTitle)
+        let icon = try plan([once])[0]
+        precondition(icon.bindingKind == .template && icon.box == [1,2,3,4])
+        invalid([replacing(once,"target",replacing(template,"box",[true,2,3,4] as [Any]))])
+        invalid([replacing(named,"trigger","appearance")])
+        invalid([replacing(once,"on_missing","wait")])
+        invalid([replacing(once,"expected",rule)])
+        invalid([replacing(step,"on_missing","wait"),once])
+        invalid([replacing(once,"operation","verify")])
+        let root = replacing(replacing(once,"after",[Int]()),"releaseOnDelivery",true)
+        let join = replacing(named,"after",[1,2])
+        let graph = try plan([join,root,root])
+        precondition(graph[0].after == [1,2])
+        invalid([replacing(join,"after",[1,1]),root])
+        invalid([replacing(root,"after",[1]),replacing(root,"after",[0])])
+        invalid([replacing(join,"after",[2]),root])
+        let terminal = replacing(replacing(step,"after",[Int]()),"finishOnCondition",true)
+        invalid([terminal,root])
+        invalid([terminal,once])
+        invalid([replacing(root,"finishOnCondition",true),root])
+        let condition = replacing(replacing(rule,"trigger","once"),"missing","review")
+        invalid([replacing(root,"expected",condition)])
+        invalid([replacing(once,"expected",replacing(condition,"missing","advance"))])
+        let checked = try plan([replacing(once,"expected",condition),named])
+        precondition(checked[0].expected?.trigger == .once && checked[1].after == [0])
         func call(_ name: String, _ args: String, _ index: Any = 0, _ id: String = "a") -> Dict {
             ["index":index,"id":id,"type":"function","function":["name":name,"arguments":args]]
         }

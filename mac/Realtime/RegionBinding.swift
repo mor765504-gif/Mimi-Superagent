@@ -83,8 +83,7 @@ final class RTRegionBinding: @unchecked Sendable {
     }
 
     @MainActor func adapter(_ surface:any RTInputSurface) -> RTVisualAdapter {
-        RTVisualAdapter(id:id, description:"visual predicate",window:window,
-            detect:{ [self] frame in detect(frame) },
+        RTVisualAdapter(id:id, description:"visual predicate",window:window,search:rect,
             observable:{ [weak surface,window] frame in
                 guard let surface else { return false }
                 return window == nil || surface.observesLayers(frame)
@@ -94,7 +93,7 @@ final class RTRegionBinding: @unchecked Sendable {
                 guard let window else { return true }
                 return surface.observesLayers(frame) && frame.windowAt(x:action.x,y:action.y) == window &&
                     surface.clickScope(RTCommand(op:"click",x:action.x,y:action.y),source:frame) == window
-            }, analyze:{ [self] frame,_,_ in detect(frame).target })
+            }, detect:{ [self] frame in detect(frame) })
     }
 
     private func update(_ frame:RTFrame) {
@@ -179,12 +178,10 @@ final class RTRegionBinding: @unchecked Sendable {
         var groups = [Int:Component]()
         for (i,r) in nodes.enumerated() { groups[root(i),default:Component()].add(r) }
         return groups.values.filter { $0.qualifies(rule,in:Int(rect.width)*Int(rect.height)) }
-            .sorted { ($0.top,$0.left) < ($1.top,$1.left) }
+            .sorted { ($0.top,$0.left,$0.runs[0].x) < ($1.top,$1.left,$1.runs[0].x) }
     }
 
     func detect(_ frame:RTFrame) -> RTDetection {
-        lock.lock()
-        defer { lock.unlock() }
         guard geometry.sameGeometry(as:frame), rect.maxX <= Double(frame.width), rect.maxY <= Double(frame.height)
         else { return .unobservable }
         if let window {
@@ -197,10 +194,26 @@ final class RTRegionBinding: @unchecked Sendable {
                   !frame.windowLayers[..<owner].contains(where: { $0.1.intersects(roi) })
             else { return .unobservable }
         }
-        update(frame)
-        let parts = components()
+        let parts = lock.withLock {
+            update(frame)
+            return components()
+        }
         guard !parts.isEmpty else { return .absent }
-        guard parts.count == (rule.equivalentPair == true ? 2 : 1) else { return .ambiguous }
+        guard parts.count == (rule.equivalentPair == true ? 2 : 1) else {
+            // Include exact run geometry and texture in deterministic scan order.
+            var signature = Data()
+            frame.withBGRA { pixels,stride in
+                for part in parts {
+                    signature.append(contentsOf:"\(part.runs.count):".utf8)
+                    for run in part.runs {
+                        signature.append(contentsOf:"\(run.y),\(run.x),\(run.end):".utf8)
+                        let start = run.y*stride+run.x*4
+                        signature.append(contentsOf:pixels[start..<(start+run.length*4)])
+                    }
+                }
+            }
+            return .ambiguous(.init(count:parts.count,lowerBound:false,signature:signature))
+        }
         let x = parts.map(\.left).min()!, y = parts.map(\.top).min()!
         let w = parts.map(\.right).max()!-x, h = parts.map(\.bottom).max()!-y
         var bytes = Data(count:w*h)
@@ -226,19 +239,11 @@ final class RTRegionBinding: @unchecked Sendable {
         let mask = RTSpatialSolver.Mask(width:w,height:h,origin:bounds.origin,scale:1,pixels:bytes,
                                         labels:parts.count == 2 ? labels : nil)
         let triggerKey = rule.trigger == .relocation ? Data("\(x),\(y):".utf8)+key : key
-        let width = frame.width
-        return .found(RTVisualTarget(id:id,bounds:bounds,signature:key,actionKey:triggerKey) { previous in
-            let pair: RTSpatialSolver.Pair? = parts.count == 2 ? .init(
-                a:.init(center:parts[0].center,hasHole:parts[0].hasHole()),
-                b:.init(center:parts[1].center,hasHole:parts[1].hasHole())) : nil
-            // Source pixel centers are half-integral. Surface owns physical mapping.
-            guard let grid = RTSpatialSolver.Grid(screenWidth:Double(width),
-                windowOrigin:CGPoint(x:-0.5,y:-0.5),columns:width),
-                  let solution = RTSpatialSolver.solve(mask,regions:pair,
-                      previous:previous.map { CGPoint(x:Double($0.x)+0.5,y:Double($0.y)+0.5) },grid:grid),
-                  mask.contains(solution.point) else { return nil }
-            return RTCommand(op:"click",x:Int(solution.point.x),y:Int(solution.point.y))
-        })
+        let pair: RTSpatialSolver.Pair? = parts.count == 2 ? .init(
+            a:.init(center:parts[0].center,hasHole:parts[0].hasHole()),
+            b:.init(center:parts[1].center,hasHole:parts[1].hasHole())) : nil
+        return .found(RTVisualTarget(id:id,bounds:bounds,signature:key,actionKey:triggerKey,
+            evidence:.segmented(mask,pair,search:rect),detectedSeq:frame.seq))
     }
 }
 #endif

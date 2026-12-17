@@ -1,23 +1,59 @@
 import CoreGraphics
 import Foundation
 
-/// A detector owns the interpretation of its input, not the right to post events.
-/// The solver closes over immutable features only. No model or capture handles.
+@available(macOS 14, *)
+enum RTSpatialEvidence: Sendable {
+    case segmented(RTSpatialSolver.Mask, RTSpatialSolver.Pair?, search: CGRect)
+    case templateCenter(search: CGRect)
+    case axBounds
+
+    func coverage(_ frame:RTFrame, bounds:CGRect) -> CGRect {
+        switch self {
+        case .segmented(_,_,let search), .templateCenter(let search): return search
+        case .axBounds: return bounds.integral
+        }
+    }
+}
+
 @available(macOS 14, *)
 struct RTVisualTarget: Sendable {
     let id: String
-    let bounds: CGRect  // source pixels
-    let signature: Data  // exact equality of relevant features
-    let actionKey: Data  // may stay constant across geometry changes
-    let solve: @Sendable (RTCommand?) -> RTCommand?
+    let bounds: CGRect
+    let signature, actionKey: Data
+    let evidence: RTSpatialEvidence
+    let detectedSeq: Int
+}
+
+@available(macOS 14, *)
+struct RTMatchSummary: Sendable, Equatable {
+    let count: Int
+    let lowerBound: Bool
+    let signature: Data
 }
 
 @available(macOS 14, *)
 enum RTDetection: Sendable {
-    case absent, ambiguous, unobservable, found(RTVisualTarget)
+    case absent, ambiguous(RTMatchSummary), unobservable, found(RTVisualTarget)
     var target: RTVisualTarget? {
         if case .found(let value) = self { return value }
         return nil
+    }
+    var state:String {
+        switch self {
+        case .absent: return "absent"
+        case .ambiguous: return "ambiguous"
+        case .unobservable: return "unobservable"
+        case .found: return "found"
+        }
+    }
+    func same(as other:Self?) -> Bool {
+        switch (self,other) {
+        case (.absent,.absent?),(.unobservable,.unobservable?): return true
+        case (.ambiguous(let a),.ambiguous(let b)?): return a == b
+        case (.found(let a),.found(let b)?):
+            return a.bounds == b.bounds && a.signature == b.signature && a.actionKey == b.actionKey
+        default: return false
+        }
     }
 }
 
@@ -27,10 +63,86 @@ struct RTVisualAdapter: Sendable {
     let id: String
     let description: String
     var window: UInt32? = nil
-    var detect: (@Sendable (RTFrame) -> RTDetection)? = nil
+    var search: CGRect? = nil
     var observable: @MainActor @Sendable (RTFrame) -> Bool = { _ in true }
     var validate: @MainActor @Sendable (RTFrame, RTCommand) -> Bool = { _, _ in true }
-    let analyze: @Sendable (RTFrame, RTVisualTarget?, CGRect) -> RTVisualTarget?
+    let detect: @Sendable (RTFrame) -> RTDetection
+}
+
+enum Cause:String {
+    case initial, intent, geometry, lookahead, missing, ambiguous
+    case nextAction = "next_action", noSafePoint = "no_safe_point"
+    case effectReview = "effect_review", planReview = "plan_review"
+    case validationFailed = "validation_failed"
+}
+enum RequestRole:String { case owner, successor, review }
+enum LossReason { case absent, ambiguous, unobservable, noSafePoint, validationFailed }
+
+struct RTNeedKey:Hashable {
+    let taskID:UUID
+    let revision, geometry:Int
+    let cause:Cause
+    let intentID,step,predecessorAction:Int?
+    let observationVersion,evidenceVersion:Int
+}
+enum RTNeedState { case queued, inFlight(Int), consumed, parked }
+struct RTProof {
+    let condition:String
+    let frameSeq:Int
+    let actionID:Int?
+    let intentID:Int
+}
+struct RTGap {
+    let seq:Int
+    let shown:Double
+    let phaseVersion,actionID:Int
+}
+enum RTTriggerToken:Hashable {
+    case once(Int), appearance(Int,Int), replacement(Int,Int,Int), relocation(Int,Int,Int,Int)
+}
+
+@available(macOS 14, *)
+final class RTNode {
+    enum Phase { case target, awaitingReceipt, expected, blocked, complete }
+    var intentID:Int
+    var phase = Phase.target
+    var phaseVersion = 0
+    var expects = false
+    var proof:RTProof?
+    var instanceID:Int?
+    var appearanceVersion = 0, positionVersion = 0
+    var observationVersion = 0, evidenceVersion = 0
+    var detection:RTDetection?
+    var observed:RTFrame?
+    var lastTarget:RTVisualTarget?
+    var latestGap:RTGap?
+    var gapAccepted = false
+    var consumed = Set<RTTriggerToken>()
+    var reserved:RTTriggerToken?
+    var previousAction:Int?
+    var blockedNeed:RTNeedKey?
+    var staleFrame:RTFrame?
+    var rejectedRules = [RTVisualRule]()
+    init(_ id:Int) { intentID = id }
+
+    func activation(_ trigger:String) -> RTTriggerToken? {
+        guard let instanceID else { return nil }
+        switch trigger {
+        case "once": return .once(intentID)
+        case "appearance": return .appearance(intentID,instanceID)
+        case "replacement": return .replacement(intentID,instanceID,appearanceVersion)
+        case "relocation": return .relocation(intentID,instanceID,appearanceVersion,positionVersion)
+        default: return nil
+        }
+    }
+    func acceptGap(_ record:RTActionRecord?) {
+        guard let gap = latestGap, let record, gap.phaseVersion == phaseVersion,
+              gap.actionID == record.id, record.delivery == .delivered, let down = record.down,
+              down > 0, gap.seq > record.seq, gap.shown > down else { return }
+        gapAccepted = true
+        latestGap = nil
+        evidenceVersion += 1
+    }
 }
 
 /// At most one active job and the newest waiting snapshot. Consumers run on
@@ -83,7 +195,8 @@ struct RTTaskStamp: Sendable, Equatable {
 struct RTTaskPlan {
     let stamp: RTTaskStamp
     let request: Int
-    let steps: [RTCommand]
+    var steps: [RTCommand]
+    let nodes:[RTNode]
     let source: RTFrame
     var completed = Set<Int>()
     var submitted = [Int:Int]()
@@ -91,11 +204,9 @@ struct RTTaskPlan {
     func parents(_ i: Int) -> [Int] { steps[i].after ?? (i == 0 ? [] : [i-1]) }
     var ready: [Int] {
         steps.indices.filter { i in
-            !completed.contains(i) && (submitted[i] == nil || steps[i].rule?.recurring == true || steps[i].expected != nil)
-                && parents(i).allSatisfy(completed.contains)
+            nodes[i].phase != .complete && parents(i).allSatisfy { nodes[$0].proof != nil }
         }
     }
-    var activated = [Int:Data]()
     var posted: Int?
     var step: RTCommand { steps[index] }
 }
@@ -117,26 +228,29 @@ struct SemanticIntent {
     let callID: String
     let operation: String
     let trigger: String
+    let intentID:Int
+    let step:Int?
+    let binding:RTBindingKind
+    let missing:RTVisualRule.Missing
+    let description:String
+    let phaseVersion:Int
 }
 
 @available(macOS 14, *)
 struct RTTrackingJob: Sendable {
     let stamp: RTTaskStamp
     let sample: RTFrame
-    let base: RTFrame?
-    let previous: RTVisualTarget?
     let adapter: RTVisualAdapter
+    let step:Int?
+    let phaseVersion:Int
+    func compute() -> RTDetection { adapter.detect(sample) }
+}
 
-    func compute() -> (CGRect?, RTVisualTarget?) {
-        let dirty: CGRect?
-        if let base {
-            dirty = sample.changedRegion(from: base)
-        } else {
-            dirty = CGRect(x: 0, y: 0, width: sample.width, height: sample.height)
-        }
-        guard let dirty else { return (nil, previous) }
-        return (dirty, adapter.analyze(sample, previous, dirty))
-    }
+enum RTPointMethod:String, Sendable { case slq, templateCenter, axCenter, explicit }
+struct RTPointResult:Sendable {
+    let x,y:Int
+    let method:RTPointMethod
+    let side:Int?
 }
 
 @available(macOS 14, *)
@@ -147,39 +261,84 @@ struct RTSpatialJob: Sendable {
     let epoch: Int
     let dependency: Int?
     let previous: RTCommand?
+    let adapterToken:UUID
+    let instanceID,solveID,solveSeq:Int
 }
 
-@available(macOS 14, *)
+@available(macOS 14,*)
 struct RTPlannedAction {
-    let job: RTSpatialJob
-    let command: RTCommand
+    let job:RTSpatialJob
+    let point:RTPointResult
+    var method:RTPointMethod { point.method }
+    var validatedSeq:Int
+    let command:RTCommand
+}
+
+@available(macOS 14,*)
+extension RTSpatialJob {
+    func compute() -> RTPointResult? {
+        let bounds = target.bounds
+        let p: CGPoint
+        let method: RTPointMethod
+        var side: Int? = nil
+        switch target.evidence {
+        case let .segmented(mask, pair, _):
+            guard let grid = RTSpatialSolver.Grid(
+                screenWidth: Double(sample.width),
+                windowOrigin: CGPoint(x: -0.5, y: -0.5),
+                columns: sample.width
+            ) else { return nil }
+            let last = previous.map { CGPoint(x: Double($0.x)+0.5, y: Double($0.y)+0.5) }
+            guard let s = RTSpatialSolver.solve(mask, regions: pair, previous: last, grid: grid),
+                  mask.contains(s.point) else { return nil }
+            p = s.point
+            side = pair == nil ? nil : s.selected
+            method = .slq
+        case .templateCenter:
+            p = CGPoint(x: bounds.midX, y: bounds.midY)
+            method = .templateCenter
+        case .axBounds:
+            p = CGPoint(x: bounds.midX, y: bounds.midY)
+            method = .axCenter
+        }
+        guard p.x.isFinite, p.y.isFinite, p.x >= 0, p.y >= 0,
+              p.x < CGFloat(sample.width), p.y < CGFloat(sample.height) else { return nil }
+        let x = Int(p.x), y = Int(p.y)
+        let center = CGPoint(x: Double(x)+0.5, y: Double(y)+0.5)
+        guard bounds.contains(center) else { return nil }
+        if case let .segmented(mask, _, _) = target.evidence,
+           !mask.contains(center) { return nil }
+        return RTPointResult(x: x, y: y, method: method, side: side)
+    }
 }
 
 @available(macOS 14, *)
 @MainActor final class TargetRegistry {
     private(set) var epoch = 0
-    private(set) var target: RTVisualTarget?
-    private(set) var analyzed: RTFrame?
-    var solution: RTPlannedAction?
-    var solving: RTSpatialJob?
-    var unavailable: Int?
+    private(set) var detection: RTDetection?
+    private(set) var adapterToken:UUID?
+    private(set) var instanceID:Int?
+    var target:RTVisualTarget? { detection?.target }
+    private(set) var analyzed:RTFrame?
+    var solution:RTPlannedAction?
+    var solving:RTSpatialJob?
+    var unavailable:Int?
 
-    func update(_ value: RTVisualTarget?, on frame: RTFrame) {
-        if target?.id != value?.id || target?.signature != value?.signature
-            || target?.bounds != value?.bounds || target?.actionKey != value?.actionKey
-        {
-            epoch += 1
-            solution = nil
-            solving = nil
-            unavailable = nil
+    func update(_ detection:RTDetection, on frame:RTFrame, instanceID:Int?, adapterToken:UUID) {
+        if !detection.same(as:self.detection) || self.adapterToken != adapterToken || self.instanceID != instanceID {
+            reset()
         }
+        self.adapterToken = adapterToken
+        self.detection = detection
+        self.instanceID = instanceID
         analyzed = frame
-        target = value
     }
 
     func reset() {
         epoch += 1
-        target = nil
+        detection = nil
+        adapterToken = nil
+        instanceID = nil
         analyzed = nil
         solution = nil
         solving = nil
@@ -196,8 +355,8 @@ struct RTEncodingPort {
 @available(macOS 14, *)
 @MainActor final class PersistentVisionState {
     let registry = TargetRegistry()
-    let tracking = RTLatestWork<RTTrackingJob, (CGRect?, RTVisualTarget?)>()
-    let spatial = RTLatestWork<RTSpatialJob, RTCommand?>()
+    let tracking = RTLatestWork<RTTrackingJob, RTDetection>()
+    let spatial = RTLatestWork<RTSpatialJob, RTPointResult?>()
     var adapter: RTVisualAdapter?
     let encoding: RTEncodingPort
     private(set) var current: RTFrame?
@@ -235,7 +394,7 @@ struct RTEncodingPort {
 
 @available(macOS 14, *)
 struct RTActionRecord {
-    enum Delivery { case posted, delivered, failed, partial, unknown }
+    enum Delivery: String { case posted, delivered, failed, partial, unknown, notSent = "not_sent" }
     let id, request, revision, seq: Int
     let target: String?
     let targetEpoch: Int?
@@ -245,6 +404,9 @@ struct RTActionRecord {
     let dependency: Int?
     var prerequisites: [Int] = []
     var step: Int?
+    var intentID,instanceID,solveID,solveSeq,validatedSeq:Int?
+    var method:RTPointMethod = .explicit
+    var parentProofs:[RTProof] = []
     var delivery = Delivery.posted
     var down: Double?
     var changedAt: Int?
@@ -271,6 +433,25 @@ struct RTActionRecord {
     var started = false
     var cancelled = false
     var completionSource = "model"
+    var completionRequest,completionStep,completionIntent:Int?
+    var nextIntent = 0, nextInstance = 0, nextSolve = 0, nextDemand = 0
+    var follow = RTNode(0)
+    var suppressed = Set<RTNeedKey>()
+    var requestDemands = [Int:Int]()
+    var pendingNeeds = [RTNeedKey:RTNeedState]()
+    var requestsByNeed = [RTNeedKey:Int]()
+    var demandIDs = [RTNeedKey:Int]()
+    var baseline:RTFrame?
+    var observationVersion = 0
+    var pendingReviews = [RTNeedKey]()
+    var proofs = [RTProof]()
+    func node(_ step:Int?) -> RTNode? {
+        guard let step else { return follow }
+        guard let plan, plan.nodes.indices.contains(step) else { return nil }
+        return plan.nodes[step]
+    }
+    func issueNode() -> RTNode { nextIntent += 1; return RTNode(nextIntent) }
+    var pin:((Int,RTFrame?,CGRect)->Void)?
     var bindRule: ((RTVisualRule,RTFrame,[Int]?) -> RTVisualAdapter?)?
     var bindVisual: ((RTFrame,[Int]) -> RTVisualAdapter?)?
     var bind: ((String) -> RTVisualAdapter?)?
@@ -284,26 +465,27 @@ struct RTActionRecord {
     var semantic: SemanticIntent?
     func clearPlan() {
         resetCandidates()
+        pendingReviews.removeAll()
+        follow = RTNode(0)
         if plan != nil {
             vision.adapter = nil
             vision.tracking.discardPending()
             vision.spatial.discardPending()
             vision.registry.reset()
-            lastTrigger = nil
         }
         plan = nil
         semantic = nil
     }
     var ledger: String? {
         let local = history.values.filter { $0.target != nil }.sorted { $0.id < $1.id }
-        guard !local.isEmpty else { return nil }
-        let rows = local.map { "#\($0.id) request=\($0.request) revision=\($0.revision) step=\($0.step.map(String.init) ?? "-") operation=\($0.operation) delivery=\($0.delivery) effect=\($0.effect)" }
+        guard !local.isEmpty || !proofs.isEmpty else { return nil }
+        var rows = local.map { "#\($0.id) intent=\($0.intentID ?? -1) instance=\($0.instanceID ?? -1) request=\($0.request) revision=\($0.revision) step=\($0.step.map(String.init) ?? "-") operation=\($0.operation) delivery=\($0.delivery) effect=\($0.effect)" }
+        rows += proofs.map { "intent=\($0.intentID) condition=\($0.condition) frame=\($0.frameSeq)" }
         return "Execution ledger. Changed pixels alone do not prove success. Never replay delivered actions automatically. " + rows.joined(separator:" | ")
     }
     var decisions = [(Int, Int, String)]()
     var history = [Int: RTActionRecord]()
     var lastClick: (id: Int, command: RTCommand)?
-    var lastTrigger: (target: String, key: Data, epoch: Int)?
     var requestID = 0
     var actionID = 0
     var stamp: RTTaskStamp { .init(id: id, revision: revision, geometry: vision.geometryEpoch) }
@@ -320,5 +502,16 @@ struct RTActionRecord {
         self.revision = goal.isEmpty ? 0 : 1
         self.ready = !goal.isEmpty
         self.vision = PersistentVisionState(adapter: adapter, encoding: encoding)
+    }
+}
+
+@available(macOS 14,*)
+extension RTPlannedAction {
+    func refreshed(_ frame:RTFrame,policy:SemanticIntent?) -> Self {
+        let updated = RTSpatialJob(stamp:job.stamp,sample:frame,target:job.target,epoch:job.epoch,
+            dependency:job.dependency,previous:job.previous,adapterToken:job.adapterToken,
+            instanceID:job.instanceID,solveID:job.solveID,solveSeq:job.solveSeq)
+        return Self(job:updated,point:point,validatedSeq:frame.seq,
+            command:RTCommand(op:policy?.operation ?? "verify",x:point.x,y:point.y,callID:policy?.callID ?? ""))
     }
 }

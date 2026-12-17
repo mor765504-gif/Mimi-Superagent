@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
-from .native_trials import clean, concurrency_evidence, metrics, observe, process_metrics
+from .native_trials import clean, read_audit, repeated_demand_requests, concurrency_evidence, metrics, observe, process_metrics
 
 BOARD = [
     {"kind": "ready", "at": 0, "pid": 33, "window": 44},
@@ -140,10 +140,52 @@ class Trials(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stats["downs_before_parsed"], 1)
         self.assertAlmostEqual(stats["segments_ms"]["first_action_ready_to_post"]["median"], 200)
 
+    def test_f13_export(self):
+        path = os.environ.get("MIMI_F13_AUDIT_PATH")
+        if not path:
+            self.skipTest("set MIMI_F13_AUDIT_PATH to the ControlsTests export")
+        envelope = json.loads(Path(path).read_bytes())
+        self.assertEqual(read_audit(envelope), envelope)
+        self.assertEqual(envelope["version"], 2)
+        request, plan, step, post, receipt, feedback, stop, drain, invalid = envelope["events"]
+        self.assertEqual(request["demand_id"], 2)
+        self.assertEqual(request["request_id"], step["request_id"])
+        self.assertNotIn("trigger", plan)
+        self.assertEqual(step["trigger"], "replacement")
+        self.assertEqual(step["intent_id"], post["intent_id"])
+        self.assertEqual(post["action_id"], receipt["action_id"])
+        self.assertEqual(receipt["delivery"], "delivered")
+        self.assertEqual(feedback["level"], "L3")
+        self.assertEqual(stop["kind"], "stopped")
+        self.assertEqual(drain["missing_reports"], 1)
+        self.assertEqual(invalid, {"kind": "review_queued"})
+
+    def test_f13_reader(self):
+        start = dict(kind="request_started", request_id=2, demand_id=3, at=4, role="review",
+                     cause="no_safe_point", requested_effort="high")
+        self.assertEqual(clean(start), start)
+        for version in (1, 2):
+            unsafe = dict(kind="post", action_id=True, step=-1, solve_id=2.3, task_id="private",
+                          target_id="private", title="private", x=1, y=2, level="L9", local=1,
+                          method="private", trigger="private", reason="private", delivery="private",
+                          cause="private", role="private", at=float("inf"), count=float("nan"))
+            env = dict(version=version, starts=1, events=[start, unsafe, {"kind":"frame"}])
+            self.assertEqual(clean(env), dict(version=version, starts=1, events=[start, {"kind":"post"}]))
+            for bad in (dict(starts=True), dict(version=True), dict(version=3), dict(starts=2)):
+                with self.assertRaises(ValueError):
+                    read_audit({**env, **bad})
+        network = dict(kind="network", request_id=2, at=5, stream_unknown_event=1,
+                       item_rejected=1, requested_high=1, stream_trailer_failure=1, output_mismatch=1)
+        self.assertEqual(clean(network), network)
+        self.assertNotIn("total_tokens", clean(network))
+        self.assertIsNone(repeated_demand_requests([network]))
+        self.assertEqual(repeated_demand_requests([start, dict(start, request_id=4)]), 1)
+
     def test_repeat_cost(self):
         rows = [{"kind":"request_started", "request_id":i, "seq":7, "intent_version":1, "at":3+i}
                 for i in [1, 2]]
         self.assertIsNone(metrics(BOARD, rows)["repeated_frame_reasoning_tokens"])
+        self.assertEqual(metrics(BOARD, [dict(r, demand_id=5) for r in rows])["repeated_demand_requests"], 1)
         rows.append({"kind":"network", "request_id":2, "at":6, "reasoning_tokens":13})
         self.assertEqual(metrics(BOARD, rows)["repeated_frame_reasoning_tokens"], 13)
         self.assertAlmostEqual(metrics(BOARD, ROWS)["segments_ms"]["action_to_next_action"]["median"], 1900)

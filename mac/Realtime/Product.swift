@@ -38,7 +38,7 @@ struct RTSessionExpiry {
         // Encoding is session-owned. The transport consumes prepared frames.
         var inputSettings = environment
         if toolsEnabled { inputSettings["MIMI_RT_POLICY"] = "full" }
-        let encoder = RTIngress(environment:inputSettings)
+        let encoder = RTIngress(environment: inputSettings, exactFullFrameReuse: toolsEnabled)
         let surface = RTSurface(pid: pid, windowID: windowID, displayID: displayID, workspace: workspace, deadline:deadline)
         runtime = RTRuntime(surface:surface,
                             model: RTModel(key: key, environment: environment, toolsEnabled: toolsEnabled,

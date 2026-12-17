@@ -130,6 +130,23 @@ struct RTFrame: @unchecked Sendable {
   }
   #endif
 
+  func exactlyMatches(_ other: RTFrame, in roi: CGRect) -> Bool {
+    guard sameGeometry(as: other),
+      let x = Int(exactly: roi.origin.x), let y = Int(exactly: roi.origin.y),
+      let w = Int(exactly: roi.size.width), let h = Int(exactly: roi.size.height),
+      x >= 0, y >= 0, w > 0, h > 0, w <= width - x, h <= height - y else { return false }
+    if sameCapture(as: other) { return true }
+    return pixels.withUnsafeBytes { (a: UnsafeRawBufferPointer) in
+      other.pixels.withUnsafeBytes { (b: UnsafeRawBufferPointer) in
+        for row in y..<(y+h) {
+          if memcmp(a.baseAddress! + row * stride + x * 4,
+                    b.baseAddress! + row * other.stride + x * 4, w * 4) != 0 { return false }
+        }
+        return true
+      }
+    }
+  }
+
   func sameCapture(as other: RTFrame) -> Bool {
     // Inline Data exposes temporary addresses. Treat tiny frames as cache misses.
     guard sameGeometry(as:other), seq == other.seq, shown == other.shown,
@@ -241,6 +258,18 @@ struct RTFrame: @unchecked Sendable {
       }
     }
   }
+}
+
+@available(macOS 14.0, *)
+enum RTBoundResult {
+  case staleBeforeDown
+  case finished(ok: Bool, down: Double)
+}
+
+@available(macOS 14.0, *)
+struct RTBoundCheck {
+  let search: CGRect
+  let validate: @MainActor (RTFrame) -> Bool
 }
 
 @available(macOS 14.0, *)
@@ -694,13 +723,46 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
             focusGuard: (@MainActor () -> Bool)? = nil,
             motion: @escaping @MainActor (Double, Double, String, Double) -> Void = { _,_,_,_ in },
             completion: @escaping (Bool, Double) -> Void) throws {
+    try postImpl(command: c, source: source, clickWindow: clickWindow, focusGuard: focusGuard,
+                 check: nil, motion: motion) { result in
+      if case let .finished(ok, down) = result { completion(ok, down) }
+      else { completion(false, 0) }
+    }
+  }
+
+  @MainActor func postBound(command: RTCommand, source: RTFrame, clickWindow: UInt32?,
+    search: CGRect, validate: @escaping @MainActor (RTFrame) -> Bool,
+    completion: @escaping (RTBoundResult) -> Void) throws {
+    guard ["click", "doubleClick", "rightClick"].contains(command.op),
+      command.modifiers.isEmpty, source.contains(command.x, command.y) else { throw SurfaceError.invalidClick }
+    try postImpl(command: command, source: source, clickWindow: clickWindow, focusGuard: nil,
+      check: RTBoundCheck(search: search, validate: validate), motion: { _,_,_,_ in }, completion: completion)
+  }
+
+  // Snapshot only. Validation can re-enter Surface through AX and scope checks.
+  @MainActor private func validatedSnapshot(_ source: RTFrame, check: RTBoundCheck) -> RTFrame? {
+    guard source.binding == binding, let snapshot = lock.withLock({ latest }),
+      snapshot.seq >= source.seq, snapshot.shown >= source.shown,
+      source.exactlyMatches(snapshot, in: check.search), check.validate(snapshot) else { return nil }
+    return snapshot
+  }
+
+  private func postImpl(command c: RTCommand, source: RTFrame, clickWindow: UInt32?,
+    focusGuard: (@MainActor () -> Bool)?, check: RTBoundCheck?,
+    motion: @escaping @MainActor (Double, Double, String, Double) -> Void,
+    completion: @escaping (RTBoundResult) -> Void) throws {
     if c.op == "click" && c.modifiers.isEmpty {
-      try plainClick(x:c.x, y:c.y, source:source, clickWindow:clickWindow, completion:completion)
+      try plainClick(x:c.x, y:c.y, source:source, clickWindow:clickWindow, check:check, completion:completion)
       return
     }
     let (rect, ticket) = try lock.withLock {
-      guard !closed, source.binding == binding, let latest,
-        Self.accepts(c, source: source, latest: latest, desktop: self.displayID != nil && self.workspace.isEmpty) else { throw SurfaceError.invalidClick }
+      // Bound commands have already passed shape checks. Resolve stale evidence
+      // through completion at the physical boundary, outside this lock.
+      if check == nil {
+        guard !closed, source.binding == binding, let latest,
+          Self.accepts(c, source: source, latest: latest, desktop: self.displayID != nil && self.workspace.isEmpty)
+        else { throw SurfaceError.invalidClick }
+      }
       return (bounds, generation)
     }
     DispatchQueue.main.async { [self] in
@@ -715,7 +777,7 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
       let route = workspace.isEmpty ? nil : (keyboard ? keyboardWindow : taskWindow(at:start))
       let owner = route.flatMap { workspace[$0] }
       guard workspace.isEmpty || (owner != nil && (clickWindow == nil || clickWindow == route) && (keyboard || taskWindow(at:end) == route))
-      else { completion(false,0); return }
+      else { completion(check == nil ? .finished(ok: false, down: 0) : .staleBeforeDown); return }
       var batches = [[CGEvent]]()
       var cursor = c.text.unicodeScalars.startIndex
       func keyPacket() throws -> [CGEvent] {
@@ -820,7 +882,7 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
                 send(release)
                 if at != nil { motion(Double(c.x2), Double(c.y2), "drag_end", ended) }
               }
-              completion(at != nil, began)
+              completion(.finished(ok: at != nil, down: began))
             }
             advance(0)
             return
@@ -833,32 +895,34 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
             batches = [events]
           }
         }
-      } catch { completion(false, 0); return }
+      } catch { completion(.finished(ok: false, down: 0)); return }
 
       var first = 0.0
       @MainActor func deliver(_ index: Int) {
         if keyboard {
           guard focusGuard?() ?? true, let focus, let current = self.focused(rect), CFEqual(focus, current)
-          else { completion(false, first); return }
+          else { completion(.finished(ok: false, down: first)); return }
         }
         for p in start == end ? [start] : [start,end] {
           let screen = NSPoint(x: p.x, y: CGDisplayBounds(CGMainDisplayID()).height - p.y)
           guard self.workspace.isEmpty || (keyboard ? self.keyboardWindow == route : self.taskWindow(at:p) == route),
             rect.contains(p), self.valid(rect, at: p, unobstructed: keyboard || c.op == "drag"),
             self.displayID != nil || NSWindow.windowNumber(at: screen, belowWindowWithWindowNumber: 0) == Int(self.windowID)
-          else { completion(false, first); return }
+          else { completion(check == nil ? .finished(ok: false, down: first) : .staleBeforeDown); return }
         }
         guard CGPreflightScreenCaptureAccess(), CGPreflightPostEventAccess(),
           self.displayID != nil || NSWorkspace.shared.frontmostApplication?.processIdentifier == self.pid
-        else { completion(false, first); return }
+        else { completion(.finished(ok: false, down: first)); return }
         let packet: [CGEvent]
         do {
           if keyboard { packet = try keyPacket() }
           else { packet = batches[index] }
         }
-        catch { completion(false, first); return }
+        catch { completion(.finished(ok: false, down: first)); return }
+        let verified = check.flatMap { self.validatedSnapshot(source, check: $0) }
         let sent = self.lock.withLock {
-          guard !self.closed, ticket == self.generation, let latest = self.latest else { return false }
+          guard !self.closed, ticket == self.generation, let latest = self.latest,
+            check == nil || verified?.sameCapture(as: latest) == true else { return false }
           if index == 0 {
             guard Self.accepts(c, source: source, latest: latest, desktop: self.displayID != nil && self.workspace.isEmpty) else { return false }
           } else {
@@ -879,7 +943,9 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
         }
         if sent && c.op == "typeText" && cursor != c.text.unicodeScalars.endIndex {
           DispatchQueue.main.async { deliver(index + 1) }
-        } else { completion(sent, first) }
+        } else if !sent && check != nil && first == 0 {
+          completion(.staleBeforeDown)
+        } else { completion(.finished(ok: sent, down: first)) }
       }
       deliver(0)
     }
@@ -887,27 +953,33 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
 
   func post(x: Int, y: Int, source: RTFrame, completion: @escaping (Bool, Double) -> Void) throws {
     guard !desktop else { throw SurfaceError.invalidClick }
-    try plainClick(x:x, y:y, source:source, clickWindow:nil, completion:completion)
+    try plainClick(x:x, y:y, source:source, clickWindow:nil) { result in
+      if case let .finished(ok, down) = result { completion(ok, down) }
+      else { completion(false, 0) }
+    }
   }
 
   // Both scopes post a complete down/up pair before returning on MainActor.
   // Desktop clicks use global Quartz coordinates, without a synthetic window ID.
   private func plainClick(x: Int, y: Int, source: RTFrame, clickWindow: UInt32?,
-                          completion: @escaping (Bool, Double) -> Void) throws {
+                          check: RTBoundCheck? = nil, completion: @escaping (RTBoundResult) -> Void) throws {
     let (rect, ticket) = try lock.withLock {
-      guard !closed, source.binding == binding, let latest, source.agrees(with: latest, x: x, y: y)
-      else { throw SurfaceError.invalidClick }
+      if check == nil {
+        guard !closed, source.binding == binding, let latest, source.agrees(with: latest, x: x, y: y)
+        else { throw SurfaceError.invalidClick }
+      }
       return (bounds, generation)
     }
     let send: @MainActor () -> Void = { [self] in
+      let stale: RTBoundResult = check == nil ? .finished(ok: false, down: 0) : .staleBeforeDown
       guard source.displayBounds.isNull || source.displayBounds == CGDisplayBounds(displayID ?? CGMainDisplayID()),
-            source.captureBounds.isNull || source.captureBounds == rect else { completion(false,0); return }
+            source.captureBounds.isNull || source.captureBounds == rect else { completion(stale); return }
       let point = CGPoint(x:rect.minX+(CGFloat(x)+0.5)*rect.width/CGFloat(source.width),
                           y:rect.minY+(CGFloat(y)+0.5)*rect.height/CGFloat(source.height))
       guard rect.contains(point),
         let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left),
         let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)
-      else { completion(false, 0); return }
+      else { completion(.finished(ok: false, down: 0)); return }
       for event in [down, up] {
         event.setIntegerValueField(.eventSourceUserData, value: marker)
         event.flags = []
@@ -919,17 +991,21 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
       }
       // AppKit uses the bottom-left of the primary display, Quartz the top-left.
       let screenPoint = NSPoint(x: point.x, y: CGDisplayBounds(CGMainDisplayID()).height - point.y)
-      guard CGPreflightScreenCaptureAccess(), CGPreflightPostEventAccess(), valid(rect, at: point),
+      guard CGPreflightScreenCaptureAccess(), CGPreflightPostEventAccess()
+      else { completion(.finished(ok: false, down: 0)); return }
+      guard valid(rect, at: point),
         desktop || (NSWorkspace.shared.frontmostApplication?.processIdentifier == pid &&
           NSWindow.windowNumber(at: screenPoint, belowWindowWithWindowNumber: 0) == Int(windowID)),
         clickWindow == nil || foregroundWindow(at:point) == clickWindow
-      else { completion(false, 0); return }
+      else { completion(stale); return }
       let route = workspace.isEmpty ? nil : taskWindow(at:point)
       let owner = route.flatMap { workspace[$0] }
       guard workspace.isEmpty || (owner != nil && (clickWindow == nil || clickWindow == route))
-      else { completion(false,0); return }
+      else { completion(stale); return }
+      let verified = check.flatMap { self.validatedSnapshot(source, check: $0) }
       let time: Double = lock.withLock {
-        guard !closed, ticket == generation, let latest, source.agrees(with: latest, x: x, y: y) else { return 0 }
+        guard !closed, ticket == generation, let latest,
+          check == nil || verified?.sameCapture(as: latest) == true, source.agrees(with: latest, x: x, y: y) else { return 0 }
         let at = CACurrentMediaTime()
         if let limit=deadline(), at >= limit { return 0 }
         if let route, let owner {
@@ -942,7 +1018,7 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
         }
         return at
       }
-      completion(time > 0, time)
+      completion(time > 0 ? .finished(ok: true, down: time) : stale)
     }
     // Keep MainActor authorization and posting in the same turn.
     if Thread.isMainThread {

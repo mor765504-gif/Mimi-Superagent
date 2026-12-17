@@ -288,7 +288,20 @@ extension ModelTests {
             try feed(["type":"response.output_item.done","output_index":1,"item":HighProtocol.click])
             fatalError("duplicate call")
         } catch {}
-        precondition(delivered.count == 1)
+        precondition(delivered.count == 1 && stream.diagnostics["item_rejected"] == 1)
+        var fragmented = RTActionStream(width:320,height:160,wire:try RTWire(["MIMI_RT_API":"responses"]))
+        fragmented.items = RTResponseItems()
+        let packet = try JSONSerialization.data(withJSONObject:["type":"response.output_item.done","output_index":0,"item":HighProtocol.click])
+        for byte in Data("data: ".utf8) + packet + Data([10,10]) {
+            _ = try fragmented.feed(Data([byte]))
+        }
+        let incomplete = try fragmented.finish()
+        precondition(incomplete == nil && fragmented.responseOutput == nil && fragmented.items?.commands.count == 1)
+        let badTail = #"data: {"type":"response.completed","response":{"status":"completed","output":[]}}"#
+        do {
+            _ = try fragmented.feed(Data(badTail.utf8) + Data([10]))
+            fatalError("accepted contradictory tail")
+        } catch { precondition(fragmented.diagnostics["output_mismatch"] == 1) }
         for event in ["response.incomplete","response.failed","error"] {
             do { try feed(["type":event]); fatalError("accepted incomplete") } catch {}
         }
@@ -330,9 +343,14 @@ extension ModelTests {
             precondition(groups.map(\.count) == [1,1])
             precondition(groups.flatMap { $0 } == result.commands && result.commands[0].x == 639)
             precondition(result.timings["reasoning_tokens"] == 3)
+            precondition(model.requestedEffort == "high" && result.timings["requested_high"] == 1)
+            precondition(result.timings["requested_low"] == 0 && result.timings["requested_none"] == 0)
             model.noteReceipt(request:1, action:1, command:result.commands[0], ok:true, down:1)
             model.noteReceipt(request:1, action:1, command:result.commands[0], ok:true, down:1)
             try model.commit(result, completed:1, request:1, goal:"fixture")
+            try model.commit(result, completed:1, request:1, goal:"fixture")
+            precondition((try? model.commit(result, completed:0, request:1, goal:"fixture")) == nil)
+            precondition((try? model.commit(result, completed:1, request:1, goal:"changed")) == nil)
             func body() throws -> [String:Any] {
                 let request = try model.makeRequest(goal:"fixture", width:8, height:4, base64:"AQ==")
                 return try JSONSerialization.jsonObject(with: request.httpBody!) as! [String:Any]
@@ -361,6 +379,8 @@ extension ModelTests {
             precondition(retained.count == 1 + 13 * 5)
             model.noteReceipt(request:14, action:28, command:result.commands[0], ok:true, down:1)
             do { try model.commit(result, completed:2, request:14, goal:"fixture"); fatalError("missing receipt") } catch {}
+            model.noteReceipt(request:16,action:30,command:result.commands[0],ok:false,down:1)
+            precondition((try? model.commit(result,completed:1,request:16,goal:"fixture")) == nil)
             let revised = try model.makeRequest(goal:"corrected",width:8,height:4,base64:"AQ==")
             let fields = try JSONSerialization.jsonObject(with:revised.httpBody!) as! [String:Any]
             let continuation = fields["input"] as! [[String:Any]]
@@ -386,15 +406,33 @@ extension ModelTests {
             for invalid in ["[0]","[1,1]","[3]","[true]"] {
                 precondition((try? RTToolStream.plan(id:"dag",arguments:graph.replacingOccurrences(of:"[1,2]",with:invalid))) == nil)
             }
-            let repeated = try other.makeRequest(goal:"持续点击符合条件的对象",width:8,height:4,base64:"AQ==")
-            let policy = try JSONSerialization.jsonObject(with:repeated.httpBody!) as! [String:Any]
+            for goal in ["持续点击","请一直点","不要持续点击","Keep clicking new items","单次点击"] {
+                let request = try other.makeRequest(goal:goal,width:8,height:4,base64:"AQ==")
+                let policy = try JSONSerialization.jsonObject(with:request.httpBody!) as! [String:Any]
+                precondition((policy["tools"] as! NSArray).isEqual(newBody["tools"] as! NSArray))
+                precondition(policy["instructions"] as? String == newBody["instructions"] as? String)
+                precondition(policy["tool_choice"] as? String == "required")
+            }
+            let tracked = RTModel(key:"dummy",toolsEnabled:true,tracking:("t","button"))
+            defer { tracked.cancel() }
+            let request = try tracked.makeRequest(goal:"持续点击",width:8,height:4,base64:"AQ==")
+            let policy = try JSONSerialization.jsonObject(with:request.httpBody!) as! [String:Any]
             let names = (policy["tools"] as! [[String:Any]]).compactMap { $0["name"] as? String }
-            precondition(Set(names) == ["target_plan","done","stop"])
-            precondition(!RTModel.recurring("不要持续点击") && RTModel.recurring("Keep clicking new items"))
+            precondition(Set(names) == ["follow_target","done","stop"])
+            let ordinary = RTResponseItems()
+            ordinary.plansEnabled = true
+            var click = HighProtocol.click
+            click["arguments"] = #"{"x":1,"y":1}"#
+            try ordinary.receive(["output_index":0,"item":click])
+            precondition(ordinary.commands.first?.op == "click")
+            for id in ["", "bad id", "bad\nid"] {
+                click["call_id"] = id
+                precondition((try? RTResponseItems().receive(["output_index":0,"item":click])) == nil)
+            }
             let restricted = RTResponseItems()
-            restricted.plansEnabled = true
-            restricted.requireRecurring = true
-            precondition((try? restricted.receive(["output_index":0,"item":["type":"function_call","call_id":"x","name":"click","arguments":"{}"]])) == nil)
+            restricted.targetID = "t"
+            precondition((try? restricted.receive(["output_index":0,"item":HighProtocol.click])) == nil)
+            precondition((try? RTResponseItems().receive(["output_index":0,"item":["type":"function_call","call_id":"x","name":"click","arguments":"{}"]])) == nil)
             let plans = RTResponseItems()
             let args = #"{"steps":[{"title":"Next","operation":"click","releaseOnDelivery":true},{"title":"Finish","operation":"verify"}]}"#
             let call = ["type":"function_call","name":"target_plan","call_id":"p","arguments":args]

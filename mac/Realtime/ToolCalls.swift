@@ -1,7 +1,7 @@
 #if MIMI_REALTIME
 import Foundation
 
-@available(macOS 14.0, *)
+@available(macOS 14, *)
 struct RTCommand: Sendable, Equatable {
     let op: String
     let x, y, x2, y2, dx, dy: Int
@@ -9,6 +9,11 @@ struct RTCommand: Sendable, Equatable {
     let modifiers: [String]
     let callID: String
     let dispatch: String?
+    var targetDescription: String? = nil
+    var bindingKind: RTBindingKind? {
+        guard op == "target_plan" else { return nil }
+        return rule != nil ? .visualRule : box != nil ? .template : .axTitle
+    }
     var after: [Int]? = nil
     var box: [Int]? = nil
     var rule: RTVisualRule? = nil
@@ -157,20 +162,29 @@ private struct Literals {
 struct RTToolStream {
     // A sealed plan binds to the request image. References are zero-based step indices.
     static var planTool: [String:Any] {
+        let box: [String:Any] = ["type":"array","items":["type":"integer","minimum":0] as [String:Any],
+                                 "minItems":4,"maxItems":4]
+        let target: [String:Any] = ["type":"object","additionalProperties":false,
+            "required":["description","binding"],"properties":[
+                "description":["type":"string","minLength":1] as [String:Any],
+                "binding":["type":"string","enum":["visual_rule","template","ax_title"]] as [String:Any],
+                "predicate":RTVisualRule.predicateSchema,"anchor_box":box,"box":box,
+                "exact_title":["type":"string","minLength":1] as [String:Any]
+            ] as [String:Any]]
+        let policy = RTVisualRule.schema["properties"] as! [String:Any]
         let fields: [String:Any] = [
-            "title":["type":"string"],
-            "rule":RTVisualRule.schema,
+            "target":target, "trigger":policy["trigger"]!, "on_missing":policy["missing"]!,
+            "on_ambiguous":["type":"string","enum":["review"]] as [String:Any],
             "expected":RTVisualRule.schema,
             "releaseOnDelivery":["type":"boolean","description":"Set only if a successful input receipt followed by a new frame is sufficient, without assuming the effect."],
-            "finishOnCondition":["type":"boolean","description":"Only for a user-defined final observable check. True permits completion on verified presence, or on disappearance after a recurring action with missing=advance."],
+            "finishOnCondition":["type":"boolean","description":"Only for a user-defined final observable check. True permits completion on verified presence, or on disappearance after a recurring action with on_missing=advance."],
             "after":["type":"array","items":["type":"integer"]] as [String:Any],
-            "box":["type":"array","items":["type":"integer"]] as [String:Any],
             "operation":["type":"string","enum":["click","doubleClick","rightClick","verify"]]
         ]
         let step: [String:Any] = ["type":"object","properties":fields,
-            "required":["title","operation"],"additionalProperties":false]
+            "required":["target","operation","trigger","on_missing","on_ambiguous"],"additionalProperties":false]
         return ["type":"function","name":"target_plan",
-            "description":"Submit alone. title describes the target. Choose one binding: rule for a dynamic visual class with one matching connected object, exact accessible title, or a tight distinctive visual box [left,top,right,bottom] inclusive with the intended click at its center. Box refers to the current image. after lists zero-based prerequisites, [] for independent roots. Omit after for sequential steps. verify checks presence without clicking. Before a successor, a single gesture needs an expected visual rule (trigger once, matches after delivery) or explicit releaseOnDelivery. Repeating nodes with successors must exit on missing=advance.",
+            "description":"Submit alone. description is explanatory only. Choose visual_rule with predicate and workspace-only anchor_box (only click may repeat), ax_title with exact_title, or template with a tight distinctive box [left,top,right,bottom] inclusive with the intended click at its center. Boxes refer to the current image. Template and AX require once and on_missing review. after lists zero-based prerequisites, [] for independent roots. Omit after for sequential steps. verify checks presence without clicking. Before a successor, a single gesture needs an expected visual rule (trigger once, matches after delivery) or explicit releaseOnDelivery. Repeating nodes with successors must exit on on_missing=advance.",
             "parameters":["type":"object","properties":["steps":["type":"array","items":step]],
                           "required":["steps"],"additionalProperties":false] as [String:Any]]
     }
@@ -189,22 +203,64 @@ struct RTToolStream {
             }
         }
         let commands = try steps.enumerated().map { index, step -> RTCommand in
-            guard Set(step.keys).isSubset(of:["title","operation","after","box","rule","expected","releaseOnDelivery","finishOnCondition"]),
-                  let title = step["title"] as? String,
-                  !title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
-                  let op = step["operation"] as? String,
+            let common: Set<String> = ["operation","after","expected","releaseOnDelivery","finishOnCondition"]
+            guard let op = step["operation"] as? String,
                   ["click","doubleClick","rightClick","verify"].contains(op)
             else { throw ToolError.invalid }
-            var command = RTCommand(op:"target_plan",text:title,callID:id,dispatch:op)
+            let description: String
+            let text: String
+            let bounds: Any?
+            let predicate: RTVisualRule?
+            if let raw = step["target"] {
+                guard Set(step.keys).isSubset(of:common.union(["target","trigger","on_missing","on_ambiguous"])),
+                      let target = raw as? [String:Any],
+                      let label = target["description"] as? String,
+                      let binding = target["binding"] as? String,
+                      let kind = RTBindingKind(rawValue:binding),
+                      let t = step["trigger"] as? String, let trigger = RTVisualRule.Trigger(rawValue:t),
+                      let m = step["on_missing"] as? String, let missing = RTVisualRule.Missing(rawValue:m),
+                      step["on_ambiguous"] as? String == "review",
+                      kind == .visualRule || (trigger == .once && missing == .review)
+                else { throw ToolError.invalid }
+                description = label
+                let keys = Set(target.keys).subtracting(["description","binding"])
+                switch kind {
+                case .visualRule:
+                    guard keys.isSubset(of:["predicate","anchor_box"]), let value = target["predicate"]
+                    else { throw ToolError.invalid }
+                    predicate = try RTVisualRule.parsePredicate(value, trigger:trigger, missing:missing)
+                    bounds = target["anchor_box"]
+                    text = label
+                case .template:
+                    guard keys == ["box"] else { throw ToolError.invalid }
+                    bounds = target["box"]
+                    predicate = nil
+                    text = label
+                case .axTitle:
+                    guard keys == ["exact_title"], let title = target["exact_title"] as? String,
+                          !title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
+                    else { throw ToolError.invalid }
+                    text = title
+                    bounds = nil
+                    predicate = nil
+                }
+            } else {
+                guard Set(step.keys).isSubset(of:common.union(["title","box","rule"])),
+                      let title = step["title"] as? String else { throw ToolError.invalid }
+                description = title
+                text = title
+                bounds = step["box"]
+                predicate = try step["rule"].map { try RTVisualRule.parse($0) }
+            }
+            guard !description.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
+                  predicate?.recurring != true || op == "click" else { throw ToolError.invalid }
+            var command = RTCommand(op:"target_plan",text:text,callID:id,dispatch:op)
+            command.targetDescription = description
+            command.rule = predicate
             command.after = try integers(step["after"]) ?? (index == 0 ? [] : [index-1])
-            if let box = try integers(step["box"]) {
+            if let box = try integers(bounds) {
                 guard box.count == 4, box[0] < box[2], box[1] < box[3] else { throw ToolError.invalid }
                 command.box = box
-            }
-            if let object = step["rule"] {
-                let rule = try RTVisualRule.parse(object)
-                guard !rule.recurring || op == "click" else { throw ToolError.invalid }
-                command.rule = rule
             }
             if let value = step["releaseOnDelivery"] {
                 guard let flag = value as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else { throw ToolError.invalid }

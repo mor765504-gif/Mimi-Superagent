@@ -76,6 +76,22 @@ struct FrameTests {
     // Normalize row layout only. Padding and unaligned row starts aren't pixels.
     check(frame(2, padding: 7), changed: false, agrees: true)
     check(frame(2, 98, padding: 5), changed: false, agrees: true)
+    let fullROI = CGRect(x: 0, y: 0, width: 41, height: 39)
+    precondition(source.exactlyMatches(frame(2, padding: 7), in: fullROI))
+    var layered = source
+    layered.windowLayers = [(1, fullROI)]
+    precondition(!source.exactlyMatches(layered, in: fullROI))
+    for invalid in [CGRect.zero, fullROI.offsetBy(dx: 1, dy: 0),
+                    CGRect(x: 0.5, y: 0, width: 1, height: 1),
+                    CGRect(x: 2, y: 2, width: -1, height: 1)] {
+      precondition(!source.exactlyMatches(source, in: invalid))
+    }
+    for channel in 0...3 {
+      let far = frame(2, padding: 5, pixel: (40, 38, channel, channel == 3 ? 254 : 101))
+      precondition(source.agrees(with: far, x: 10, y: 10))
+      precondition(!source.exactlyMatches(far, in: fullROI))
+      precondition(source.exactlyMatches(far, in: fullROI.insetBy(dx: 1, dy: 1)))
+    }
     let middle = frame(2, 102)
     check(middle, changed: false, agrees: true)
     let end = frame(3, 104)

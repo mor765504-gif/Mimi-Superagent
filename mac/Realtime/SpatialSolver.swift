@@ -4,17 +4,17 @@ import CoreGraphics
 /// S → L → Q for an already identified, segmented target. No model, image
 /// recognition or event posting here. All points are local to the target window.
 enum RTSpatialSolver {
-    struct Region {
+    struct Region: Sendable {
         let center: CGPoint
         let hasHole: Bool
     }
 
-    struct Pair {
+    struct Pair: Sendable {
         let a: Region
         let b: Region
     }
 
-    struct Grid {
+    struct Grid: Sendable {
         let screenWidth: Double
         let columns: Int
         let windowOrigin: CGPoint
@@ -37,7 +37,7 @@ enum RTSpatialSolver {
         }
     }
 
-    struct Mask {
+    struct Mask: Sendable {
         let width, height: Int
         let origin: CGPoint   // top left of this crop in the window
         let scale: Double     // mask pixels per point
@@ -51,7 +51,7 @@ enum RTSpatialSolver {
         }
     }
 
-    struct Choice {
+    struct Choice: Sendable {
         let region: Int       // 0 = A, 1 = B
         let point: CGPoint
         let unquantized: CGPoint
@@ -59,7 +59,7 @@ enum RTSpatialSolver {
         let score: Double
     }
 
-    struct Solution {
+    struct Solution: Sendable {
         let choices: [Choice]
         let selected: Int
         var point: CGPoint { choices[selected].point }

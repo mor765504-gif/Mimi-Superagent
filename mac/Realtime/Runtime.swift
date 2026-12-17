@@ -5,6 +5,19 @@ import QuartzCore
 final class RTFrameSlot: @unchecked Sendable {
     private let lock = NSLock()
     private var frame: RTFrame?
+    private var generation: UInt64 = 0
+    private var boundary: (id:Int,frame:RTFrame,roi:CGRect)?
+    private var boundaryConflict = false
+
+    func pin(_ id:Int, source:RTFrame?, search:CGRect) {
+        lock.withLock {
+            if let source {
+                boundary = (id,source,search)
+                boundaryConflict = overwrittenChange
+            } else if boundary?.id == id { boundary = nil; boundaryConflict = false }
+        }
+    }
+
     private var closed = false
     private var overwrittenChange = false
     private var evidence: RTFrame?
@@ -29,8 +42,11 @@ final class RTFrameSlot: @unchecked Sendable {
 
     // Only the empty-to-full transition queues a main-thread drain.
     func offer(_ next: RTFrame) -> Bool {
-        lock.withLock {
+        let pinned = lock.withLock { boundary }
+        let conflict = pinned.map { !$0.frame.exactlyMatches(next,in:$0.roi) } ?? false
+        return lock.withLock {
             guard !closed, (frame ?? delivered).map({ next.seq > $0.seq }) ?? true else { return false }
+            if let boundary, pinned?.id != boundary.id || conflict { boundaryConflict = true }
             let schedule = frame == nil
             // Retain evidence of an intervening scene even when the latest
             // sample returns to the predicted image before MainActor drains.
@@ -40,6 +56,7 @@ final class RTFrameSlot: @unchecked Sendable {
                 overwrittenChange = frame.changed(from: fixed)
                 if overwrittenChange { evidence = frame }
             }
+            generation &+= 1
             frame = next
             return schedule
         }
@@ -49,6 +66,7 @@ final class RTFrameSlot: @unchecked Sendable {
         lock.withLock {
             guard let value = frame else { return nil }
             frame = nil
+            generation &+= 1
             delivered = value
             defer { overwrittenChange = false; evidence = nil }
             return (value, overwrittenChange, evidence)
@@ -61,11 +79,28 @@ final class RTFrameSlot: @unchecked Sendable {
         }
     }
 
+    // Never compare pixels under the capture lock. Recheck the generation
+    // even when no pending frame was observed at the first snapshot.
+    func currentEvidence(_ source: RTFrame, in search: CGRect) -> Bool {
+        func unavailable() -> Bool {
+            if let b = boundary,b.frame.seq == source.seq,b.roi == search { return closed || boundaryConflict }
+            return closed || overwrittenChange
+        }
+        let snapshot = lock.withLock { (delivered, frame, generation, unavailable()) }
+        guard !snapshot.3, let current = snapshot.0, current.seq >= source.seq,
+              source.exactlyMatches(current,in:search) else { return false }
+        if let pending = snapshot.1 {
+            guard pending.seq >= current.seq, source.exactlyMatches(pending,in:search) else { return false }
+        }
+        return lock.withLock { !unavailable() && generation == snapshot.2 }
+    }
+
     func take() -> RTFrame? { takeBurst()?.frame }
 
     func close() {
         lock.withLock {
             closed = true
+            boundary = nil
             delivered = nil
             prediction = nil
             evidence = nil
@@ -85,6 +120,9 @@ final class RTFrameSlot: @unchecked Sendable {
     func start(onFrame: @escaping (RTFrame) -> Void, onStop: @escaping (String) -> Void) async throws
     func invalidatePending()
     func keyboardGuard() -> @MainActor () -> Bool
+    func postBound(command: RTCommand, source: RTFrame, clickWindow: UInt32?, search: CGRect,
+                   validate: @escaping @MainActor (RTFrame) -> Bool,
+                   completion: @escaping (RTBoundResult) -> Void) throws
     func post(command: RTCommand, source: RTFrame, clickWindow: UInt32?, focusGuard: (@MainActor () -> Bool)?,
               motion: @escaping @MainActor (Double,Double,String,Double) -> Void,
               completion: @escaping (Bool,Double) -> Void) throws
@@ -140,6 +178,7 @@ extension RTSurface: RTInputSurface {}
     private lazy var live = RTHighLoop(
         model: model, task: context, emit: emit,
         current: { [weak self] in self?.slot.current($0) ?? false },
+        currentEvidence: { [weak self] in self?.slot.currentEvidence($0,in:$1) ?? false },
         drain: { [weak self] in self?.drainFrame() },
         watch: { [weak self] in self?.slot.watch($0) },
         claim: { [weak self] in self?.slot.claim($0) ?? false },
@@ -188,16 +227,21 @@ extension RTSurface: RTInputSurface {}
         self.context.bind = bind
         self.context.bindVisual = bindVisual
         self.context.bindRule = bindRule
+        self.context.pin = { [slot] id,frame,roi in slot.pin(id,source:frame,search:roi) }
         self.emit = emit
         self.confirm = confirm
     }
 
+    private var missingReports = 0
     private func finishDrain(networkExpired: Bool = false) {
         guard stopped, !didDrain, networkExpired || reports.isEmpty,
               !model.high || !live.hasPendingInput else { return }
         didDrain = true
         drainTimer?.cancel()
         drainTimer = nil
+        if model.high {
+            record(["kind":"drain_finished","missing_reports":missingReports,"network_expired":missingReports > 0])
+        }
         model.cancel()
         drained()
     }
@@ -224,7 +268,7 @@ extension RTSurface: RTInputSurface {}
         var event = fields
         event["task_id"] = context.id.uuidString
         if let kind = fields["kind"] as? String, kind != "frame", kind != "stopped" {
-            event["request_id"] = id ?? requestID
+            if let id { event["request_id"] = id } else if !model.high { event["request_id"] = requestID }
             if ["validated", "authorized", "post", "receipt", "feedback", "feedback_deferred",
                 "visual_feedback_observed", "visual_feedback_unknown"].contains(kind) {
                 event["action_id"] = action ?? actionID
@@ -258,7 +302,7 @@ extension RTSurface: RTInputSurface {}
     static func matchesVerb(_ prompt: String, command: RTCommand?) -> Bool {
         let ops = ["", "click", "doubleClick", "rightClick", "scroll", "drag", "move", "typeText", "pressKey"]
         guard let key = intentKey(prompt)?.first, key > 0 else { return false }
-        return command?.op == ops[Int(key)]
+        return (command?.op == "target_plan" ? command?.dispatch : command?.op) == ops[Int(key)]
     }
 
     private func wake() {
@@ -331,7 +375,12 @@ extension RTSurface: RTInputSurface {}
         guard !stopped else { return }
         stopped = true
         context.completed = reason == "done"
-        if context.completed { record(["kind":"task_completed","source":context.completionSource,"at":CACurrentMediaTime()]) }
+        if context.completed {
+            var fields: [String:Any] = ["kind":"task_completed","source":context.completionSource,"at":CACurrentMediaTime()]
+            fields["step"] = context.completionStep
+            fields["intent_id"] = context.completionIntent
+            record(fields,id:context.completionRequest)
+        }
         slot.close()
         surface.cancel()
         if model.high {
@@ -358,6 +407,7 @@ extension RTSurface: RTInputSurface {}
             drainTimer = Task { [self] in
                 do { try await Task.sleep(nanoseconds: 1_000_000_000) }
                 catch { return }
+                missingReports = reports.count
                 reports.removeAll()
                 finishDrain(networkExpired: true)
             }
@@ -370,6 +420,9 @@ extension RTSurface: RTInputSurface {}
         guard let record = context.history[actionID],
               record.effect == .unknown || record.effect == .changed else { return }
         context.history[actionID]?.effect = success ? .confirmed : .rejected
+        if model.high { live.dispatch(.effect(actionID)) }
+        self.record(["kind":success ? "effect_confirmed" : "effect_rejected","level":"L2",
+                     "action_id":actionID,"geometry_epoch":record.geometry],record.revision,id:record.request)
     }
 
     private func active() -> Bool { started && !stopped }

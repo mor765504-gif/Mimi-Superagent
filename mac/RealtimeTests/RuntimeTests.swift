@@ -8,6 +8,16 @@ struct RTFrame: @unchecked Sendable {
     let scene: Int
     var outside = 0
     var space = 0
+    // A second object at (75,75) leaves the primary click neighborhood unchanged.
+    var secondObject = false
+    func exactlyMatches(_ other: Self, in roi: CGRect) -> Bool {
+        guard sameGeometry(as: other), scene == other.scene,
+              let x = Int(exactly:roi.origin.x), let y = Int(exactly:roi.origin.y),
+              let w = Int(exactly:roi.width), let h = Int(exactly:roi.height),
+              x >= 0, y >= 0, w > 0, h > 0, w <= width - x, h <= height - y else { return false }
+        if roi.contains(CGPoint(x:75,y:75)), secondObject != other.secondObject { return false }
+        return !roi.contains(CGPoint(x:99,y:99)) || outside == other.outside
+    }
     var windowLayers: [(UInt32,CGRect)] { [] }
     func sameGeometry(as old: Self) -> Bool { space == old.space }
     func changedRegion(from old: Self) -> CGRect? {
@@ -15,7 +25,7 @@ struct RTFrame: @unchecked Sendable {
     }
     let width = 100, height = 100
     let shown = CACurrentMediaTime(), received = CACurrentMediaTime()
-    func changed(from old: Self) -> Bool { scene != old.scene || outside != old.outside }
+    func changed(from old: Self) -> Bool { scene != old.scene || secondObject != old.secondObject || outside != old.outside }
     func agrees(with newer: Self, x: Int, y: Int) -> Bool { scene == newer.scene }
 }
 
@@ -31,6 +41,12 @@ struct RTCommand: Sendable, Equatable {
     var finishOnCondition = false
     var expected: RTVisualRule? = nil
     var releaseOnDelivery = false
+    var targetDescription: String? = nil
+    var bindingKind: RTBindingKind? {
+        guard op == "target_plan" else { return nil }
+        if rule != nil { return .visualRule }
+        return box == nil ? .axTitle : .template
+    }
     var independentClick: Bool {
         op == "click" && modifiers.isEmpty && (dispatch == "independent" || dispatch == "independent_last")
     }
@@ -48,6 +64,7 @@ struct RTDecision: Sendable {
 @available(macOS 14.0, *)
 @MainActor final class RTModel {
     var high = false
+    var requestedEffort: String { high ? "high" : "none" }
     func stopReason(_ error: Error) -> String { "model_failed" }
     typealias Sink = AsyncThrowingStream<[RTCommand], Error>.Continuation
     private var channels = [Int:Sink]()
@@ -118,6 +135,18 @@ struct RTDecision: Sendable {
 }
 
 @available(macOS 14.0, *)
+enum RTBoundResult {
+    case staleBeforeDown
+    case finished(ok: Bool, down: Double)
+}
+
+@available(macOS 14.0, *)
+struct RTBoundCheck {
+    let search: CGRect
+    let validate: @MainActor (RTFrame) -> Bool
+}
+
+@available(macOS 14.0, *)
 @MainActor final class RTSurface {
     var frame: ((RTFrame) -> Void)!
     var takeover: ((String) -> Void)!
@@ -125,7 +154,7 @@ struct RTDecision: Sendable {
     var callbacks = [(Bool, Double) -> Void]()
     var cancelled = false
     func start(onFrame: @escaping (RTFrame) -> Void, onStop: @escaping (String) -> Void) async throws {
-        frame = { [weak self] value in self?.lastSeq = value.seq; onFrame(value) }
+        frame = { [weak self] value in self?.latest = value; onFrame(value) }
         takeover = onStop
     }
     var invalidations = 0
@@ -137,7 +166,34 @@ struct RTDecision: Sendable {
     var postedWindows = [UInt32?]()
     func clickScope(_ command: RTCommand, source: RTFrame) -> UInt32? { window }
     func keyboardGuard() -> @MainActor () -> Bool { { self.focusOK } }
-    private var lastSeq: Int?
+    private var latest: RTFrame?
+    var holdDown = false
+    var pendingDown: (@MainActor () -> Void)?
+    var boundDowns = [RTCommand]()
+    var staleCount = 0
+    func postBound(command: RTCommand, source: RTFrame, clickWindow: UInt32?,
+                   search: CGRect, validate: @escaping @MainActor (RTFrame) -> Bool,
+                   completion: @escaping (RTBoundResult) -> Void) throws {
+        let check = RTBoundCheck(search:search, validate:validate)
+        let generation = invalidations
+        let deliver: @MainActor () -> Void = { [unowned self] in
+            pendingDown = nil
+            guard let snapshot = latest, source.sameGeometry(as:snapshot),
+                  source.exactlyMatches(snapshot,in:check.search), check.validate(snapshot),
+                  latest?.seq == snapshot.seq, !cancelled, generation == invalidations else {
+                staleCount += 1
+                completion(.staleBeforeDown)
+                return
+            }
+            boundDowns.append(command)
+            postedWindows.append(clickWindow)
+            posts.append(source.seq)
+            native.append(command.op)
+            callbacks.append { completion(.finished(ok:$0,down:$1)) }
+        }
+        precondition(pendingDown == nil)
+        if holdDown { pendingDown = deliver } else { deliver() }
+    }
     var native = [String]()
     func post(command: RTCommand, source: RTFrame, clickWindow: UInt32?, focusGuard: (@MainActor () -> Bool)? = nil, motion: @escaping @MainActor (Double, Double, String, Double) -> Void,
               completion: @escaping (Bool, Double) -> Void) throws {
