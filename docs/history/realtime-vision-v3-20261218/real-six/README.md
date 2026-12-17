@@ -9,3 +9,11 @@
 持续语义自主激活 FAIL。7 次 HTTP 200，6 次 click 均为 explicit，最后一次 done。没有 target_plan、semantic_registered、step_bound、stale。请求帧号各异。未进入规则检测、持续复用或 S/L/Q，不能据此测定这些路径性能。其他盲测场景未执行。请求 Flash None，返回别名未报告不匹配，推理用量均为 0。无独立权重证明。
 
 [脱敏请求记录](requests.csv)按实际点击顺序关联。费用以服务账单为准。
+
+## 2026-12-18 · c9223c2 单轮复测
+
+原位更新 Mimi Dev，源提交 c9223c273ecbf57b2046d7306d8c554558296c54，运行文件 SHA256 13d5b3e8831cf96048fcf86275d921d446efec67391d21e5baed1bb8cc6de55d。同一 Six 二进制、同上用户指令、20 秒、按钮留空。随机序列不同。无强制工具分流。
+
+[六次投递与靶窗记录](c9223c2.csv)以首次请求启动为时间零点。单次 HTTP 200，requested_none=1，model_mismatch=0，输入 4508、缓存命中 0、输出 158、推理 0 tokens。工具 target_plan，单个 visual_rule 节点，触发 relocation。6 次 SLQ 求解与成功回执分别对应 6 次独立靶窗命中，进程一致。连续实例 ID 为 1，不能由此证明空帧后重现。最后 observed_absent，done，缺失报告 0。
+
+首击 1285.79 ms，末击 1397.80 ms，完成 1412.56 ms。后五次靶窗显示时间戳到 mouseDown 回调中位数 5.26 ms，两个采集端的时间差不能代表通用反应速度。首击晚于 SSE 结束。本例证明该路径激活，不能证明普遍稳定、请求重叠或前缀缓存改善。
