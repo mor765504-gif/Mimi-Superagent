@@ -227,7 +227,7 @@ extension RTSurface: RTInputSurface {}
         self.model = model
         self.context = PersistentTaskContext(surface:surface, goal:goal, adapter:adapter,
             authorize:confirm, deadline:deadline,
-            encoding:encoding ?? RTEncodingPort(offer:{ frame in model.preencode(frame) }, cancel:{}))
+            encoding:encoding ?? RTEncodingPort(offer:model.preencode, cancel:{}))
         self.context.bind = bind
         self.context.bindVisual = bindVisual
         self.context.bindRule = bindRule
@@ -442,7 +442,19 @@ extension RTSurface: RTInputSurface {}
     private func observe(_ frame: RTFrame) {
         guard active(), latest.map({ frame.seq > $0.seq }) ?? true else { return }
         let previous = latest
-        let geometryChanged = context.vision.accept(frame)
+        let geometryChanged = context.vision.accept(frame) {
+            [weak self, seq = frame.seq, shown = frame.shown, received = frame.received,
+             revision = version, trace = model.high] epoch, times in
+            guard trace, let start = times["encode_start"], let end = times["encode_end"],
+                  let ready = times["base64_end"] else { return }
+            let reused = times["unchanged_reuse"] == 1
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.active() else { return }
+                self.record(["kind":"vision_ready", "seq":seq, "shown":shown, "received":received,
+                             "geometry_epoch":epoch, "encode_start":start, "encode_end":end,
+                             "base64_end":ready, "unchanged_reuse":reused, "at":ready], revision)
+            }
+        }
         if model.high {
             live.dispatch(.frame(frame,geometryChanged:geometryChanged))
             return

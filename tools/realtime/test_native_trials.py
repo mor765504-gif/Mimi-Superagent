@@ -169,7 +169,26 @@ class Trials(unittest.IsolatedAsyncioTestCase):
         def read(suffix):
             return read_audit(json.loads(Path(path + suffix).read_bytes()))["events"]
 
-        self.assertEqual(recurring_slq_evidence(read(""))[0]["instances"], 1)
+        from .native_trials import request_timeline
+        trace = read("")
+        self.assertEqual(recurring_slq_evidence(trace)[0]["instances"], 1)
+        observation, = request_timeline(trace)
+        self.assertIn(2, observation["encoded_while_inflight"])
+        self.assertTrue(observation["first_down_before_completed"])
+        self.assertTrue(observation["first_down_before_eof"])
+        # The same fixture cannot prove overlap after cache reuse, late
+        # encoding, wrong revision, missing L1 or merely queueing a command.
+        for change in [dict(unchanged_reuse=True), dict(base64_end=1e20),
+                       dict(geometry_epoch=99), dict(intent_version=99)]:
+            altered = [dict(r, **change) if r["kind"] == "vision_ready" else r for r in trace]
+            self.assertEqual(request_timeline(altered)[0]["encoded_while_inflight"], [])
+        for change in [dict(ok=False), dict(down=0), dict(delivery="partial"), dict(method="explicit")]:
+            altered = [dict(r, **change) if r["kind"] == "receipt" else r for r in trace]
+            self.assertIsNone(request_timeline(altered)[0]["first_down_before_eof"])
+        pending = [r for r in trace if r["kind"] != "receipt"]
+        self.assertIsNone(request_timeline(pending)[0]["first_down_before_completed"])
+        after = [dict(r, down=1e10, at=1e10+1) if r["kind"] == "receipt" else r for r in trace]
+        self.assertIs(request_timeline(after)[0]["first_down_before_eof"], False)
         self.assertEqual(recurring_slq_evidence(read(".stale")), [])
         rows = read(".instances")
         linked, = recurring_slq_evidence(rows)

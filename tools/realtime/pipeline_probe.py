@@ -10,7 +10,7 @@ from pathlib import Path
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
-from .native_trials import clean, concurrency_evidence
+from .native_trials import clean, concurrency_evidence, request_timeline
 
 
 async def observe(binary, trace, marked=False, tail_ms=None):
@@ -74,6 +74,13 @@ async def observe(binary, trace, marked=False, tail_ms=None):
 
     rows = list(map(clean, json.loads(trace.read_text())))
     stats = concurrency_evidence(rows)
+    timeline = request_timeline(rows)
+    first = next((entry for entry in timeline if entry["request_id"] == 1), None)
+    if first is None:
+        raise RuntimeError("missing parent request timeline")
+    stats["parent_new_encodes_before_completed"] = len(first["encoded_while_inflight"])
+    stats["parent_down_before_completed"] = first["first_down_before_completed"]
+    stats["parent_down_before_eof"] = first["first_down_before_eof"]
     if stats["violations"] or (not natural and (
             stats["successor_responses_before_both"] != 1 or stats["successor_sends_before_both"] != 1
             or stats["independent_inputs_before_parent_completion"] != int(marked))):

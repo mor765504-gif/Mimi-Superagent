@@ -937,7 +937,7 @@ import QuartzCore
         prepareCandidates(graph,on:sample)
         guard queue.outstanding.isEmpty, graph.posted == nil else { return }
         if graph.nodes.allSatisfy({$0.proof != nil}) {
-            wholeReview("Plan exhausted. Verify effects.",cause:.planReview,on:sample)
+            wholeReview("All steps released. Verify the user goal on the latest complete image. A missing object alone does not establish an explicit end signal.",cause:.planReview,on:sample)
             return
         }
         var selectable = [Int]()
@@ -962,10 +962,6 @@ import QuartzCore
             case .absent:
                 switch rule?.missing ?? .review {
                 case .review: reassess("Missing target.",cause:.missing,step:i,on:sample)
-                case .checkGoal:
-                    if node.gapAccepted, graph.submitted[i] != nil {
-                        reassess("Check user goal.",cause:.effectReview,step:i,on:sample)
-                    }
                 case .advance:
                     if node.gapAccepted,graph.submitted[i] != nil {
                         completeStep(graph,index:i,sample:sample,condition:"absent")
@@ -1067,11 +1063,7 @@ import QuartzCore
             }
             let position = key.step.map(String.init) ?? "manual"
             let note = "Review only the blocked binding at step \(position). Cause: \(key.cause.rawValue). If appropriate return a single revised node preserving operation and authorization. Do not issue direct input."
-            let checkingGoal = key.cause == .effectReview && key.step.map {
-                task.plan?.steps[$0].rule?.missing == .checkGoal
-            } == true
-            let goalNote = "Read-only completion check. Compare the complete current screen with the user's original end condition. Missing target alone is insufficient. Return done only if confirmed, otherwise stop. No input is authorized."
-            if launch(sample,need:key,role:.review,note:checkingGoal ? goalNote : note) {
+            if launch(sample,need:key,role:.review,note:note) {
                 task.pendingReviews.removeAll { $0 == key }
             }
             return
@@ -1088,32 +1080,6 @@ import QuartzCore
               batch.actionSnapshot == task.actionID, batch.source.sameGeometry(as:sample),
               node.observationVersion == key.observationVersion,node.evidenceVersion == key.evidenceVersion,
               !stopped, !expired, current(sample) else { return }
-        if let i = key.step, let graph = task.plan, graph.steps[i].rule?.missing == .checkGoal,
-           key.cause == .effectReview {
-            let full = CGRect(x:0,y:0,width:sample.width,height:sample.height)
-            guard batch.queue.count == 1, batch.queue.first?.op == "done",
-                  graph.stamp == task.stamp, queue.owner == nil, queue.outstanding.isEmpty,
-                  graph.nodes.enumerated().allSatisfy({ $0.offset == i || $0.element.proof != nil }),
-                  node.gapAccepted, case .absent? = node.detection,
-                  let id = graph.submitted[i], let prior = task.history[id],
-                  prior.delivery == .delivered, let down = prior.down, down > 0,
-                  batch.source.shown > down, batch.source.seq > prior.seq,
-                  let adapter = task.candidates[i]?.adapter, adapter.observable(sample),
-                  currentEvidence(batch.source,full), reconcile(batch,result),
-                  !stopped, !expired, task.stamp == graph.stamp, node.blockedNeed == key,
-                  currentEvidence(batch.source,full) else {
-                log("waiting_for_frame",batch,["reason":"stop"])
-                return
-            }
-            log("review_applied",batch,["step":i,"intent_id":node.intentID])
-            guard !stopped, !expired, task.stamp == graph.stamp, currentEvidence(batch.source,full) else { return }
-            task.completionSource = "model"
-            task.completionRequest = batch.id
-            task.completionStep = i
-            task.completionIntent = node.intentID
-            end("done")
-            return
-        }
         if batch.queue.isEmpty || batch.queue.first?.op == "stop" {
             log("waiting_for_frame",batch,["reason":"stop"])
             return
@@ -1372,6 +1338,19 @@ import QuartzCore
             return
         }
         guard let result = turn.request.result else { return }
+        // A completion decision after plan exhaustion belongs to the full
+        // observation that produced it. Never commit a stale, input-free done.
+        if turn.need?.cause == .planReview, turn.cursor == 0, turn.terminal == "done" {
+            let full = CGRect(x:0,y:0,width:frame.width,height:frame.height)
+            guard turn.actionSnapshot == task.actionID, turn.revision == revision,
+                  turn.source.sameGeometry(as:frame), currentEvidence(turn.source,full) else {
+                log("stale",turn)
+                decisionReason = .planReview
+                decisionNote = "The completion observation changed. Verify the current user goal."
+                park(turn,on:turn.source)
+                return
+            }
+        }
         guard reconcile(turn, result) else { return }
         if turn.terminal == "done" {
             task.completionRequest = turn.id

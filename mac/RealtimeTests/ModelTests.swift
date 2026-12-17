@@ -449,7 +449,7 @@ extension ModelTests {
             }
             let allTools = newBody["tools"] as! [[String:Any]]
             let params = allTools.first { $0["name"] as? String == "click" }!["parameters"] as! [String:Any]
-            precondition(Set(params["required"] as! [String]) == ["basis","x","y"])
+            precondition(Set(params["required"] as! [String]) == ["x","y"])
             for basis in RTToolStream.clickBases {
                 var item = HighProtocol.click
                 item["arguments"] = #"{"x":4,"y":5,"basis":"\#(basis)"}"#

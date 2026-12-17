@@ -36,7 +36,9 @@ enum RTIngressError: Error { case coordinate, configuration, unsupportedWebP, en
 final class RTIngress: @unchecked Sendable {
   private let queue = DispatchQueue(label: "mimi.rt.ingress", qos: .utility)
   private let lock = NSLock()
-  private var pending: RTFrame?
+  // Replace the observation and its attribution together. Timing callbacks
+  // carry only scalars and never retain an image in the audit stream.
+  private var pending: (RTFrame, @Sendable ([String:Double]) -> Void)?
   private var scheduled = false
   private var cancelled = false
   private var newest: RTFrame?
@@ -62,13 +64,13 @@ final class RTIngress: @unchecked Sendable {
     preencode = setting("PREENCODE", "1")
   }
 
-  func offer(_ frame: RTFrame) {
+  func offer(_ frame: RTFrame, completed: @escaping @Sendable ([String:Double]) -> Void = { _ in }) {
     lock.lock()
     defer { lock.unlock() }
     guard !cancelled, newest.map({ frame.seq > $0.seq }) ?? true else { return }
     newest = frame
     guard preencode == "1" else { return }
-    pending = frame
+    pending = (frame,completed)
     if !scheduled {
       scheduled = true
       queue.async { self.consume() }
@@ -76,12 +78,16 @@ final class RTIngress: @unchecked Sendable {
   }
 
   private func consume() {
-    let frame = lock.withLock { () -> RTFrame? in
+    let job = lock.withLock {
       defer { pending = nil }
       return pending
     }
-    if let frame {
-      autoreleasepool { _ = try? process(frame, speculative: true) }
+    if let (frame, completed) = job {
+      autoreleasepool {
+        let alreadyPrepared = cache?.frame.sameCapture(as:frame) == true
+        guard let output = try? process(frame, speculative:true), !alreadyPrepared else { return }
+        completed(output.timings)
+      }
     }
     lock.withLock {
       if pending == nil { scheduled = false }

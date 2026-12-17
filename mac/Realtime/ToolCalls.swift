@@ -199,7 +199,7 @@ struct RTToolStream {
         let step: [String:Any] = ["type":"object","properties":fields,
             "required":["target","operation","trigger","on_missing","on_ambiguous"],"additionalProperties":false]
         return ["type":"function","name":"target_plan",
-            "description":"Register once, submitted alone. One recurring click step can bind all future matches locally. visual_rule needs predicate and, in workspace only, anchor_box. Only click may repeat. Other bindings require once + review. Omit after for sequence, [] for roots, else zero-based parents. verify checks presence. A nonterminal gesture needs expected (once) or releaseOnDelivery, a nonterminal recurring step needs advance. check_goal requires a terminal recurring click, sole sink, no finishOnCondition.",
+            "description":"Register once, submitted alone. One recurring click step can bind all future matches locally. visual_rule needs predicate and, in workspace only, anchor_box. Only click may repeat. Other bindings require once + review. Omit after for sequence, [] for roots, else zero-based parents. verify checks presence. A nonterminal gesture needs expected (once) or releaseOnDelivery, a nonterminal recurring step needs advance.",
             "parameters":["type":"object","properties":["steps":["type":"array","items":step]],
                           "required":["steps"],"additionalProperties":false] as [String:Any]]
     }
@@ -316,11 +316,6 @@ struct RTToolStream {
                     throw ToolError.invalid
                 }
             }
-        }
-        if commands.contains(where: { $0.rule?.missing == .checkGoal }) {
-            let sinks = edges.indices.filter { edges[$0].isEmpty }
-            guard sinks.count == 1, commands[sinks[0]].rule?.missing == .checkGoal,
-                  !commands[sinks[0]].finishOnCondition else { throw ToolError.invalid }
         }
         // A local finish must be the sole sink: every other node is its ancestor.
         if commands.contains(where: { $0.finishOnCondition }) {

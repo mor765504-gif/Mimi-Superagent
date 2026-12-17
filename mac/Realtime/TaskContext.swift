@@ -348,7 +348,7 @@ extension RTSpatialJob {
 
 @available(macOS 14, *)
 struct RTEncodingPort {
-    let offer: (RTFrame) -> Void
+    let offer: (RTFrame, @escaping @Sendable ([String:Double]) -> Void) -> Void
     let cancel: () -> Void
 }
 
@@ -369,7 +369,7 @@ struct RTEncodingPort {
         self.encoding = encoding
     }
 
-    func accept(_ frame: RTFrame) -> Bool {
+    func accept(_ frame: RTFrame, encoded: @escaping @Sendable (Int,[String:Double]) -> Void) -> Bool {
         let moved = current.map { !frame.sameGeometry(as: $0) } ?? false
         if moved || current == nil { geometryEpoch += 1 }
         previous = moved ? nil : current
@@ -378,7 +378,8 @@ struct RTEncodingPort {
             registry.reset()
             dirty = nil
         }
-        encoding.offer(frame)
+        let epoch = geometryEpoch
+        encoding.offer(frame) { encoded(epoch,$0) }
         return moved
     }
 

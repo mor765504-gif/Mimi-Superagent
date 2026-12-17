@@ -7,7 +7,7 @@ import CoreFoundation
     private(set) var starts = 0
     private var events = [[String:Any]]()
     private static let kinds: Set<String> = [
-        "request_started", "network", "decision", "turn_failed", "item_ready", "semantic_registered",
+        "vision_ready", "request_started", "network", "decision", "turn_failed", "item_ready", "semantic_registered",
         "step_bound", "step_verified", "spatial_ready", "post", "receipt", "receipt_unknown", "feedback",
         "visual_feedback_unknown", "plan_invalidated", "stale", "cancellation", "task_completed", "stopped",
         "request_suppressed", "review_queued", "review_applied", "step_registered", "tracking_ready",
@@ -23,12 +23,12 @@ import CoreFoundation
         "phase_version", "state_version", "ordinal"
     ]
     private static let booleans: Set<String> = [
-        "provisional", "lookahead", "local", "ok", "independent", "sealed", "scope_verified", "pipelined",
+        "unchanged_reuse", "provisional", "lookahead", "local", "ok", "independent", "sealed", "scope_verified", "pipelined",
         "early", "duplicate", "target_changed", "relevant", "visual_feedback_observed",
         "visual_feedback_unknown", "recurring", "network_expired"
     ]
     private static let numbers: Set<String> = [
-        "at", "steps", "count", "down", "shown", "request", "encode_start", "encode_end", "base64_end",
+        "received", "at", "steps", "count", "down", "shown", "request", "encode_start", "encode_end", "base64_end",
         "preencode_hit", "upload_end", "first_token", "first_action_ready", "parsed", "stream_end",
         "http_status", "not_sent", "invalid_stream", "stream_parse_failure", "stream_trailer_failure",
         "stream_missing_completion", "tool_target_plan", "tool_follow_target", "tool_click", "tool_done",

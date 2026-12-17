@@ -95,7 +95,7 @@ BOARD = [
 
 # Mirror the export boundary in RTSessionAudit. Raw board traces have a separate schema.
 AUDIT_KINDS = frozenset("""
-request_started network decision turn_failed item_ready semantic_registered step_bound step_verified
+vision_ready request_started network decision turn_failed item_ready semantic_registered step_bound step_verified
 spatial_ready post receipt receipt_unknown feedback visual_feedback_unknown plan_invalidated stale
 cancellation task_completed stopped request_suppressed review_queued review_applied step_registered
 tracking_ready target_unavailable detection_changed spatial_rejected proof_stale effect_confirmed
@@ -109,11 +109,11 @@ intent_version geometry_epoch target_epoch step frame_seq dependency predecessor
 observation_version evidence_version phase_version state_version ordinal
 """.split())
 AUDIT_BOOLEANS = frozenset("""
-provisional lookahead local ok independent sealed scope_verified pipelined early duplicate
+unchanged_reuse provisional lookahead local ok independent sealed scope_verified pipelined early duplicate
 target_changed relevant visual_feedback_observed visual_feedback_unknown recurring network_expired
 """.split())
 AUDIT_NUMBERS = frozenset("""
-at steps count down shown request encode_start encode_end base64_end preencode_hit upload_end
+received at steps count down shown request encode_start encode_end base64_end preencode_hit upload_end
 first_token first_action_ready parsed stream_end http_status not_sent invalid_stream
 stream_parse_failure stream_trailer_failure stream_missing_completion tool_target_plan
 tool_follow_target tool_click tool_done tool_stop tool_other item_rejected requested_none
@@ -214,6 +214,66 @@ def read_audit(envelope):
     if starts != envelope["starts"]:
         raise ValueError("inconsistent audit starts")
     return {"version": envelope["version"], "starts": starts, "events": rows}
+
+
+def request_timeline(rows):
+    """Join one session's sanitized events. No claim about a hit or provider execution."""
+    requests = defaultdict(lambda: defaultdict(list))
+    frames = defaultdict(list)
+    for row in rows:
+        if "task_id" not in row or "intent_version" not in row:
+            continue
+        scope = row["task_id"], row["intent_version"]
+        if row["kind"] == "vision_ready":
+            frames[scope].append(row)
+        if "request_id" in row:
+            requests[scope + (row["request_id"],)][row["kind"]].append(row)
+
+    result = []
+    for (task, version, rid), events in requests.items():
+        if len(events["request_started"]) != 1:
+            continue
+        start = events["request_started"][0]
+        summary = dict(task_id=task, intent_version=version, request_id=rid,
+                       encoded_while_inflight=[], first_down_before_completed=None,
+                       first_down_before_eof=None)
+        result.append(summary)
+        if len(events["network"]) != 1 or events["turn_failed"]:
+            continue
+        net = events["network"][0]
+        if (net.get("not_sent") or net.get("invalid_stream") or net.get("http_status") != 200
+                or net.get("seq") != start.get("seq") or "seq" not in start
+                or "request" not in net or "completed_at" not in net
+                or net["request"] >= net["completed_at"]):
+            continue
+        # Prove a newer frame was received AND newly encoded inside the
+        # request, without treating cache hits or frame submission as work.
+        for f in frames[task, version]:
+            if (f.get("geometry_epoch") == start.get("geometry_epoch") and "geometry_epoch" in start
+                    and f.get("seq", -1) > start["seq"] and f.get("unchanged_reuse") is False
+                    and all(k in f for k in ("received", "encode_start", "encode_end", "base64_end"))
+                    and net["request"] < f["received"] <= f["encode_start"] < f["encode_end"]
+                    <= f["base64_end"] < net["completed_at"]):
+                summary["encoded_while_inflight"].append(f["seq"])
+        if not events["post"] or len(events["reconciled"]) != 1 or "first_action_ready" not in net:
+            continue
+        first = events["post"][0]
+        aid = first.get("action_id")
+        if aid is None or sum(p.get("action_id") == aid for p in events["post"]) != 1:
+            continue
+        receipts = [r for r in events["receipt"] if r.get("action_id") == aid]
+        if len(receipts) != 1:
+            continue
+        ack = receipts[0]
+        if (ack.get("ok") is not True or ack.get("level") != "L1" or ack.get("delivery") != "delivered"
+                or not all(k in first and first[k] == ack.get(k) for k in ("method", "seq", "geometry_epoch"))
+                or "at" not in first or "at" not in ack or "down" not in ack
+                or not 0 < net["request"] <= net["first_action_ready"] <= first["at"] <= ack["down"] <= ack["at"]):
+            continue
+        summary["first_down_before_completed"] = ack["down"] < net["completed_at"]
+        if net.get("stream_end", 0) >= net["completed_at"]:
+            summary["first_down_before_eof"] = ack["down"] < net["stream_end"]
+    return result
 
 
 def recurring_slq_evidence(rows):
@@ -948,6 +1008,7 @@ def metrics(board, runtime):
         requests=len(scored),
         session_requests=len(starts),
         linked_slq_l1=recurring_slq_evidence(runtime),
+        request_timeline=request_timeline(runtime),
         session_registrations=sum(r["kind"] == "semantic_registered" for r in runtime),
         session_snapshots=sum(r["kind"] == "observation_requested" for r in runtime),
         local_posts=len(timings),

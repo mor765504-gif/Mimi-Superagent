@@ -109,7 +109,7 @@ struct RTDecision: Sendable {
     var history = [[Int]]()
     var ids = [Int]()
     var cancelled = false
-    func preencode(_ frame: RTFrame) { offered.append(frame.seq) }
+    func preencode(_ frame: RTFrame, completed: @escaping @Sendable ([String:Double]) -> Void) { offered.append(frame.seq) }
     func decide(goal: String, frame: RTFrame, requestID: Int = 0, lastClick: [Int] = []) async throws -> RTDecision {
         ids.append(requestID)
         history.append(lastClick)

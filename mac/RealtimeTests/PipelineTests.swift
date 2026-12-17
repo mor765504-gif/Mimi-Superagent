@@ -182,6 +182,15 @@ private final class HeldResponse: URLProtocol {
         _ = number(start, "demand_id")
         let request = number(start, "request_id")
         precondition(events("network").contains { $0["request_id"] as? Int == request })
+        let network = events("network").first!
+        let encoded = events("vision_ready").first { $0["seq"] as? Int == 2 }!
+        precondition(encoded["request_id"] == nil && encoded["unchanged_reuse"] as? Bool == false)
+        precondition((network["request"] as! Double) < (encoded["received"] as! Double))
+        precondition((encoded["received"] as! Double) <= (encoded["encode_start"] as! Double))
+        precondition((encoded["base64_end"] as! Double) < (network["completed_at"] as! Double))
+        precondition(events("vision_ready").contains {
+            $0["seq"] as? Int == 3 && $0["unchanged_reuse"] as? Bool == false
+        })
         let step = events("step_registered").first!
         precondition(step["trigger"] as? String == "replacement")
         let posts = events("post"), receipts = events("receipt")
@@ -283,7 +292,9 @@ private final class HeldResponse: URLProtocol {
         await until { runner.context.vision.current?.seq == 2 }
         precondition(port.posts.count == 1)
         port.callbacks[0](true,port.downTimes[0])
-        await until { port.posts.count == 2 }
+        await until { port.posts.count == 2 && events.contains {
+            $0["kind"] as? String == "vision_ready" && $0["seq"] as? Int == 2
+        } }
         precondition((55..<79).contains(port.posts[1]) && (20..<44).contains(port.ys[1]))
         precondition(!(61..<73).contains(port.posts[1]) || !(26..<38).contains(port.ys[1]))
         precondition(events.allSatisfy { $0["kind"] as? String != "reconciled" })
@@ -292,7 +303,9 @@ private final class HeldResponse: URLProtocol {
         await until { runner.context.actions.outstanding.isEmpty && runner.context.actions.owner == nil }
         // A translation alone must not rearm a replacement policy.
         port.showFrame(image(3,26,other,ring:true))
-        await until { runner.context.candidates[0]?.result?.0.seq == 3 }
+        await until { runner.context.candidates[0]?.result?.0.seq == 3 && events.contains {
+            $0["kind"] as? String == "vision_ready" && $0["seq"] as? Int == 3
+        } }
         precondition(port.posts.count == 2)
         port.showFrame(image(4,26,rgb))
         await until { port.posts.count == 3 }
@@ -344,7 +357,7 @@ private final class HeldResponse: URLProtocol {
             print("Synthetic gap, one plan, two distinct instances with L1 and no motion replay PASS")
         }
         // Absence alone cannot satisfy a semantic end condition.
-        for mode in ["done","reappeared","input"] {
+        for mode in ["done","stale_owner","binding_done","reappeared","input"] {
             let io = RecordedSurface()
             let transport = RTModel(key:"fixture",environment:[:],configuration:config,toolsEnabled:true,effort:.none)
             var rows = [[String:Any]]()
@@ -357,25 +370,43 @@ private final class HeldResponse: URLProtocol {
             let first = await requests.next()!
             let check = args.replacingOccurrences(of:"advance",with:"check_goal")
             precondition((try? RTToolStream.plan(id:"bad",arguments:check)) == nil)
-            first.sendPlan(check.replacingOccurrences(of:"true",with:"false"))
+            precondition((try? RTToolStream.plan(id:"bad",arguments:check.replacingOccurrences(of:"true",with:"false"))) == nil)
+            let whole = mode == "done" || mode == "stale_owner"
+            let plan = args.replacingOccurrences(of:"true",with:"false")
+            first.sendPlan(whole ? plan : plan.replacingOccurrences(of:"advance",with:"review"))
             first.complete()
             await until { io.posts.count == 1 }
             io.callbacks[0](true,io.downTimes[0])
             io.showFrame(image(2,-1,rgb))
             let review = await requests.next()!
-            precondition(!test.context.completed && rows.contains { $0["role"] as? String == "review" })
+            precondition(!test.context.completed && rows.contains {
+                $0["kind"] as? String == "request_started" && $0["request_id"] as? Int == 2 &&
+                $0["role"] as? String == (whole ? "owner" : "review") &&
+                $0["cause"] as? String == (whole ? "plan_review" : "missing")
+            })
+            if mode == "stale_owner" {
+                io.showFrame(image(3,56,other))
+                await until { test.context.vision.current?.seq == 3 }
+            }
             if mode == "reappeared" {
                 io.showFrame(image(3,56,other))
                 await until { io.posts.count == 2 }
             }
             if mode == "input" { review.click(40); review.complete() } else { review.done() }
             await until { rows.contains { $0["kind"] as? String == "decision" && $0["request_id"] as? Int == 2 } }
+            if mode == "done" { await until { test.context.completed } }
+            if mode == "stale_owner" {
+                await until { rows.contains { $0["kind"] as? String == "stale" && $0["request_id"] as? Int == 2 } }
+                let fresh = await requests.next()!
+                fresh.complete()
+                await until { rows.contains { $0["kind"] as? String == "decision" && $0["request_id"] as? Int == 3 } }
+            }
             precondition(test.context.completed == (mode == "done"))
             precondition(io.posts.count == (mode == "reappeared" ? 2 : 1))
             if mode == "reappeared" { io.callbacks[1](true,io.downTimes[1]) }
             test.stop("manual")
         }
-        print("Read-only goal check, stale done and input rejection PASS")
+        print("Plan release, fresh owner completion, stale done and read-only review rejection PASS")
         // A coordinate decision does not authorize repetition. When the
         // provider later supplies a rule, further matches stay local.
         do {

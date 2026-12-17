@@ -546,7 +546,7 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
   }
 
   // Routing follows the bound window, never a synthetic pointer hit.
-  // Without a verified text editor the entire window must be clear.
+  // Editor bounds explain a rejection but cannot widen window authorization.
   static func keyboardWindowFailure(_ rect: CGRect, pid: Int32, id: UInt32,
     rows: [[String:Any]], editor: CGRect? = nil,
     observe: (([String:String]) -> Void)? = nil, system: (Int32,Int,CGRect) -> Bool) -> String? {
@@ -573,8 +573,6 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
       let alpha = row[kCGWindowAlpha as String] as? Double
       let outside = focus.map { !area.intersects($0) } ?? false
       let visible = alpha.map { $0 > 0 && $0 <= 1 } ?? false
-      // A second window of this app may be a sheet that redirects typing.
-      let disjoint = outside && visible && owner > 0 && owner != pid
       let overlap = rect.intersection(area)
       let ratio = overlap.width * overlap.height / (rect.width * rect.height)
       observe?(["occluder":owner == pid ? "same_process" : "external",
@@ -582,7 +580,7 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
                 "occlusion_alpha":visible ? (alpha == 1 ? "opaque" : "translucent") : "unknown",
                 "occlusion_area":ratio >= 1 ? "full" : ratio < 0.01 ? "under_one_percent" : "partial",
                 "editor_overlap":focus == nil ? "unknown" : outside ? "outside" : "inside"])
-      if !disjoint { return "window_occluded" }
+      return "window_occluded"
     }
     return "window_missing"
   }
@@ -1000,14 +998,6 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
             self.keyboardFailureStage = failure
             completion(.finished(ok:false,down:first))
             return
-          }
-          if !self.keyboardOcclusion.isEmpty {
-            self.keyboardFailureStage = "focus_changed"
-            guard let editor, let focus, let latest = self.focused(rect), CFEqual(latest,focus),
-                  self.textEditorBounds(latest) == editor else {
-              completion(.finished(ok:false,down:first))
-              return
-            }
           }
         } else {
         if keyboard { self.keyboardFailureStage = "window_scope" }
