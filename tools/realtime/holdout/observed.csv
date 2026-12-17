@@ -1,0 +1,10 @@
+task,request,frame,tool,HTTP,requested_none,reasoning,input,cached,output,post,receipt
+a,1,1,click,200,1,0,4159,3328,47,click,delivered
+a,2,94,click,200,1,0,4286,3328,47,click,delivered
+a,3,140,click,200,1,0,4386,3328,47,click,delivered
+a,4,185,click,200,1,0,4486,3456,47,click,delivered
+a,5,248,done,200,1,0,4586,3584,15,,
+b,1,1,other,200,1,0,4193,3328,72,click typeText,delivered failed
+c,1,1,click,200,1,0,4158,3328,47,click,delivered
+c,2,50,click,200,1,0,4285,3328,47,click,delivered
+c,3,86,done,200,1,0,4385,3328,15,,
