@@ -433,6 +433,46 @@ extension ModelTests {
             click["arguments"] = #"{"x":1,"y":1}"#
             try ordinary.receive(["output_index":0,"item":click])
             precondition(ordinary.commands.first?.op == "click")
+            precondition(ordinary.commands.first?.clickBasis == nil)
+            for (desktop, workspace, expected) in [(false,false,["visual_rule","template","ax_title"]),
+                                                   (true,false,["visual_rule"]),(true,true,["visual_rule","template"])] {
+                typealias Object = [String:Any]
+                let tool = RTToolStream.planTool(desktop:desktop,workspace:workspace)
+                let fields = (tool["parameters"] as! Object)["properties"] as! Object
+                let node = (fields["steps"] as! Object)["items"] as! Object
+                let target = (node["properties"] as! Object)["target"] as! Object
+                let properties = target["properties"] as! Object
+                precondition((properties["binding"] as! Object)["enum"] as! [String] == expected)
+                precondition((properties["anchor_box"] != nil) == workspace)
+                precondition((properties["box"] != nil) == expected.contains("template"))
+                precondition((properties["exact_title"] != nil) == expected.contains("ax_title"))
+            }
+            let allTools = newBody["tools"] as! [[String:Any]]
+            let params = allTools.first { $0["name"] as? String == "click" }!["parameters"] as! [String:Any]
+            precondition(Set(params["required"] as! [String]) == ["basis","x","y"])
+            for basis in RTToolStream.clickBases {
+                var item = HighProtocol.click
+                item["arguments"] = #"{"x":4,"y":5,"basis":"\#(basis)"}"#
+                let stream = RTResponseItems()
+                stream.plansEnabled = true
+                try stream.receive(["output_index":0,"item":item])
+                precondition(stream.commands.count == 1 && stream.commands[0].clickBasis == basis)
+                precondition(stream.commands[0].op == "click" && stream.commands[0].rule == nil)
+                _ = try stream.finish(["status":"completed","output":[item]])
+                var flipped = item
+                flipped["arguments"] = #"{"x":4,"y":5}"#
+                precondition((try? stream.finish(["status":"completed","output":[flipped]])) == nil)
+                precondition((try? RTResponseItems().receive(["output_index":0,"item":item])) == nil)
+            }
+            for invalid in [#"{"x":1,"y":1,"basis":"recurring"}"#,
+                            #"{"x":1,"y":1,"basis":1}"#,
+                            #"{"x":1,"y":1,"basis":"single_action","basis":"needs_judgment"}"#] {
+                let stream = RTResponseItems()
+                stream.plansEnabled = true
+                var item = HighProtocol.click
+                item["arguments"] = invalid
+                precondition((try? stream.receive(["output_index":0,"item":item])) == nil)
+            }
             for id in ["", "bad id", "bad\nid"] {
                 click["call_id"] = id
                 precondition((try? RTResponseItems().receive(["output_index":0,"item":click])) == nil)

@@ -129,6 +129,12 @@ stream_completion_failure stream_output_mismatch stream_item_rejected
 stream_unknown_event missing_reports server_created model_mismatch
 """.split())
 AUDIT_TAGS = {
+    "click_basis": frozenset(["single_action", "needs_judgment", "no_safe_binding"]),
+    "occluder": frozenset(["same_process", "external"]),
+    "occlusion_layer": frozenset(["normal", "other"]),
+    "occlusion_alpha": frozenset(["opaque", "translucent", "unknown"]),
+    "occlusion_area": frozenset(["full", "under_one_percent", "partial"]),
+    "editor_overlap": frozenset(["unknown", "inside", "outside"]),
     "keyboard_failure": frozenset(["route", "missing_focus", "focus_guard", "focus_changed", "window_scope", "window_metadata", "window_owner", "window_geometry", "window_hidden", "window_missing", "window_occluded", "permission", "foreground", "packet", "capture", "deadline"]),
     "role": frozenset("""
         owner successor review""".split()),
@@ -138,7 +144,7 @@ AUDIT_TAGS = {
     "method": frozenset("""
         explicit slq templateCenter axCenter""".split()),
     "delivery": frozenset("""
-        delivered not_sent partial unknown failed posted""".split()),
+        delivered not_sent partial unknown failed posted queued""".split()),
     "level": frozenset("""
         L1 L2 L3""".split()),
     "requested_effort": frozenset("""
@@ -165,7 +171,7 @@ AUDIT_TAGS = {
         absent ambiguous unobservable no_safe_point validation_failed missing lost_binding stale
         stale_before_down invalidated rejected mismatch unknown""".split()),
     "status": frozenset("""
-        delivered not_sent partial unknown failed posted""".split()),
+        delivered not_sent partial unknown failed posted queued""".split()),
     "completion_source": frozenset("""
         none model observed_absent observed_present""".split()),
 }
@@ -208,6 +214,83 @@ def read_audit(envelope):
     if starts != envelope["starts"]:
         raise ValueError("inconsistent audit starts")
     return {"version": envelope["version"], "starts": starts, "events": rows}
+
+
+def recurring_slq_evidence(rows):
+    """Return linked L1 evidence only. Cannot attest provider identity, real input or hits."""
+    requests = defaultdict(lambda: defaultdict(list))
+    actions = defaultdict(lambda: defaultdict(list))
+    bindings, solves = {}, {}
+    node = ("intent_id", "step", "geometry_epoch")
+    proof = (*node, "instance_id", "target_epoch", "solve_id", "solve_seq")
+    identity = (*proof, "validated_seq", "request_id", "intent_version", "seq")
+    for index, row in enumerate(rows):
+        if "task_id" not in row or "request_id" not in row or "intent_version" not in row:
+            continue
+        scope = row["task_id"], row["intent_version"], row["request_id"]
+        requests[scope][row["kind"]].append((index, row))
+        if row["kind"] == "step_bound" and row.get("op") == "click" and row.get("binding") == "visual_rule":
+            bindings.setdefault((scope, *(row.get(k) for k in node), row.get("instance_id"), row.get("trigger")), index)
+        if row["kind"] == "spatial_ready" and row.get("method") == "slq":
+            solves.setdefault((scope, *(row.get(k) for k in proof)), index)
+        if "action_id" in row:
+            actions[row["task_id"], row["action_id"]][row["kind"]].append((index, row))
+
+    chains = defaultdict(list)
+    for events in actions.values():
+        stages = ("authorized", "validated", "post", "receipt")
+        if any(len(events[k]) != 1 for k in stages) or events["proof_stale"] or events["receipt_unknown"]:
+            continue
+        (a, auth), (v, valid), (p, post), (r, receipt) = (events[k][0] for k in stages)
+        if not (a < v < p < r and post.get("op") == "click" and post.get("delivery") in ("queued", "posted")
+                and receipt.get("level") == "L1" and receipt.get("ok") is True
+                and receipt.get("delivery") == "delivered" and receipt.get("down", 0) > 0):
+            continue
+        scope = post["task_id"], post["intent_version"], post["request_id"]
+        req = requests[scope]
+        if any(len(req[k]) != 1 for k in ("request_started", "network", "semantic_registered", "reconciled")):
+            continue
+        start, network, plan, reconciled = (req[k][0] for k in
+            ("request_started", "network", "semantic_registered", "reconciled"))
+        wire = network[1]
+        if not (start[0] < plan[0] < reconciled[0] and start[1].get("role") in ("owner", "successor")
+                and wire.get("http_status") == 200 and wire.get("tool_target_plan") == 1
+                and wire.get("final_calls") == 1 and not req["turn_failed"]
+                and plan[1].get("plan_kind") == "target_plan" and plan[1].get("recurring_steps", 0) > 0):
+            continue
+        def matches(row, keys):
+            return all(k in post and post[k] == row.get(k) for k in keys)
+        if not all(matches(row, identity) and row.get("local") is True and row.get("method") == "slq"
+                   for row in (auth, valid, post, receipt)):
+            continue
+        steps = [(i, s) for i, s in req["step_registered"] if matches(s, node)]
+        if len(steps) != 1:
+            continue
+        i, step = steps[0]
+        if not (plan[0] < i < v and step.get("binding") == "visual_rule"
+                and step.get("trigger") in ("appearance", "replacement", "relocation")
+                and post["solve_seq"] <= post["validated_seq"]):
+            continue
+        bound = bindings.get((scope, *(post[k] for k in node), post["instance_id"], step["trigger"]), -1)
+        solved = solves.get((scope, *(post[k] for k in proof)), -1)
+        if not i < bound < solved < a:
+            continue
+        chains[(*scope, *(post[k] for k in node))].append((post, receipt["down"]))
+
+    result = []
+    for key, pairs in chains.items():
+        posts = [post for post, _ in pairs]
+        # Motion or an appearance-version change within one instance is not
+        # evidence of a new instance. Replayed events cannot increase support.
+        if len({p["solve_id"] for p in posts}) != len(posts) or any(
+            t1 >= t2 or a["solve_seq"] >= b["solve_seq"] or a["target_epoch"] >= b["target_epoch"]
+            for (a, t1), (b, t2) in zip(pairs, pairs[1:])
+        ):
+            continue
+        result.append(dict(task_id=key[0], intent_version=key[1], request_id=key[2], intent_id=key[3],
+                           action_ids=[p["action_id"] for p in posts],
+                           instances=len({p["instance_id"] for p in posts})))
+    return result
 
 
 def repeated_demand_requests(rows):
@@ -864,6 +947,7 @@ def metrics(board, runtime):
     persistent.update(
         requests=len(scored),
         session_requests=len(starts),
+        linked_slq_l1=recurring_slq_evidence(runtime),
         session_registrations=sum(r["kind"] == "semantic_registered" for r in runtime),
         session_snapshots=sum(r["kind"] == "observation_requested" for r in runtime),
         local_posts=len(timings),

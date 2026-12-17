@@ -24,10 +24,11 @@ private final class HeldResponse: URLProtocol {
         let data = try! JSONSerialization.data(withJSONObject: event)
         client!.urlProtocol(self, didLoad: Data("data: ".utf8) + data + Data("\n\n".utf8))
     }
-    func click(_ x: Int) {
+    func click(_ x: Int, basis: String? = nil) {
+        let tag = basis.map { #","basis":"\#($0)""# } ?? ""
         let item: [String: Any] = [
             "type": "function_call", "name": "click",
-            "call_id": "id_\(x)", "arguments": "{\"x\":\(x),\"y\":16}",
+            "call_id": "id_\(x)", "arguments": "{\"x\":\(x),\"y\":16\(tag)}",
         ]
         send(["type": "response.output_item.done", "output_index": items.count, "item": item])
         items.append(item)
@@ -303,6 +304,45 @@ private final class HeldResponse: URLProtocol {
         precondition(events.filter { $0["kind"] as? String == "receipt" }.count == 3)
         await until { events.contains { $0["kind"] as? String == "network" } }
         try checkAudit(audit)
+        // One intent, a real gap in the synthetic frames and two distinct
+        // instances. Merely moving the first one must not rearm appearance.
+        do {
+            let io = RecordedSurface(), evidence = RTSessionAudit()
+            let transport = RTModel(key:"fixture",environment:[:],configuration:config,toolsEnabled:true,effort:.none)
+            let run = RTRuntime(surface:io,model:transport,goal:"Act once per appearance",
+                bindRule:{ predicate,source,box in
+                    RTRegionBinding(rule:predicate,source:source,anchor:box,workspace:false)?.adapter(io)
+                },emit:{ evidence.record($0) },confirm:{ _,_ in true })
+            try await run.start()
+            io.showFrame(image(1,8,rgb))
+            let reply = await requests.next()!
+            reply.sendPlan(args.replacingOccurrences(of:"replacement",with:"appearance")
+                .replacingOccurrences(of:"advance",with:"wait")
+                .replacingOccurrences(of:"true",with:"false"))
+            reply.complete()
+            await until { io.posts.count == 1 }
+            io.callbacks[0](true,io.downTimes[0])
+            await until { run.context.actions.outstanding.isEmpty }
+            io.showFrame(image(2,56,rgb))
+            await until { run.context.plan?.nodes[0].observed?.seq == 2 }
+            precondition(io.posts.count == 1)
+            io.showFrame(image(3,-1,rgb))
+            await until { run.context.plan?.nodes[0].gapAccepted == true }
+            io.showFrame(image(4,56,rgb))
+            await until { io.posts.count == 2 }
+            io.callbacks[1](true,io.downTimes[1])
+            await until { run.context.actions.outstanding.isEmpty && run.context.actions.owner == nil }
+            precondition(run.context.requestID == 1 && !run.context.completed)
+            let history = Array(run.context.history.values)
+            precondition(history.count == 2 && history.allSatisfy { $0.delivery == .delivered && $0.method == .slq })
+            precondition(Set(history.compactMap(\.intentID)).count == 1 && Set(history.compactMap(\.instanceID)).count == 2)
+            precondition(Set(history.compactMap(\.solveID)).count == 2 && io.posts == [19,67])
+            run.stop("manual")
+            if let path = ProcessInfo.processInfo.environment["MIMI_AUDIT_FIXTURE"] {
+                try evidence.data().write(to:URL(fileURLWithPath:path+".instances"), options:.withoutOverwriting)
+            }
+            print("Synthetic gap, one plan, two distinct instances with L1 and no motion replay PASS")
+        }
         // Absence alone cannot satisfy a semantic end condition.
         for mode in ["done","reappeared","input"] {
             let io = RecordedSurface()
@@ -350,7 +390,7 @@ private final class HeldResponse: URLProtocol {
             try await run.start()
             io.showFrame(image(1,8,rgb))
             let single = await requests.next()!
-            single.click(19)
+            single.click(19,basis:"no_safe_binding")
             single.complete()
             await until { io.posts.count == 1 }
             io.callbacks[0](true,io.downTimes[0])
@@ -372,6 +412,10 @@ private final class HeldResponse: URLProtocol {
             precondition(run.context.requestID == 2)
             let methods = trace.filter { $0["kind"] as? String == "post" }.compactMap { $0["method"] as? String }
             precondition(methods == ["explicit","slq","slq"])
+            let posts = trace.filter { $0["kind"] as? String == "post" }
+            precondition(posts[0]["click_basis"] as? String == "no_safe_binding")
+            precondition(posts[0]["intent_id"] == nil && posts[0]["solve_id"] == nil)
+            precondition(posts.dropFirst().allSatisfy { $0["click_basis"] == nil && $0["solve_id"] != nil })
             print("Fixture click to persistent rule: 3 recorded inputs / 2 requests PASS")
         }
         // Distinguish wire failures using the URLSession delegate and the exported event.

@@ -394,7 +394,7 @@ struct RTEncodingPort {
 
 @available(macOS 14, *)
 struct RTActionRecord {
-    enum Delivery: String { case posted, delivered, failed, partial, unknown, notSent = "not_sent" }
+    enum Delivery: String { case queued, delivered, failed, partial, unknown, notSent = "not_sent" }
     let id, request, revision, seq: Int
     let target: String?
     let targetEpoch: Int?
@@ -407,7 +407,7 @@ struct RTActionRecord {
     var intentID,instanceID,solveID,solveSeq,validatedSeq:Int?
     var method:RTPointMethod = .explicit
     var parentProofs:[RTProof] = []
-    var delivery = Delivery.posted
+    var delivery = Delivery.queued
     var down: Double?
     var changedAt: Int?
     // A pixel change is evidence only. Only an independent verifier may

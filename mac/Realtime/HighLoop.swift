@@ -270,6 +270,7 @@ import QuartzCore
     private func report(_ kind: String, _ input: Input, _ fields: [String: Any] = [:]) {
         var row = fields
         row["action_id"] = input.id
+        row["click_basis"] = input.command.clickBasis
         row["intent_id"] = input.policy?.intentID
         row["step"] = input.policy?.step
         row["instance_id"] = input.proof?.job.instanceID
@@ -608,7 +609,9 @@ import QuartzCore
         log("item_ready", turn, ["count": commands.count])
         for command in commands {
             turn.queue.append(command)
-            log("enqueued", turn, ["ordinal": turn.queue.count - 1])
+            var fields:[String:Any] = ["ordinal":turn.queue.count - 1,"op":command.op]
+            fields["click_basis"] = command.clickBasis
+            log("enqueued", turn, fields)
         }
         kick()
     }
@@ -1688,15 +1691,26 @@ import QuartzCore
     private func receipt(_ input: Input, ok: Bool, down: Double, at: Double) {
         guard queue.outstanding.removeValue(forKey: input.id) != nil else { return }
         if input.local { task.pin?(input.id,nil,.zero) }
-        task.history[input.id]?.delivery = ok ? .delivered : down > 0 ? .partial : .failed
+        let keyboard = ["typeText","pressKey"].contains(input.command.op)
+        // Submission to Surface only queues work. A keyboard guard may reject
+        // the first packet before a single key was posted.
+        let inconsistent = !down.isFinite || down < 0 || (ok && down == 0)
+        let ok = ok && !inconsistent
+        let delivery:RTActionRecord.Delivery
+        if inconsistent { delivery = .unknown }
+        else if ok { delivery = .delivered }
+        else if down > 0 { delivery = .partial }
+        else { delivery = keyboard ? .notSent : .failed }
+        task.history[input.id]?.delivery = delivery
         task.history[input.id]?.down = down
         if !input.local {
             model.noteReceipt(
                 request: input.request, action: input.id, command: input.command, ok: ok, down: down)
         }
         var receiptFields: [String:Any] = ["level":"L1","ok":ok,"down":down,"at":at]
-        if !ok && ["typeText","pressKey"].contains(input.command.op) {
-            receiptFields["keyboard_failure"] = surface.keyboardFailureStage
+        if keyboard {
+            if !ok { receiptFields["keyboard_failure"] = surface.keyboardFailureStage }
+            for (key,value) in surface.keyboardOcclusion { receiptFields[key] = value }
         }
         report("receipt", input, receiptFields)
         guard !stopped else {

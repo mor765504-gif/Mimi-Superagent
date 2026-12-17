@@ -46,6 +46,12 @@ import CoreFoundation
         "stream_item_rejected", "stream_unknown_event", "missing_reports", "server_created", "model_mismatch"
     ]
     private static let tags: [String:Set<String>] = [
+        "click_basis": ["single_action", "needs_judgment", "no_safe_binding"],
+        "occluder": ["same_process", "external"],
+        "occlusion_layer": ["normal", "other"],
+        "occlusion_alpha": ["opaque", "translucent", "unknown"],
+        "occlusion_area": ["full", "under_one_percent", "partial"],
+        "editor_overlap": ["unknown", "inside", "outside"],
         "keyboard_failure": ["route", "missing_focus", "focus_guard", "focus_changed", "window_scope", "window_metadata", "window_owner", "window_geometry", "window_hidden", "window_missing", "window_occluded", "permission", "foreground", "packet", "capture", "deadline"],
         "role": [
             "owner", "successor", "review"
@@ -59,7 +65,7 @@ import CoreFoundation
             "explicit", "slq", "templateCenter", "axCenter"
         ],
         "delivery": [
-            "delivered", "not_sent", "partial", "unknown", "failed", "posted"
+            "delivered", "not_sent", "partial", "unknown", "failed", "posted", "queued"
         ],
         "level": [
             "L1", "L2", "L3"
@@ -97,7 +103,7 @@ import CoreFoundation
             "lost_binding", "stale", "stale_before_down", "invalidated", "rejected", "mismatch", "unknown"
         ],
         "status": [
-            "delivered", "not_sent", "partial", "unknown", "failed", "posted"
+            "delivered", "not_sent", "partial", "unknown", "failed", "posted", "queued"
         ],
         "completion_source": [
             "none", "model", "observed_absent", "observed_present"

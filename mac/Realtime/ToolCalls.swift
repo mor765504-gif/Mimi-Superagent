@@ -9,6 +9,8 @@ struct RTCommand: Sendable, Equatable {
     let modifiers: [String]
     let callID: String
     let dispatch: String?
+    // Explanatory only. Never confers permission to repeat an explicit action.
+    var clickBasis: String? = nil
     var targetDescription: String? = nil
     var bindingKind: RTBindingKind? {
         guard op == "target_plan" else { return nil }
@@ -160,17 +162,30 @@ private struct Literals {
 
 @available(macOS 14.0, *)
 struct RTToolStream {
+    static let clickBases = ["single_action", "needs_judgment", "no_safe_binding"]
+
     // A sealed plan binds to the request image. References are zero-based step indices.
-    static var planTool: [String:Any] {
-        let box: [String:Any] = ["type":"array","items":["type":"integer","minimum":0] as [String:Any],
+    static func planTool(desktop:Bool, workspace:Bool) -> [String:Any] {
+        let box: [String:Any] = ["type":"array","description":"Inclusive image pixels [left,top,right,bottom]. Center a template on its action point, or place a workspace anchor inside the intended window.","items":["type":"integer","minimum":0] as [String:Any],
                                  "minItems":4,"maxItems":4]
+        // Mirror mapped()'s authorization scope. Never inspect the goal or
+        // the application when deciding which parameters to advertise.
+        var bindings = ["visual_rule"]
+        var properties:[String:Any] = [
+            "description":["type":"string","minLength":1,"description":"Short object label. Only the binding is executable."] as [String:Any],
+            "predicate":RTVisualRule.predicateSchema]
+        if workspace { properties["anchor_box"] = box }
+        if workspace || !desktop {
+            bindings.append("template")
+            properties["box"] = box
+        }
+        if !workspace && !desktop {
+            bindings.append("ax_title")
+            properties["exact_title"] = ["type":"string","minLength":1] as [String:Any]
+        }
+        properties["binding"] = ["type":"string","enum":bindings] as [String:Any]
         let target: [String:Any] = ["type":"object","additionalProperties":false,
-            "required":["description","binding"],"properties":[
-                "description":["type":"string","minLength":1] as [String:Any],
-                "binding":["type":"string","enum":["visual_rule","template","ax_title"]] as [String:Any],
-                "predicate":RTVisualRule.predicateSchema,"anchor_box":box,"box":box,
-                "exact_title":["type":"string","minLength":1] as [String:Any]
-            ] as [String:Any]]
+            "required":["description","binding"],"properties":properties]
         let policy = RTVisualRule.schema["properties"] as! [String:Any]
         let fields: [String:Any] = [
             "target":target, "trigger":policy["trigger"]!, "on_missing":policy["missing"]!,
@@ -184,7 +199,7 @@ struct RTToolStream {
         let step: [String:Any] = ["type":"object","properties":fields,
             "required":["target","operation","trigger","on_missing","on_ambiguous"],"additionalProperties":false]
         return ["type":"function","name":"target_plan",
-            "description":"Register a persistent task plan. A recurring visual_rule node runs locally across frames until its exit condition or revocation. A single node can cover future instances. Submit alone. description is explanatory only. Choose visual_rule with predicate and workspace-only anchor_box (only click may repeat), ax_title with exact_title, or template with a tight distinctive box [left,top,right,bottom] inclusive with the intended click at its center. Boxes refer to the current image. Template and AX require once and on_missing review. after lists zero-based prerequisites, [] for independent roots. Omit after for sequential steps. verify checks presence without clicking. Before a successor, a single gesture needs an expected visual rule (trigger once, matches after delivery) or explicit releaseOnDelivery. Repeating nodes with successors must exit on on_missing=advance. Use check_goal only on a sole terminal recurring node without finishOnCondition when the end requires semantic judgment.",
+            "description":"Register once, submitted alone. One recurring click step can bind all future matches locally. visual_rule needs predicate and, in workspace only, anchor_box. Only click may repeat. Other bindings require once + review. Omit after for sequence, [] for roots, else zero-based parents. verify checks presence. A nonterminal gesture needs expected (once) or releaseOnDelivery, a nonterminal recurring step needs advance. check_goal requires a terminal recurring click, sole sink, no finishOnCondition.",
             "parameters":["type":"object","properties":["steps":["type":"array","items":step]],
                           "required":["steps"],"additionalProperties":false] as [String:Any]]
     }
@@ -325,6 +340,21 @@ struct RTToolStream {
         guard count == commands.count, commands.contains(where: { $0.dispatch != "verify" })
         else { throw ToolError.invalid }
         return commands
+    }
+
+    // Responses only. The V2 batch parser and run_code grammar stay unchanged.
+    static func responseClick(id:String, arguments:String) throws -> RTCommand {
+        var parser = Literals(arguments)
+        guard var args = try parser.value() as? Object else { throw ToolError.invalid }
+        parser.space()
+        guard parser.i == parser.bytes.count else { throw ToolError.invalid }
+        let basis = args.removeValue(forKey:"basis")
+        if let basis {
+            guard let tag = basis as? String, clickBases.contains(tag) else { throw ToolError.invalid }
+        }
+        var result = try command("click",args,id)
+        result.clickBasis = basis as? String
+        return result
     }
 
     private struct Call {

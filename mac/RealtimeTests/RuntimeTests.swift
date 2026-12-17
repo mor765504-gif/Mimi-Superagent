@@ -42,6 +42,7 @@ struct RTCommand: Sendable, Equatable {
     var expected: RTVisualRule? = nil
     var releaseOnDelivery = false
     var targetDescription: String? = nil
+    var clickBasis: String? = nil
     var bindingKind: RTBindingKind? {
         guard op == "target_plan" else { return nil }
         if rule != nil { return .visualRule }
@@ -160,6 +161,7 @@ struct RTBoundCheck {
     var invalidations = 0
     func invalidatePending() { invalidations += 1 }
     var keyboardFailureStage: String?
+    var keyboardOcclusion = [String:String]()
     var focusOK = true
     var canPipelineClicks = false
     var desktop = false
@@ -359,12 +361,16 @@ struct RTBoundCheck {
             await until { model.offered.last == 2 }
             precondition(model.calls == [1])
             surface.keyboardFailureStage = "window_occluded"
+            surface.keyboardOcclusion = ["editor_overlap":"inside","occluder":"external","occlusion_area":"private"]
             surface.callbacks[1](false,0)
             await until { ended }
             let data = try audit.data()
             let log = try JSONSerialization.jsonObject(with:data) as! [String:Any]
             let rows = log["events"] as! [[String:Any]]
-            precondition(rows.contains { $0["action_id"] as? Int == 2 && $0["keyboard_failure"] as? String == "window_occluded" })
+            precondition(rows.contains { $0["action_id"] as? Int == 2 && $0["keyboard_failure"] as? String == "window_occluded"
+                && $0["delivery"] as? String == "not_sent" && $0["editor_overlap"] as? String == "inside" })
+            precondition(rows.contains { $0["kind"] as? String == "post" && $0["delivery"] as? String == "queued" })
+            precondition(!rows.contains { $0["action_id"] as? Int == 1 && $0["occluder"] != nil })
             precondition(!String(decoding:data,as:UTF8.self).contains("private"))
             precondition(surface.posts.count == 2 && !runtime.context.completed)
             print("Keyboard failure attribution and no replay PASS")

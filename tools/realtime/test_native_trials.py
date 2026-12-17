@@ -160,6 +160,46 @@ class Trials(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(drain["missing_reports"], 1)
         self.assertEqual(invalid, {"kind": "review_queued"})
 
+    def test_linked_slq_receipts(self):
+        from .native_trials import recurring_slq_evidence
+        path = os.environ.get("MIMI_AUDIT_FIXTURE")
+        if not path:
+            self.skipTest("set MIMI_AUDIT_FIXTURE to the PipelineTests export")
+
+        def read(suffix):
+            return read_audit(json.loads(Path(path + suffix).read_bytes()))["events"]
+
+        self.assertEqual(recurring_slq_evidence(read(""))[0]["instances"], 1)
+        self.assertEqual(recurring_slq_evidence(read(".stale")), [])
+        rows = read(".instances")
+        linked, = recurring_slq_evidence(rows)
+        self.assertEqual(linked["instances"], 2)
+        self.assertEqual(linked["action_ids"], [1, 2])
+        for kind in ("semantic_registered", "step_registered", "step_bound", "spatial_ready",
+                     "authorized", "validated", "post", "receipt", "reconciled", "network", "request_started"):
+            self.assertEqual(recurring_slq_evidence([r for r in rows if r["kind"] != kind]), [], kind)
+        for kind, bad in [
+            ("network", dict(tool_target_plan=0, tool_click=1)), ("step_registered", dict(trigger="once")),
+            ("post", dict(method="explicit")), ("post", dict(local=False)),
+            ("receipt", dict(ok=False)), ("receipt", dict(down=0)), ("receipt", dict(delivery="partial")),
+            ("receipt", dict(intent_version=4)), ("receipt", dict(solve_id=99)),
+            ("validated", dict(intent_id=99)), ("post", dict(instance_id=99)),
+        ]:
+            altered = [{**r, **bad} if r["kind"] == kind else r for r in rows]
+            self.assertEqual(recurring_slq_evidence(altered), [], (kind, bad))
+        doubled = rows + [r for r in rows if r["kind"] == "receipt"]
+        self.assertEqual(recurring_slq_evidence(doubled), [])
+
+    def test_keyboard_and_click_tags(self):
+        event = dict(kind="receipt", at=2, occluder="external", occlusion_area="partial",
+                     occlusion_layer="other", editor_overlap="outside", occlusion_alpha="opaque",
+                     delivery="not_sent")
+        self.assertEqual(clean(event), event)
+        self.assertEqual(clean(dict(kind="post", at=3, click_basis="needs_judgment", delivery="queued")),
+                         dict(kind="post", at=3, click_basis="needs_judgment", delivery="queued"))
+        for tag in ("click_basis", "occluder", "occlusion_area", "occlusion_layer", "editor_overlap", "occlusion_alpha"):
+            self.assertNotIn(tag, clean({**event, tag:"private"}))
+
     def test_f13_reader(self):
         start = dict(kind="request_started", request_id=2, demand_id=3, at=4, role="review",
                      cause="no_safe_point", requested_effort="high")

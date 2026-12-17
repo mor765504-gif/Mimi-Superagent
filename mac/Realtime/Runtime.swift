@@ -114,6 +114,7 @@ final class RTFrameSlot: @unchecked Sendable {
 @available(macOS 14, *)
 @MainActor protocol RTInputSurface: AnyObject {
     var keyboardFailureStage: String? { get }
+    var keyboardOcclusion: [String:String] { get }
     var canPipelineClicks: Bool { get }
     var desktop: Bool { get }
     func observesLayers(_ frame:RTFrame) -> Bool
@@ -135,6 +136,7 @@ final class RTFrameSlot: @unchecked Sendable {
 @available(macOS 14, *)
 extension RTInputSurface {
     var keyboardFailureStage: String? { nil }
+    var keyboardOcclusion: [String:String] { [:] }
     func observesLayers(_ frame:RTFrame) -> Bool { frame.windowLayers.isEmpty }
 }
 

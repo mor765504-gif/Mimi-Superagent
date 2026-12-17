@@ -217,6 +217,29 @@ struct FrameTests {
     precondition(failure([windowRow(9,7,edge,1)]) == "window_geometry")
     precondition(failure([windowRow(9,7,area,0)]) == "window_hidden")
     precondition(failure([]) == "window_missing" && failure([[:]]) == "window_metadata")
+    // A positively identified editor may be clear even when window chrome isn't.
+    let editor = CGRect(x:20,y:30,width:96,height:60)
+    let corner = CGRect(x:9,y:9,width:2,height:2)
+    var observation = [String:String]()
+    func check(_ overlays:[[String:Any]], _ focus:CGRect? = nil, _ target:[String:Any]? = nil) -> String? {
+      observation = [:]
+      return RTSurface.keyboardWindowFailure(area,pid:7,id:9,rows:overlays+[target ?? bound],
+        editor:focus,observe:{ observation = $0 }) { _,_,_ in false }
+    }
+    let cornerWindow = windowRow(8,5,corner,1)
+    let blocking = windowRow(10,6,CGRect(x:19,y:29,width:2,height:2),0.001)
+    precondition(check([cornerWindow]) == "window_occluded")
+    precondition(check([cornerWindow],editor) == nil)
+    precondition(observation["editor_overlap"] == "outside" && observation["occlusion_area"] == "under_one_percent")
+    precondition(check([cornerWindow,blocking],editor) == "window_occluded")
+    precondition(observation["editor_overlap"] == "inside" && observation["occlusion_alpha"] == "translucent")
+    precondition(check([windowRow(8,7,corner,1)],editor) == "window_occluded")
+    precondition(check([cornerWindow],.zero) == "window_occluded")
+    precondition(check([cornerWindow],area.offsetBy(dx:1,dy:0)) == "window_occluded")
+    precondition(check([cornerWindow],editor,windowRow(9,8,area,1)) == "window_owner")
+    var unknown = cornerWindow
+    unknown.removeValue(forKey:kCGWindowAlpha as String)
+    precondition(check([unknown],editor) == "window_occluded")
     print("FrameTests PASS")
   }
 }

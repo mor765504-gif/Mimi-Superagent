@@ -545,10 +545,16 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
     event.postToPid(owner)
   }
 
-  // Key routing is established by focused() and the bound window, never
-  // by a synthetic pointer hit. Keep the single-window occlusion guard.
+  // Routing follows the bound window, never a synthetic pointer hit.
+  // Without a verified text editor the entire window must be clear.
   static func keyboardWindowFailure(_ rect: CGRect, pid: Int32, id: UInt32,
-    rows: [[String:Any]], system: (Int32,Int,CGRect) -> Bool) -> String? {
+    rows: [[String:Any]], editor: CGRect? = nil,
+    observe: (([String:String]) -> Void)? = nil, system: (Int32,Int,CGRect) -> Bool) -> String? {
+    // Only typeText supplies a verified AX editor. Keep checking the entire
+    // z-order through the bound window, even after a disjoint overlay.
+    let focus = editor.flatMap { box in
+      !box.isEmpty && !box.isInfinite && rect.contains(box) ? box : nil
+    }
     for row in rows {
       guard let number = row[kCGWindowNumber as String] as? UInt32,
             let dict = row[kCGWindowBounds as String] as? NSDictionary,
@@ -563,19 +569,54 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
       if let alpha = row[kCGWindowAlpha as String] as? Double, alpha == 0 { continue }
       guard let owner = row[kCGWindowOwnerPID as String] as? Int32,
             let layer = row[kCGWindowLayer as String] as? Int else { return "window_metadata" }
-      guard system(owner,layer,area) else { return "window_occluded" }
+      if system(owner,layer,area) { continue }
+      let alpha = row[kCGWindowAlpha as String] as? Double
+      let outside = focus.map { !area.intersects($0) } ?? false
+      let visible = alpha.map { $0 > 0 && $0 <= 1 } ?? false
+      // A second window of this app may be a sheet that redirects typing.
+      let disjoint = outside && visible && owner > 0 && owner != pid
+      let overlap = rect.intersection(area)
+      let ratio = overlap.width * overlap.height / (rect.width * rect.height)
+      observe?(["occluder":owner == pid ? "same_process" : "external",
+                "occlusion_layer":layer == 0 ? "normal" : "other",
+                "occlusion_alpha":visible ? (alpha == 1 ? "opaque" : "translucent") : "unknown",
+                "occlusion_area":ratio >= 1 ? "full" : ratio < 0.01 ? "under_one_percent" : "partial",
+                "editor_overlap":focus == nil ? "unknown" : outside ? "outside" : "inside"])
+      if !disjoint { return "window_occluded" }
     }
     return "window_missing"
   }
 
-  @MainActor private func keyboardScopeFailure(_ rect:CGRect, route:UInt32?) -> String? {
+  // AX and CGWindowList use the same global point space. Do not use the
+  // caret, screenshot pixels, text contents or a guessed window inset.
+  @MainActor private func textEditorBounds(_ element:AXUIElement) -> CGRect? {
+    func read(_ name:String) -> CFTypeRef? {
+      var value:CFTypeRef?
+      guard AXUIElementCopyAttributeValue(element,name as CFString,&value) == .success else { return nil }
+      return value
+    }
+    var origin = CGPoint.zero, size = CGSize.zero
+    guard let role = read(kAXRoleAttribute) as? String,
+          role == kAXTextAreaRole || role == kAXTextFieldRole,
+          read(kAXEnabledAttribute) as? Bool == true,
+          let p = read(kAXPositionAttribute), let s = read(kAXSizeAttribute),
+          CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID(),
+          AXValueGetValue(p as! AXValue,.cgPoint,&origin),
+          AXValueGetValue(s as! AXValue,.cgSize,&size),
+          origin.x.isFinite, origin.y.isFinite, size.width.isFinite, size.height.isFinite,
+          size.width > 0, size.height > 0 else { return nil }
+    return CGRect(origin:origin,size:size)
+  }
+
+  @MainActor private func keyboardScopeFailure(_ rect:CGRect, route:UInt32?, editor:CGRect?) -> String? {
     if displayID != nil {
       guard workspace.isEmpty || (route != nil && keyboardWindow == route) else { return "route" }
       return valid(rect) ? nil : "window_geometry"
     }
     guard let rows = CGWindowListCopyWindowInfo(.optionOnScreenOnly,kCGNullWindowID) as? [[String:Any]]
     else { return "window_metadata" }
-    return Self.keyboardWindowFailure(rect,pid:pid,id:windowID,rows:rows) { owner,layer,area in
+    return Self.keyboardWindowFailure(rect,pid:pid,id:windowID,rows:rows,editor:editor,
+      observe:{ self.keyboardOcclusion = $0 }) { owner,layer,area in
       guard let display = NSScreen.screens.compactMap({ $0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32 })
         .first(where:{ CGDisplayBounds($0) == area && area.contains(rect) }) else { return false }
       return Self.systemSurface(bundle:NSRunningApplication(processIdentifier:owner)?.bundleIdentifier,
@@ -747,9 +788,10 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
     return foregroundWindow(at:point)
   }
 
-  // Keyboard packets are exclusive until the L1 callback settles. Keep only
-  // the failing check, never the text, key, element name or window title.
+  // Keyboard packets are exclusive until the L1 callback settles. Only
+  // categorical observations are exported, without text, IDs or bounds.
   @MainActor private(set) var keyboardFailureStage: String?
+  @MainActor private(set) var keyboardOcclusion = [String:String]()
 
   @MainActor func keyboardGuard() -> @MainActor () -> Bool {
     let rect = lock.withLock { bounds }
@@ -809,7 +851,7 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
     }
     DispatchQueue.main.async { [self] in
       let keyboard = c.op == "typeText" || c.op == "pressKey"
-      if keyboard { keyboardFailureStage = "route" }
+      if keyboard { keyboardFailureStage = "route"; keyboardOcclusion = [:] }
       let focus = keyboard ? focused(rect) : nil
       func point(_ x: Int, _ y: Int) -> CGPoint {
         CGPoint(x: rect.minX + (CGFloat(x) + 0.5) * rect.width / CGFloat(source.width),
@@ -945,6 +987,7 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
       var first = 0.0
       @MainActor func deliver(_ index: Int) {
         if keyboard {
+          self.keyboardOcclusion = [:]
           self.keyboardFailureStage = "focus_guard"
           guard focusGuard?() ?? true else { completion(.finished(ok:false,down:first)); return }
           self.keyboardFailureStage = "focus_changed"
@@ -952,10 +995,19 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
           else { completion(.finished(ok: false, down: first)); return }
         }
         if scopedKeys {
-          if let failure = self.keyboardScopeFailure(rect,route:route) {
+          let editor = c.op == "typeText" && self.displayID == nil ? focus.flatMap(self.textEditorBounds) : nil
+          if let failure = self.keyboardScopeFailure(rect,route:route,editor:editor) {
             self.keyboardFailureStage = failure
             completion(.finished(ok:false,down:first))
             return
+          }
+          if !self.keyboardOcclusion.isEmpty {
+            self.keyboardFailureStage = "focus_changed"
+            guard let editor, let focus, let latest = self.focused(rect), CFEqual(latest,focus),
+                  self.textEditorBounds(latest) == editor else {
+              completion(.finished(ok:false,down:first))
+              return
+            }
           }
         } else {
         if keyboard { self.keyboardFailureStage = "window_scope" }
