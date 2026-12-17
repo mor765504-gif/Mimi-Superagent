@@ -15,6 +15,9 @@ struct RTVisionImage: Sendable {
 @available(macOS 14.0, *)
 struct RTPrepared: Sendable {
   let images: [RTVisionImage]
+  let frameSequence: Int
+  let shown: Double
+  let bounds: CGRect
   let timings: [String: Double]
 
   func sourcePoint(x: Int, y: Int) throws -> (Int, Int) {
@@ -33,19 +36,24 @@ enum RTIngressError: Error { case coordinate, configuration, unsupportedWebP, en
 final class RTIngress: @unchecked Sendable {
   private let queue = DispatchQueue(label: "mimi.rt.ingress", qos: .utility)
   private let lock = NSLock()
-  private var pending: RTFrame?
+  // Replace the observation and its attribution together. Timing callbacks
+  // carry only scalars and never retain an image in the audit stream.
+  private var pending: (RTFrame, @Sendable ([String:Double]) -> Void)?
   private var scheduled = false
   private var cancelled = false
-  private var newest = Int.min
+  private var newest: RTFrame?
+  var latestOffered: RTFrame? { lock.withLock { newest } }
 
   // Only the utility queue touches decoded history and encoded output.
   private var cache: (frame: RTFrame, output: RTPrepared, speculative: Bool)?
   private let policy, format, preencode: String
+  private let exactFullFrameReuse: Bool
   private let edge, quality: Int
 
   convenience init() { self.init(environment: ProcessInfo.processInfo.environment) }
 
-  init(environment: [String: String]) {
+  init(environment: [String: String], exactFullFrameReuse: Bool = false) {
+    self.exactFullFrameReuse = exactFullFrameReuse
     func setting(_ key: String, _ fallback: String) -> String {
       environment["MIMI_RT_" + key] ?? fallback
     }
@@ -56,13 +64,13 @@ final class RTIngress: @unchecked Sendable {
     preencode = setting("PREENCODE", "1")
   }
 
-  func offer(_ frame: RTFrame) {
-    guard preencode == "1" else { return }
+  func offer(_ frame: RTFrame, completed: @escaping @Sendable ([String:Double]) -> Void = { _ in }) {
     lock.lock()
     defer { lock.unlock() }
-    guard !cancelled, frame.seq > newest else { return }
-    newest = frame.seq
-    pending = frame
+    guard !cancelled, newest.map({ frame.seq > $0.seq }) ?? true else { return }
+    newest = frame
+    guard preencode == "1" else { return }
+    pending = (frame,completed)
     if !scheduled {
       scheduled = true
       queue.async { self.consume() }
@@ -70,12 +78,16 @@ final class RTIngress: @unchecked Sendable {
   }
 
   private func consume() {
-    let frame = lock.withLock { () -> RTFrame? in
+    let job = lock.withLock {
       defer { pending = nil }
       return pending
     }
-    if let frame {
-      autoreleasepool { _ = try? process(frame, speculative: true) }
+    if let (frame, completed) = job {
+      autoreleasepool {
+        let alreadyPrepared = cache?.frame.sameCapture(as:frame) == true
+        guard let output = try? process(frame, speculative:true), !alreadyPrepared else { return }
+        completed(output.timings)
+      }
     }
     lock.withLock {
       if pending == nil { scheduled = false }
@@ -99,6 +111,7 @@ final class RTIngress: @unchecked Sendable {
   func cancel() {
     lock.withLock {
       cancelled = true
+      newest = nil
       pending = nil
     }
     queue.async { self.cache = nil }
@@ -111,21 +124,32 @@ final class RTIngress: @unchecked Sendable {
   private func process(_ frame: RTFrame, speculative: Bool) throws -> RTPrepared {
     try check()
     guard ["full","focus","hybrid","adaptive","temporal"].contains(policy),
-      edge == 0 || (320...1280).contains(edge), (1...100).contains(quality),
+      edge >= 0, (1...100).contains(quality),
       ["0","1"].contains(preencode) else { throw RTIngressError.configuration }
     let old = cache?.frame
     if let cache, frame.sameCapture(as: cache.frame) {
       var times = cache.output.timings
       times["preencode_hit"] = cache.speculative ? 1 : 0
-      return RTPrepared(images: cache.output.images, timings: times)
+      return RTPrepared(images: cache.output.images, frameSequence:frame.seq, shown:frame.shown, bounds:frame.captureBounds, timings: times)
     }
     let full = CGRect(x: 0, y: 0, width: frame.width, height: frame.height)
     var previous: RTFrame?
     var diff: CGRect?
     // Out-of-order requests get a standalone image and cannot replace history.
     let advances = old.map { frame.seq > $0.seq && frame.shown >= $0.shown } ?? true
-    if advances, let cache {
-      if let change = frame.changedRegion(from: cache.frame) {
+    if advances, let cache, frame.sameGeometry(as:cache.frame) {
+      // Full-frame sessions only need a changed/unchanged answer. Avoid
+      // scanning every tile to construct a crop that will never be used.
+      let change: CGRect?
+      if policy == "full" {
+        let changed = exactFullFrameReuse
+          ? !frame.exactlyMatches(cache.frame, in: full)
+          : frame.changed(from: cache.frame)
+        change = changed ? full : nil
+      } else {
+        change = frame.changedRegion(from: cache.frame)
+      }
+      if let change {
         if policy != "full", change != full { previous = cache.frame; diff = change }
       } else {
         try check()
@@ -135,7 +159,7 @@ final class RTIngress: @unchecked Sendable {
         for key in ["policy_at", "encode_start", "encode_end", "base64_end"] { times[key] = now }
         times["preencode_hit"] = 0
         times["unchanged_reuse"] = 1
-        let output = RTPrepared(images: cache.output.images, timings: times)
+        let output = RTPrepared(images: cache.output.images, frameSequence:frame.seq, shown:frame.shown, bounds:frame.captureBounds, timings: times)
         self.cache = (frame, output, speculative)
         return output
       }
@@ -166,7 +190,7 @@ final class RTIngress: @unchecked Sendable {
         height: item.height, base64: item.data.base64EncodedString(), rect: input.1)
     }
     try check()
-    let output = RTPrepared(images: images, timings: [
+    let output = RTPrepared(images: images, frameSequence:frame.seq, shown:frame.shown, bounds:frame.captureBounds, timings: [
       "policy_at": policyAt, "encode_start": start, "encode_end": end,
       "base64_end": CACurrentMediaTime(), "preencode_hit": 0,
       "image_bytes": Double(images.reduce(0) { $0 + $1.data.count }),

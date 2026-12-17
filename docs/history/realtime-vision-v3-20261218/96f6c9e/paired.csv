@@ -1,0 +1,11 @@
+run,transport,marked,tail_ms,early_grants,independent_inputs_before_parent_completion,admitted_during_l1,successor_sends_before_l1,successor_sends_before_completion,successor_sends_before_both,successor_dispatches_before_both,successor_responses_before_both,missing_upload_evidence,missing_completion_evidence,lookahead_attempts,violations,overlap,parent_new_encodes_before_completed,parent_down_before_completed,parent_down_before_eof,parent_receipt_to_next_input_ms,next_input_before_parent_completion_ms
+1,loopback,False,,0,0,0,1,1,1,1,1,0,0,1,[],OBSERVED,1,True,True,0.5359166534617543,-0.24895829847082496
+2,loopback,False,,0,0,0,1,1,1,1,1,0,0,1,[],OBSERVED,1,True,True,0.4324166220612824,-0.19249995239078999
+1,loopback,False,0,0,0,0,0,0,0,0,0,0,0,1,[],NOT_OBSERVED,0,False,False,1.694666687399149,-2.022791712079197
+1,loopback,True,0,0,0,0,0,0,0,0,0,0,0,1,[],NOT_OBSERVED,0,False,True,1.5190416597761214,-1.7862083623185754
+2,loopback,True,0,0,0,0,0,0,0,0,0,0,0,1,[],NOT_OBSERVED,0,False,True,1.54487497638911,-1.8252083100378513
+2,loopback,False,0,0,0,0,0,0,0,0,0,0,0,1,[],NOT_OBSERVED,0,False,True,1.5044166939333081,-1.7672916874289513
+1,loopback,False,200,0,0,0,1,1,1,1,1,0,0,1,[],OBSERVED,1,True,True,201.81654166663066,-0.31916669104248285
+1,loopback,True,200,1,1,0,1,1,1,1,1,0,0,1,[],OBSERVED,1,True,True,0.12737500946968794,201.29308331524953
+2,loopback,True,200,1,1,0,1,1,1,1,1,0,0,1,[],OBSERVED,1,True,True,0.14258333249017596,201.28708332777023
+2,loopback,False,200,0,0,0,1,1,1,1,1,0,0,1,[],OBSERVED,1,True,True,201.65162498597056,-0.3143749781884253

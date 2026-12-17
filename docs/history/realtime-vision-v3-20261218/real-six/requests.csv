@@ -1,0 +1,8 @@
+request,frame,start_ms,http,tool,method,input,cached,output,reasoning,hit
+1,1,2.909,200,click,explicit,4409,0,47,0,True
+2,2,876.988,200,click,explicit,4490,3200,47,0,True
+3,3,1740.487,200,click,explicit,4570,3328,48,0,True
+4,5,3154.514,200,click,explicit,4651,3328,48,0,True
+5,6,3886.258,200,click,explicit,4732,3456,47,0,True
+6,7,4684.848,200,click,explicit,4812,3584,48,0,True
+7,8,5574.07,200,done,,4893,3584,15,0,

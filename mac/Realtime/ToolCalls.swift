@@ -1,20 +1,38 @@
 #if MIMI_REALTIME
 import Foundation
 
-@available(macOS 14.0, *)
+@available(macOS 14, *)
 struct RTCommand: Sendable, Equatable {
     let op: String
     let x, y, x2, y2, dx, dy: Int
     let text: String
     let modifiers: [String]
     let callID: String
+    let dispatch: String?
+    // Explanatory only. Never confers permission to repeat an explicit action.
+    var clickBasis: String? = nil
+    var targetDescription: String? = nil
+    var bindingKind: RTBindingKind? {
+        guard op == "target_plan" else { return nil }
+        return rule != nil ? .visualRule : box != nil ? .template : .axTitle
+    }
+    var after: [Int]? = nil
+    var box: [Int]? = nil
+    var rule: RTVisualRule? = nil
+    var finishOnCondition = false
+    var expected: RTVisualRule? = nil
+    var releaseOnDelivery = false
+    var independentClick: Bool {
+        op == "click" && modifiers.isEmpty && (dispatch == "independent" || dispatch == "independent_last")
+    }
 
     init(op: String, x: Int = 0, y: Int = 0, x2: Int = 0, y2: Int = 0,
-         dx: Int = 0, dy: Int = 0, text: String = "", modifiers: [String] = [], callID: String = "") {
+         dx: Int = 0, dy: Int = 0, text: String = "", modifiers: [String] = [], callID: String = "", dispatch: String? = nil) {
         self.op = op
         self.x = x; self.y = y; self.x2 = x2; self.y2 = y2
         self.dx = dx; self.dy = dy
         self.text = text; self.modifiers = modifiers; self.callID = callID
+        self.dispatch = dispatch
     }
 }
 
@@ -69,7 +87,7 @@ private struct Literals {
             if take("}") { return result }
             repeat {
                 let key = try string()
-                guard result.count < 10, result[key] == nil else { throw ToolError.invalid }
+                guard result[key] == nil else { throw ToolError.invalid }
                 try require(":")
                 result[key] = try value(depth + 1)
             } while take(",")
@@ -80,7 +98,6 @@ private struct Literals {
             var result: [Any] = []
             repeat {
                 if result.isEmpty && take("]") { return result }
-                guard result.count < 4 else { throw ToolError.invalid }
                 result.append(try value(depth + 1))
             } while take(",")
             try require("]")
@@ -145,14 +162,202 @@ private struct Literals {
 
 @available(macOS 14.0, *)
 struct RTToolStream {
+    static let clickBases = ["single_action", "needs_judgment", "no_safe_binding"]
+
+    // A sealed plan binds to the request image. References are zero-based step indices.
+    static func planTool(desktop:Bool, workspace:Bool) -> [String:Any] {
+        let box: [String:Any] = ["type":"array","description":"Inclusive image pixels [left,top,right,bottom]. Center a template on its action point, or place a workspace anchor inside the intended window.","items":["type":"integer","minimum":0] as [String:Any],
+                                 "minItems":4,"maxItems":4]
+        // Mirror mapped()'s authorization scope. Never inspect the goal or
+        // the application when deciding which parameters to advertise.
+        var bindings = ["visual_rule"]
+        var properties:[String:Any] = [
+            "description":["type":"string","minLength":1,"description":"Short object label. Only the binding is executable."] as [String:Any],
+            "predicate":RTVisualRule.predicateSchema]
+        if workspace { properties["anchor_box"] = box }
+        if workspace || !desktop {
+            bindings.append("template")
+            properties["box"] = box
+        }
+        if !workspace && !desktop {
+            bindings.append("ax_title")
+            properties["exact_title"] = ["type":"string","minLength":1] as [String:Any]
+        }
+        properties["binding"] = ["type":"string","enum":bindings] as [String:Any]
+        let target: [String:Any] = ["type":"object","additionalProperties":false,
+            "required":["description","binding"],"properties":properties]
+        let policy = RTVisualRule.schema["properties"] as! [String:Any]
+        let fields: [String:Any] = [
+            "target":target, "trigger":policy["trigger"]!, "on_missing":policy["missing"]!,
+            "on_ambiguous":["type":"string","enum":["review"]] as [String:Any],
+            "expected":RTVisualRule.schema,
+            "releaseOnDelivery":["type":"boolean","description":"Set only if a successful input receipt followed by a new frame is sufficient, without assuming the effect."],
+            "finishOnCondition":["type":"boolean","description":"Only for a user-defined final observable check. True permits completion on verified presence, or on disappearance after a recurring action with on_missing=advance."],
+            "after":["type":"array","items":["type":"integer"]] as [String:Any],
+            "operation":["type":"string","enum":["click","doubleClick","rightClick","verify"]]
+        ]
+        let step: [String:Any] = ["type":"object","properties":fields,
+            "required":["target","operation","trigger","on_missing","on_ambiguous"],"additionalProperties":false]
+        return ["type":"function","name":"target_plan",
+            "description":"Register once, submitted alone. One recurring click step can bind all future matches locally. visual_rule needs predicate and, in workspace only, anchor_box. Only click may repeat. Other bindings require once + review. Omit after for sequence, [] for roots, else zero-based parents. verify checks presence. A nonterminal gesture needs expected (once) or releaseOnDelivery, a nonterminal recurring step needs advance.",
+            "parameters":["type":"object","properties":["steps":["type":"array","items":step]],
+                          "required":["steps"],"additionalProperties":false] as [String:Any]]
+    }
+
+    static func plan(id: String, arguments: String) throws -> [RTCommand] {
+        guard let object = try JSONSerialization.jsonObject(with: Data(arguments.utf8)) as? [String:Any],
+              object.count == 1, let steps = object["steps"] as? [[String:Any]], !steps.isEmpty
+        else { throw ToolError.invalid }
+        func integers(_ value: Any?) throws -> [Int]? {
+            guard let value else { return nil }
+            guard let numbers = value as? [NSNumber] else { throw ToolError.invalid }
+            return try numbers.map {
+                guard CFGetTypeID($0) != CFBooleanGetTypeID(), let n = Int($0.stringValue), n >= 0
+                else { throw ToolError.invalid }
+                return n
+            }
+        }
+        let commands = try steps.enumerated().map { index, step -> RTCommand in
+            let common: Set<String> = ["operation","after","expected","releaseOnDelivery","finishOnCondition"]
+            guard let op = step["operation"] as? String,
+                  ["click","doubleClick","rightClick","verify"].contains(op)
+            else { throw ToolError.invalid }
+            let description: String
+            let text: String
+            let bounds: Any?
+            let predicate: RTVisualRule?
+            if let raw = step["target"] {
+                guard Set(step.keys).isSubset(of:common.union(["target","trigger","on_missing","on_ambiguous"])),
+                      let target = raw as? [String:Any],
+                      let label = target["description"] as? String,
+                      let binding = target["binding"] as? String,
+                      let kind = RTBindingKind(rawValue:binding),
+                      let t = step["trigger"] as? String, let trigger = RTVisualRule.Trigger(rawValue:t),
+                      let m = step["on_missing"] as? String, let missing = RTVisualRule.Missing(rawValue:m),
+                      step["on_ambiguous"] as? String == "review",
+                      kind == .visualRule || (trigger == .once && missing == .review)
+                else { throw ToolError.invalid }
+                description = label
+                let keys = Set(target.keys).subtracting(["description","binding"])
+                switch kind {
+                case .visualRule:
+                    guard keys.isSubset(of:["predicate","anchor_box"]), let value = target["predicate"]
+                    else { throw ToolError.invalid }
+                    predicate = try RTVisualRule.parsePredicate(value, trigger:trigger, missing:missing)
+                    bounds = target["anchor_box"]
+                    text = label
+                case .template:
+                    guard keys == ["box"] else { throw ToolError.invalid }
+                    bounds = target["box"]
+                    predicate = nil
+                    text = label
+                case .axTitle:
+                    guard keys == ["exact_title"], let title = target["exact_title"] as? String,
+                          !title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
+                    else { throw ToolError.invalid }
+                    text = title
+                    bounds = nil
+                    predicate = nil
+                }
+            } else {
+                guard Set(step.keys).isSubset(of:common.union(["title","box","rule"])),
+                      let title = step["title"] as? String else { throw ToolError.invalid }
+                description = title
+                text = title
+                bounds = step["box"]
+                predicate = try step["rule"].map { try RTVisualRule.parse($0) }
+            }
+            guard !description.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
+                  predicate?.recurring != true || op == "click" else { throw ToolError.invalid }
+            var command = RTCommand(op:"target_plan",text:text,callID:id,dispatch:op)
+            command.targetDescription = description
+            command.rule = predicate
+            command.after = try integers(step["after"]) ?? (index == 0 ? [] : [index-1])
+            if let box = try integers(bounds) {
+                guard box.count == 4, box[0] < box[2], box[1] < box[3] else { throw ToolError.invalid }
+                command.box = box
+            }
+            if let value = step["releaseOnDelivery"] {
+                guard let flag = value as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else { throw ToolError.invalid }
+                command.releaseOnDelivery = flag.boolValue
+            }
+            if let value = step["expected"] {
+                let condition = try RTVisualRule.parse(value)
+                guard !condition.recurring, !command.releaseOnDelivery else { throw ToolError.invalid }
+                command.expected = condition
+            }
+            if op == "verify" || command.rule?.recurring == true {
+                guard command.expected == nil && !command.releaseOnDelivery else { throw ToolError.invalid }
+            }
+            if let value = step["finishOnCondition"] {
+                guard let flag = value as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID(),
+                      !flag.boolValue || op == "verify" || command.expected != nil || command.rule?.missing == .advance
+                else { throw ToolError.invalid }
+                command.finishOnCondition = flag.boolValue
+            }
+            return command
+        }
+        var incoming = commands.map { $0.after!.count }
+        var edges = Array(repeating:[Int](),count:commands.count)
+        for (i,c) in commands.enumerated() {
+            let parents = c.after!
+            guard Set(parents).count == parents.count else { throw ToolError.invalid }
+            for j in parents {
+                guard commands.indices.contains(j) else { throw ToolError.invalid }
+                edges[j].append(i)
+            }
+        }
+        for i in edges.indices where !edges[i].isEmpty {
+            let node = commands[i]
+            if let rule = node.rule, rule.recurring {
+                guard rule.missing == .advance else { throw ToolError.invalid }
+            } else {
+                guard node.dispatch == "verify" || node.expected != nil || node.releaseOnDelivery else {
+                    throw ToolError.invalid
+                }
+            }
+        }
+        // A local finish must be the sole sink: every other node is its ancestor.
+        if commands.contains(where: { $0.finishOnCondition }) {
+            let sinks = edges.indices.filter { edges[$0].isEmpty }
+            guard sinks.count == 1, commands[sinks[0]].finishOnCondition,
+                  commands.filter({ $0.finishOnCondition }).count == 1 else { throw ToolError.invalid }
+        }
+        var ready = incoming.indices.filter { incoming[$0] == 0 }
+        var count = 0
+        while let i = ready.popLast() {
+            count += 1
+            for j in edges[i] {
+                incoming[j] -= 1
+                if incoming[j] == 0 { ready.append(j) }
+            }
+        }
+        guard count == commands.count, commands.contains(where: { $0.dispatch != "verify" })
+        else { throw ToolError.invalid }
+        return commands
+    }
+
+    // Responses only. The V2 batch parser and run_code grammar stay unchanged.
+    static func responseClick(id:String, arguments:String) throws -> RTCommand {
+        var parser = Literals(arguments)
+        guard var args = try parser.value() as? Object else { throw ToolError.invalid }
+        parser.space()
+        guard parser.i == parser.bytes.count else { throw ToolError.invalid }
+        let basis = args.removeValue(forKey:"basis")
+        if let basis {
+            guard let tag = basis as? String, clickBases.contains(tag) else { throw ToolError.invalid }
+        }
+        var result = try command("click",args,id)
+        result.clickBasis = basis as? String
+        return result
+    }
+
     private struct Call {
         var id = "", name = "", args = ""
     }
     private var calls: [Int: Call] = [:]
     private var closed = false
     private var finished = false
-    private var remaining = 65536
-    private var events = 8192
     init() {}
 
     private static let specs: [(String,[String])] = [
@@ -163,8 +368,8 @@ struct RTToolStream {
     ]
     private static let mods = ["command","control","option","shift"]
     static let guidance = """
-    Use function calls only, in execution order. At most 10 actions total including any final done or stop.
-    Use latest screenshot pixels (integers 0..65535) in the bound window. Scroll dx/dy are lines -10..10,
+    Use function calls in execution order. Put done or stop last.
+    Use integer coordinates inside the latest image of the bound window. Scroll dx/dy are signed lines,
     positive left/up, not both zero. Keys are single key names, modifiers optional unique command/control/option/shift.
     run_code requires code and a short nonempty description. Only semicolon-separated await window.method(...)
     statements with strict JSON literals. Supported: click([x,y], optional {"mouseButton":"left" or "right","clickCount":1 or 2}),
@@ -178,8 +383,8 @@ struct RTToolStream {
                 switch field {
                 case "modifiers": properties[field] = ["type":"array","uniqueItems":true,"items":["type":"string","enum":mods]] as Object
                 case "text","key","code","description": properties[field] = ["type":"string","minLength":1] as Object
-                case "dx","dy": properties[field] = ["type":"integer","minimum":-10,"maximum":10] as Object
-                default: properties[field] = ["type":"integer","minimum":0,"maximum":65535] as Object
+                case "dx","dy": properties[field] = ["type":"integer","minimum":Int(Int32.min),"maximum":Int(Int32.max)] as Object
+                default: properties[field] = ["type":"integer","minimum":0] as Object
                 }
             }
             let params: Object = ["type":"object","properties":properties,"additionalProperties":false,
@@ -190,23 +395,37 @@ struct RTToolStream {
         }
     }
 
-    private static func command(_ op: String, _ args: Object, _ id: String) throws -> RTCommand {
+    private static func command(_ op: String, _ raw: Object, _ id: String) throws -> RTCommand {
+        var args = raw
+        var dispatch: String?
+        if let value = args.removeValue(forKey: "dispatch") {
+            guard op == "click", let marker = value as? String,
+                  ["independent","independent_last"].contains(marker) else { throw ToolError.invalid }
+            dispatch = marker
+        }
         guard op != "run_code", let fields = specs.first(where: { $0.0 == op })?.1,
               Set(args.keys).isSubset(of: fields),
               let modifiers = (args["modifiers"] ?? [String]()) as? [String],
               Set(modifiers).count == modifiers.count, Set(modifiers).isSubset(of: mods) else { throw ToolError.invalid }
         for field in fields where field != "modifiers" {
             if field == "text" || field == "key" {
-                guard let s = args[field] as? String, !s.isEmpty, s.utf8.count <= (field == "key" ? 64 : 16384) else { throw ToolError.invalid }
+                guard let s = args[field] as? String, !s.isEmpty else { throw ToolError.invalid }
             } else {
-                let range = field.hasPrefix("d") ? -10...10 : 0...65535
-                guard let n = args[field] as? Int, range.contains(n) else { throw ToolError.invalid }
+                guard let n = args[field] as? Int,
+                      (field.hasPrefix("d") ? Int32(exactly: n) != nil : n >= 0) else { throw ToolError.invalid }
             }
         }
         func n(_ k: String) -> Int { args[k] as? Int ?? 0 }
         guard op != "scroll" || n("dx") != 0 || n("dy") != 0 else { throw ToolError.invalid }
         return RTCommand(op: op, x:n("x"), y:n("y"), x2:n("x2"), y2:n("y2"), dx:n("dx"), dy:n("dy"),
-                         text:(args["key"] ?? args["text"]) as? String ?? "", modifiers:modifiers, callID:id)
+                         text:(args["key"] ?? args["text"]) as? String ?? "", modifiers:modifiers, callID:id, dispatch:dispatch)
+    }
+
+    static func decode(id: String, name: String, arguments: String) throws -> [RTCommand] {
+        guard !id.isEmpty, id.utf8.allSatisfy({ $0 > 32 && $0 < 127 }) else { throw ToolError.invalid }
+        var stream = RTToolStream()
+        stream.calls[0] = Call(id: id, name: name, args: arguments)
+        return try stream.finish()
     }
 
     private func finish() throws -> [RTCommand] {
@@ -220,11 +439,10 @@ struct RTToolStream {
             guard parser.i == parser.bytes.count else { throw ToolError.invalid }
             if c.name == "run_code" {
                 guard args.count == 2, let code = args["code"] as? String,
-                      let description = args["description"] as? String, description.utf8.count <= 1024,
+                      let description = args["description"] as? String,
                       !description.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { throw ToolError.invalid }
                 var program = Literals(code)
                 repeat {
-                    guard result.count < 10 else { throw ToolError.invalid }
                     let (op, fields) = try program.statement()
                     result.append(try Self.command(op, fields, c.id))
                 } while program.i < program.bytes.count
@@ -232,30 +450,28 @@ struct RTToolStream {
                 result.append(try Self.command(c.name, args, c.id))
             }
         }
-        guard (1...10).contains(result.count), !result.dropLast().contains(where: { ["done","stop"].contains($0.op) })
+        guard !result.isEmpty, !result.dropLast().contains(where: { ["done","stop"].contains($0.op) })
         else { throw ToolError.invalid }
         return result
     }
 
     private func index(_ value: Any?) throws -> Int {
         guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
-              let i = Int(n.stringValue), (0..<10).contains(i) else { throw ToolError.invalid }
+              let i = Int(n.stringValue), i >= 0 else { throw ToolError.invalid }
         return i
     }
 
     mutating func feed(_ event: [String:Any]) throws -> [RTCommand]? {
         // Any thrown error permanently poisons the stream.
-        events -= 1
-        if finished, events >= 0, event["error"] == nil, let choices = event["choices"] as? [Object], choices.isEmpty { return nil }
+        if finished, event["error"] == nil, let choices = event["choices"] as? [Object], choices.isEmpty { return nil }
         guard !closed else { throw ToolError.invalid }
         closed = true
-        guard events >= 0, event["error"] == nil, let choices = event["choices"] as? [Object],
+        guard event["error"] == nil, let choices = event["choices"] as? [Object],
               choices.count <= 1 else { throw ToolError.invalid }
         guard let choice = choices.first else { closed = false; return nil }
         guard try index(choice["index"] ?? 0) == 0,
               let delta = (choice["delta"] ?? Object()) as? Object,
-              let chunks = (delta["tool_calls"] is NSNull ? [] : delta["tool_calls"] ?? [Object]()) as? [Object],
-              chunks.count <= 10 else { throw ToolError.invalid }
+              let chunks = (delta["tool_calls"] is NSNull ? [] : delta["tool_calls"] ?? [Object]()) as? [Object] else { throw ToolError.invalid }
         var seen = Set<Int>()
         for chunk in chunks {
             let i = try index(chunk["index"])
@@ -264,16 +480,14 @@ struct RTToolStream {
             var call = calls[i] ?? Call()
             for (key, raw) in [("id",chunk["id"]),("name",f["name"]),("arguments",f["arguments"])] {
                 guard let raw = raw, !(raw is NSNull) else { continue }
-                guard let s = raw as? String, s.utf8.count <= remaining else { throw ToolError.invalid }
-                remaining -= s.utf8.count
+                guard let s = raw as? String else { throw ToolError.invalid }
                 switch key {
                 case "id": call.id += s
                 case "name": call.name += s
                 default: call.args += s
                 }
             }
-            guard call.id.utf8.count <= 256, call.name.utf8.count <= 32,
-                  call.id.utf8.allSatisfy({ $0 > 32 && $0 < 127 }) else { throw ToolError.invalid }
+            guard call.id.utf8.allSatisfy({ $0 > 32 && $0 < 127 }) else { throw ToolError.invalid }
             calls[i] = call
         }
         if let reason = choice["finish_reason"], !(reason is NSNull) {

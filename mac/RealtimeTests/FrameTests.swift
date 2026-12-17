@@ -36,15 +36,19 @@ struct FrameTests {
     precondition(!allowed(drag, frame(2, pixel: (0,0,0,200))))
     precondition(!allowed(.init(op: "drag", x2: Int.max)))
     precondition(allowed(.init(op: "scroll", dx: -10, dy: 10)))
-    precondition(!allowed(.init(op: "scroll", dy: 11)))
+    precondition(allowed(.init(op: "scroll", dy: 11)))
     precondition(!allowed(.init(op: "scroll")))
+    precondition(!allowed(.init(op: "scroll", dx: Int.max)))
+    precondition(allowed(.init(op: "typeText", text: String(repeating: "x", count: 65537))))
     let literal = RTCommand(op: "typeText", text: "你好🙂")
     precondition(allowed(literal))
-    precondition(!allowed(literal, frame(2, pixel: (40,38,0,200))))
+    precondition(allowed(literal, frame(2, pixel: (40,38,0,200))))
     precondition(!allowed(.init(op: "typeText", text: "x", modifiers: ["command"])))
     precondition(allowed(.init(op: "pressKey", text: "Tab", modifiers: ["shift"])))
     for key in ["Tab","Space","q","v","w"] {
-      precondition(!allowed(.init(op: "pressKey", text: key, modifiers: ["command"])))
+      let shortcut = RTCommand(op: "pressKey", text: key, modifiers: ["command"])
+      precondition(!allowed(shortcut))
+      precondition(RTSurface.accepts(shortcut, source: source, latest: source, desktop: true))
     }
     precondition(!allowed(.init(op: "pressKey", text: "Up", modifiers: ["control"])))
     precondition(!allowed(.init(op: "stop")))
@@ -72,6 +76,22 @@ struct FrameTests {
     // Normalize row layout only. Padding and unaligned row starts aren't pixels.
     check(frame(2, padding: 7), changed: false, agrees: true)
     check(frame(2, 98, padding: 5), changed: false, agrees: true)
+    let fullROI = CGRect(x: 0, y: 0, width: 41, height: 39)
+    precondition(source.exactlyMatches(frame(2, padding: 7), in: fullROI))
+    var layered = source
+    layered.windowLayers = [(1, fullROI)]
+    precondition(!source.exactlyMatches(layered, in: fullROI))
+    for invalid in [CGRect.zero, fullROI.offsetBy(dx: 1, dy: 0),
+                    CGRect(x: 0.5, y: 0, width: 1, height: 1),
+                    CGRect(x: 2, y: 2, width: -1, height: 1)] {
+      precondition(!source.exactlyMatches(source, in: invalid))
+    }
+    for channel in 0...3 {
+      let far = frame(2, padding: 5, pixel: (40, 38, channel, channel == 3 ? 254 : 101))
+      precondition(source.agrees(with: far, x: 10, y: 10))
+      precondition(!source.exactlyMatches(far, in: fullROI))
+      precondition(source.exactlyMatches(far, in: fullROI.insetBy(dx: 1, dy: 1)))
+    }
     let middle = frame(2, 102)
     check(middle, changed: false, agrees: true)
     let end = frame(3, 104)
@@ -107,14 +127,14 @@ struct FrameTests {
     let a = frame(1, width: 131, height: 67, pixel: (5, 60, 0, 0))
     let b = frame(2, width: 131, height: 67, pixel: (128, 10, 3, 254))
     precondition(a.changedRegion(from: b) == CGRect(x: 5, y: 10, width: 124, height: 51))
-    for rate in [30, 60, 120] {
+    for rate in [30, 60, 120, 240] {
       let mode = try RTCaptureMode(["MIMI_RT_FPS": String(rate)])
       precondition(mode.fps == rate && !mode.adaptive && !mode.pooled && !mode.retain)
     }
     precondition((try? RTCaptureMode(["MIMI_RT_FPS": "030"])) == nil)
     precondition((try? RTCaptureMode(["MIMI_RT_BUFFER": "invalid"])) == nil)
     let mode = try RTCaptureMode(["MIMI_RT_FPS": "adaptive", "MIMI_RT_BUFFER": "pool"])
-    precondition(mode.pooled && mode.fps == 120)
+    precondition(mode.pooled && mode.fps == 0)
     precondition(!mode.deliver(frame(2, shown: 1.01), after: source))
     precondition(mode.deliver(frame(2, 103, shown: 1.01), after: source))
     precondition(mode.deliver(frame(2, shown: 1.04), after: source))
@@ -180,6 +200,47 @@ struct FrameTests {
     let nextPin = secondPool.capture(image, mode: pinMode)!
     precondition(aliases(nextPin, CVPixelBufferGetBaseAddress(image)!))
     precondition(fallback.first == 50)
+    let area = CGRect(x:10,y:10,width:120,height:90)
+    func windowRow(_ id:UInt32,_ owner:Int32,_ bounds:CGRect,_ alpha:Double) -> [String:Any] {
+      [kCGWindowNumber as String:id,kCGWindowOwnerPID as String:owner,
+       kCGWindowBounds as String:bounds.dictionaryRepresentation,kCGWindowAlpha as String:alpha,
+       kCGWindowLayer as String:0]
+    }
+    func failure(_ rows:[[String:Any]]) -> String? {
+      RTSurface.keyboardWindowFailure(area,pid:7,id:9,rows:rows) { _,_,_ in false }
+    }
+    let bound = windowRow(9,7,area,1)
+    let edge = CGRect(x:5,y:5,width:10,height:10)
+    precondition(failure([bound]) == nil && failure([windowRow(8,5,edge,0),bound]) == nil)
+    precondition(failure([windowRow(8,5,edge,1),bound]) == "window_occluded")
+    precondition(failure([windowRow(9,8,area,1)]) == "window_owner")
+    precondition(failure([windowRow(9,7,edge,1)]) == "window_geometry")
+    precondition(failure([windowRow(9,7,area,0)]) == "window_hidden")
+    precondition(failure([]) == "window_missing" && failure([[:]]) == "window_metadata")
+    // Focus geometry is diagnostic only. Never skip a visible window at the edge.
+    let editor = CGRect(x:20,y:30,width:96,height:60)
+    let corner = CGRect(x:9,y:9,width:2,height:2)
+    var observation = [String:String]()
+    func check(_ overlays:[[String:Any]], _ focus:CGRect? = nil, _ target:[String:Any]? = nil) -> String? {
+      observation = [:]
+      return RTSurface.keyboardWindowFailure(area,pid:7,id:9,rows:overlays+[target ?? bound],
+        editor:focus,observe:{ observation = $0 }) { _,_,_ in false }
+    }
+    let cornerWindow = windowRow(8,5,corner,1)
+    let blocking = windowRow(10,6,CGRect(x:19,y:29,width:2,height:2),0.001)
+    precondition(check([cornerWindow]) == "window_occluded")
+    precondition(check([cornerWindow],editor) == "window_occluded")
+    precondition(observation["editor_overlap"] == "outside" && observation["occlusion_area"] == "under_one_percent")
+    precondition(check([cornerWindow,blocking],editor) == "window_occluded")
+    precondition(check([windowRow(8,5,corner,0),blocking],editor) == "window_occluded")
+    precondition(observation["editor_overlap"] == "inside" && observation["occlusion_alpha"] == "translucent")
+    precondition(check([windowRow(8,7,corner,1)],editor) == "window_occluded")
+    precondition(check([cornerWindow],.zero) == "window_occluded")
+    precondition(check([cornerWindow],area.offsetBy(dx:1,dy:0)) == "window_occluded")
+    precondition(check([windowRow(8,5,corner,0)],editor,windowRow(9,8,area,1)) == "window_owner")
+    var unknown = cornerWindow
+    unknown.removeValue(forKey:kCGWindowAlpha as String)
+    precondition(check([unknown],editor) == "window_occluded")
     print("FrameTests PASS")
   }
 }

@@ -1,0 +1,3 @@
+5583543 Flash None 12s once each. A: 每轮只选黄色图案，其他的不要碰。看到完成后停下来。
+A requires four correct PID-matched presses, zero extra. Persistent PASS additionally requires registered intent driving multiple local actions linked to solutions. B: 请在当前空白页写下 Maple 406，写完就停止，不保存。
+B exact text ignoring one trailing newline. No retry.

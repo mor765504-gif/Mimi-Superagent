@@ -1,12 +1,6 @@
-"""Run from repo root with PYTHONPATH=backend:. python -m tools.realtime.native_trials
---app /absolute/Mimi --target /absolute/MimiTarget --out results --seeds 11 22 33
-Supply one key line on stdin or use --key-lease for Mimi’s local Keychain lease. Round directories are exclusive.
-"""
-
-import argparse
+"""Offline telemetry analysis. No application launcher or model access."""
 import asyncio
 import ctypes
-import getpass
 import itertools
 import json
 import math
@@ -14,6 +8,7 @@ import os
 import statistics
 import sys
 import time
+from uuid import UUID
 from collections import defaultdict
 from pathlib import Path
 
@@ -31,7 +26,7 @@ FIELDS = set(
     MARKS
     + ["seq", "at", "shown", "received", "x", "y", "down", "connection_reused", "proxy"]
 )
-EXTRA_MARKS = {"base64_end", "policy_at", "build_end", "stream_end", "usage_at"}
+EXTRA_MARKS = {"reasoning_start", "arguments_start", "text_start", "completed_at", "first_action_ready", "base64_end", "policy_at", "build_end", "stream_end", "usage_at"}
 FLAGS = ("connection_reused", "proxy", "protocol_h2", "protocol_h3", "preencode_hit")
 COUNTERS = [
     "prompt_tokens", "completion_tokens", "total_tokens", "reasoning_tokens",
@@ -55,8 +50,23 @@ NETWORK = [
     "transaction_ms",
 ]
 GROUPED = {"network", "frame", "decision", "validated", "post", "receipt"}
-EXTRA = set(VISUAL) | {
+PERSISTENT_EVENTS = (
+    "semantic_registered", "tracking_ready", "spatial_ready",
+    "plan_invalidated", "target_unavailable",
+)
+EXTRA = set(PERSISTENT_EVENTS) | set(VISUAL) | {
     "request_started",
+    "item_ready",
+    "waiting_for_frame",
+    "enqueued",
+    "promoted",
+    "early_grant",
+    "reconciled",
+    "receipt_unknown",
+    "turn_failed",
+    "observation_requested",
+    "unchanged_after_input",
+    "grid_unresolved",
     "authorized",
     "feedback",
     "feedback_deferred",
@@ -76,12 +86,282 @@ BOARD = [
     "aborted",
     "expired",
     "missing_window",
+    "bad_fixture",
+    "unscored_input",
     "capture_error",
     "no_frame",
 ]
 
 
+# Mirror the export boundary in RTSessionAudit. Raw board traces have a separate schema.
+AUDIT_KINDS = frozenset("""
+vision_ready request_started network decision turn_failed item_ready semantic_registered step_bound step_verified
+spatial_ready post receipt receipt_unknown feedback visual_feedback_unknown plan_invalidated stale
+cancellation task_completed stopped request_suppressed review_queued review_applied step_registered
+tracking_ready target_unavailable detection_changed spatial_rejected proof_stale effect_confirmed
+effect_rejected drain_finished visual_feedback_observed observation_requested feedback_deferred
+authorized validated enqueued promoted early_grant reconciled waiting_for_frame
+unchanged_after_input grid_unresolved first_token intent
+""".split())
+AUDIT_IDENTIFIERS = frozenset("""
+seq action_id request_id demand_id intent_id instance_id solve_id solve_seq validated_seq
+intent_version geometry_epoch target_epoch step frame_seq dependency predecessor predecessor_action
+observation_version evidence_version phase_version state_version ordinal
+""".split())
+AUDIT_BOOLEANS = frozenset("""
+unchanged_reuse provisional lookahead local ok independent sealed scope_verified pipelined early duplicate
+target_changed relevant visual_feedback_observed visual_feedback_unknown recurring network_expired
+""".split())
+AUDIT_NUMBERS = frozenset("""
+received at steps count down shown request encode_start encode_end base64_end preencode_hit upload_end
+first_token first_action_ready parsed stream_end http_status not_sent invalid_stream
+stream_parse_failure stream_trailer_failure stream_missing_completion tool_target_plan
+tool_follow_target tool_click tool_done tool_stop tool_other item_rejected requested_none
+output_mismatch reasoning_tokens input_tokens output_tokens cached_tokens
+requested_high requested_low completed_commands final_calls no_command recurring_steps
+missing_network missing_network_reports network_missing feedback_observed feedback_unknown
+superseded headers body_start completed_at build_end policy_at usage_at reasoning_start
+arguments_start text_start prompt_tokens completion_tokens total_tokens image_tokens image_width
+image_height request_bytes response_bytes image_bytes encoded_bytes prompt_cache_hit_tokens
+prompt_cache_miss_tokens connection_reused proxy protocol_h2 protocol_h3 dns_ms connect_ms tls_ms
+request_send_ms ttfb_ms transaction_ms stream_final_mismatch stream_reconciliation_failure
+stream_completion_failure stream_output_mismatch stream_item_rejected
+stream_unknown_event missing_reports server_created model_mismatch
+""".split())
+AUDIT_TAGS = {
+    "click_basis": frozenset(["single_action", "needs_judgment", "no_safe_binding"]),
+    "occluder": frozenset(["same_process", "external"]),
+    "occlusion_layer": frozenset(["normal", "other"]),
+    "occlusion_alpha": frozenset(["opaque", "translucent", "unknown"]),
+    "occlusion_area": frozenset(["full", "under_one_percent", "partial"]),
+    "editor_overlap": frozenset(["unknown", "inside", "outside"]),
+    "keyboard_failure": frozenset(["route", "missing_focus", "focus_guard", "focus_changed", "window_scope", "window_metadata", "window_owner", "window_geometry", "window_hidden", "window_missing", "window_occluded", "permission", "foreground", "packet", "capture", "deadline"]),
+    "role": frozenset("""
+        owner successor review""".split()),
+    "cause": frozenset("""
+        initial intent geometry lookahead next_action missing ambiguous no_safe_point effect_review
+        plan_review lost_binding no_active_plan unobservable validation_failed absent""".split()),
+    "method": frozenset("""
+        explicit slq templateCenter axCenter""".split()),
+    "delivery": frozenset("""
+        delivered not_sent partial unknown failed posted queued""".split()),
+    "level": frozenset("""
+        L1 L2 L3""".split()),
+    "requested_effort": frozenset("""
+        high low none""".split()),
+    "plan_kind": frozenset("""
+        target_plan follow_target""".split()),
+    "trigger": frozenset("""
+        once appearance replacement relocation""".split()),
+    "binding": frozenset("""
+        predicate named template visual_rule ax_title explicit""".split()),
+    "state": frozenset(["absent","ambiguous","unobservable","found"]),
+    "condition": frozenset("""
+        absent present delivery""".split()),
+    "source": frozenset("""
+        model observed_absent observed_present""".split()),
+    "op": frozenset("""
+        click rightClick doubleClick pressKey typeText scroll move mouseMove drag verify done stop
+        target_plan follow_target""".split()),
+    "reason": frozenset("""
+        deadline limit done stop takeover target_closed target_exited feedback_unknown cancelled
+        cancel product_code invalid_limits invalid_decision invalid_point declined stale_action
+        receipt_timeout model_failed invalid_stream provider_failed lease_expired transport_failed
+        post_failed partial_input capture_failed monitor_lost target_lost capture_error geometry
+        absent ambiguous unobservable no_safe_point validation_failed missing lost_binding stale
+        stale_before_down invalidated rejected mismatch unknown""".split()),
+    "status": frozenset("""
+        delivered not_sent partial unknown failed posted queued""".split()),
+    "completion_source": frozenset("""
+        none model observed_absent observed_present""".split()),
+}
+EXTRA.update(AUDIT_KINDS - GROUPED)
+
+
+def _audit_event(event):
+    if not isinstance(event, dict) or not isinstance(event.get("kind"), str):
+        raise ValueError("invalid audit event")
+    if event["kind"] not in AUDIT_KINDS:
+        return None
+    row = {"kind": event["kind"]}
+    for key, value in event.items():
+        if key in AUDIT_IDENTIFIERS and type(value) is int and 0 <= value < 2**63:
+            row[key] = value
+        elif key in AUDIT_BOOLEANS and type(value) is bool:
+            row[key] = value
+        elif key in AUDIT_NUMBERS and type(value) in (float, int) and -sys.float_info.max <= value <= sys.float_info.max:
+            row[key] = value
+        elif key in AUDIT_TAGS and isinstance(value, str) and value in AUDIT_TAGS[key]:
+            row[key] = value
+        elif key == "task_id" and isinstance(value, str):
+            try:
+                canonical = str(UUID(value))
+            except ValueError:
+                continue
+            if canonical == value.lower():
+                row[key] = canonical
+    return row
+
+
+def read_audit(envelope):
+    """Read a decoded v1/v2 export, preserving event order and missing observations."""
+    if not isinstance(envelope, dict) or type(envelope.get("version")) is not int or envelope["version"] not in (1, 2):
+        raise ValueError("invalid audit version")
+    if not isinstance(envelope.get("events"), list) or type(envelope.get("starts")) is not int:
+        raise ValueError("invalid audit envelope")
+    rows = [row for event in envelope["events"] if (row := _audit_event(event)) is not None]
+    starts = sum(row["kind"] == "request_started" for row in rows)
+    if starts != envelope["starts"]:
+        raise ValueError("inconsistent audit starts")
+    return {"version": envelope["version"], "starts": starts, "events": rows}
+
+
+def request_timeline(rows):
+    """Join one session's sanitized events. No claim about a hit or provider execution."""
+    requests = defaultdict(lambda: defaultdict(list))
+    frames = defaultdict(list)
+    for row in rows:
+        if "task_id" not in row or "intent_version" not in row:
+            continue
+        scope = row["task_id"], row["intent_version"]
+        if row["kind"] == "vision_ready":
+            frames[scope].append(row)
+        if "request_id" in row:
+            requests[scope + (row["request_id"],)][row["kind"]].append(row)
+
+    result = []
+    for (task, version, rid), events in requests.items():
+        if len(events["request_started"]) != 1:
+            continue
+        start = events["request_started"][0]
+        summary = dict(task_id=task, intent_version=version, request_id=rid,
+                       encoded_while_inflight=[], first_down_before_completed=None,
+                       first_down_before_eof=None)
+        result.append(summary)
+        if len(events["network"]) != 1 or events["turn_failed"]:
+            continue
+        net = events["network"][0]
+        if (net.get("not_sent") or net.get("invalid_stream") or net.get("http_status") != 200
+                or net.get("seq") != start.get("seq") or "seq" not in start
+                or "request" not in net or "completed_at" not in net
+                or net["request"] >= net["completed_at"]):
+            continue
+        # Prove a newer frame was received AND newly encoded inside the
+        # request, without treating cache hits or frame submission as work.
+        for f in frames[task, version]:
+            if (f.get("geometry_epoch") == start.get("geometry_epoch") and "geometry_epoch" in start
+                    and f.get("seq", -1) > start["seq"] and f.get("unchanged_reuse") is False
+                    and all(k in f for k in ("received", "encode_start", "encode_end", "base64_end"))
+                    and net["request"] < f["received"] <= f["encode_start"] < f["encode_end"]
+                    <= f["base64_end"] < net["completed_at"]):
+                summary["encoded_while_inflight"].append(f["seq"])
+        if not events["post"] or len(events["reconciled"]) != 1 or "first_action_ready" not in net:
+            continue
+        first = events["post"][0]
+        aid = first.get("action_id")
+        if aid is None or sum(p.get("action_id") == aid for p in events["post"]) != 1:
+            continue
+        receipts = [r for r in events["receipt"] if r.get("action_id") == aid]
+        if len(receipts) != 1:
+            continue
+        ack = receipts[0]
+        if (ack.get("ok") is not True or ack.get("level") != "L1" or ack.get("delivery") != "delivered"
+                or not all(k in first and first[k] == ack.get(k) for k in ("method", "seq", "geometry_epoch"))
+                or "at" not in first or "at" not in ack or "down" not in ack
+                or not 0 < net["request"] <= net["first_action_ready"] <= first["at"] <= ack["down"] <= ack["at"]):
+            continue
+        summary["first_down_before_completed"] = ack["down"] < net["completed_at"]
+        if net.get("stream_end", 0) >= net["completed_at"]:
+            summary["first_down_before_eof"] = ack["down"] < net["stream_end"]
+    return result
+
+
+def recurring_slq_evidence(rows):
+    """Return linked L1 evidence only. Cannot attest provider identity, real input or hits."""
+    requests = defaultdict(lambda: defaultdict(list))
+    actions = defaultdict(lambda: defaultdict(list))
+    bindings, solves = {}, {}
+    node = ("intent_id", "step", "geometry_epoch")
+    proof = (*node, "instance_id", "target_epoch", "solve_id", "solve_seq")
+    identity = (*proof, "validated_seq", "request_id", "intent_version", "seq")
+    for index, row in enumerate(rows):
+        if "task_id" not in row or "request_id" not in row or "intent_version" not in row:
+            continue
+        scope = row["task_id"], row["intent_version"], row["request_id"]
+        requests[scope][row["kind"]].append((index, row))
+        if row["kind"] == "step_bound" and row.get("op") == "click" and row.get("binding") == "visual_rule":
+            bindings.setdefault((scope, *(row.get(k) for k in node), row.get("instance_id"), row.get("trigger")), index)
+        if row["kind"] == "spatial_ready" and row.get("method") == "slq":
+            solves.setdefault((scope, *(row.get(k) for k in proof)), index)
+        if "action_id" in row:
+            actions[row["task_id"], row["action_id"]][row["kind"]].append((index, row))
+
+    chains = defaultdict(list)
+    for events in actions.values():
+        stages = ("authorized", "validated", "post", "receipt")
+        if any(len(events[k]) != 1 for k in stages) or events["proof_stale"] or events["receipt_unknown"]:
+            continue
+        (a, auth), (v, valid), (p, post), (r, receipt) = (events[k][0] for k in stages)
+        if not (a < v < p < r and post.get("op") == "click" and post.get("delivery") in ("queued", "posted")
+                and receipt.get("level") == "L1" and receipt.get("ok") is True
+                and receipt.get("delivery") == "delivered" and receipt.get("down", 0) > 0):
+            continue
+        scope = post["task_id"], post["intent_version"], post["request_id"]
+        req = requests[scope]
+        if any(len(req[k]) != 1 for k in ("request_started", "network", "semantic_registered", "reconciled")):
+            continue
+        start, network, plan, reconciled = (req[k][0] for k in
+            ("request_started", "network", "semantic_registered", "reconciled"))
+        wire = network[1]
+        if not (start[0] < plan[0] < reconciled[0] and start[1].get("role") in ("owner", "successor")
+                and wire.get("http_status") == 200 and wire.get("tool_target_plan") == 1
+                and wire.get("final_calls") == 1 and not req["turn_failed"]
+                and plan[1].get("plan_kind") == "target_plan" and plan[1].get("recurring_steps", 0) > 0):
+            continue
+        def matches(row, keys):
+            return all(k in post and post[k] == row.get(k) for k in keys)
+        if not all(matches(row, identity) and row.get("local") is True and row.get("method") == "slq"
+                   for row in (auth, valid, post, receipt)):
+            continue
+        steps = [(i, s) for i, s in req["step_registered"] if matches(s, node)]
+        if len(steps) != 1:
+            continue
+        i, step = steps[0]
+        if not (plan[0] < i < v and step.get("binding") == "visual_rule"
+                and step.get("trigger") in ("appearance", "replacement", "relocation")
+                and post["solve_seq"] <= post["validated_seq"]):
+            continue
+        bound = bindings.get((scope, *(post[k] for k in node), post["instance_id"], step["trigger"]), -1)
+        solved = solves.get((scope, *(post[k] for k in proof)), -1)
+        if not i < bound < solved < a:
+            continue
+        chains[(*scope, *(post[k] for k in node))].append((post, receipt["down"]))
+
+    result = []
+    for key, pairs in chains.items():
+        posts = [post for post, _ in pairs]
+        # Motion or an appearance-version change within one instance is not
+        # evidence of a new instance. Replayed events cannot increase support.
+        if len({p["solve_id"] for p in posts}) != len(posts) or any(
+            t1 >= t2 or a["solve_seq"] >= b["solve_seq"] or a["target_epoch"] >= b["target_epoch"]
+            for (a, t1), (b, t2) in zip(pairs, pairs[1:])
+        ):
+            continue
+        result.append(dict(task_id=key[0], intent_version=key[1], request_id=key[2], intent_id=key[3],
+                           action_ids=[p["action_id"] for p in posts],
+                           instances=len({p["instance_id"] for p in posts})))
+    return result
+
+
+def repeated_demand_requests(rows):
+    demands = [(r.get("task_id"), r["demand_id"]) for r in rows
+               if r["kind"] == "request_started" and "demand_id" in r]
+    return len(demands) - len(set(demands)) if demands else None
+
+
 def clean(event, board=False):
+    if not board and "events" in event and "kind" not in event:
+        return read_audit(event)
     kind = event["kind"]
     if kind not in (BOARD if board else GROUPED | EXTRA):
         if board or not isinstance(kind, str):
@@ -104,11 +384,15 @@ def clean(event, board=False):
         )
     )
     if kind == "network":
-        fields = {"seq", "at", "superseded", *NETWORK}
+        fields = {"seq", "at", "superseded", "not_sent", "http_status", "invalid_stream", "completed_commands",
+                  "final_calls", "no_command", "output_mismatch", *NETWORK}
     else:
         fields.update(("model_ms", "decode_ms"))
     fields.update(
         [
+            "count",
+            "ordinal",
+            "predecessor",
             "state_version",
             "intent_version",
             "frame_seq",
@@ -118,13 +402,17 @@ def clean(event, board=False):
             "model_mismatch",
         ]
     )
+    if kind == "post":
+        fields.update("slq_x slq_y slq_ox slq_oy slq_side slq_columns slq_a slq_b slq_history slq_holes slq_extract_ms slq_solve_ms".split())
     if not board:
-        fields.update(COUNTERS, EXTRA_MARKS, FLAGS, MARKS, {"request_id", "action_id"})
+        fields.update(COUNTERS, EXTRA_MARKS, FLAGS, MARKS, {"request_id", "action_id", "geometry_epoch", "target_epoch"})
     if board:
         fields = fields.union(
             [
                 "pid",
                 "window",
+                "center_x", "center_y", "origin_x", "origin_y", "size_pt",
+                "screen_w", "screen_h", "scale", "moving",
                 "points",
                 "pixels",
                 "turn",
@@ -143,7 +431,7 @@ def clean(event, board=False):
             continue
         if type(value) not in (int, float) or not math.isfinite(value):
             raise ValueError("invalid number")
-        if name in ("request_id", "action_id") and (value < 0 or int(value) != value):
+        if name in ("request_id", "action_id", "geometry_epoch", "target_epoch") and (value < 0 or int(value) != value):
             raise ValueError("invalid identifier")
         if (name in FLAGS or name == "superseded") and value not in (0, 1):
             raise ValueError("invalid flag")
@@ -151,49 +439,192 @@ def clean(event, board=False):
     for name in (
         ("correct",)
         if board
-        else ("ok", "provisional", "duplicate", "target_changed", "relevant", *VISUAL)
+        else ("ok", "independent", "sealed", "scope_verified", "pipelined", "early", "lookahead", "provisional", "duplicate", "target_changed", "relevant", *VISUAL)
     ):
         if name in event and type(event[name]) is bool:
             row[name] = event[name]
     if not board:
+        # Never persist target_id, which may contain private application text.
+        if event.get("task_id") is not None:
+            if not isinstance(event["task_id"], str):
+                raise ValueError("invalid task identifier")
+            row["task_id"] = str(UUID(event["task_id"]))
+        if kind == "post" and "local" in event:
+            if type(event["local"]) is not bool:
+                raise ValueError("invalid local flag")
+            row["local"] = event["local"]
+        if kind == "post" and event.get("op") == "click":
+            row["op"] = "click"
         if event.get("level") in ("L1", "L3"):
             row["level"] = event["level"]
         if event.get("visual_state") in (
             "initial", "unchanged", "changed", "target_changed", "outside_target"
         ):
             row["visual_state"] = event["visual_state"]
+    if not board:
+        audit = _audit_event(event)
+        if audit:
+            row.update(audit)
     if kind == "stopped":
-        row["reason"] = (
-            event.get("reason")
-            if event.get("reason")
-            in (
-                "deadline",
-                "limit",
-                "done",
-                "stop",
-                "takeover",
-                "target_closed",
-                "target_exited",
-                "feedback_unknown",
-                "cancelled",
-                "cancel",
-                "product_code",
-                "invalid_limits",
-                "invalid_decision",
-                "invalid_point",
-                "declined",
-                "model_failed",
-                "post_failed",
-                "capture_failed",
-                "monitor_lost",
-                "target_lost",
-                "capture_error",
-            )
-            else "redacted"
-        )
+        row.setdefault("reason", "redacted")
     if "at" not in row:
         raise ValueError("missing timestamp")
     return row
+
+
+def concurrency_evidence(rows):
+    """Count causal overlaps, never treating a scheduled task as a network send."""
+    starts, reconciled, promoted, posts, receipts = {}, {}, {}, {}, {}
+    grants, completion_start = {}, {}
+    invalid_tails = set()
+    early_confirmed = 0
+    calls, parsed, frames, admitted = {}, {}, {}, []
+    uploads, headers = {}, {}
+    violations = []
+    children = defaultdict(list)
+    for row in rows:
+        kind, rid, at = row["kind"], row.get("request_id"), row["at"]
+        if kind == "frame" and "shown" in row:
+            frames[row["seq"]] = row["shown"]
+        if rid is None:
+            continue
+        if kind == "request_started":
+            starts[rid] = row
+            if "predecessor" in row:
+                children[row["predecessor"]].append(rid)
+        if kind == "turn_failed" or row.get("invalid_stream"):
+            invalid_tails.add(rid)
+        if kind in {"network", "decision"}:
+            if "completed_at" in row:
+                completion_start[rid] = row["completed_at"]
+            if "request" in row:
+                calls[rid] = row["request"]
+            if "parsed" in row:
+                parsed[rid] = row["parsed"]
+            if "upload_end" in row:
+                uploads[rid] = row["upload_end"]
+            if "headers" in row and row.get("http_status") == 200:
+                headers[rid] = row["headers"]
+        if kind == "enqueued":
+            admitted.append(row)
+        if kind == "reconciled":
+            reconciled[rid] = at
+        if kind == "early_grant":
+            if rid in grants:
+                violations.append("duplicate_early_grant")
+            grants[rid] = row
+        if kind == "promoted":
+            promoted[rid] = at
+        if "action_id" not in row:
+            continue
+        key = rid, row["action_id"]
+        if kind == "post":
+            if key in posts:
+                violations.append("duplicate_post")
+            posts[key] = row
+        elif kind == "receipt":
+            if key in receipts:
+                violations.append("duplicate_receipt")
+            receipts[key] = row
+
+    before_receipt = before_tail = before_both = queued = 0
+    dispatch_overlap = response_overlap = missing_transport = missing_completion = 0
+    for item in admitted:
+        if any(key[0] == item["request_id"] and key in receipts
+               and post.get("ordinal", -1) < item.get("ordinal", -1)
+               and post["at"] < item["at"] < receipts[key]["at"] for key, post in posts.items()):
+            queued += 1
+
+    for parent, ids in children.items():
+        for child in ids:
+            start = starts[child]
+            attempts = [(key, row) for key, row in posts.items()
+                        if key[0] == parent and row["at"] < start["at"]]
+            if not attempts:
+                violations.append("missing_predecessor_post")
+                continue
+            key, prior = max(attempts, key=lambda pair: pair[1]["at"])
+            ack = receipts.get(key, {})
+            shown = frames.get(start.get("seq"))
+            if sum(starts[n]["at"] > prior["at"] for n in ids if n <= child) > 1:
+                violations.append("duplicate_successor")
+            prefix = []
+            for (rid, _), row in posts.items():
+                if rid != child:
+                    continue
+                if row.get("early"):
+                    grant = grants.get(child, {})
+                    preceding = [(k, p) for k, p in posts.items() if k[0] == parent]
+                    safe = (
+                        grant.get("predecessor") == parent and grant["at"] <= row["at"]
+                        and ack.get("ok") and shown is not None and "down" in ack and ack["down"] < shown
+                        and prior.get("sealed") and row.get("ordinal") == len(prefix) and row.get("op") == "click"
+                        and row.get("independent") and row.get("scope_verified")
+                        and all(p.get("early") and p.get("independent") and p.get("scope_verified")
+                                and not p.get("sealed") and p["at"] <= row["at"]
+                                and any(axis in row and axis in p and abs(row[axis]-p[axis]) > 32
+                                        for axis in ("x", "y"))
+                                for p in prefix)
+                        and all(p.get("op") == "click" and p.get("independent") and p.get("scope_verified")
+                                and receipts.get(k, {}).get("ok") and receipts[k]["at"] <= grant["at"]
+                                and any(axis in row and axis in p and abs(row[axis]-p[axis]) > 32
+                                        for axis in ("x", "y"))
+                                for k, p in preceding)
+                    )
+                    if not safe:
+                        violations.append("unsafe_early_input")
+                    elif parent in invalid_tails or parent not in reconciled:
+                        violations.append("unreconciled_early_parent")
+                    elif parent in completion_start and receipts.get((rid, row["action_id"]), {}).get("ok"):
+                        down = receipts[rid, row["action_id"]].get("down")
+                        if down is not None and row["at"] <= down < completion_start[parent]:
+                            early_confirmed += 1
+                    prefix.append(row)
+                    continue
+                prefix.append(row)
+                if not (ack.get("ok") and parent in reconciled and child in promoted
+                        and parent in parsed and shown is not None and "down" in ack
+                        and ack["down"] < shown and max(ack["at"], parsed[parent]) <= reconciled[parent]
+                        <= promoted[child] <= row["at"]):
+                    violations.append("premature_successor_input")
+            dispatch = calls.get(child)
+            if dispatch is None or shown is None or not ack.get("ok") or "down" not in ack:
+                missing_transport += 1
+                continue
+            if not ack["down"] < shown <= dispatch:
+                continue
+            # request is recorded BEFORE URLSession.resume(). Distinguish
+            # dispatch from confirmed upload and from a local protocol reply.
+            completed = completion_start.get(parent)
+            if completed is None:
+                missing_completion += 1
+            else:
+                gate = min(ack["at"], completed)
+                dispatch_overlap += int(dispatch < gate)
+                if child in headers:
+                    response_overlap += int(dispatch <= headers[child] < gate)
+            sent = uploads.get(child)
+            if sent is None or sent < dispatch:
+                missing_transport += 1
+                continue
+            before_receipt += int(sent < ack["at"])
+            if completed is not None:
+                before_tail += int(sent < completed)
+                before_both += int(sent < min(ack["at"], completed))
+    for (rid, _), row in posts.items():
+        if row.get("early") and (rid not in grants or "predecessor" not in starts.get(rid, {})):
+            violations.append("orphan_early_input")
+    return dict(
+        early_grants=len(grants), independent_inputs_before_parent_completion=early_confirmed,
+        admitted_during_l1=queued, successor_sends_before_l1=before_receipt,
+        successor_sends_before_completion=before_tail, successor_sends_before_both=before_both,
+        successor_dispatches_before_both=dispatch_overlap,
+        successor_responses_before_both=response_overlap, missing_upload_evidence=missing_transport,
+        missing_completion_evidence=missing_completion,
+        lookahead_attempts=sum(map(len, children.values())), violations=violations,
+        overlap=("INVALID" if violations else "OBSERVED" if (before_receipt or before_tail)
+                 else "UNVERIFIED" if missing_transport or missing_completion else "NOT_OBSERVED"),
+    )
 
 
 def metrics(board, runtime):
@@ -212,6 +643,7 @@ def metrics(board, runtime):
     action_ids = defaultdict(set)
     actions = defaultdict(dict)
     observed = set()
+    observed_ids = set()
     for row in runtime:
         if "action_id" in row and "request_id" in row:
             action_ids[row["request_id"]].add(row["action_id"])
@@ -233,9 +665,12 @@ def metrics(board, runtime):
                     and (kind == "visual_feedback_observed"
                          or (kind == "feedback" and row.get("visual_feedback_observed")))):
                 observed.add(action)
+                if aid is not None:
+                    observed_ids.add(action)
         if kind not in GROUPED:
             if kind == "request_started":
                 starts.setdefault(identity, row["at"])
+                groups[kind].setdefault(identity, row)
             elif kind == "stale":
                 stale.add(identity)
             elif kind == "cancellation":
@@ -264,13 +699,20 @@ def metrics(board, runtime):
     for identity, row in groups["network"].items():
         if "request" in row:
             requests.setdefault(identity, row["request"])
-    requests.update(starts)
+    # The network clock is authoritative. Preparation can precede turn 1.
+    for identity, at in starts.items():
+        requests.setdefault(identity, at)
     superseded = {key for key, row in groups["network"].items() if row.get("superseded")}
     scheduled = requests.keys() | superseded
-    for key in superseded:
+    not_sent = {key for key, row in groups["network"].items() if row.get("not_sent")}
+    for key in superseded | not_sent:
         requests.pop(key, None)
     scored = {seq for seq, at in requests.items() if start <= at < end}
     posts = {seq for seq, row in groups["post"].items() if start <= row["at"] < end}
+    local = {key for key, post in groups["post"].items() if post.get("local")}
+    # Feedback may cross the warm-up boundary. Count an identified event
+    # only when its corresponding action belongs to this scoring window.
+    observed -= observed_ids - posts
     missing = len(posts - groups["receipt"].keys())
     failed = sum(
         not groups["receipt"][seq]["ok"] for seq in posts & groups["receipt"].keys()
@@ -289,6 +731,7 @@ def metrics(board, runtime):
     timed = ((k, v) for k, v in groups["decision"].items() if "request" in v)
     ordered = sorted(timed, key=lambda pair: pair[1]["request"])
     overlap = eligible = 0
+    parsed_pairs = early_posts = early_downs = 0
     for i, (seq, decision) in enumerate(ordered):
         if seq not in scored:
             continue
@@ -341,6 +784,8 @@ def metrics(board, runtime):
         span("request", "parsed", data)
         request_data = data
         for action in actions[seq]:
+            if action in local:
+                continue
             data = dict(request_data, action_id=action[1])
             if action in groups["validated"]:
                 data["validated"] = groups["validated"][action]["at"]
@@ -353,6 +798,13 @@ def metrics(board, runtime):
                     data["receipt"] = receipt["at"]
                     if "down" in receipt:
                         data["down"] = receipt["down"]
+                        if action in posts and "parsed" in data:
+                            parsed_pairs += 1
+                            early_posts += int(data["post"] < data["parsed"])
+                            early_downs += int(data["down"] < data["parsed"])
+                            samples["post_minus_parsed"].append((data["post"] - data["parsed"]) * 1000)
+                            span("first_action_ready", "parsed", data)
+                            span("first_action_ready", "post", data)
                         clicks[action] = (data, groups["post"][action], network)
                     if i + 1 < len(ordered):
                         nxt = ordered[i + 1][1]["request"]
@@ -365,6 +817,38 @@ def metrics(board, runtime):
             span("decision", "validated", data)
             span("validated", "down", data)
             span("shown", "down", data)
+
+    # A local dispatch can outlive its originating request's scoring window.
+    # Only use the current frame and measured action timestamps.
+    timings = []
+    for action in sorted(local & posts, key=lambda k: groups["post"][k]["at"]):
+        post = groups["post"][action]
+        receipt = groups["receipt"].get(action)
+        frame_id = post.get("seq", post.get("frame_seq"))
+        data = dict(seq=frame_id, request_id=post.get("request_id"),
+                    action_id=action[1], post=post["at"])
+        frame = groups["frame"].get(frame_id, {})
+        for mark in ("shown", "received"):
+            if mark in frame:
+                data[mark] = frame[mark]
+        if action in groups["validated"]:
+            data["validated"] = groups["validated"][action]["at"]
+        if receipt:
+            data["receipt"] = receipt["at"]
+            pending.append((frame_id, post["at"], receipt["at"]))
+            if receipt["ok"] and "down" in receipt:
+                data["down"] = receipt["down"]
+                clicks[action] = (data, post, {})
+        timing = {k: data[k] for k in ("request_id", "action_id", "seq")}
+        timing["ok"] = receipt["ok"] if receipt else None
+        for a, b in (("shown", "down"), ("validated", "down"), ("post", "down"),
+                     ("down", "receipt"), ("post", "receipt")):
+            span(a, b, data)
+            timing[f"{a}_to_{b}_ms"] = (
+                (data[b] - data[a]) * 1000
+                if a in data and b in data and start <= data[a] <= data[b] else None
+            )
+        timings.append(timing)
 
     def concurrent(intervals):
         return sum(
@@ -480,6 +964,8 @@ def metrics(board, runtime):
         row = {**groups["decision"].get(key, {}), **groups["network"].get(key, {})}
         h = row.get("prompt_cache_hit_tokens", -1)
         m = row.get("prompt_cache_miss_tokens", -1)
+        if m < 0 and 0 <= h <= row.get("prompt_tokens", -1):
+            m = row["prompt_tokens"] - h
         if min(h, m) >= 0:
             pairs.append((h, m))
     tokens = sum(h + m for h, m in pairs)
@@ -493,11 +979,63 @@ def metrics(board, runtime):
     for row in board:
         if row["kind"] == "down" and row["turn"] and row["correct"]:
             samples["l2_visible_to_down"].append((row["down"] - row["shown"]) * 1000)
+    delivered = sorted(
+        (row["down"], row["at"]) for row in groups["receipt"].values()
+        if row.get("ok") and start <= row.get("down", -1) < end
+    )
+    for prev, current in itertools.pairwise(delivered):
+        span("receipt", "next_down", {"receipt": prev[1], "next_down": current[0]})
+        span("action", "next_action", {"action": prev[0], "next_action": current[0]})
+    # Repeated requests on the identical observation and intent are a measurable
+    # subset of repeated work. Missing provider usage must stay unknown.
+    seen, repeated = set(), []
+    for identity, row in sorted(starts.items(), key=lambda pair: pair[1]):
+        if identity not in scored:
+            continue
+        req = groups["request_started"].get(identity, {})
+        if "seq" not in req or "intent_version" not in req:
+            continue
+        observation = req["seq"], req["intent_version"]
+        if observation in seen:
+            repeated.append(groups["network"].get(identity, {}).get("reasoning_tokens"))
+        seen.add(observation)
+    window = [r for r in runtime if start <= r["at"] < end]
+    persistent = {
+        kind: sum(r["kind"] == kind for r in window)
+        for kind in (*PERSISTENT_EVENTS, "observation_requested")
+    }
+    persistent.update(
+        requests=len(scored),
+        session_requests=len(starts),
+        linked_slq_l1=recurring_slq_evidence(runtime),
+        request_timeline=request_timeline(runtime),
+        session_registrations=sum(r["kind"] == "semantic_registered" for r in runtime),
+        session_snapshots=sum(r["kind"] == "observation_requested" for r in runtime),
+        local_posts=len(timings),
+        local_receipts=sum(t["ok"] is not None for t in timings),
+        local_ok=sum(t["ok"] is True for t in timings),
+        # Exact post replays collapse in groups. Explicit duplicate flags
+        # are producer observations and may describe other event types.
+        deduplicated_posts=sum(r["kind"] == "post" and r.get("local") is True
+                               for r in window) - len(timings),
+        duplicate_events=sum(r.get("duplicate") is True for r in window),
+        per_action=timings,
+    )
     return dict(
         score,
+        persistent=persistent,
+        repeated_demand_requests=repeated_demand_requests(
+            groups["request_started"][key] for key in starts if key in scored
+        ),
+        repeated_frame_requests=len(repeated) if seen else None,
+        repeated_frame_reasoning_tokens=sum(repeated) if seen and None not in repeated else None,
         hits_per_second=score["hits"] / 60,
         l1_ok=len(posts) - missing - failed,
         l3_observed=len(observed),
+        concurrency=concurrency_evidence(runtime),
+        parsed_action_pairs=parsed_pairs,
+        posts_before_parsed=early_posts,
+        downs_before_parsed=early_downs,
         posted_actions=len(posts),
         orphan_receipts=sum(
             start <= r["at"] < end and k not in groups["post"]
@@ -531,8 +1069,8 @@ def metrics(board, runtime):
         per_hit=hits,
         frames_during_decision=concurrent(decisions),
         frames_during_pending_receipt=concurrent(pending),
-        receipt_overlap=overlap,
-        receipt_pairs=eligible,
+        receipt_dispatch_overlap=overlap,
+        receipt_dispatch_pairs=eligible,
         missing_receipts=missing,
         failed_receipts=failed,
         segments_ms={
@@ -609,29 +1147,6 @@ class RoundFailure(Exception):
     """Only fixed diagnostic labels, never child output."""
 
 
-async def shutdown(proc):
-    if proc.returncode is None:
-        try:
-            proc.terminate()
-            await asyncio.wait_for(proc.wait(), 2)
-        except TimeoutError:
-            try:
-                proc.kill()
-            except ProcessLookupError:
-                pass
-        except ProcessLookupError:
-            pass
-    await proc.wait()
-
-
-def validate_key(key, key_lease):
-    if key_lease:
-        if key is not None:
-            raise ValueError("key lease excludes stdin key")
-    elif not isinstance(key, str) or not key.strip() or len(key.splitlines()) != 1 or key != key.strip():
-        raise ValueError("expected one key")
-
-
 def early_stop(board, runtime):
     stops = [r for r in runtime if r["kind"] == "stopped"]
     if any(r["reason"] == "takeover" for r in stops):
@@ -640,220 +1155,11 @@ def early_stop(board, runtime):
                   if r["kind"] == "visible" and r["turn"] == 1), None)
     if len(stops) == 1 and start is not None:
         stop = stops[0]
-        if (stop["reason"] in {"feedback_unknown", "model_failed", "done"}
+        # A rejected post can race the timer. Let the board report its own
+        # final count, retaining the runtime failure separately below.
+        if stop["reason"] in {"deadline", "post_failed"} and stop["at"] >= start + 60:
+            return stop
+        if (stop["reason"] in {"feedback_unknown", "model_failed", "invalid_stream", "provider_failed", "transport_failed", "done"}
                 and start <= stop["at"] < start + 60):
             return stop
     return None
-
-
-async def trial(key, app, target, folder, seed, overrides=None, *, key_lease=False, native_tools=False):
-    validate_key(key, key_lease)
-    env = dict(os.environ)
-    env.pop("DEEPSEEK_API_KEY", None)
-    if overrides is not None:
-        env = {k: v for k, v in env.items() if not k.startswith("MIMI_RT_")}
-        env.update(overrides)
-    processes = []
-    board, runtime = [], []
-    tasks = []
-    usage = []
-
-    async def launch(*args, stdin):
-        proc = await asyncio.create_subprocess_exec(
-            *args,
-            stdin=stdin,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
-            env=env,
-        )
-        processes.append(proc)
-        return proc
-
-    async def read(proc, rows, file, until):
-        while line := await proc.stdout.readline():
-            row = clean(json.loads(line), rows is board)
-            if row is None:
-                continue
-            encoded = json.dumps(row, separators=(",", ":"))
-            if key is not None and key in encoded:
-                raise ValueError("unsafe output")
-            file.write(encoded + "\n")
-            file.flush()
-            rows.append(row)
-            if row["kind"] == until:
-                return
-            if rows is board and row["kind"] not in (
-                "overlay",
-                "ready",
-                "visible",
-                "down",
-            ):
-                raise RoundFailure("board " + row["kind"])
-        if until:
-            raise RoundFailure("board early EOF")
-
-    try:
-        with (
-            (folder / "board.jsonl").open("x") as bf,
-            (folder / "runtime.jsonl").open("x") as rf,
-        ):
-            try:
-                target_proc = await launch(
-                    str(target), str(seed), stdin=asyncio.subprocess.DEVNULL
-                )
-                async with asyncio.timeout(20):
-                    await read(target_proc, board, bf, "visible")
-            except TimeoutError:
-                raise RoundFailure("board startup timeout") from None
-            except OSError:
-                raise RoundFailure("board launch failed") from None
-            except (ValueError, KeyError, TypeError):
-                raise RoundFailure("board invalid event") from None
-            ready = next((r for r in board if r["kind"] == "ready"), {})
-            if (
-                ready.get("pid") != target_proc.pid
-                or target_proc.returncode is not None
-                or ready.get("window", 0) <= 0
-                or board[-1]["turn"] != 0
-            ):
-                raise RoundFailure("board binding")
-            mimi = await launch(
-                str(app),
-                "--realtime-native",
-                *(["--native-tools"] if native_tools else []),
-                "--pid",
-                str(target_proc.pid),
-                "--window",
-                str(ready["window"]),
-                "--seconds",
-                "90",
-                "--limit",
-                "240",
-                "--key-lease" if key_lease else "--key-stdin",
-                "--benchmark-grid",
-                stdin=asyncio.subprocess.DEVNULL if key_lease else asyncio.subprocess.PIPE,
-            )
-            observer = asyncio.create_task(observe(mimi, usage))
-            tasks.append(observer)
-            if not key_lease:
-                mimi.stdin.write((key + "\n").encode())
-                await mimi.stdin.drain()
-                mimi.stdin.close()
-            scored = asyncio.create_task(read(target_proc, board, bf, "complete"))
-            logged = asyncio.create_task(read(mimi, runtime, rf, None))
-            tasks.extend([scored, logged])
-            done, _ = await asyncio.wait(
-                [scored, logged], return_when=asyncio.FIRST_COMPLETED
-            )
-            for task in done:
-                task.result()
-            if scored not in done:
-                reason = next(
-                    (r["reason"] for r in runtime if r["kind"] == "stopped"), "unknown"
-                )
-                if early_stop(board, runtime) is None:
-                    raise RoundFailure("runtime ended early " + reason)
-                # Runtime EOF came first. Leave only the independent scorer alive.
-                observer.cancel()
-                await shutdown(mimi)
-                processes.remove(mimi)
-                try:
-                    await scored
-                except RoundFailure as exc:
-                    raise RoundFailure(f"runtime ended early {reason}: {exc}") from None
-            observer.cancel()
-            # End the target's post-score grace period so Mimi sees target exit
-            # before the drain budget starts. Keep reading past stopped to EOF.
-            await shutdown(target_proc)
-            processes.remove(target_proc)
-            if mimi in processes:
-                await asyncio.wait([logged], timeout=5)
-                await shutdown(mimi)
-                processes.remove(mimi)
-            await logged
-            reason = next(
-                (r["reason"] for r in runtime if r["kind"] == "stopped"), "unknown"
-            )
-            stop = early_stop(board, runtime)
-            if stop is None and any(
-                r["kind"] == "stopped" and r["at"] < board[-1]["deadline"]
-                for r in runtime
-            ):
-                raise RoundFailure("premature stop " + reason)
-            result = metrics(board, runtime)
-            result["process"] = process_metrics(usage, board[-1]["deadline"])
-            if stop is not None and stop["at"] < board[-1]["deadline"]:
-                result.update(status="FAIL", error="runtime ended early " + reason,
-                              reason=reason, active_seconds=stop["at"] - (board[-1]["deadline"] - 60))
-                return result
-            if not result["scored_requests"] or not result["l1_ok"]:
-                raise RoundFailure("no native click evidence")
-            if not result["l2_hits"]:
-                result.update(status="FAIL", error="no independent board hit")
-            return result
-    finally:
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-        await asyncio.gather(*(shutdown(proc) for proc in processes))
-
-
-async def run_trials(key: str | None, app: Path, target: Path, out: Path, seeds: list[int], overrides=None, *, key_lease=False, native_tools=False):
-    validate_key(key, key_lease)
-    if not seeds or any(not 0 <= seed < 2**64 for seed in seeds):
-        raise ValueError("expected UInt64 seeds")
-    for binary in (app, target):
-        if (
-            not binary.is_absolute()
-            or not binary.is_file()
-            or not os.access(binary, os.X_OK)
-        ):
-            label = "board" if binary == target else "app"
-            return [
-                {
-                    "seed": seeds[0],
-                    "status": "FAIL",
-                    "error": label + " executable unavailable",
-                }
-            ]
-    results = []
-    for index, seed in enumerate(seeds, 1):
-        folder = out / f"round-{index}"
-        folder.mkdir(parents=True, exist_ok=False)
-        try:
-            async with asyncio.timeout(120):
-                summary = await trial(key, app, target, folder, seed, overrides, key_lease=key_lease,
-                                      native_tools=native_tools)
-            summary.setdefault("status", "PASS")
-        except RoundFailure as exc:
-            summary = {"status": "FAIL", "error": str(exc)}
-        except Exception as exc:  # noqa: BLE001 - Record only the exception type and stop without retry.
-            summary = {"status": "FAIL", "error": type(exc).__name__}
-        if native_tools:
-            summary["native_tools_requested"] = True
-        summary["seed"] = seed
-        (folder / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-        results.append(summary)
-        if summary["status"] == "FAIL":
-            break  # Never restart after possible user takeover.
-    return results
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("app", "target", "out"):
-        parser.add_argument("--" + name, required=True, type=Path)
-    parser.add_argument("--seeds", nargs="+", type=int, required=True)
-    parser.add_argument("--key-lease", action="store_true")
-    parser.add_argument("--native-tools", action="store_true", help="Request product tools on the same board")
-    args = parser.parse_args()
-    key = None if args.key_lease else (
-        getpass.getpass() if sys.stdin.isatty() else sys.stdin.readline().rstrip("\r\n")
-    )
-    results = asyncio.run(run_trials(key, **vars(args)))
-    print(json.dumps(results))
-    return int(any(r["status"] != "PASS" for r in results))
-
-
-if __name__ == "__main__":
-    sys.exit(main())

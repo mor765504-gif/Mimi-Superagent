@@ -11,11 +11,67 @@ func emit(_ event: String, _ fields: [String: Any] = [:]) {
   let raw = try! JSONSerialization.data(withJSONObject: data, options: [.sortedKeys])
   FileHandle.standardOutput.write(raw + Data([10]))
 }
+// Keep geometry in the independent scorer. The agent receives only the window image.
+struct Layout {
+  var seed: UInt64
+  var sizes = [Int]()
+  mutating func sample(_ count: Int) -> Int {
+    seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+    return Int((seed >> 32) % UInt64(count))
+  }
+  mutating func next(warmup: Bool) -> CGRect {
+    if !warmup && sizes.isEmpty { sizes = [4,8,16,32] }
+    let index = warmup ? 0 : sample(sizes.count)
+    let size = warmup ? 32 : sizes.remove(at:index)
+    return CGRect(x:8+sample(625-size), y:8+sample(625-size), width:size, height:size)
+  }
+}
+
 class TargetWindow: NSWindow {
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { true }
 }
 class Board: NSView, SCStreamOutput, SCStreamDelegate {
+  // Pixel-only trials advance on the first click, including a miss.
+  var shapes = [(image:NSImage, mask:Data, witness:CGRect)]()
+  var traceDirectory: URL?
+  var v4: URL?
+  var v4Count = 0
+  func loadTrial() throws {
+    guard let base = v4?.appendingPathComponent(String(turn)) else { return }
+    let mask = try Data(contentsOf:base.appendingPathExtension("bits"))
+    guard mask.count == 204804, let image = NSImage(contentsOf:base.appendingPathExtension("png")) else {
+      throw CocoaError(.fileReadCorruptFile)
+    }
+    let i = Int(mask.withUnsafeBytes { $0.loadUnaligned(as:UInt32.self) }.littleEndian)
+    guard i<1280*1280 else { throw CocoaError(.fileReadCorruptFile) }
+    image.size = bounds.size
+    image.cacheMode = .never
+    tile=CGRect(x:CGFloat(i%1280)/2,y:CGFloat(i/1280)/2,width:0.5,height:0.5)
+    shapes=[(image,mask,tile)]
+  }
+  var currentShape: Int { v4 == nil ? turn-1 : 0 }
+  let writer = DispatchQueue(label:"mimi.trace.frames")
+  // Fixture masks have a uniform background in the outer margin.
+  func foreground(_ data: Data, _ offset: Int) -> Bool {
+    data[offset] != data[0] || data[offset+1] != data[1] || data[offset+2] != data[2]
+  }
+  func loadShapes(_ directory: URL, count:Int = 42) throws {
+    for id in 1...count {
+      let base = directory.appendingPathComponent(String(id))
+      let mask = try Data(contentsOf:base.appendingPathExtension("bgra"))
+      guard mask.count == 640*640*4, let image = NSImage(contentsOf:base.appendingPathExtension("png")),
+            let index = stride(from:0,to:mask.count,by:4).first(where:{ foreground(mask,$0) })
+      else { throw CocoaError(.fileReadCorruptFile) }
+      // Pick an interior foreground pixel for the independent SCStream clock.
+      let point = stride(from:index,to:mask.count,by:4).first { i in
+        i >= 2564 && i+2564 < mask.count &&
+        [-2564,-2556,0,2556,2564].allSatisfy { foreground(mask,i+$0) }
+      } ?? index
+      shapes.append((image,mask,CGRect(x:(point/4)%640,y:point/2560,width:1,height:1)))
+    }
+    turn = 0
+  }
   var overlay: WKWebView?
   var stream: SCStream?
   var requested: Double = 0
@@ -25,7 +81,7 @@ class Board: NSView, SCStreamOutput, SCStreamDelegate {
   func stream(
     _ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType
   ) {
-    guard !finished, turn >= 0, shown == 0, type == .screen, let image = sample.imageBuffer,
+    guard !finished, turn >= 0, v4 == nil || !shapes.isEmpty, shown == 0, type == .screen, let image = sample.imageBuffer,
       let meta =
         (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
         as? [[SCStreamFrameInfo: Any]])?.first,
@@ -34,23 +90,86 @@ class Board: NSView, SCStreamOutput, SCStreamDelegate {
     var info = mach_timebase_info_data_t()
     mach_timebase_info(&info)
     let stamp = Double(raw) * Double(info.numer) / Double(info.denom) / 1e9
-    guard stamp >= requested - 0.005 && abs(CACurrentMediaTime() - stamp) < 1 else { return }
+    guard stamp >= requested && abs(CACurrentMediaTime() - stamp) < 1 else { return }
     CVPixelBufferLockBaseAddress(image, .readOnly)
     defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
-    let x = (2 * (square % 16) + 1) * CVPixelBufferGetWidth(image) / 32
-    let y = (2 * (square / 16) + 1) * CVPixelBufferGetHeight(image) / 32
+    let x = Int(tile.midX * CGFloat(CVPixelBufferGetWidth(image)) / bounds.width)
+    let y = Int(tile.midY * CGFloat(CVPixelBufferGetHeight(image)) / bounds.height)
     let pix = CVPixelBufferGetBaseAddress(image)!.assumingMemoryBound(to: UInt8.self)
     let i = y * CVPixelBufferGetBytesPerRow(image) + x * 4
-    guard pix[i] > 205 && pix[i + 1] > 110 && pix[i + 2] < 155 else { return }
+    // Compare the witness against background samples outside the grid lines.
+    let row = CVPixelBufferGetBytesPerRow(image)
+    let w = CVPixelBufferGetWidth(image), h = CVPixelBufferGetHeight(image)
+    let dx = max(1,w/160), dy = max(1,h/160)
+    guard w > dx, h > dy else { return }
+    let corners = [(dx,dy),(w-dx,dy),(dx,h-dy),(w-dx,h-dy)]
+    let matches = corners.filter { u,v in
+      let ref = v*row + u*4
+      return (0..<3).allSatisfy { pix[ref+$0] == pix[i+$0] }
+    }
+    guard matches.count < 2 else { return }
     shown = stamp
-    if turn == 1 {
+    if turn == 1 && shapes.isEmpty {
       deadline = stamp + 60
       DispatchQueue.main.asyncAfter(deadline: .now() + max(0, self.deadline - CACurrentMediaTime()))
       { self.finish("complete") }
     }
-    emit("visible", ["turn": turn, "shown": stamp, "requested": requested])
+    var visible: [String:Any] = ["turn":turn, "shown":stamp, "requested":requested]
+    if freeform, let window, let display = window.screen {
+      let f = display.frame
+      visible["center_x"] = tile.midX
+      visible["center_y"] = tile.midY
+      visible["size_pt"] = tile.width
+      visible["origin_x"] = window.frame.minX - f.minX
+      visible["origin_y"] = f.maxY - window.frame.maxY
+      visible["screen_w"] = f.width
+      visible["screen_h"] = f.height
+      visible["scale"] = display.backingScaleFactor
+      visible["moving"] = moving ? 1 : 0
+    }
+    if let dest = traceDirectory, let window, let display = window.screen,
+       let id = display.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32,
+       let mode = CGDisplayCopyDisplayMode(id) {
+      let frame = window.frame
+      visible["origin_x"] = frame.minX - display.frame.minX
+      visible["origin_y"] = display.frame.maxY - frame.maxY
+      visible["screen_w"] = mode.width
+      visible["screen_h"] = mode.height
+      visible["pixel_w"] = mode.pixelWidth
+      visible["pixel_h"] = mode.pixelHeight
+      visible["scale"] = display.backingScaleFactor
+      visible["mode"] = mode.ioDisplayModeID
+      visible["window_w"] = frame.width
+      visible["window_h"] = frame.height
+      let w = CVPixelBufferGetWidth(image), h = CVPixelBufferGetHeight(image)
+      let stride = CVPixelBufferGetBytesPerRow(image)
+      let bytes = Data(bytes:pix,count:stride*h)
+      let path = dest.appendingPathComponent("frame-\(turn).png")
+      writer.async {
+        let rep = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:w,pixelsHigh:h,bitsPerSample:8,
+          samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,
+          bitmapFormat:[.alphaNonpremultiplied],bytesPerRow:stride,bitsPerPixel:32)!
+        bytes.copyBytes(to:rep.bitmapData!,count:bytes.count)
+        let rgba=rep.bitmapData!
+        for y in 0..<h {
+          for x in 0..<w {
+            let i=y*stride+x*4
+            let blue=rgba[i]
+            rgba[i]=rgba[i+2]
+            rgba[i+2]=blue
+          }
+        }
+        try? rep.representation(using:.png,properties:[:])?.write(to:path,options:.atomic)
+      }
+    }
+    emit("visible", visible)
   }
 
+  var freeform = false
+  var moving = false
+  var layout = Layout(seed:0)
+  var motion = Layout(seed:0)
+  var tile = CGRect.zero
   var seed: UInt64 = 1
   var side = 640
   var square = -1
@@ -65,6 +184,19 @@ class Board: NSView, SCStreamOutput, SCStreamDelegate {
   override var acceptsFirstResponder: Bool { true }
   override func keyDown(with event: NSEvent) {
     if event.keyCode == 53 { finish("aborted") }
+  }
+  override func mouseMoved(with event:NSEvent) {
+    traceEvent(event,kind:"move")
+  }
+  override func mouseUp(with event:NSEvent) {
+    traceEvent(event,kind:"up")
+  }
+  func traceEvent(_ event:NSEvent,kind:String) {
+    guard traceDirectory != nil, !finished, turn>0 else { return }
+    let p = convert(event.locationInWindow,from:nil)
+    guard bounds.contains(p) else { return }
+    emit(kind,["case":turn,"input":event.timestamp,"x":p.x,"y":p.y,
+               "source":event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) ?? -1])
   }
   func setup() {
     side = Int(bounds.width * window!.backingScaleFactor)
@@ -84,8 +216,8 @@ class Board: NSView, SCStreamOutput, SCStreamDelegate {
           return
         }
         let config = SCStreamConfiguration()
-        config.width = 640
-        config.height = 640
+        config.width = v4 == nil ? 640 : 1280
+        config.height = config.width
         config.minimumFrameInterval = CMTime(value: 1, timescale: 120)
         config.pixelFormat = kCVPixelFormatType_32BGRA
         config.showsCursor = false
@@ -103,6 +235,7 @@ class Board: NSView, SCStreamOutput, SCStreamDelegate {
   func finish(_ why: String) {
     if finished { return }
     finished = true
+    if traceDirectory != nil { writer.sync {} }
     emit(why, ["hits": hits, "misses": misses, "turn": turn, "deadline": deadline])
     if why == "complete" {
       drawTile(-1)
@@ -115,11 +248,32 @@ class Board: NSView, SCStreamOutput, SCStreamDelegate {
     if finished { return }
     turn += 1
     shown = 0
-    let prev = square
-    repeat {
-      seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-      square = Int(seed >> 56)
-    } while prev == square
+    if v4 != nil {
+      guard turn <= v4Count else { finish("complete"); return }
+      do { try loadTrial() } catch { finish("bad_fixture"); return }
+      drawTile(turn)
+      return
+    }
+    if !shapes.isEmpty {
+      guard turn <= shapes.count else { finish("complete"); return }
+      tile = shapes[turn-1].witness
+      drawTile(turn)
+      return
+    }
+    if freeform {
+      tile = layout.next(warmup:turn == 0)
+      if moving, let window, let area = window.screen?.visibleFrame {
+        guard area.width >= bounds.width, area.height >= bounds.height else { finish("missing_window"); return }
+        let x = area.minX + CGFloat(motion.sample(Int(area.width - bounds.width)+1))
+        let y = area.minY + CGFloat(motion.sample(Int(area.height - bounds.height)+1))
+        window.setFrameOrigin(NSPoint(x:x,y:y))
+      }
+      drawTile(turn)
+      return
+    }
+    seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+    square = Int(seed >> 56)
+    tile = CGRect(x:(square % 16)*40, y:(square / 16)*40, width:40, height:40)
     drawTile(square)
   }
   func drawTile(_ cell: Int) {
@@ -134,14 +288,22 @@ class Board: NSView, SCStreamOutput, SCStreamDelegate {
   override func draw(_ dirtyRect: NSRect) {
     NSColor(srgbRed: 0.10, green: 0.12, blue: 0.17, alpha: 1).setFill()
     bounds.fill()
-    NSColor(srgbRed: 0.43, green: 0.51, blue: 0.61, alpha: 1).setFill()
-    for i in 0..<16 {
-      NSRect(x: i * 40, y: 0, width: 1, height: 640).fill()
-      NSRect(x: 0, y: i * 40, width: 640, height: 1).fill()
+    if v4 != nil || !shapes.isEmpty {
+      if !finished && (turn > 0) && !shapes.isEmpty {
+        shapes[currentShape].image.draw(in:bounds,from:.zero,operation:.copy,fraction:1,respectFlipped:true,hints:nil)
+      }
+      return
     }
-    if !finished && square >= 0 {
+    NSColor(srgbRed: 0.43, green: 0.51, blue: 0.61, alpha: 1).setFill()
+    if !freeform {
+      for i in 0..<16 {
+        NSRect(x: i * 40, y: 0, width: 1, height: 640).fill()
+        NSRect(x: 0, y: i * 40, width: 640, height: 1).fill()
+      }
+    }
+    if !finished && turn >= 0 {
       NSColor(srgbRed: 0.32, green: 0.62, blue: 0.98, alpha: 1).setFill()
-      NSRect(x: (square % 16) * 40, y: (square / 16) * 40, width: 40, height: 40).fill()
+      tile.fill()
     }
   }
   override func mouseDown(with event: NSEvent) {
@@ -152,10 +314,29 @@ class Board: NSView, SCStreamOutput, SCStreamDelegate {
       return
     }
     let p = convert(event.locationInWindow, from: nil)
+    if !shapes.isEmpty {
+      guard shown > 0, event.timestamp >= shown, bounds.contains(p) else {
+        emit("unscored_input",["turn":turn])
+        return
+      }
+      let blue: Bool
+      if v4 != nil {
+        let i = Int(p.y*2)*1280 + Int(p.x*2)
+        blue = (shapes[0].mask[4+i/8] & (128 >> (i%8))) != 0
+      } else {
+        blue = foreground(shapes[turn-1].mask,(Int(p.y)*640+Int(p.x))*4)
+      }
+      if blue { hits += 1 } else { misses += 1 }
+      if traceDirectory != nil { traceEvent(event,kind:"input_source") }
+      emit("down",["case":turn, "x":p.x, "y":p.y, "correct":blue,
+                   "shown":shown, "down":now, "input":event.timestamp])
+      next()
+      return
+    }
     let unit = bounds.width / 16
     let col = Int(p.x / unit)
     let row = Int(p.y / unit)
-    let correct = shown > 0 && bounds.contains(p) && row * 16 + col == square
+    let correct = shown > 0 && bounds.contains(p) && (freeform ? tile.contains(p) : row * 16 + col == square)
     emit(
       "down",
       [
@@ -178,6 +359,21 @@ class Board: NSView, SCStreamOutput, SCStreamDelegate {
     next()
   }
 }
+if CommandLine.arguments.contains("--check-layout") {
+  var layout = Layout(seed:123)
+  _ = layout.next(warmup:true)
+  for _ in 0..<100 {
+    var sizes = Set<Int>()
+    for _ in 0..<4 {
+      let box = layout.next(warmup:false)
+      precondition(CGRect(x:0,y:0,width:640,height:640).contains(box))
+      sizes.insert(Int(box.width))
+    }
+    precondition(sizes == [4,8,16,32])
+  }
+  print("400 targets OK")
+  exit(0)
+}
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)
 let screen = NSScreen.main!
@@ -197,6 +393,32 @@ window.hasShadow = false
 window.title = "Mimi Visual Reaction"
 let board = Board(frame: NSRect(origin: .zero, size: rect.size))
 board.seed = UInt64(CommandLine.arguments[1])!
+let mode = CommandLine.arguments.dropFirst(2).first
+if mode == "--trace-shapes" || mode == "--v4" {
+  guard CommandLine.arguments.count == 6,
+        let n=Int(CommandLine.arguments[4]), n>0 else { exit(2) }
+  let dest=URL(fileURLWithPath:CommandLine.arguments[5])
+  try FileManager.default.createDirectory(at:dest,withIntermediateDirectories:false)
+  board.traceDirectory=dest
+  window.acceptsMouseMovedEvents=true
+  let directory=URL(fileURLWithPath:CommandLine.arguments[3])
+  if mode == "--v4" {
+    board.v4=directory
+    board.v4Count=n
+    board.turn=(Int(CommandLine.arguments[1]) ?? 1)-1
+    guard board.turn>=0 && board.turn<n else { exit(2) }
+  } else {
+    try board.loadShapes(directory,count:n)
+  }
+}
+if mode == "--shapes" {
+  guard CommandLine.arguments.count == 4 else { exit(2) }
+  try board.loadShapes(URL(fileURLWithPath:CommandLine.arguments[3]))
+}
+board.moving = mode == "--moving"
+board.freeform = board.moving || mode == "--fixed"
+board.layout = Layout(seed:board.seed)
+board.motion = Layout(seed:board.seed ^ 0xBD91F723)
 window.contentView = board
 window.makeKeyAndOrderFront(nil)
 window.makeFirstResponder(board)
@@ -204,7 +426,7 @@ let glass = NSPanel(
   contentRect: NSRect(x: rect.maxX + 48, y: rect.minY, width: 640, height: 640),
   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
 )
-if CommandLine.arguments.count > 2 && screen.frame.maxX >= rect.maxX + 688 {
+if board.v4 == nil && board.shapes.isEmpty && !board.freeform && CommandLine.arguments.count > 2 && screen.frame.maxX >= rect.maxX + 688 {
   let repo = URL(fileURLWithPath: CommandLine.arguments[2])
   let source = try String(
     contentsOf: repo.appendingPathComponent("frontend/web/shared/optical/sweep05-v45.js"),
@@ -238,5 +460,4 @@ if CommandLine.arguments.count > 2 && screen.frame.maxX >= rect.maxX + 688 {
 }
 app.activate(ignoringOtherApps: true)
 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { board.setup() }
-DispatchQueue.main.asyncAfter(deadline: .now() + 165) { board.finish("expired") }
 app.run()

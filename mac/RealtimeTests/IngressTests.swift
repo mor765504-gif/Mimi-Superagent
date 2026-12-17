@@ -31,6 +31,29 @@ struct IngressTests {
       return .fixture(seq: seq, shown: Double(seq), width: w, height: h,
         binding: binding, stride: w*4, pixels: data)
     }
+    func gray(_ seq: Int, _ value: UInt8) -> RTFrame {
+      var data = Data(repeating: value, count: 64)
+      for i in 0..<16 { data[i*4+3] = 255 }
+      return .fixture(seq: seq, shown: Double(seq), width: 4, height: 4,
+        binding: id, stride: 16, pixels: data)
+    }
+    for exact in [false, true] {
+      let encoder = exact ? RTIngress(environment: [:], exactFullFrameReuse: true)
+                          : RTIngress(environment: [:])
+      _ = try await encoder.prepare(gray(1, 100))
+      _ = try await encoder.prepare(gray(2, 102))
+      let third = try await encoder.prepare(gray(3, 104))
+      let fourth = try await encoder.prepare(gray(4, 104))
+      precondition(fourth.timings["unchanged_reuse"] == 1)
+      let png = CGImageSourceCreateWithData(third.images[0].data as CFData, nil)!
+      let decoded = CGImageSourceCreateImageAtIndex(png, 0, nil)!
+      precondition(decoded.width == 4 && decoded.height == 4)
+      let context = CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8,
+        bytesPerRow: 16, space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      context.draw(decoded, in: CGRect(x: 0, y: 0, width: 4, height: 4))
+      precondition(context.data!.load(as: UInt8.self) == (exact ? 104 : 100))
+    }
     let a = gui(1,false), b = gui(2,true), c = gui(3,true)
     func squareUI() -> RTFrame {
       let side = 1280

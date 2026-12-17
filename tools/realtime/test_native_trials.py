@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
-from .native_trials import clean, metrics, observe, process_metrics, run_trials
+from .native_trials import clean, read_audit, repeated_demand_requests, concurrency_evidence, metrics, observe, process_metrics
 
 BOARD = [
     {"kind": "ready", "at": 0, "pid": 33, "window": 44},
@@ -32,6 +32,223 @@ ROWS = [
 
 
 class Trials(unittest.IsolatedAsyncioTestCase):
+    def test_stop_race_waits_for_board_only_after_cutoff(self):
+        from .native_trials import early_stop, RoundFailure
+        stopped = dict(kind="stopped", reason="post_failed", at=63.006)
+        self.assertEqual(early_stop(BOARD[:-1], [stopped]), stopped)
+        self.assertIsNone(early_stop(BOARD[:-1], [dict(stopped, at=62.99)]))
+        with self.assertRaises(RoundFailure):
+            early_stop(BOARD[:-1], [dict(stopped, reason="takeover")])
+
+    def test_warmup_boundary(self):
+        rows = ROWS + [dict(kind="request_started", seq=7, at=2.99),
+                       dict(kind="network", seq=7, at=4, request=3.2, prompt_tokens=32,
+                            prompt_cache_hit_tokens=24)]
+        result = metrics(BOARD, rows)
+        self.assertEqual(result["scored_requests"], 2)
+        self.assertEqual(result["cache_hit_rate"], 0.75)
+
+    def test_reject_serial_or_unsafe_trace(self):
+        normal = [
+            dict(kind="post", request_id=1, action_id=1, at=1, ordinal=0),
+            dict(kind="frame", seq=8, shown=2, at=2),
+            dict(kind="request_started", seq=8, request_id=2, predecessor=1, at=2.1),
+            dict(kind="enqueued", request_id=1, ordinal=1, at=2.2),
+            dict(kind="network", request_id=2, request=2.3, upload_end=2.7, at=3),
+            dict(kind="receipt", request_id=1, action_id=1, ok=True, down=1.5, at=4),
+            dict(kind="network", request_id=1, completed_at=4.9, parsed=5, request=0.5, at=6),
+            dict(kind="reconciled", request_id=1, at=5.2),
+            dict(kind="promoted", request_id=2, predecessor=1, at=5.3),
+            dict(kind="post", request_id=2, action_id=2, at=5.4),
+        ]
+        def check(*rows):
+            return concurrency_evidence(list(map(clean, rows)))
+        stats = check(*normal)
+        self.assertEqual(stats["admitted_during_l1"], 1)
+        self.assertEqual(stats["successor_sends_before_both"], 1)
+        self.assertEqual(stats["overlap"], "OBSERVED")
+        serial = normal.copy()
+        serial[4] = dict(serial[4], request=5.3, upload_end=5.8, at=7)
+        self.assertEqual(check(*serial)["overlap"], "NOT_OBSERVED")
+        self.assertEqual(check(*normal[:4], *normal[5:])["overlap"], "UNVERIFIED")
+        queued = normal.copy()
+        queued[4] = dict(queued[4], upload_end=6, at=7)
+        self.assertEqual(check(*queued)["overlap"], "NOT_OBSERVED")
+        self.assertEqual(check(*queued)["successor_dispatches_before_both"], 1)
+        del queued[4]["upload_end"]
+        self.assertEqual(check(*queued)["overlap"], "UNVERIFIED")
+        late = normal.copy()
+        late[6] = dict(normal[6], completed_at=2.2)
+        evidence = check(*late)
+        self.assertEqual(evidence["successor_dispatches_before_both"], 0)
+        self.assertEqual(evidence["successor_sends_before_completion"], 0)
+        self.assertEqual(evidence["successor_sends_before_both"], 0)
+        self.assertEqual(evidence["successor_sends_before_l1"], 1)
+        del late[6]["completed_at"]
+        late[4] = dict(late[4], upload_end=4.8, at=5)
+        self.assertEqual(check(*late)["overlap"], "UNVERIFIED")
+        early = normal[:-1] + [dict(normal[-1], at=3)]
+        self.assertIn("premature_successor_input", check(*early)["violations"])
+        double = normal + [dict(normal[2], request_id=3, at=2.2)]
+        self.assertIn("duplicate_successor", check(*double)["violations"])
+
+    def test_early_click_needs_explicit_seal_and_receipts(self):
+        flags = dict(independent=True, scope_verified=True, op="click", ordinal=0, y=16)
+        rows = [
+            dict(kind="post", request_id=1, action_id=1, at=1, sealed=True, x=5, **flags),
+            dict(kind="frame", seq=2, shown=2, at=2),
+            dict(kind="request_started", seq=2, request_id=2, predecessor=1, at=2.1),
+            dict(kind="receipt", request_id=1, action_id=1, at=3, ok=True, down=1.1),
+            dict(kind="early_grant", request_id=2, predecessor=1, at=4),
+            dict(kind="post", request_id=2, action_id=2, at=4.1, early=True, x=80, **flags),
+            dict(kind="receipt", request_id=2, action_id=2, at=4.5, ok=True, down=4.3),
+            dict(kind="network", request_id=1, at=6, completed_at=4.9, parsed=5),
+            dict(kind="reconciled",request_id=1,at=6.1),
+        ]
+        evidence = concurrency_evidence(list(map(clean, rows)))
+        self.assertEqual(evidence["violations"], [])
+        self.assertEqual(evidence["independent_inputs_before_parent_completion"], 1)
+        second = dict(rows[5], action_id=3, ordinal=1, x=120, at=4.2)
+        receipt = dict(rows[6], action_id=3, down=4.4, at=4.45)
+        def pair(other):
+            return concurrency_evidence(list(map(clean, rows[:6] + [other, receipt] + rows[6:])))
+        self.assertEqual(pair(second)["independent_inputs_before_parent_completion"], 2)
+        self.assertEqual(pair(second)["violations"], [])
+        for change in (dict(x=90), dict(x=9), dict(ordinal=2), dict(independent=False), dict(scope_verified=False)):
+            self.assertIn("unsafe_early_input", pair(dict(second, **change))["violations"])
+        post_parse = rows.copy()
+        post_parse[7] = dict(rows[7],completed_at=4.2)
+        self.assertEqual(concurrency_evidence(post_parse)["independent_inputs_before_parent_completion"], 0)
+        self.assertIn("unreconciled_early_parent", concurrency_evidence(rows[:-1])["violations"])
+        for index, delta in [(0, dict(sealed=False)), (3, dict(at=4.2)), (5, dict(x=36)),
+                             (5, dict(scope_verified=False)), (5, dict(ordinal=1)), (5, dict(op="pressKey"))]:
+            altered = rows.copy()
+            altered[index] = dict(altered[index], **delta)
+            self.assertIn("unsafe_early_input", concurrency_evidence(list(map(clean, altered)))["violations"])
+
+    def test_precompletion_and_warmup_feedback(self):
+        rows = [
+            dict(kind="post", request_id=1, action_id=1, seq=1, at=2.9),
+            dict(kind="feedback", request_id=1, action_id=1, seq=1, at=3.01, visual_feedback_observed=True),
+            dict(ROWS[1], request_id=2, parsed=3.9, first_action_ready=3.5),
+            dict(ROWS[2], request_id=2, action_id=2),
+            dict(ROWS[-1], request_id=2, action_id=2),
+        ]
+        stats = metrics(BOARD, list(map(clean, rows)))
+        self.assertEqual(stats["l3_observed"], 0)
+        self.assertEqual(stats["posts_before_parsed"], 1)
+        self.assertEqual(stats["downs_before_parsed"], 1)
+        self.assertAlmostEqual(stats["segments_ms"]["first_action_ready_to_post"]["median"], 200)
+
+    def test_f13_export(self):
+        path = os.environ.get("MIMI_F13_AUDIT_PATH")
+        if not path:
+            self.skipTest("set MIMI_F13_AUDIT_PATH to the ControlsTests export")
+        envelope = json.loads(Path(path).read_bytes())
+        self.assertEqual(read_audit(envelope), envelope)
+        self.assertEqual(envelope["version"], 2)
+        request, plan, step, post, receipt, feedback, stop, drain, invalid = envelope["events"]
+        self.assertEqual(request["demand_id"], 2)
+        self.assertEqual(request["request_id"], step["request_id"])
+        self.assertNotIn("trigger", plan)
+        self.assertEqual(step["trigger"], "replacement")
+        self.assertEqual(step["intent_id"], post["intent_id"])
+        self.assertEqual(post["action_id"], receipt["action_id"])
+        self.assertEqual(receipt["delivery"], "delivered")
+        self.assertEqual(feedback["level"], "L3")
+        self.assertEqual(stop["kind"], "stopped")
+        self.assertEqual(drain["missing_reports"], 1)
+        self.assertEqual(invalid, {"kind": "review_queued"})
+
+    def test_linked_slq_receipts(self):
+        from .native_trials import recurring_slq_evidence
+        path = os.environ.get("MIMI_AUDIT_FIXTURE")
+        if not path:
+            self.skipTest("set MIMI_AUDIT_FIXTURE to the PipelineTests export")
+
+        def read(suffix):
+            return read_audit(json.loads(Path(path + suffix).read_bytes()))["events"]
+
+        from .native_trials import request_timeline
+        trace = read("")
+        self.assertEqual(recurring_slq_evidence(trace)[0]["instances"], 1)
+        observation, = request_timeline(trace)
+        self.assertIn(2, observation["encoded_while_inflight"])
+        self.assertTrue(observation["first_down_before_completed"])
+        self.assertTrue(observation["first_down_before_eof"])
+        # The same fixture cannot prove overlap after cache reuse, late
+        # encoding, wrong revision, missing L1 or merely queueing a command.
+        for change in [dict(unchanged_reuse=True), dict(base64_end=1e20),
+                       dict(geometry_epoch=99), dict(intent_version=99)]:
+            altered = [dict(r, **change) if r["kind"] == "vision_ready" else r for r in trace]
+            self.assertEqual(request_timeline(altered)[0]["encoded_while_inflight"], [])
+        for change in [dict(ok=False), dict(down=0), dict(delivery="partial"), dict(method="explicit")]:
+            altered = [dict(r, **change) if r["kind"] == "receipt" else r for r in trace]
+            self.assertIsNone(request_timeline(altered)[0]["first_down_before_eof"])
+        pending = [r for r in trace if r["kind"] != "receipt"]
+        self.assertIsNone(request_timeline(pending)[0]["first_down_before_completed"])
+        after = [dict(r, down=1e10, at=1e10+1) if r["kind"] == "receipt" else r for r in trace]
+        self.assertIs(request_timeline(after)[0]["first_down_before_eof"], False)
+        self.assertEqual(recurring_slq_evidence(read(".stale")), [])
+        rows = read(".instances")
+        linked, = recurring_slq_evidence(rows)
+        self.assertEqual(linked["instances"], 2)
+        self.assertEqual(linked["action_ids"], [1, 2])
+        for kind in ("semantic_registered", "step_registered", "step_bound", "spatial_ready",
+                     "authorized", "validated", "post", "receipt", "reconciled", "network", "request_started"):
+            self.assertEqual(recurring_slq_evidence([r for r in rows if r["kind"] != kind]), [], kind)
+        for kind, bad in [
+            ("network", dict(tool_target_plan=0, tool_click=1)), ("step_registered", dict(trigger="once")),
+            ("post", dict(method="explicit")), ("post", dict(local=False)),
+            ("receipt", dict(ok=False)), ("receipt", dict(down=0)), ("receipt", dict(delivery="partial")),
+            ("receipt", dict(intent_version=4)), ("receipt", dict(solve_id=99)),
+            ("validated", dict(intent_id=99)), ("post", dict(instance_id=99)),
+        ]:
+            altered = [{**r, **bad} if r["kind"] == kind else r for r in rows]
+            self.assertEqual(recurring_slq_evidence(altered), [], (kind, bad))
+        doubled = rows + [r for r in rows if r["kind"] == "receipt"]
+        self.assertEqual(recurring_slq_evidence(doubled), [])
+
+    def test_keyboard_and_click_tags(self):
+        event = dict(kind="receipt", at=2, occluder="external", occlusion_area="partial",
+                     occlusion_layer="other", editor_overlap="outside", occlusion_alpha="opaque",
+                     delivery="not_sent")
+        self.assertEqual(clean(event), event)
+        self.assertEqual(clean(dict(kind="post", at=3, click_basis="needs_judgment", delivery="queued")),
+                         dict(kind="post", at=3, click_basis="needs_judgment", delivery="queued"))
+        for tag in ("click_basis", "occluder", "occlusion_area", "occlusion_layer", "editor_overlap", "occlusion_alpha"):
+            self.assertNotIn(tag, clean({**event, tag:"private"}))
+
+    def test_f13_reader(self):
+        start = dict(kind="request_started", request_id=2, demand_id=3, at=4, role="review",
+                     cause="no_safe_point", requested_effort="high")
+        self.assertEqual(clean(start), start)
+        for version in (1, 2):
+            unsafe = dict(kind="post", action_id=True, step=-1, solve_id=2.3, task_id="private",
+                          target_id="private", title="private", x=1, y=2, level="L9", local=1,
+                          method="private", trigger="private", reason="private", delivery="private",
+                          cause="private", role="private", at=float("inf"), count=float("nan"))
+            env = dict(version=version, starts=1, events=[start, unsafe, {"kind":"frame"}])
+            self.assertEqual(clean(env), dict(version=version, starts=1, events=[start, {"kind":"post"}]))
+            for bad in (dict(starts=True), dict(version=True), dict(version=3), dict(starts=2)):
+                with self.assertRaises(ValueError):
+                    read_audit({**env, **bad})
+        network = dict(kind="network", request_id=2, at=5, stream_unknown_event=1,
+                       item_rejected=1, requested_high=1, stream_trailer_failure=1, output_mismatch=1)
+        self.assertEqual(clean(network), network)
+        self.assertNotIn("total_tokens", clean(network))
+        self.assertIsNone(repeated_demand_requests([network]))
+        self.assertEqual(repeated_demand_requests([start, dict(start, request_id=4)]), 1)
+
+    def test_repeat_cost(self):
+        rows = [{"kind":"request_started", "request_id":i, "seq":7, "intent_version":1, "at":3+i}
+                for i in [1, 2]]
+        self.assertIsNone(metrics(BOARD, rows)["repeated_frame_reasoning_tokens"])
+        self.assertEqual(metrics(BOARD, [dict(r, demand_id=5) for r in rows])["repeated_demand_requests"], 1)
+        rows.append({"kind":"network", "request_id":2, "at":6, "reasoning_tokens":13})
+        self.assertEqual(metrics(BOARD, rows)["repeated_frame_reasoning_tokens"], 13)
+        self.assertAlmostEqual(metrics(BOARD, ROWS)["segments_ms"]["action_to_next_action"]["median"], 1900)
+
     def test_lifecycle(self):
         extra = [
             {
@@ -145,7 +362,7 @@ class Trials(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["unique_requests"], 2)
         self.assertEqual(result["accuracy"], 0.5)
         self.assertEqual(result["accuracy_including_unfinished"], 1 / 3)
-        self.assertEqual(result["receipt_overlap"], 1)
+        self.assertEqual(result["receipt_dispatch_overlap"], 1)
         self.assertAlmostEqual(result["segments_ms"]["post_to_down"]["mean"], 100)
         self.assertEqual(metrics(BOARD, ROWS[:-1])["missing_receipts"], 1)
         with self.assertRaises(ValueError):
@@ -211,125 +428,6 @@ class Trials(unittest.IsolatedAsyncioTestCase):
             "redacted",
         )
 
-    async def test_board_failure(self):
-        stream = asyncio.StreamReader()
-        stream.feed_data(b'{"kind":"capture_error","at":1,"body":"private"}\n')
-        proc = Mock(stdout=stream, returncode=1, wait=AsyncMock())
-        exe = Path(sys.executable)
-        with (
-            tempfile.TemporaryDirectory() as tmp,
-            patch("asyncio.create_subprocess_exec", return_value=proc),
-        ):
-            result = await run_trials("placeholder", exe, exe, Path(tmp), [1])
-            self.assertEqual(result[0]["error"], "board capture_error")
-
-    async def simulate(self, failure, lease=False, native_tools=False, stop=None, complete=True, board_first=False):
-        key = "test-only-placeholder"
-
-        def process(rows):
-            proc = Mock(
-                pid=33,
-                returncode=None,
-                stdout=asyncio.StreamReader(),
-                wait=AsyncMock(),
-                stdin=Mock(drain=AsyncMock()),
-            )
-            for row in rows:
-                proc.stdout.feed_data(json.dumps(row).encode() + b"\n")
-            proc.terminate.side_effect = proc.stdout.feed_eof
-            return proc
-
-        board = process(BOARD if not stop or board_first else BOARD[:-1])
-        mimi = process([dict(row, extra=key) for row in ROWS])
-        mimi.pid = 72
-
-        def close_target():
-            board.stdout.feed_eof()
-            if not failure:
-                mimi.terminate.assert_not_called()
-                for row in [
-                    dict(kind="stopped", at=63, reason="target_exited"),
-                    dict(kind="network", seq=7, at=64, total_tokens=12),
-                ]:
-                    mimi.stdout.feed_data(json.dumps(row).encode() + b"\n")
-                mimi.stdout.feed_eof()
-
-        board.terminate.side_effect = close_target
-        if stop:
-            mimi.stdout.feed_data(json.dumps(dict(kind="stopped", reason=stop, at=7)).encode() + b"\n")
-            mimi.stdout.feed_eof()
-
-            def finish_board():
-                if not board_first and not board.stdout.at_eof():
-                    if complete:
-                        board.stdout.feed_data(json.dumps(BOARD[-1]).encode() + b"\n")
-                    board.stdout.feed_eof()
-
-            mimi.terminate.side_effect = finish_board
-        elif failure:
-            mimi.stdout.feed_data(b"invalid\n")
-        exe = Path(sys.executable)
-        with (
-            tempfile.TemporaryDirectory() as tmp,
-            patch.dict(os.environ, DEEPSEEK_API_KEY=key),
-            patch(
-                "asyncio.create_subprocess_exec", side_effect=[board, mimi]
-            ) as launch,
-        ):
-            with patch(observe.__module__ + ".task_reader", return_value=None):
-                results = await run_trials(
-                    None if lease else key, exe, exe, Path(tmp), [1, 2] if failure else [1],
-                    key_lease=lease, native_tools=native_tools
-                )
-            self.assertEqual(results[0]["status"], "FAIL" if failure else "PASS")
-            if not failure:
-                self.assertEqual(results[0]["connection"]["total_tokens"]["total"], 12)
-            self.assertEqual(launch.call_count, 2)
-            self.assertEqual(launch.call_args_list[0].args, (str(exe), "1"))
-            for call in launch.call_args_list:
-                self.assertNotIn("DEEPSEEK_API_KEY", call.kwargs["env"])
-                self.assertNotIn(key, call.args)
-            self.assertEqual("--native-tools" in launch.call_args.args, native_tools)
-            if lease:
-                self.assertIn("--key-lease", launch.call_args.args)
-                self.assertNotIn("--key-stdin", launch.call_args.args)
-                self.assertEqual(launch.call_args.kwargs["stdin"], asyncio.subprocess.DEVNULL)
-                mimi.stdin.write.assert_not_called()
-            else:
-                mimi.stdin.write.assert_called_once_with((key + "\n").encode())
-            for proc in (board, mimi):
-                proc.terminate.assert_called_once()
-            for path in Path(tmp).glob("round-1/*"):
-                self.assertNotIn(key, path.read_text())
-
-            return results[0]
-
-    async def test_passive_completion(self):
-        for reason in ("feedback_unknown", "model_failed", "done"):
-            result = await self.simulate(True, stop=reason)
-            self.assertEqual(result["reason"], reason)
-            self.assertEqual(result["active_seconds"], 4)
-            self.assertEqual(result["hits_per_second"], 1 / 60)
-            self.assertEqual(result["p95_ms"], 1000)
-            self.assertEqual(result["misses"], 1)
-            self.assertEqual(result["unfinished"], 1)
-        late = await self.simulate(True, stop="done", board_first=True)
-        self.assertEqual(late["active_seconds"], 4)
-        self.assertEqual(late["reason"], "done")
-        missing = await self.simulate(True, stop="done", complete=False)
-        self.assertEqual(missing["error"], "runtime ended early done: board early EOF")
-        self.assertNotIn("hits", missing)
-        for reason in ("takeover", "post_failed"):
-            result = await self.simulate(True, stop=reason)
-            self.assertIn(reason, result["error"])
-            self.assertNotIn("hits", result)
-
-    async def test_lease(self):
-        await self.simulate(False, lease=True)
-        for key, lease in [(None, False), ("placeholder", True)]:
-            with self.assertRaises(ValueError):
-                await run_trials(key, None, None, None, [1], key_lease=lease)
-
     def test_visual_fields(self):
         for state in ("initial", "unchanged", "changed", "target_changed", "outside_target"):
             row = dict(at=0, kind="frame", visual_state=state, relevant=False)
@@ -342,12 +440,6 @@ class Trials(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(clean(row), row)
         self.assertEqual(clean(dict(at=0, kind="frame", visual_state="private", level="private",
                                     relevant=1)), {"kind": "frame", "at": 0})
-
-    async def test_round(self):
-        await self.simulate(False)
-
-    async def test_invalid_no_retry(self):
-        await self.simulate(True)
 
     def test_reused_frame_late_usage(self):
         rows = [
@@ -373,6 +465,62 @@ class Trials(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(metrics(BOARD, rows)["connection"]["total_tokens"]["per_success"], 15)
         with self.assertRaises(ValueError):
             clean(dict(rows[-1], request_id=1.2))
+
+    def test_persistent_clicks(self):
+        meta = dict(request_id=8, task_id="01234567-89ab-cdef-0123-456789abcdef",
+                    geometry_epoch=1, target_epoch=2, target_id="private", intent_version=3)
+        rows = [
+            ROWS[0], ROWS[3],
+            dict(ROWS[1], **meta, model_ms=300),
+            dict(meta, kind="network", at=6, total_tokens=12, ttfb_ms=40),
+            dict(meta, kind="semantic_registered", at=3.6),
+            dict(meta, kind="tracking_ready", at=3.61),
+            dict(meta, kind="spatial_ready", at=3.62),
+            dict(meta, kind="observation_requested", at=5, duplicate=True),
+            dict(meta, kind="plan_invalidated", at=6),
+            dict(meta, kind="target_unavailable", at=7),
+        ]
+        for aid, seq, at in [(1, 7, 3.7), (2, 9, 5.5)]:
+            rows.extend([
+                dict(meta, kind="post", action_id=aid, local=True, seq=seq, at=at, x=1, y=2),
+                dict(meta, kind="receipt", action_id=aid, seq=seq, at=at+.2, down=at+.1, ok=True),
+                dict(meta, kind="feedback", action_id=aid, at=at+.3, visual_feedback_observed=True),
+            ])
+        board = list(BOARD)
+        board[4] = dict(board[4], x=1, y=2)
+        safe = list(map(clean, rows))
+        self.assertNotIn("private", json.dumps(safe))
+        self.assertEqual(safe[2]["target_epoch"], 2)
+        result = metrics(board, safe)
+        p = result["persistent"]
+        for key in ("semantic_registered", "requests", "observation_requested",
+                    "duplicate_events", "tracking_ready", "spatial_ready",
+                    "plan_invalidated", "target_unavailable"):
+            self.assertEqual(p[key], 1)
+        self.assertEqual((p["local_posts"], p["local_receipts"], p["local_ok"]), (2, 2, 2))
+        self.assertEqual([a["seq"] for a in p["per_action"]], [7, 9])
+        self.assertAlmostEqual(p["per_action"][1]["post_to_down_ms"], 100)
+        self.assertEqual(result["connection"]["total_tokens"]["total"], 12)
+        self.assertEqual(result["segments_ms"]["model"]["n"], 1)
+        self.assertNotIn("decision_to_post", result["segments_ms"])
+        self.assertEqual(result["parsed_action_pairs"], 0)
+        self.assertEqual((result["l1_ok"], result["l2_hits"], result["l3_observed"]), (2, 1, 2))
+        hit = result["per_hit"][0]["segments_ms"]
+        self.assertIsNone(hit["ttfb"])
+        self.assertIsNone(hit["request_to_parsed"])
+        self.assertAlmostEqual(hit["post_to_down"], 100)
+        replay = metrics(board, safe + [safe[-3]])
+        self.assertEqual(replay["persistent"]["deduplicated_posts"], 1)
+        self.assertEqual(replay["posted_actions"], 2)
+        self.assertIn("duplicate_post", replay["concurrency"]["violations"])
+
+    def test_local_after_warmup(self):
+        rows = [dict(kind="decision", request_id=1, request=1, at=2),
+                dict(kind="post", request_id=1, action_id=4, local=True, at=4)]
+        result = metrics(BOARD, rows)
+        self.assertEqual(result["persistent"]["requests"], 0)
+        self.assertEqual(result["missing_receipts"], 1)
+        self.assertIsNone(result["persistent"]["per_action"][0]["post_to_receipt_ms"])
 
     def test_receipt_without_board_hit(self):
         board = BOARD[:4] + [dict(BOARD[-1], hits=0, misses=0)]
@@ -410,9 +558,6 @@ class Trials(unittest.IsolatedAsyncioTestCase):
             clean(dict(rows[-1], superseded=2))
         with self.assertRaises(ValueError):
             metrics(board, rows + [dict(rows[-2], total_tokens=13)])
-
-    async def test_native_tools_opt_in(self):
-        await self.simulate(False, native_tools=True)
 
     def test_batch_after_stale(self):
         board = list(BOARD)

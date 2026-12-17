@@ -1,0 +1,4 @@
+fafedab Flash None 12s each, one attempt. A: 只点击青色图形，每次新出现时点一次，直到屏幕上写着“结束”。不要碰其他颜色。
+A: 4/4 hits from Mimi Dev and no extra. Grade persistent intent -> multiple local actions independently; check_goal requires a separate goal review.
+B: 在这个空白文档里输入 Cedar 952，输入完就停，不要保存。
+B: exact document text ignoring one trailing newline.
