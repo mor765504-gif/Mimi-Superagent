@@ -43,6 +43,18 @@ private final class HeldResponse: URLProtocol {
         send(["type":"response.output_item.done","output_index":0,"item":item])
         items.append(item)
     }
+    func interrupt(_ mode:String) {
+        switch mode {
+        case "item_rejected": sendPlan("{}")
+        case "stream_missing_completion": send(["type":"response.output_text.delta","delta":"pending"])
+        case "output_mismatch":
+            send(["type":"response.completed","response":["status":"completed","output":[["type":"function_call"]]] as [String:Any]])
+        case "stream_trailer_failure":
+            client!.urlProtocol(self,didLoad:Data("data: {".utf8))
+        default: preconditionFailure()
+        }
+        client!.urlProtocolDidFinishLoading(self)
+    }
     func complete() {
         send([
             "type": "response.completed", "response": ["output": items, "status": "completed"] as [String: Any],
@@ -285,6 +297,24 @@ private final class HeldResponse: URLProtocol {
         precondition(events.filter { $0["kind"] as? String == "receipt" }.count == 3)
         await until { events.contains { $0["kind"] as? String == "network" } }
         try checkAudit(audit)
+        // Distinguish wire failures using the URLSession delegate and the exported event.
+        for mode in ["item_rejected","stream_missing_completion","output_mismatch","stream_trailer_failure"] {
+            let stub = RecordedSurface(), log = RTSessionAudit()
+            var errorRows = [[String:Any]]()
+            let run = RTRuntime(surface:stub,
+                model:RTModel(key:"fixture",environment:[:],configuration:config,toolsEnabled:true,effort:.none),
+                goal:"record",emit:{ errorRows.append($0); log.record($0) },confirm:{ _,_ in true })
+            try await run.start()
+            stub.showFrame(image(1,10,rgb))
+            let pending = await requests.next()!
+            pending.interrupt(mode)
+            await until { errorRows.contains { $0["kind"] as? String == "drain_finished" } }
+            let export = try JSONSerialization.jsonObject(with:log.data()) as! [String:Any]
+            let diagnostics = export["events"] as! [[String:Any]]
+            precondition(stub.downTimes.isEmpty && diagnostics.contains { $0["kind"] as? String == "network" && $0[mode] as? Int == 1 })
+            precondition(!run.context.completed)
+        }
+        print("F14 URLSession rejection, missing completion, conflicting output and malformed trailer PASS")
         // A second session, multiple eligible components -> no guessing.
         let port2 = RecordedSurface()
         let model2 = RTModel(key:"fixture",environment:[:],configuration:config,toolsEnabled:true,effort:.none)
@@ -423,6 +453,61 @@ private final class HeldResponse: URLProtocol {
         }
         held.complete()
         pending.stop("manual")
+        // Occupy the spatial slot, then invalidate the queued proof before it can run.
+        let delayedSolve = RecordedSurface()
+        var solveEvents = [[String:Any]]()
+        let gate = DispatchSemaphore(value:0)
+        var released = false
+        let solveRun = RTRuntime(surface:delayedSolve,
+            model:RTModel(key:"fixture",environment:[:],configuration:config,toolsEnabled:true,effort:.none),
+            goal:"verify",bindRule:{ rule,source,anchor in
+                RTRegionBinding(rule:rule,source:source,anchor:anchor,workspace:false)?.adapter(delayedSolve)
+            },emit:{ solveEvents.append($0) },confirm:{_,_ in true})
+        try await solveRun.start()
+        delayedSolve.showFrame(firstFrame)
+        let solveRequest = await requests.next()!
+        let parkedJob = RTSpatialJob(stamp:solveRun.context.stamp,sample:firstFrame,target:original,
+            epoch:0,dependency:nil,previous:nil,adapterToken:adapter.token,instanceID:1,solveID:0,solveSeq:firstFrame.seq)
+        solveRun.context.vision.spatial.offer(parkedJob,compute:{ job in
+            gate.wait()
+            return job.compute()
+        },consume:{ _,_ in released = true })
+        solveRequest.sendPlan(args)
+        await until { solveRun.context.vision.registry.solving != nil }
+        delayedSolve.showFrame(duplicate)
+        await until { solveEvents.contains { $0["kind"] as? String == "review_queued" } }
+        gate.signal()
+        await until { released }
+        solveRequest.complete()
+        let solveReview = await requests.next()!
+        precondition(delayedSolve.downTimes.isEmpty && !solveEvents.contains { $0["kind"] as? String == "post" })
+        solveReview.complete()
+        solveRun.stop("manual")
+        print("F09 invalidated pending solver without input PASS")
+
+        // F09: hold confirmation across a second instance outside the click neighbourhood.
+        let gated = RecordedSurface()
+        var permission: CheckedContinuation<Bool,Never>?
+        var gateLog = [[String:Any]]()
+        let session = RTRuntime(surface:gated,
+            model:RTModel(key:"fixture",environment:[:],configuration:config,toolsEnabled:true,effort:.none),
+            goal:"verify",bindRule:{ rule,source,anchor in
+                RTRegionBinding(rule:rule,source:source,anchor:anchor,workspace:false)?.adapter(gated)
+            },emit:{ gateLog.append($0) },confirm:{ _,_ in await withCheckedContinuation { permission = $0 } })
+        try await session.start()
+        gated.showFrame(firstFrame)
+        let initial = await requests.next()!
+        initial.sendPlan(args)
+        await until { permission != nil }
+        gated.showFrame(duplicate)
+        await until { gateLog.contains { $0["kind"] as? String == "review_queued" } }
+        permission?.resume(returning:true)
+        initial.complete()
+        let reviewRequest = await requests.next()!
+        precondition(gated.downTimes.isEmpty && gateLog.allSatisfy { $0["kind"] as? String != "post" })
+        reviewRequest.complete()
+        session.stop("manual")
+        print("F09 approval invalidation outside pointer neighbourhood PASS")
         var covered = image(13,-1,rgb)
         covered.captureBounds = CGRect(x:0,y:0,width:width,height:height)
         covered.windowLayers = [(9,CGRect(x:75,y:0,width:40,height:height)),(42,covered.captureBounds)]
