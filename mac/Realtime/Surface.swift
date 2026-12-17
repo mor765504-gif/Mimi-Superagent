@@ -709,6 +709,10 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
     return foregroundWindow(at:point)
   }
 
+  // Keyboard packets are exclusive until the L1 callback settles. Keep only
+  // the failing check, never the text, key, element name or window title.
+  @MainActor private(set) var keyboardFailureStage: String?
+
   @MainActor func keyboardGuard() -> @MainActor () -> Bool {
     let rect = lock.withLock { bounds }
     let initial = focused(rect)
@@ -767,6 +771,7 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
     }
     DispatchQueue.main.async { [self] in
       let keyboard = c.op == "typeText" || c.op == "pressKey"
+      if keyboard { keyboardFailureStage = "route" }
       let focus = keyboard ? focused(rect) : nil
       func point(_ x: Int, _ y: Int) -> CGPoint {
         CGPoint(x: rect.minX + (CGFloat(x) + 0.5) * rect.width / CGFloat(source.width),
@@ -809,6 +814,7 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
       }
       do {
         if keyboard {
+          keyboardFailureStage = "missing_focus"
           guard focus != nil else { throw SurfaceError.target }
         } else if c.op == "scroll" {
           guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .line,
@@ -900,9 +906,13 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
       var first = 0.0
       @MainActor func deliver(_ index: Int) {
         if keyboard {
-          guard focusGuard?() ?? true, let focus, let current = self.focused(rect), CFEqual(focus, current)
+          self.keyboardFailureStage = "focus_guard"
+          guard focusGuard?() ?? true else { completion(.finished(ok:false,down:first)); return }
+          self.keyboardFailureStage = "focus_changed"
+          guard let focus, let current = self.focused(rect), CFEqual(focus, current)
           else { completion(.finished(ok: false, down: first)); return }
         }
+        if keyboard { self.keyboardFailureStage = "window_scope" }
         for p in start == end ? [start] : [start,end] {
           let screen = NSPoint(x: p.x, y: CGDisplayBounds(CGMainDisplayID()).height - p.y)
           guard self.workspace.isEmpty || (keyboard ? self.keyboardWindow == route : self.taskWindow(at:p) == route),
@@ -910,16 +920,20 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
             self.displayID != nil || NSWindow.windowNumber(at: screen, belowWindowWithWindowNumber: 0) == Int(self.windowID)
           else { completion(check == nil ? .finished(ok: false, down: first) : .staleBeforeDown); return }
         }
-        guard CGPreflightScreenCaptureAccess(), CGPreflightPostEventAccess(),
-          self.displayID != nil || NSWorkspace.shared.frontmostApplication?.processIdentifier == self.pid
+        if keyboard { self.keyboardFailureStage = "permission" }
+        guard CGPreflightScreenCaptureAccess(), CGPreflightPostEventAccess()
+        else { completion(.finished(ok:false,down:first)); return }
+        if keyboard { self.keyboardFailureStage = "foreground" }
+        guard self.displayID != nil || NSWorkspace.shared.frontmostApplication?.processIdentifier == self.pid
         else { completion(.finished(ok: false, down: first)); return }
         let packet: [CGEvent]
         do {
-          if keyboard { packet = try keyPacket() }
+          if keyboard { self.keyboardFailureStage = "packet"; packet = try keyPacket() }
           else { packet = batches[index] }
         }
         catch { completion(.finished(ok: false, down: first)); return }
         let verified = check.flatMap { self.validatedSnapshot(source, check: $0) }
+        if keyboard { self.keyboardFailureStage = "capture" }
         let sent = self.lock.withLock {
           guard !self.closed, ticket == self.generation, let latest = self.latest,
             check == nil || verified?.sameCapture(as: latest) == true else { return false }
@@ -931,7 +945,10 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
             guard keyboard, latest.binding == source.binding, latest.seq >= source.seq,
               latest.width == source.width, latest.height == source.height else { return false }
           }
-          if let cutoff = self.deadline(), CACurrentMediaTime() >= cutoff { return false }
+          if let cutoff = self.deadline(), CACurrentMediaTime() >= cutoff {
+            if keyboard { self.keyboardFailureStage = "deadline" }
+            return false
+          }
           if index == 0 { first = CACurrentMediaTime() }
           for event in packet {
             event.setIntegerValueField(.eventSourceUserData, value: self.marker)
@@ -941,6 +958,7 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
           }
           return true
         }
+        if keyboard && sent { self.keyboardFailureStage = nil }
         if sent && c.op == "typeText" && cursor != c.text.unicodeScalars.endIndex {
           DispatchQueue.main.async { deliver(index + 1) }
         } else if !sent && check != nil && first == 0 {

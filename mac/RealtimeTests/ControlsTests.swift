@@ -62,6 +62,11 @@ import AppKit
         if let path = ProcessInfo.processInfo.environment["MIMI_F13_AUDIT_PATH"] {
             try! data.write(to:URL(fileURLWithPath:path), options:.withoutOverwriting)
         }
+        let keyboard = RTSessionAudit()
+        keyboard.record(["kind":"receipt","keyboard_failure":"focus_guard","text":"sensitive"])
+        keyboard.record(["kind":"receipt","keyboard_failure":"sensitive"])
+        let safe = String(decoding:try! keyboard.data(),as:UTF8.self)
+        precondition(safe.contains("focus_guard") && !safe.contains("sensitive"))
         AXCases.run()
         RTControls.smokeTest()
         print("ControlsTests PASS")

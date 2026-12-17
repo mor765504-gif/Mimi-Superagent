@@ -159,6 +159,7 @@ struct RTBoundCheck {
     }
     var invalidations = 0
     func invalidatePending() { invalidations += 1 }
+    var keyboardFailureStage: String?
     var focusOK = true
     var canPipelineClicks = false
     var desktop = false
@@ -338,6 +339,33 @@ struct RTBoundCheck {
     }
 
     static func races() async throws {
+        do {
+            let surface = RTSurface(), model = RTModel()
+            model.high = true
+            let audit = RTSessionAudit()
+            var ended = false
+            let runtime = RTRuntime(surface:surface, model:model, goal:"edit", emit:{ row in
+                audit.record(row)
+                if row["kind"] as? String == "stopped" { ended = true }
+            }, confirm:{ _,_ in true })
+            try await runtime.start()
+            surface.frame(RTFrame(seq:1,scene:1))
+            await until { model.calls == [1] }
+            model.emit([RTCommand(op:"click",x:3,y:3),RTCommand(op:"typeText",text:"private")],request:1)
+            await until { surface.callbacks.count == 1 }
+            surface.callbacks[0](true,CACurrentMediaTime())
+            await until { surface.callbacks.count == 2 }
+            surface.keyboardFailureStage = "window_scope"
+            surface.callbacks[1](false,0)
+            await until { ended }
+            let data = try audit.data()
+            let log = try JSONSerialization.jsonObject(with:data) as! [String:Any]
+            let rows = log["events"] as! [[String:Any]]
+            precondition(rows.contains { $0["action_id"] as? Int == 2 && $0["keyboard_failure"] as? String == "window_scope" })
+            precondition(!String(decoding:data,as:UTF8.self).contains("private"))
+            precondition(surface.posts.count == 2 && !runtime.context.completed)
+            print("Keyboard failure attribution and no replay PASS")
+        }
         let click = RTCommand(op:"click", x:5, y:5, callID:"first")
         for mode in ["no_change", "abandon", "partial", "revert", "burst", "revision", "focus", "late", "error"] {
             let s = RTSurface(), m = RTModel()

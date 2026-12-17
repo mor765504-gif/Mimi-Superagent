@@ -129,6 +129,7 @@ stream_completion_failure stream_output_mismatch stream_item_rejected
 stream_unknown_event missing_reports server_created model_mismatch
 """.split())
 AUDIT_TAGS = {
+    "keyboard_failure": frozenset(["route", "missing_focus", "focus_guard", "focus_changed", "window_scope", "permission", "foreground", "packet", "capture", "deadline"]),
     "role": frozenset("""
         owner successor review""".split()),
     "cause": frozenset("""

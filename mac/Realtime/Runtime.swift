@@ -113,6 +113,7 @@ final class RTFrameSlot: @unchecked Sendable {
 // The capture and physical input boundary is the only device substitution.
 @available(macOS 14, *)
 @MainActor protocol RTInputSurface: AnyObject {
+    var keyboardFailureStage: String? { get }
     var canPipelineClicks: Bool { get }
     var desktop: Bool { get }
     func observesLayers(_ frame:RTFrame) -> Bool
@@ -133,6 +134,7 @@ final class RTFrameSlot: @unchecked Sendable {
 
 @available(macOS 14, *)
 extension RTInputSurface {
+    var keyboardFailureStage: String? { nil }
     func observesLayers(_ frame:RTFrame) -> Bool { frame.windowLayers.isEmpty }
 }
 

@@ -1658,7 +1658,11 @@ import QuartzCore
             model.noteReceipt(
                 request: input.request, action: input.id, command: input.command, ok: ok, down: down)
         }
-        report("receipt", input, ["level": "L1", "ok": ok, "down": down, "at": at])
+        var receiptFields: [String:Any] = ["level":"L1","ok":ok,"down":down,"at":at]
+        if !ok && ["typeText","pressKey"].contains(input.command.op) {
+            receiptFields["keyboard_failure"] = surface.keyboardFailureStage
+        }
+        report("receipt", input, receiptFields)
         guard !stopped else {
             if queue.outstanding.isEmpty { settled() }
             return
