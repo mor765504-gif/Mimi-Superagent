@@ -17,7 +17,7 @@ src=../Realtime
 run_suite ToolCalls "$src"/{Intent,ToolCalls}.swift
 run_suite Frame "$src"/{Intent,ToolCalls,Surface}.swift
 run_suite Model "$src"/{Intent,ToolCalls,Surface,Ingress,Model}.swift
-run_suite Runtime "$src/SessionAudit.swift" "$src/SpatialSolver.swift" "$src/Intent.swift" "$src/TaskContext.swift" "$src/Runtime.swift" "$src/HighLoop.swift" ConcurrencyCases.swift PersistentCases.swift
+run_suite Runtime "$src/SessionAudit.swift" "$src/SpatialSolver.swift" "$src/Intent.swift" "$src/TaskContext.swift" "$src/Runtime.swift" "$src/HighLoop.swift" ConcurrencyCases.swift PersistentCases.swift RecoveryCases.swift
 run_suite Pipeline "$src"/{Intent,ToolCalls,Surface,Ingress,Model,Runtime,HighLoop,TaskContext,VisualBinding,RegionBinding,SpatialSolver,SessionAudit}.swift
 run_suite Voice "$src/Voice.swift"
 run_suite KeyLease "$src/KeyLease.swift"

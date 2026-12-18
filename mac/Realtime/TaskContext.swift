@@ -66,6 +66,9 @@ struct RTVisualAdapter: Sendable {
     var search: CGRect? = nil
     var observable: @MainActor @Sendable (RTFrame) -> Bool = { _ in true }
     var validate: @MainActor @Sendable (RTFrame, RTCommand) -> Bool = { _, _ in true }
+    // Optional categorical feedback from the last detection. Read only after
+    // the matching detection is accepted; never used to authorize input.
+    var trace: @Sendable () -> RTBindingTrace? = { nil }
     let detect: @Sendable (RTFrame) -> RTDetection
 }
 
@@ -123,6 +126,15 @@ final class RTNode {
     var blockedNeed:RTNeedKey?
     var staleFrame:RTFrame?
     var rejectedRules = [RTVisualRule]()
+    // Initial-binding recovery: a rule that has never matched gets one
+    // read-only review after sustained valid observation.
+    var firstMissingAt: Double?
+    var firstMissingSeq: Int?
+    var initialReviewRequested = false
+    var initialReviewDone = false
+    // A terminal once node without expected/release still needs a delivered
+    // effect checked by the owner; it has no proof but must not stall.
+    var effectPending = false
     init(_ id:Int) { intentID = id }
 
     func activation(_ trigger:String) -> RTTriggerToken? {

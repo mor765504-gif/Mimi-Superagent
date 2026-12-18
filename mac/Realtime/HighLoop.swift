@@ -32,6 +32,12 @@ import QuartzCore
 // the current owner may post input. Physical order and receipt order differ.
 @available(macOS 14, *)
 @MainActor final class RTHighLoop {
+    // One read-only review for a rule that has never matched. Tests drive this
+    // by lowering the delay; production requires both sustained observation
+    // and a minimum number of valid frames so a single slow frame cannot ask.
+    static var initialBindingReviewDelay: Double = 2.0
+    static var initialBindingReviewFrames = 12
+
     final class Turn {
         var producer: Task<RTDecision, Error>?
         var consumer: Task<Void, Never>?
@@ -193,16 +199,16 @@ import QuartzCore
         case tracked(RTTrackingJob, RTDetection)
         case staleBeforeDown(Input)
         case solved(RTSpatialJob, RTPointResult?)
-        case receipt(Input, Bool, Double, Double)
+        case receipt(Input, Bool, Double, Double, String?, [String:String])
         case effect(Int)
         case cancel
     }
 
     func dispatch(_ input: Event) {
         switch input {
-        case .receipt(let action, let ok, let down, let time):
+        case .receipt(let action, let ok, let down, let time, let failure, let occlusion):
             // Receipts must settle even after revocation.
-            receipt(action, ok: ok, down: down, at: time)
+            receipt(action, ok: ok, down: down, at: time, failure: failure, occlusion: occlusion)
         case .staleBeforeDown(let action): settleStale(action)
         case .cancel: stop()
         default:
@@ -577,6 +583,13 @@ import QuartzCore
         if let key = turn.need { task.pendingNeeds[key] = .parked }
         if queue.review === turn {
             queue.review = nil
+            if let key = turn.need, let node = task.node(key.step), node.initialReviewRequested {
+                node.initialReviewRequested = false
+                node.initialReviewDone = true
+                node.phase = node.expects ? .expected : .target
+                node.blockedNeed = nil
+                log("initial_review_waiting", turn, ["intent_id":node.intentID,"step":key.step ?? -1])
+            }
             turn.cancel()
             kick()
             return
@@ -640,6 +653,10 @@ import QuartzCore
     }
 
     private func acceptOccurrence(_ node:RTNode, target:RTVisualTarget) {
+        node.firstMissingAt = nil
+        node.firstMissingSeq = nil
+        node.initialReviewRequested = false
+        node.initialReviewDone = true
         if node.instanceID == nil || node.gapAccepted {
             task.nextInstance += 1
             node.instanceID = task.nextInstance
@@ -666,6 +683,11 @@ import QuartzCore
             node.staleFrame = nil
             node.rejectedRules.removeAll()
             if node.phase == .blocked {
+                if node.initialReviewRequested, queue.review?.need != node.blockedNeed {
+                    node.initialReviewRequested = false
+                    node.firstMissingAt = nil
+                    node.firstMissingSeq = nil
+                }
                 node.blockedNeed = nil
                 node.phase = node.expects ? .expected : .target
             }
@@ -695,9 +717,22 @@ import QuartzCore
         fields["intent_id"] = node.intentID > 0 ? node.intentID : nil
         fields["instance_id"] = node.instanceID
         fields["phase_version"] = node.phaseVersion
+        if changed, let trace = adapter.trace() {
+            fields["binding_reason"] = trace.reason
+            fields["binding_pixels"] = trace.pixels
+            fields["binding_components"] = trace.components
+            fields["binding_area_rejected"] = trace.areaRejected
+            fields["binding_fill_rejected"] = trace.fillRejected
+            fields["binding_aspect_rejected"] = trace.aspectRejected
+            fields["binding_accepted"] = trace.accepted
+        }
         let request = task.plan?.request ?? task.semantic?.request ?? task.requestID
         if changed { event("detection_changed",request,revision,sample.seq,fields) }
         event(detection.target != nil ? "tracking_ready":"target_unavailable",request,revision,sample.seq,fields)
+        if let step {
+            trackInitialBinding(node, step: step, detection, on: sample)
+            reviewDeclaredMissing(node, step: step, detection, on: sample)
+        }
         guard active, !stopped, node === task.node(step) else { return }
         if detection.target != nil { prepareSpatial() }
         else if step == nil, task.semantic != nil, sample.seq == latest.seq {
@@ -706,6 +741,75 @@ import QuartzCore
             case .ambiguous: targetLost(sample,reason:.ambiguous,step:nil)
             default: break
             }
+        }
+    }
+
+    // A recurring or waiting node whose target has never matched is the one
+    // case wait/review/advance cannot recover: the model may simply have
+    // guessed a predicate that never matches. Ask one read-only review with
+    // categorical diagnostics. It cannot post input, and an unchanged or
+    // invalid answer returns the node to its declared wait state.
+    private func trackInitialBinding(_ node:RTNode, step:Int, _ detection:RTDetection, on sample:RTFrame) {
+        guard !stopped, let graph = task.plan, graph.stamp == task.stamp,
+              graph.nodes.indices.contains(step), graph.nodes[step] === node,
+              node.phase == .target, node.previousAction == nil, node.instanceID == nil,
+              !node.initialReviewDone, !node.initialReviewRequested else { return }
+        if node.staleFrame != nil { return }
+        switch detection {
+        case .absent, .ambiguous:
+            if node.firstMissingAt == nil {
+                node.firstMissingAt = sample.received
+                node.firstMissingSeq = sample.seq
+            }
+            guard let start = node.firstMissingAt, let startSeq = node.firstMissingSeq,
+                  sample.received - start >= Self.initialBindingReviewDelay,
+                  sample.seq - startSeq >= Self.initialBindingReviewFrames else { return }
+            let rule = node.expects ? graph.steps[step].expected : graph.steps[step].rule
+            // ``review`` already queues an immediate review on the first
+            // miss. ``wait``/``advance`` would otherwise wait forever.
+            guard let rule, rule.missing != .review else { return }
+            let cause: Cause
+            if case .ambiguous = detection { cause = .ambiguous } else { cause = .missing }
+            requestInitialBindingReview(node, step: step, cause: cause, on: sample)
+        case .unobservable, .found:
+            break
+        }
+    }
+
+    private func requestInitialBindingReview(_ node:RTNode, step:Int, cause:Cause, on sample:RTFrame) {
+        guard node.phase == .target, node.blockedNeed == nil, !node.initialReviewRequested else { return }
+        let key = need(cause, step: step, predecessor: node.previousAction, node: node)
+        node.initialReviewRequested = true
+        node.phase = .blocked
+        node.blockedNeed = key
+        if case .queued = task.pendingNeeds[key] {
+            task.pendingReviews.append(key)
+            var fields:[String:Any] = ["intent_id":node.intentID,"cause":cause.rawValue,
+                "role":"review","step":step,"demand_id":task.demandIDs[key] ?? 0,
+                "initial_binding":true]
+            fields["binding_reason"] = (task.candidates[step]?.adapter ?? task.vision.adapter)?.trace()?.reason
+            event("review_queued", task.plan?.request ?? task.semantic?.request ?? task.requestID,
+                  revision, sample.seq, fields)
+        }
+        kick()
+    }
+
+    // ``missing=review`` asks for a binding review on the first absent or
+    // ambiguous observation. Trigger it from the accepted detection directly
+    // so a changing title bar or unrelated ROI animation cannot indefinitely
+    // suppress the review through the exact-ROI progress gate. The review is
+    // read-only; no action or completion is authorized by this path.
+    private func reviewDeclaredMissing(_ node:RTNode, step:Int, _ detection:RTDetection, on sample:RTFrame) {
+        guard !stopped, node.phase == .target, node.blockedNeed == nil,
+              let graph = task.plan, graph.stamp == task.stamp,
+              graph.nodes.indices.contains(step), graph.nodes[step] === node else { return }
+        if node.staleFrame != nil { return }
+        let rule = node.expects ? graph.steps[step].expected : graph.steps[step].rule
+        guard let rule, rule.missing == .review else { return }
+        switch detection {
+        case .ambiguous: reassess("Ambiguous target.", cause: .ambiguous, step: step, on: sample)
+        case .absent: reassess("Missing target.", cause: .missing, step: step, on: sample)
+        default: break
         }
     }
 
@@ -929,13 +1033,25 @@ import QuartzCore
             if graph.steps[i].releaseOnDelivery {
                 completeStep(graph,index:i,sample:sample,condition:"delivery")
                 return
-            } else {
+            } else if graph.steps[i].expected != nil {
                 graph.nodes[i].phase = .target
                 reassess("Check unverified effect without replaying the action.",cause:.effectReview,step:i,on:sample)
+            } else {
+                // A terminal once node can omit both expected and
+                // releaseOnDelivery. It has no observable proof, so do not
+                // block on a read-only binding review; let the owner inspect
+                // the latest complete image and report done or continue.
+                graph.nodes[i].phase = .target
+                graph.nodes[i].effectPending = true
             }
         }
         prepareCandidates(graph,on:sample)
         guard queue.outstanding.isEmpty, graph.posted == nil else { return }
+        if let pending = graph.nodes.firstIndex(where: { $0.effectPending }),
+           graph.steps.indices.allSatisfy({ $0 == pending || graph.nodes[$0].proof != nil }) {
+            wholeReview("The final action was delivered without an explicit wait condition. Verify the user goal on the latest complete image; do not replay the action.", cause:.planReview, on:sample)
+            return
+        }
         if graph.nodes.allSatisfy({$0.proof != nil}) {
             wholeReview("All steps released. Verify the user goal on the latest complete image. A missing object alone does not establish an explicit end signal.",cause:.planReview,on:sample)
             return
@@ -1062,7 +1178,15 @@ import QuartzCore
                 continue
             }
             let position = key.step.map(String.init) ?? "manual"
-            let note = "Review only the blocked binding at step \(position). Cause: \(key.cause.rawValue). If appropriate return a single revised node preserving operation and authorization. Do not issue direct input."
+            let diagnostics = bindingDiagnostic(step: key.step)
+            let note: String
+            if node.initialReviewRequested {
+                note = """
+                The initial binding at step \(position) has not matched any target after sustained valid observation. Cause: \(key.cause.rawValue). Return one revised target_plan node with a corrected predicate, or stop to keep waiting. Region, trigger, missing, operation and parents stay fixed. Do not issue direct input. Runtime diagnostics: \(diagnostics)
+                """
+            } else {
+                note = "Review only the blocked binding at step \(position). Cause: \(key.cause.rawValue). If appropriate return a single revised node preserving operation and authorization. Do not issue direct input. Runtime diagnostics: \(diagnostics)"
+            }
             if launch(sample,need:key,role:.review,note:note) {
                 task.pendingReviews.removeAll { $0 == key }
             }
@@ -1070,62 +1194,130 @@ import QuartzCore
         }
     }
 
+    private func bindingDiagnostic(step:Int?) -> String {
+        let adapter = step.flatMap { task.candidates[$0]?.adapter } ?? task.vision.adapter
+        return adapter?.trace()?.summary ?? "unavailable"
+    }
+
     private func applyReview(_ batch:Batch,on sample:RTFrame) {
         guard queue.review === batch, let key = batch.need,let result = batch.request.result else { return }
         queue.review = nil
         task.pendingNeeds[key] = .parked
-        defer { batch.cancel(); kick() }
-        guard let node = task.node(key.step), node.blockedNeed == key,
+        guard let node = task.node(key.step) else { batch.cancel(); kick(); return }
+        let wasInitial = node.initialReviewRequested
+        if wasInitial {
+            node.initialReviewRequested = false
+            node.initialReviewDone = true
+        }
+        var applied = false
+        func reject(_ reason: String) {
+            log("review_rejected", batch, ["intent_id": node.intentID,
+                "step": key.step ?? -1, "reason": reason])
+        }
+        defer {
+            if wasInitial, !applied, node.phase == .blocked {
+                // An unchanged, invalid or stopped review must not leave the
+                // node blocked forever. Resume the model's declared wait.
+                node.phase = node.expects ? .expected : .target
+                node.blockedNeed = nil
+                log("initial_review_waiting",batch,["intent_id":node.intentID,"step":key.step ?? -1])
+            }
+            batch.cancel(); kick()
+        }
+        guard node.blockedNeed == key,
               node.intentID == key.intentID,node.phase == .blocked, batch.revision == revision,
-              batch.actionSnapshot == task.actionID, batch.source.sameGeometry(as:sample),
+              batch.source.sameGeometry(as:sample),
               node.observationVersion == key.observationVersion,node.evidenceVersion == key.evidenceVersion,
-              !stopped, !expired, current(sample) else { return }
+              !stopped, !expired, current(sample) else { reject("stale"); return }
         if batch.queue.isEmpty || batch.queue.first?.op == "stop" {
             log("waiting_for_frame",batch,["reason":"stop"])
             return
         }
         if key.step == nil {
             guard batch.queue.count == 1, let c = batch.queue.first, c.op == "follow_target",
-                  c.text == task.semantic?.targetID,c.dispatch == task.semantic?.trigger else { return }
+                  c.text == task.semantic?.targetID,c.dispatch == task.semantic?.trigger else { reject("shape"); return }
             guard let adapter = task.vision.adapter,currentEvidence(batch.source,coverage(adapter,batch.source)),
-                  reconcile(batch,result) else { return }
+                  reconcile(batch,result) else { reject("evidence"); return }
             // A reviewed fixed binding remains blocked until its observed state changes.
             log("review_applied",batch,["intent_id":node.intentID])
             return
         }
         guard let i = key.step, var graph = task.plan,
-              graph.nodes.filter({$0.phase == .blocked}).count == 1,
-              batch.queue.count == 1, let proposed = batch.queue.first,proposed.op == "target_plan" else { return }
+              graph.nodes.indices.contains(i), graph.nodes[i] === node,
+              batch.queue.count == 1, let proposed = batch.queue.first,proposed.op == "target_plan"
+        else { reject("shape"); return }
         let old = graph.steps[i]
         guard proposed.dispatch == old.dispatch, proposed.bindingKind == old.bindingKind,
               proposed.rule?.trigger == old.rule?.trigger,proposed.rule?.missing == old.rule?.missing,
               proposed.releaseOnDelivery == old.releaseOnDelivery,
-              proposed.finishOnCondition == old.finishOnCondition,
-              let candidate = task.candidates[i],candidate.adapter.observable(sample),
-              currentEvidence(batch.source,coverage(candidate.adapter,batch.source)) else { return }
-        // Scope, action, parents, and completion proof cannot be rewritten by review.
+              proposed.finishOnCondition == old.finishOnCondition
+        else { reject("shape"); return }
+        // Scope, action, parents, and completion proof cannot be rewritten by
+        // review. Rebuild the local binding from the revised proposal so a
+        // template, AX title or previously unavailable binding can recover.
+        var rebuilt: RTVisualAdapter?
+        var replacementRule: RTVisualRule?
+        var replacementExpected: RTVisualRule?
+        var replacementBox: [Int]?
+        var replacementText: String?
         if node.expects {
             guard let replacement = proposed.expected,let expected = old.expected,
                   replacement.region == expected.region,replacement.missing == expected.missing,
-                  replacement != expected,!node.rejectedRules.contains(replacement) else { return }
-            node.rejectedRules.append(expected)
-            graph.steps[i].expected = replacement
-        } else {
+                  replacement != expected,!node.rejectedRules.contains(replacement)
+            else { reject("rule"); return }
+            replacementExpected = replacement
+            rebuilt = task.bindRule?(replacement, graph.source, old.box)
+        } else if old.bindingKind == .visualRule {
             guard old.expected == proposed.expected, old.box == proposed.box,
                   let replacement = proposed.rule,let rule = old.rule,
-                  rule.region == replacement.region,rule != replacement,!node.rejectedRules.contains(replacement)
-            else { return }
-            node.rejectedRules.append(rule)
-            graph.steps[i].rule = replacement
+                  rule.region == replacement.region,rule != replacement,
+                  !node.rejectedRules.contains(replacement)
+            else { reject("rule"); return }
+            replacementRule = replacement
+            rebuilt = task.bindRule?(replacement, graph.source, old.box)
+        } else if old.bindingKind == .template {
+            guard old.expected == nil, proposed.expected == nil, proposed.rule == nil,
+                  let box = proposed.box, box != old.box else { reject("rule"); return }
+            replacementBox = box
+            rebuilt = task.bindVisual?(graph.source, box)
+        } else if old.bindingKind == .axTitle {
+            guard old.expected == nil, proposed.expected == nil, proposed.rule == nil,
+                  proposed.box == nil, proposed.text != old.text
+            else { reject("rule"); return }
+            replacementText = proposed.text
+            rebuilt = task.bind?(proposed.text)
+        } else {
+            reject("binding"); return
         }
-        guard reconcile(batch,result) else { return }
+        guard let adapter = rebuilt else { reject("binding"); return }
+        guard adapter.observable(sample),
+              currentEvidence(batch.source, coverage(adapter, batch.source)) else { reject("evidence"); return }
+        guard reconcile(batch,result) else { reject("reconcile"); return }
+        // Commit only after reconciliation succeeds.
+        if let replacementExpected, let expected = old.expected {
+            node.rejectedRules.append(expected)
+            graph.steps[i].expected = replacementExpected
+        }
+        if let replacementRule, let rule = old.rule {
+            node.rejectedRules.append(rule)
+            graph.steps[i].rule = replacementRule
+        }
+        if let replacementBox { graph.steps[i].box = replacementBox }
+        if let replacementText { graph.steps[i].text = replacementText }
         node.phaseVersion += 1
         node.phase = node.expects ? .expected : .target
         node.blockedNeed = nil
         node.evidenceVersion += 1
+        // The detection that triggered this review was produced by the old
+        // predicate. Require a newer observation before selecting or asking
+        // again; a new candidate will re-evaluate the current frame.
+        if let seen = node.observed { node.staleFrame = seen }
         task.candidates.removeValue(forKey:i)?.work.close()
+        task.candidates[i] = RTCandidate(adapter)
         task.plan = graph
-        log("review_applied",batch,["intent_id":node.intentID,"step":i])
+        applied = true
+        log("review_applied",batch,["intent_id":node.intentID,"step":i,
+            "binding":old.bindingKind?.rawValue ?? "ax_title"])
     }
 
 
@@ -1574,10 +1766,12 @@ import QuartzCore
                         return self.stillAuthorized(inputID:id,proof:proof)
                     },completion:{ [weak self] result in
                         let time = CACurrentMediaTime()
+                        let failure = self?.surface.inputFailureStage
+                        let occlusion = self?.surface.inputOcclusion ?? [:]
                         DispatchQueue.main.async {
                             switch result {
                             case .staleBeforeDown: self?.dispatch(.staleBeforeDown(input))
-                            case .finished(let ok,let down): self?.dispatch(.receipt(input,ok,down,time))
+                            case .finished(let ok,let down): self?.dispatch(.receipt(input,ok,down,time,failure,occlusion))
                             }
                         }
                     })
@@ -1591,10 +1785,17 @@ import QuartzCore
                 },
                 completion: { [weak self] ok, down in
                     let at = CACurrentMediaTime()
-                    DispatchQueue.main.async { self?.dispatch(.receipt(input, ok, down, at)) }
+                    let failure = self?.surface.inputFailureStage
+                    let occlusion = self?.surface.inputOcclusion ?? [:]
+                    DispatchQueue.main.async { self?.dispatch(.receipt(input, ok, down, at, failure, occlusion)) }
                 })
             }
         } catch {
+            // The entry lock can reject a command before Surface starts a
+            // callback. Mark the not-sent evidence so the audit still has a
+            // terminal L1 record with a categorical reason.
+            report("receipt", input, ["level":"L1","ok":false,"down":0.0,
+                "delivery":"failed","input_failure":"entry_rejected"])
             end("post_failed")
             return
         }
@@ -1663,11 +1864,15 @@ import QuartzCore
             }
         }
         report("proof_stale",input,[:])
-        report("receipt",input,["level":"L1","ok":false,"down":0.0])
+        var fields:[String:Any] = ["level":"L1","ok":false,"down":0.0]
+        if let failure = surface.inputFailureStage { fields["input_failure"] = failure }
+        for (key,value) in surface.inputOcclusion { fields[key] = value }
+        report("receipt",input,fields)
         if stopped { settled() } else { kick() }
     }
 
-    private func receipt(_ input: Input, ok: Bool, down: Double, at: Double) {
+    private func receipt(_ input: Input, ok: Bool, down: Double, at: Double,
+                         failure: String? = nil, occlusion: [String:String] = [:]) {
         guard queue.outstanding.removeValue(forKey: input.id) != nil else { return }
         if input.local { task.pin?(input.id,nil,.zero) }
         let keyboard = ["typeText","pressKey"].contains(input.command.op)
@@ -1687,9 +1892,15 @@ import QuartzCore
                 request: input.request, action: input.id, command: input.command, ok: ok, down: down)
         }
         var receiptFields: [String:Any] = ["level":"L1","ok":ok,"down":down,"at":at]
-        if keyboard {
-            if !ok { receiptFields["keyboard_failure"] = surface.keyboardFailureStage }
-            for (key,value) in surface.keyboardOcclusion { receiptFields[key] = value }
+        if !ok {
+            if keyboard { receiptFields["keyboard_failure"] = surface.keyboardFailureStage }
+            if let failure { receiptFields["input_failure"] = failure }
+            else if keyboard, let stage = surface.keyboardFailureStage { receiptFields["input_failure"] = stage }
+            let detail = occlusion.isEmpty ? surface.inputOcclusion : occlusion
+            for (key,value) in detail { receiptFields[key] = value }
+            if keyboard {
+                for (key,value) in surface.keyboardOcclusion { receiptFields[key] = value }
+            }
         }
         report("receipt", input, receiptFields)
         guard !stopped else {

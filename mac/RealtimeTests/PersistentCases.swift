@@ -528,4 +528,110 @@ extension RuntimeTests {
         t.runtime.stop("manual")
         t.model.finish(request:3)
     }
+
+    static func initialBindingRecovery() async throws {
+        let oldDelay = RTHighLoop.initialBindingReviewDelay
+        let oldFrames = RTHighLoop.initialBindingReviewFrames
+        RTHighLoop.initialBindingReviewDelay = 0
+        RTHighLoop.initialBindingReviewFrames = 4
+        defer {
+            RTHighLoop.initialBindingReviewDelay = oldDelay
+            RTHighLoop.initialBindingReviewFrames = oldFrames
+        }
+        func rule(_ area: [Double]) throws -> RTVisualRule {
+            try RTVisualRule.parse(["metric":"chroma","range":[0.35,1],"area":area,
+                                    "region":[0,0,1,1],"trigger":"appearance","missing":"wait"])
+        }
+        func plan(_ rule: RTVisualRule) -> RTCommand {
+            var c = RTCommand(op:"target_plan", text:"swatch", callID:"orig", dispatch:"click")
+            c.rule = rule
+            c.after = []
+            return c
+        }
+        do {
+            let surface = RTSurface(), model = RTModel()
+            model.high = true
+            var events = [[String:Any]]()
+            let trace = RTBindingTrace(reason:"no_pixels", pixels:0, components:0,
+                areaRejected:0, fillRejected:0, aspectRejected:0, accepted:0)
+            let runtime = RTRuntime(surface:surface, model:model, goal:"find swatch", bindRule:{ _,_,_ in
+                RTVisualAdapter(id:"swatch", description:"swatch", trace:{ trace }) { _ in .absent }
+            }, emit:{ events.append($0) }, confirm:{ _,_ in true })
+            try await runtime.start()
+            surface.frame(RTFrame(seq:1, scene:1))
+            await until { model.calls == [1] }
+            let original = try rule([0.5, 1.0])
+            model.emit([plan(original)], request:1)
+            model.finish(request:1)
+            for seq in 2...8 {
+                surface.frame(RTFrame(seq:seq, scene:1))
+                await until { runtime.context.candidates[0]?.result?.0.seq == seq || model.calls.count >= 2 }
+                if model.calls.count >= 2 { break }
+            }
+            await until { model.calls.count == 2 }
+            precondition(model.calls.count == 2 && model.observations[2] != nil)
+            precondition(model.observations[2]?.contains("Runtime diagnostics:") == true)
+            precondition(model.observations[2]?.contains("reason=no_pixels") == true)
+            // An unchanged review returns to wait and does not loop.
+            model.emit([RTCommand(op:"stop")], request:2)
+            model.finish(request:2)
+            await until { events.contains { $0["kind"] as? String == "initial_review_waiting" } }
+            for seq in 9...14 {
+                surface.frame(RTFrame(seq:seq, scene:1))
+                await until { runtime.context.candidates[0]?.result?.0.seq == seq }
+            }
+            try await Task.sleep(for: .milliseconds(80))
+            precondition(model.calls.count == 2)
+            runtime.stop("manual")
+        }
+        do {
+            final class Flag: @unchecked Sendable {
+                private let lock = NSLock()
+                private var value = false
+                func set(_ next: Bool) { lock.withLock { value = next } }
+                func get() -> Bool { lock.withLock { value } }
+            }
+            let surface = RTSurface(), model = RTModel()
+            model.high = true
+            var events = [[String:Any]]()
+            let matches = Flag()
+            let trace = RTBindingTrace(reason:"filtered_area", pixels:64, components:1,
+                areaRejected:1, fillRejected:0, aspectRejected:0, accepted:0)
+            let runtime = RTRuntime(surface:surface, model:model, goal:"find swatch", bindRule:{ _,_,_ in
+                RTVisualAdapter(id:"swatch", description:"swatch", trace:{ trace }) { frame in
+                    guard matches.get() else { return .absent }
+                    let rect = CGRect(x:10,y:10,width:8,height:8)
+                    let mask = RTSpatialSolver.Mask(width:8,height:8,origin:rect.origin,scale:1,
+                                                    pixels:Data(repeating:1,count:64))
+                    return .found(RTVisualTarget(id:"swatch", bounds:rect, signature:Data([1]),
+                        actionKey:Data([1]), evidence:.segmented(mask,nil,search:rect),
+                        detectedSeq:frame.seq))
+                }
+            }, emit:{ events.append($0) }, confirm:{ _,_ in true })
+            try await runtime.start()
+            surface.frame(RTFrame(seq:1, scene:1))
+            await until { model.calls == [1] }
+            let original = try rule([0.5, 1.0])
+            model.emit([plan(original)], request:1)
+            model.finish(request:1)
+            for seq in 2...8 {
+                surface.frame(RTFrame(seq:seq, scene:1))
+                await until { runtime.context.candidates[0]?.result?.0.seq == seq || model.calls.count >= 2 }
+                if model.calls.count >= 2 { break }
+            }
+            await until { model.calls.count == 2 }
+            let revised = try rule([0.0, 1.0])
+            model.emit([plan(revised)], request:2)
+            model.finish(request:2)
+            await until { events.contains { $0["kind"] as? String == "review_applied" } }
+            precondition(runtime.context.plan?.steps[0].rule?.area == [0.0,1.0])
+            matches.set(true)
+            surface.frame(RTFrame(seq:9, scene:2))
+            await until { events.contains { $0["kind"] as? String == "step_bound" } }
+            await until { surface.boundDowns.count == 1 || surface.posts.count == 1 }
+            precondition(surface.boundDowns.count == 1 || surface.posts.count == 1)
+            runtime.stop("manual")
+        }
+        print("Initial binding review, diagnostics, unchanged wait and revised-rule recovery PASS")
+    }
 }

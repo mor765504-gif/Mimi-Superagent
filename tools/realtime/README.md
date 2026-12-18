@@ -1,5 +1,7 @@
 # Mimi 实时操作实验
 
+> **当前产品路径是 V3 实时视觉**：[V3 架构](../../docs/architecture/realtime-vision-v3.md) · [V3 最新实机与离线边界](../../docs/history/realtime-vision-v3-20261218/96f6c9e/README.md) · [施工契约](../../docs/plans/Mimi-V3-f6b5b5d-Agent-Prompt.md)。本页其余部分保留的是 V2 实验台、旧坐标评测与 V4.5 演示的入口；V3 的离线检查与证据工具在 `pipeline_probe.py`、`native_trials.py`、`test_native_trials.py` 和 `holdout/`。
+
 [原生单窗口点击与 V2 配对评测](../../docs/architecture/realtime-vision-v2.md)
 
 这个入口单独运行，沿用 Mimi 的请求构造、麦克风采集、CUA 适配器、接管状态和 V4.5 光标动画。主 Agent、发布版语音开关和 VIP5 训练保持原样。关闭实验进程即可退出。

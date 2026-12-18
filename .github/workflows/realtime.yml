@@ -1,0 +1,64 @@
+name: Realtime vision checks
+
+on:
+  pull_request:
+    paths:
+      - 'mac/Realtime/**'
+      - 'mac/RealtimeTests/**'
+      - 'tools/realtime/**'
+      - '.github/workflows/realtime.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'mac/Realtime/**'
+      - 'mac/RealtimeTests/**'
+      - 'tools/realtime/**'
+      - '.github/workflows/realtime.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: realtime-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  offline:
+    name: Swift and Python offline checks
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      MIMI_AUDIT_FIXTURE: ${{ runner.temp }}/realtime-audit/audit.json
+      MIMI_F13_AUDIT_PATH: ${{ runner.temp }}/realtime-audit/f13.json
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare fixture directory and dependencies
+        run: |
+          mkdir -p "$(dirname "$MIMI_AUDIT_FIXTURE")"
+          python -m pip install -r tools/realtime/requirements.txt
+      - name: Swift realtime offline suites
+        run: bash mac/RealtimeTests/run.sh
+      - name: Python realtime, audit and report tests
+        run: |
+          PYTHONPATH=backend:. python -m unittest discover -s tools/realtime -p 'test_*.py' -t . -v
+      - name: Region detection holdout
+        run: bash tools/realtime/holdout/regions.sh
+      - name: Holdout scene self-check
+        run: bash tools/realtime/holdout/scene-selfcheck.sh
+      - name: Loopback pipeline probe
+        run: |
+          PYTHONPATH=backend:. python -m tools.realtime.pipeline_probe --runs 2
+          PYTHONPATH=backend:. python -m tools.realtime.pipeline_probe --runs 2 --paired-tail-ms 200
+      - name: Upload audit fixtures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: realtime-audit-fixtures
+          path: ${{ runner.temp }}/realtime-audit/
+          if-no-files-found: warn

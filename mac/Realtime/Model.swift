@@ -910,8 +910,17 @@ final class RTModel: @unchecked Sendable {
             Choose the scope of the user-authorized action first, separately from the end condition.
             Choose tools by the user's intent. A target_plan can express a reusable rule for future matches.
             For repeated clicking, one step suffices. Use operation click, target.binding visual_rule and a short description.
-            Define target.predicate by the stable distinguishing property, its range, allowed area and search
-            region in fractions. Chroma measures channel spread. rgbDistance distinguishes a specific RGB reference.
+            Define target.predicate by the stable distinguishing property. range is required; area, fill,
+            aspect and region are optional and default to any area and the whole authorized view.
+            Chroma is channel spread (0 gray, 1 saturated) and matches every saturated color; use rgbDistance
+            when the target has a specific color and other colorful objects may exist. rgbDistance needs
+            reference RGB in 0..1 and range is the maximum per-channel difference; sample the reference from
+            the target's interior. Color profiles and anti-aliasing shift pixels, so keep the range generous
+            (for example 0.15-0.35 for solid colors). area is component pixel area divided by the search
+            region's pixel area, not object area or screen area; omit it when unsure, otherwise use wide
+            bounds. fill is foreground fraction of the bounding box and aspect is width/height; omit either
+            when the shape alternates. region is normalized left,top,right,bottom; omit it for the whole
+            view and use it only to exclude lookalikes outside the intended area.
             Check uniqueness after filtering. Unrelated objects can coexist. Set on_ambiguous to review.
             Choose appearance for a visible gap, replacement for a gap or changed appearance, relocation
             only if each position change itself warrants action. Never assume motion means a new object.
