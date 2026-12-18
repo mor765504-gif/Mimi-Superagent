@@ -235,7 +235,10 @@ struct FrameTests {
     precondition(check([cornerWindow,blocking],editor) == "window_occluded")
     precondition(check([windowRow(8,5,corner,0),blocking],editor) == "window_occluded")
     precondition(observation["editor_overlap"] == "inside" && observation["occlusion_alpha"] == "translucent")
-    precondition(check([windowRow(8,7,corner,1)],editor) == "window_occluded")
+    // Same-process auxiliary windows do not receive keyboard focus and must
+    // not block typing; external opaque windows still block.
+    precondition(check([windowRow(8,7,corner,1)],editor) == nil)
+    precondition(check([windowRow(8,5,corner,1)],editor) == "window_occluded")
     precondition(check([cornerWindow],.zero) == "window_occluded")
     precondition(check([cornerWindow],area.offsetBy(dx:1,dy:0)) == "window_occluded")
     precondition(check([windowRow(8,5,corner,0)],editor,windowRow(9,8,area,1)) == "window_owner")

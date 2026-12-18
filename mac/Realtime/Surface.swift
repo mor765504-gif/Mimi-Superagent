@@ -584,6 +584,14 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
         guard (row[kCGWindowAlpha as String] as? Double ?? 0) > 0 else { return "window_hidden" }
         return nil
       }
+      // Keyboard routing follows the verified AX focus, not the pointer.
+      // The target application may own auxiliary windows inside the target
+      // frame (for example a 66x20 TextEdit titlebar "Window" appearing in
+      // front of the document). A different same-process window that takes
+      // key focus makes the AX focus check fail earlier; an auxiliary one
+      // does not receive key events and must not block typing. Mouse scope
+      // stays strict and still treats same-process windows as occluders.
+      if row[kCGWindowOwnerPID as String] as? Int32 == pid { continue }
       if !area.intersects(rect) { continue }
       if let alpha = row[kCGWindowAlpha as String] as? Double, alpha == 0 { continue }
       guard let owner = row[kCGWindowOwnerPID as String] as? Int32,
