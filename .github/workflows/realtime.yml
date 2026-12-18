@@ -28,9 +28,6 @@ jobs:
     name: Swift and Python offline checks
     runs-on: macos-15
     timeout-minutes: 25
-    env:
-      MIMI_AUDIT_FIXTURE: ${{ runner.temp }}/realtime-audit/audit.json
-      MIMI_F13_AUDIT_PATH: ${{ runner.temp }}/realtime-audit/f13.json
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,11 +37,17 @@ jobs:
           python-version: '3.12'
       - name: Prepare fixture directory and dependencies
         run: |
-          mkdir -p "$(dirname "$MIMI_AUDIT_FIXTURE")"
+          mkdir -p "$RUNNER_TEMP/realtime-audit"
           python -m pip install -r tools/realtime/requirements.txt
       - name: Swift realtime offline suites
+        env:
+          MIMI_AUDIT_FIXTURE: ${{ runner.temp }}/realtime-audit/audit.json
+          MIMI_F13_AUDIT_PATH: ${{ runner.temp }}/realtime-audit/f13.json
         run: bash mac/RealtimeTests/run.sh
       - name: Python realtime, audit and report tests
+        env:
+          MIMI_AUDIT_FIXTURE: ${{ runner.temp }}/realtime-audit/audit.json
+          MIMI_F13_AUDIT_PATH: ${{ runner.temp }}/realtime-audit/f13.json
         run: |
           PYTHONPATH=backend:. python -m unittest discover -s tools/realtime -p 'test_*.py' -t . -v
       - name: Region detection holdout
