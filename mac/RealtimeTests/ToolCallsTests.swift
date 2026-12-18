@@ -28,6 +28,25 @@ struct ToolCallsTests {
         let legacy = try plan([["title":"spot","operation":"click","rule":rule]])
         let modern = try plan([step])
         precondition(legacy == modern && modern[0].bindingKind == .visualRule)
+        // Area and search region are optional. Omitting them must decode to
+        // the documented defaults instead of forcing a guessed pixel fraction.
+        let minimal = try RTVisualRule.parse(["metric":"chroma","range":[0.35,1],
+                                              "trigger":"once","missing":"review"])
+        precondition(minimal.area == [0,1] && minimal.region == [0,0,1,1])
+        let minimalStep: Dict = ["target":["description":"spot","binding":"visual_rule",
+                                           "predicate":["metric":"chroma","range":[0.35,1]]],
+                                 "operation":"click","trigger":"once","on_missing":"review",
+                                 "on_ambiguous":"review"]
+        let minimalPlan = try plan([minimalStep])
+        precondition(minimalPlan[0].rule == minimal)
+        let distance = try RTVisualRule.parse(["metric":"rgbDistance","reference":[0,1,0],
+                                               "range":[0,0.3],"trigger":"once","missing":"review"])
+        precondition(distance.reference == [0,1,0] && distance.area == [0,1] && distance.region == [0,0,1,1])
+        invalid([["target":["description":"spot","binding":"visual_rule","predicate":["metric":"chroma"]],
+                  "operation":"click","trigger":"once","on_missing":"review","on_ambiguous":"review"]])
+        invalid([["target":["description":"spot","binding":"visual_rule",
+                            "predicate":["metric":"rgbDistance","range":[0,0.3]]],
+                  "operation":"click","trigger":"once","on_missing":"review","on_ambiguous":"review"]])
         func replacing(_ input: Dict, _ key: String, _ value: Any) -> Dict {
             var copy = input
             copy[key] = value

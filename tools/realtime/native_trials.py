@@ -98,6 +98,7 @@ AUDIT_KINDS = frozenset("""
 vision_ready request_started network decision turn_failed item_ready semantic_registered step_bound step_verified
 spatial_ready post receipt receipt_unknown feedback visual_feedback_unknown plan_invalidated stale
 cancellation task_completed stopped request_suppressed review_queued review_applied step_registered
+review_rejected
 tracking_ready target_unavailable detection_changed spatial_rejected proof_stale effect_confirmed
 effect_rejected drain_finished visual_feedback_observed observation_requested feedback_deferred
 authorized validated enqueued promoted early_grant reconciled waiting_for_frame
@@ -111,6 +112,7 @@ observation_version evidence_version phase_version state_version ordinal
 AUDIT_BOOLEANS = frozenset("""
 unchanged_reuse provisional lookahead local ok independent sealed scope_verified pipelined early duplicate
 target_changed relevant visual_feedback_observed visual_feedback_unknown recurring network_expired
+initial_binding
 """.split())
 AUDIT_NUMBERS = frozenset("""
 received at steps count down shown request encode_start encode_end base64_end preencode_hit upload_end
@@ -127,6 +129,8 @@ prompt_cache_miss_tokens connection_reused proxy protocol_h2 protocol_h3 dns_ms 
 request_send_ms ttfb_ms transaction_ms stream_final_mismatch stream_reconciliation_failure
 stream_completion_failure stream_output_mismatch stream_item_rejected
 stream_unknown_event missing_reports server_created model_mismatch
+binding_pixels binding_components binding_area_rejected binding_fill_rejected
+binding_aspect_rejected binding_accepted
 """.split())
 AUDIT_TAGS = {
     "click_basis": frozenset(["single_action", "needs_judgment", "no_safe_binding"]),
@@ -136,6 +140,14 @@ AUDIT_TAGS = {
     "occlusion_area": frozenset(["full", "under_one_percent", "partial"]),
     "editor_overlap": frozenset(["unknown", "inside", "outside"]),
     "keyboard_failure": frozenset(["route", "missing_focus", "focus_guard", "focus_changed", "window_scope", "window_metadata", "window_owner", "window_geometry", "window_hidden", "window_missing", "window_occluded", "permission", "foreground", "packet", "capture", "deadline"]),
+    "input_failure": frozenset([
+        "route", "missing_focus", "focus_guard", "focus_changed", "window_scope", "window_metadata",
+        "window_owner", "window_geometry", "window_hidden", "window_missing", "window_occluded",
+        "permission", "permission_screen", "permission_post", "foreground", "packet", "capture",
+        "deadline", "closed", "source_display", "source_capture", "point_outside", "event_source",
+        "workspace_route", "window_hit", "click_window", "bound_capture", "source_stale", "drag_scope",
+        "entry_rejected"
+    ]),
     "role": frozenset("""
         owner successor review""".split()),
     "cause": frozenset("""
@@ -156,6 +168,8 @@ AUDIT_TAGS = {
     "binding": frozenset("""
         predicate named template visual_rule ax_title explicit""".split()),
     "state": frozenset(["absent","ambiguous","unobservable","found"]),
+    "binding_reason": frozenset(["no_pixels","no_components","filtered_area","filtered_fill",
+        "filtered_aspect","multiple","fewer_than_pair","geometry","window_layer","ok"]),
     "condition": frozenset("""
         absent present delivery""".split()),
     "source": frozenset("""
@@ -169,7 +183,8 @@ AUDIT_TAGS = {
         receipt_timeout model_failed invalid_stream provider_failed lease_expired transport_failed
         post_failed partial_input capture_failed monitor_lost target_lost capture_error geometry
         absent ambiguous unobservable no_safe_point validation_failed missing lost_binding stale
-        stale_before_down invalidated rejected mismatch unknown""".split()),
+        stale_before_down invalidated rejected mismatch unknown manual closed replaced inactive
+        start_failed asr_failed stopped shape rule binding evidence reconcile""".split()),
     "status": frozenset("""
         delivered not_sent partial unknown failed posted queued""".split()),
     "completion_source": frozenset("""

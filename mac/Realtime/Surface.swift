@@ -97,6 +97,14 @@ final class RTSnapshotPool: @unchecked Sendable {
   }
 }
 
+/// One color space for capture bytes, image encoding and pixel predicates.
+/// Display-native capture would silently shift an sRGB reference (for
+/// example pure green) depending on the user's monitor profile.
+@available(macOS 14.0, *)
+enum RTVisualColor {
+  static let space: CGColorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+}
+
 @available(macOS 14.0, *)
 struct RTFrame: @unchecked Sendable {
   let seq: Int
@@ -166,7 +174,7 @@ struct RTFrame: @unchecked Sendable {
   func cgImage() throws -> CGImage {
     guard let provider = CGDataProvider(data: pixels as CFData),
       let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
-        bytesPerRow: stride, space: CGColorSpaceCreateDeviceRGB(),
+        bytesPerRow: stride, space: RTVisualColor.space,
         bitmapInfo: [.byteOrder32Little, CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue)],
         provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     else { throw SurfaceError.encoding }
@@ -279,6 +287,9 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
   private let pid: Int32
   private let windowID: UInt32
   private let displayID: CGDirectDisplayID?
+  // Single-window capture can live on a secondary display. Keep its display
+  // for displayBounds comparisons without changing the desktop/workspace mode.
+  private var windowDisplay: CGDirectDisplayID = CGMainDisplayID()
   private let workspace: [UInt32:Int32]
   private var workspaceFrames = [UInt32:CGRect]() // frozen before starting capture
   private var keyboardWindow: UInt32? // main thread, set by a directed click
@@ -376,6 +387,12 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
           let target = list.windows.first(where: { $0.windowID == windowID && $0.owningApplication?.processID == pid })
         else { throw SurfaceError.target }
         rect = target.frame
+        var display = CGDirectDisplayID()
+        var count: UInt32 = 0
+        if CGGetDisplaysWithPoint(CGPoint(x: rect.midX, y: rect.midY), 1, &display, &count) == .success,
+           count == 1 {
+          windowDisplay = display
+        }
         filter = SCContentFilter(desktopIndependentWindow: target)
       }
       guard rect.width >= 1, rect.height >= 1, valid(rect) else { throw SurfaceError.target }
@@ -386,6 +403,8 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
       config.height = max(1, Int((rect.height * scale).rounded()))
       config.minimumFrameInterval = mode.fps == 0 ? .zero : CMTime(value: 1, timescale: mode.fps)
       config.pixelFormat = kCVPixelFormatType_32BGRA
+      // Keep predicate pixels and model images comparable across displays.
+      config.colorSpaceName = CGColorSpace.sRGB
       config.showsCursor = false
       config.ignoreShadowsSingleWindow = true
       let session = SCStream(filter: filter, configuration: config, delegate: self)
@@ -485,7 +504,7 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
       guard let order = workspaceWindows() else { return false }
       frame.windowLayers = order.compactMap { id in workspaceFrames[id].map { (id,$0) } }
     }
-    frame.displayBounds = CGDisplayBounds(displayID ?? CGMainDisplayID())
+    frame.displayBounds = CGDisplayBounds(displayID ?? windowDisplay)
     guard mode.deliver(frame, after: previous) else { return false }
     lock.lock()
     guard !closed else { lock.unlock(); return false }
@@ -565,6 +584,14 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
         guard (row[kCGWindowAlpha as String] as? Double ?? 0) > 0 else { return "window_hidden" }
         return nil
       }
+      // Keyboard routing follows the verified AX focus, not the pointer.
+      // The target application may own auxiliary windows inside the target
+      // frame (for example a 66x20 TextEdit titlebar "Window" appearing in
+      // front of the document). A different same-process window that takes
+      // key focus makes the AX focus check fail earlier; an auxiliary one
+      // does not receive key events and must not block typing. Mouse scope
+      // stays strict and still treats same-process windows as occluders.
+      if row[kCGWindowOwnerPID as String] as? Int32 == pid { continue }
       if !area.intersects(rect) { continue }
       if let alpha = row[kCGWindowAlpha as String] as? Double, alpha == 0 { continue }
       guard let owner = row[kCGWindowOwnerPID as String] as? Int32,
@@ -622,33 +649,76 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
     }
   }
 
-  // Front to back. Even a recognized display surface needs a separate mouse-down hit test.
-  private func valid(_ rect: CGRect, at point: CGPoint? = nil, unobstructed: Bool = false) -> Bool {
-    if let displayID {
-      return (workspace.isEmpty || workspaceWindows() != nil) && CGDisplayIsActive(displayID) != 0 && CGDisplayBounds(displayID) == rect &&
-        (point.map { rect.contains($0) } ?? true)
+  // Front to back. Even a recognized display surface needs a separate
+  // mouse-down hit test. Return the first categorical reason instead of a
+  // bare boolean so a failed pre-send guard is diagnosable after the fact.
+  // Pure window-list logic is separated so offline tests can cover it.
+  static func mouseWindowFailure(_ rect: CGRect, at point: CGPoint?, pid: Int32, id: UInt32,
+                                 rows: [[String:Any]], unobstructed: Bool = false,
+                                 system: (Int32, Int, CGRect) -> Bool) -> (String?, [String:String]) {
+    func occlusion(_ window: [String:Any], _ area: CGRect, _ owner: Int32) -> [String:String] {
+      let alpha = window[kCGWindowAlpha as String] as? Double
+      let visible = alpha.map { $0 > 0 && $0 <= 1 } ?? false
+      let overlap = rect.intersection(area)
+      let ratio = rect.width > 0 && rect.height > 0
+        ? overlap.width * overlap.height / (rect.width * rect.height) : 0
+      return [
+        "occluder": owner == pid ? "same_process" : "external",
+        "occlusion_layer": (window[kCGWindowLayer as String] as? Int) == 0 ? "normal" : "other",
+        "occlusion_alpha": visible ? (alpha == 1 ? "opaque" : "translucent") : "unknown",
+        "occlusion_area": ratio >= 1 ? "full" : ratio < 0.01 ? "under_one_percent" : "partial",
+      ]
     }
-    guard let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)
-      as? [[String: Any]] else { return false }
-    for window in windows {
+    for window in rows {
       guard let dict = window[kCGWindowBounds as String] as? NSDictionary,
-        let area = CGRect(dictionaryRepresentation: dict) else { return false }
-      if window[kCGWindowNumber as String] as? UInt32 == windowID {
-        return window[kCGWindowOwnerPID as String] as? Int32 == pid && rect == area &&
-          (window[kCGWindowAlpha as String] as? Double ?? 0) > 0
+        let area = CGRect(dictionaryRepresentation: dict),
+        let number = window[kCGWindowNumber as String] as? UInt32 else { return ("window_metadata", [:]) }
+      if number == id {
+        guard window[kCGWindowOwnerPID as String] as? Int32 == pid else { return ("window_owner", [:]) }
+        guard rect == area else { return ("window_geometry", [:]) }
+        guard (window[kCGWindowAlpha as String] as? Double ?? 0) > 0 else { return ("window_hidden", [:]) }
+        return (nil, [:])
       }
       if let point, area.contains(point) || (unobstructed && area.intersects(rect)) {
-        var display = CGDirectDisplayID()
-        var count: UInt32 = 0
+        // A fully transparent window neither receives the event nor occludes
+        // the target. Keyboard checks already skip alpha zero; keep mouse
+        // scope consistent with them.
+        if let alpha = window[kCGWindowAlpha as String] as? Double, alpha == 0 { continue }
         guard let layer = window[kCGWindowLayer as String] as? Int,
-          let owner = window[kCGWindowOwnerPID as String] as? Int32,
-          CGGetDisplaysWithPoint(point, 1, &display, &count) == .success, count == 1,
-          Self.systemSurface(bundle: NSRunningApplication(processIdentifier: owner)?.bundleIdentifier,
-            layer: layer, area: area, display: CGDisplayBounds(display))
-        else { return false }
+          let owner = window[kCGWindowOwnerPID as String] as? Int32
+        else { return ("window_metadata", [:]) }
+        if system(owner, layer, area) { continue }
+        return ("window_occluded", occlusion(window, area, owner))
       }
     }
-    return false
+    return ("window_missing", [:])
+  }
+
+  private func mouseScopeFailure(_ rect: CGRect, at point: CGPoint? = nil,
+                                 unobstructed: Bool = false) -> (String?, [String:String]) {
+    if let displayID {
+      if !workspace.isEmpty && workspaceWindows() == nil { return ("workspace_layers", [:]) }
+      if CGDisplayIsActive(displayID) == 0 { return ("display_inactive", [:]) }
+      if CGDisplayBounds(displayID) != rect { return ("display_geometry", [:]) }
+      if let point, !rect.contains(point) { return ("point_outside", [:]) }
+      return (nil, [:])
+    }
+    guard let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)
+      as? [[String: Any]] else { return ("window_metadata", [:]) }
+    return Self.mouseWindowFailure(rect, at: point, pid: pid, id: windowID, rows: windows,
+                                   unobstructed: unobstructed) { owner, layer, area in
+      guard let point else { return false }
+      var display = CGDirectDisplayID()
+      var count: UInt32 = 0
+      guard CGGetDisplaysWithPoint(point, 1, &display, &count) == .success, count == 1
+      else { return false }
+      return Self.systemSurface(bundle: NSRunningApplication(processIdentifier: owner)?.bundleIdentifier,
+                                layer: layer, area: area, display: CGDisplayBounds(display))
+    }
+  }
+
+  private func valid(_ rect: CGRect, at point: CGPoint? = nil, unobstructed: Bool = false) -> Bool {
+    mouseScopeFailure(rect, at: point, unobstructed: unobstructed).0 == nil
   }
 
   private static let keys: [String: CGKeyCode] = [
@@ -790,6 +860,10 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
   // categorical observations are exported, without text, IDs or bounds.
   @MainActor private(set) var keyboardFailureStage: String?
   @MainActor private(set) var keyboardOcclusion = [String:String]()
+  // Same contract for every input kind. A failed pre-send guard must name its
+  // stage so an L1 failure is never an unclassified boolean.
+  @MainActor private(set) var inputFailureStage: String?
+  @MainActor private(set) var inputOcclusion = [String:String]()
 
   @MainActor func keyboardGuard() -> @MainActor () -> Bool {
     let rect = lock.withLock { bounds }
@@ -849,7 +923,13 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
     }
     DispatchQueue.main.async { [self] in
       let keyboard = c.op == "typeText" || c.op == "pressKey"
-      if keyboard { keyboardFailureStage = "route"; keyboardOcclusion = [:] }
+      inputFailureStage = nil
+      inputOcclusion = [:]
+      if keyboard { keyboardFailureStage = "route"; keyboardOcclusion = [:]; inputFailureStage = "route" }
+      @MainActor func mark(_ stage: String) {
+        inputFailureStage = stage
+        if keyboard { keyboardFailureStage = stage }
+      }
       let focus = keyboard ? focused(rect) : nil
       func point(_ x: Int, _ y: Int) -> CGPoint {
         CGPoint(x: rect.minX + (CGFloat(x) + 0.5) * rect.width / CGFloat(source.width),
@@ -861,7 +941,11 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
       let route = workspace.isEmpty ? nil : (keyboard ? keyboardWindow : taskWindow(at:start))
       let owner = route.flatMap { workspace[$0] }
       guard workspace.isEmpty || (owner != nil && (clickWindow == nil || clickWindow == route) && (keyboard || taskWindow(at:end) == route))
-      else { completion(check == nil ? .finished(ok: false, down: 0) : .staleBeforeDown); return }
+      else {
+        mark("workspace_route")
+        completion(check == nil ? .finished(ok: false, down: 0) : .staleBeforeDown)
+        return
+      }
       var batches = [[CGEvent]]()
       var cursor = c.text.unicodeScalars.startIndex
       func keyPacket() throws -> [CGEvent] {
@@ -893,7 +977,7 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
       }
       do {
         if keyboard {
-          keyboardFailureStage = "missing_focus"
+          mark("missing_focus")
           guard focus != nil else { throw SurfaceError.target }
         } else if c.op == "scroll" {
           guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .line,
@@ -940,6 +1024,7 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
                 (self.workspace.isEmpty || self.taskWindow(at:p) == route) &&
                 (self.displayID != nil || (NSWorkspace.shared.frontmostApplication?.processIdentifier == self.pid &&
                 NSWindow.windowNumber(at:screen, belowWindowWithWindowNumber:0) == Int(self.windowID)))
+              if !validTarget { self.inputFailureStage = "drag_scope" }
               let event: CGEvent? = index == 0 ? down : (try? mouse(.leftMouseDragged,p,1))
               let at: Double? = self.lock.withLock {
                 guard validTarget, !self.closed, self.generation == ticket, let event, let current = self.latest,
@@ -980,63 +1065,93 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
             batches = [events]
           }
         }
-      } catch { completion(.finished(ok: false, down: 0)); return }
+      } catch {
+        if inputFailureStage == nil || inputFailureStage == "route" { mark("event_source") }
+        completion(.finished(ok: false, down: 0))
+        return
+      }
 
       var first = 0.0
       @MainActor func deliver(_ index: Int) {
         if keyboard {
           self.keyboardOcclusion = [:]
-          self.keyboardFailureStage = "focus_guard"
+          mark("focus_guard")
           guard focusGuard?() ?? true else { completion(.finished(ok:false,down:first)); return }
-          self.keyboardFailureStage = "focus_changed"
+          mark("focus_changed")
           guard let focus, let current = self.focused(rect), CFEqual(focus, current)
           else { completion(.finished(ok: false, down: first)); return }
         }
         if scopedKeys {
           let editor = c.op == "typeText" && self.displayID == nil ? focus.flatMap(self.textEditorBounds) : nil
           if let failure = self.keyboardScopeFailure(rect,route:route,editor:editor) {
-            self.keyboardFailureStage = failure
+            mark(failure)
             completion(.finished(ok:false,down:first))
             return
           }
         } else {
-        if keyboard { self.keyboardFailureStage = "window_scope" }
+        mark("window_scope")
         for p in start == end ? [start] : [start,end] {
           let screen = NSPoint(x: p.x, y: CGDisplayBounds(CGMainDisplayID()).height - p.y)
-          guard self.workspace.isEmpty || (keyboard ? self.keyboardWindow == route : self.taskWindow(at:p) == route),
-            rect.contains(p), self.valid(rect, at: p, unobstructed: keyboard || c.op == "drag"),
-            self.displayID != nil || NSWindow.windowNumber(at: screen, belowWindowWithWindowNumber: 0) == Int(self.windowID)
-          else { completion(check == nil ? .finished(ok: false, down: first) : .staleBeforeDown); return }
+          guard self.workspace.isEmpty || (keyboard ? self.keyboardWindow == route : self.taskWindow(at:p) == route)
+          else {
+            mark("workspace_route")
+            completion(check == nil ? .finished(ok: false, down: first) : .staleBeforeDown)
+            return
+          }
+          guard rect.contains(p) else {
+            mark("point_outside")
+            completion(check == nil ? .finished(ok: false, down: first) : .staleBeforeDown)
+            return
+          }
+          let scope = self.mouseScopeFailure(rect, at: p, unobstructed: keyboard || c.op == "drag")
+          if let failure = scope.0 {
+            self.inputOcclusion = scope.1
+            mark(failure)
+            completion(check == nil ? .finished(ok: false, down: first) : .staleBeforeDown)
+            return
+          }
+          guard self.displayID != nil ||
+            NSWindow.windowNumber(at: screen, belowWindowWithWindowNumber: 0) == Int(self.windowID)
+          else {
+            mark("window_hit")
+            completion(check == nil ? .finished(ok: false, down: first) : .staleBeforeDown)
+            return
+          }
         }
         }
-        if keyboard { self.keyboardFailureStage = "permission" }
-        guard CGPreflightScreenCaptureAccess(), CGPreflightPostEventAccess()
-        else { completion(.finished(ok:false,down:first)); return }
-        if keyboard { self.keyboardFailureStage = "foreground" }
+        mark("permission")
+        guard CGPreflightScreenCaptureAccess() else {
+          mark("permission_screen"); completion(.finished(ok:false,down:first)); return
+        }
+        guard CGPreflightPostEventAccess() else {
+          mark("permission_post"); completion(.finished(ok:false,down:first)); return
+        }
+        mark("foreground")
         guard self.displayID != nil || NSWorkspace.shared.frontmostApplication?.processIdentifier == self.pid
         else { completion(.finished(ok: false, down: first)); return }
         let packet: [CGEvent]
         do {
-          if keyboard { self.keyboardFailureStage = "packet"; packet = try keyPacket() }
+          if keyboard { mark("packet"); packet = try keyPacket() }
           else { packet = batches[index] }
         }
-        catch { completion(.finished(ok: false, down: first)); return }
+        catch { mark("packet"); completion(.finished(ok: false, down: first)); return }
         let verified = check.flatMap { self.validatedSnapshot(source, check: $0) }
-        if keyboard { self.keyboardFailureStage = "capture" }
-        let sent = self.lock.withLock {
-          guard !self.closed, ticket == self.generation, let latest = self.latest,
-            check == nil || verified?.sameCapture(as: latest) == true else { return false }
+        mark("capture")
+        let outcome: (Bool, String?) = self.lock.withLock {
+          guard !self.closed, ticket == self.generation else { return (false, "closed") }
+          guard let latest = self.latest else { return (false, "capture") }
+          guard check == nil || verified?.sameCapture(as: latest) == true else { return (false, "bound_capture") }
           if index == 0 {
-            guard Self.accepts(c, source: source, latest: latest, desktop: self.displayID != nil && self.workspace.isEmpty) else { return false }
+            guard Self.accepts(c, source: source, latest: latest, desktop: self.displayID != nil && self.workspace.isEmpty)
+            else { return (false, "source_stale") }
           } else {
             // Earlier chunks change pixels. Continue only in the same focused
             // element and capture geometry, never across a stream replacement.
             guard keyboard, latest.binding == source.binding, latest.seq >= source.seq,
-              latest.width == source.width, latest.height == source.height else { return false }
+              latest.width == source.width, latest.height == source.height else { return (false, "capture") }
           }
           if let cutoff = self.deadline(), CACurrentMediaTime() >= cutoff {
-            if keyboard { self.keyboardFailureStage = "deadline" }
-            return false
+            return (false, "deadline")
           }
           if index == 0 { first = CACurrentMediaTime() }
           for event in packet {
@@ -1045,9 +1160,11 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
             else if self.displayID == nil { event.postToPid(self.pid) }
             else { event.post(tap: .cghidEventTap) }
           }
-          return true
+          return (true, nil)
         }
-        if keyboard && sent { self.keyboardFailureStage = nil }
+        if let failure = outcome.1 { mark(failure) }
+        let sent = outcome.0
+        if sent { self.inputFailureStage = nil; if keyboard { self.keyboardFailureStage = nil } }
         if sent && c.op == "typeText" && cursor != c.text.unicodeScalars.endIndex {
           DispatchQueue.main.async { deliver(index + 1) }
         } else if !sent && check != nil && first == 0 {
@@ -1079,14 +1196,18 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
     }
     let send: @MainActor () -> Void = { [self] in
       let stale: RTBoundResult = check == nil ? .finished(ok: false, down: 0) : .staleBeforeDown
-      guard source.displayBounds.isNull || source.displayBounds == CGDisplayBounds(displayID ?? CGMainDisplayID()),
-            source.captureBounds.isNull || source.captureBounds == rect else { completion(stale); return }
+      inputFailureStage = nil
+      inputOcclusion = [:]
+      guard source.displayBounds.isNull || source.displayBounds == CGDisplayBounds(displayID ?? windowDisplay)
+      else { inputFailureStage = "source_display"; completion(stale); return }
+      guard source.captureBounds.isNull || source.captureBounds == rect
+      else { inputFailureStage = "source_capture"; completion(stale); return }
       let point = CGPoint(x:rect.minX+(CGFloat(x)+0.5)*rect.width/CGFloat(source.width),
                           y:rect.minY+(CGFloat(y)+0.5)*rect.height/CGFloat(source.height))
-      guard rect.contains(point),
-        let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left),
+      guard rect.contains(point) else { inputFailureStage = "point_outside"; completion(.finished(ok: false, down: 0)); return }
+      guard let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left),
         let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)
-      else { completion(.finished(ok: false, down: 0)); return }
+      else { inputFailureStage = "event_source"; completion(.finished(ok: false, down: 0)); return }
       for event in [down, up] {
         event.setIntegerValueField(.eventSourceUserData, value: marker)
         event.flags = []
@@ -1098,23 +1219,44 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
       }
       // AppKit uses the bottom-left of the primary display, Quartz the top-left.
       let screenPoint = NSPoint(x: point.x, y: CGDisplayBounds(CGMainDisplayID()).height - point.y)
-      guard CGPreflightScreenCaptureAccess(), CGPreflightPostEventAccess()
-      else { completion(.finished(ok: false, down: 0)); return }
-      guard valid(rect, at: point),
-        desktop || (NSWorkspace.shared.frontmostApplication?.processIdentifier == pid &&
-          NSWindow.windowNumber(at: screenPoint, belowWindowWithWindowNumber: 0) == Int(windowID)),
-        clickWindow == nil || foregroundWindow(at:point) == clickWindow
-      else { completion(stale); return }
+      guard CGPreflightScreenCaptureAccess() else { inputFailureStage = "permission_screen"; completion(.finished(ok: false, down: 0)); return }
+      guard CGPreflightPostEventAccess() else { inputFailureStage = "permission_post"; completion(.finished(ok: false, down: 0)); return }
+      let scope = mouseScopeFailure(rect, at: point)
+      inputOcclusion = scope.1
+      if let failure = scope.0 {
+        inputFailureStage = failure
+        completion(stale)
+        return
+      }
+      if !desktop {
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+          inputFailureStage = "foreground"
+          completion(stale)
+          return
+        }
+        guard NSWindow.windowNumber(at: screenPoint, belowWindowWithWindowNumber: 0) == Int(windowID) else {
+          inputFailureStage = "window_hit"
+          completion(stale)
+          return
+        }
+      }
+      guard clickWindow == nil || foregroundWindow(at:point) == clickWindow else {
+        inputFailureStage = "click_window"
+        completion(stale)
+        return
+      }
       let route = workspace.isEmpty ? nil : taskWindow(at:point)
       let owner = route.flatMap { workspace[$0] }
       guard workspace.isEmpty || (owner != nil && (clickWindow == nil || clickWindow == route))
-      else { completion(stale); return }
+      else { inputFailureStage = "workspace_route"; completion(stale); return }
       let verified = check.flatMap { self.validatedSnapshot(source, check: $0) }
-      let time: Double = lock.withLock {
-        guard !closed, ticket == generation, let latest,
-          check == nil || verified?.sameCapture(as: latest) == true, source.agrees(with: latest, x: x, y: y) else { return 0 }
+      let outcome: (Double, String?) = lock.withLock {
+        guard !closed, ticket == generation else { return (0, "closed") }
+        guard let latest else { return (0, "capture") }
+        guard check == nil || verified?.sameCapture(as: latest) == true else { return (0, "bound_capture") }
+        guard source.agrees(with: latest, x: x, y: y) else { return (0, "source_stale") }
         let at = CACurrentMediaTime()
-        if let limit=deadline(), at >= limit { return 0 }
+        if let limit=deadline(), at >= limit { return (0, "deadline") }
         if let route, let owner {
           sendToTask(down,window:route,owner:owner)
           sendToTask(up,window:route,owner:owner)
@@ -1123,9 +1265,10 @@ final class RTSurface: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
           down.post(tap: .cghidEventTap)
           up.post(tap: .cghidEventTap)
         }
-        return at
+        return (at, nil)
       }
-      completion(time > 0 ? .finished(ok: true, down: time) : stale)
+      if let failure = outcome.1 { inputFailureStage = failure }
+      completion(outcome.0 > 0 ? .finished(ok: true, down: outcome.0) : stale)
     }
     // Keep MainActor authorization and posting in the same turn.
     if Thread.isMainThread {

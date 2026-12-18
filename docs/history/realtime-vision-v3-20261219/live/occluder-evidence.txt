@@ -1,0 +1,19 @@
+Redacted from a local window-order monitor (50–80 ms samples) during the B run.
+Only TextEdit and target rows are retained; other applications' titles are removed.
+
+01:13:12.3  before start
+  TextEdit   id=32205 layer=0 alpha=1.0 bounds=(376,121,603,505) name=Untitled
+
+01:13:12.4  after TextEdit activation / session start
+  TextEdit   id=32279 layer=0 alpha=1.0 bounds=(382,127,66,20)   name=Window
+  TextEdit   id=32205 layer=0 alpha=1.0 bounds=(376,121,603,505) name=Untitled
+
+The 66x20 same-process auxiliary window (32279) precedes the document
+window (32205) in CGWindowList z-order. It overlays the document by
+1320 / 304515 = 0.43% of its area, which matches the exported receipt:
+  occluder=same_process, occlusion_layer=normal, occlusion_alpha=opaque,
+  occlusion_area=under_one_percent
+
+The diagnostic patch records the category; the fix in 9d30891 excludes
+same-process windows from keyboard occlusion (AX focus still identifies
+the key window), while mouse scope keeps treating them as occluders.

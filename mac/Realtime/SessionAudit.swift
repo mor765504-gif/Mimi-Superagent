@@ -11,6 +11,7 @@ import CoreFoundation
         "step_bound", "step_verified", "spatial_ready", "post", "receipt", "receipt_unknown", "feedback",
         "visual_feedback_unknown", "plan_invalidated", "stale", "cancellation", "task_completed", "stopped",
         "request_suppressed", "review_queued", "review_applied", "step_registered", "tracking_ready",
+        "review_rejected",
         "target_unavailable", "detection_changed", "spatial_rejected", "proof_stale", "effect_confirmed",
         "effect_rejected", "drain_finished", "visual_feedback_observed", "observation_requested",
         "feedback_deferred", "authorized", "validated", "enqueued", "promoted", "early_grant", "reconciled",
@@ -25,7 +26,7 @@ import CoreFoundation
     private static let booleans: Set<String> = [
         "unchanged_reuse", "provisional", "lookahead", "local", "ok", "independent", "sealed", "scope_verified", "pipelined",
         "early", "duplicate", "target_changed", "relevant", "visual_feedback_observed",
-        "visual_feedback_unknown", "recurring", "network_expired"
+        "visual_feedback_unknown", "recurring", "network_expired", "initial_binding"
     ]
     private static let numbers: Set<String> = [
         "received", "at", "steps", "count", "down", "shown", "request", "encode_start", "encode_end", "base64_end",
@@ -43,7 +44,9 @@ import CoreFoundation
         "prompt_cache_miss_tokens", "connection_reused", "proxy", "protocol_h2", "protocol_h3", "dns_ms",
         "connect_ms", "tls_ms", "request_send_ms", "ttfb_ms", "transaction_ms", "stream_final_mismatch",
         "stream_reconciliation_failure", "stream_completion_failure", "stream_output_mismatch",
-        "stream_item_rejected", "stream_unknown_event", "missing_reports", "server_created", "model_mismatch"
+        "stream_item_rejected", "stream_unknown_event", "missing_reports", "server_created", "model_mismatch",
+        "binding_pixels", "binding_components", "binding_area_rejected", "binding_fill_rejected",
+        "binding_aspect_rejected", "binding_accepted"
     ]
     private static let tags: [String:Set<String>] = [
         "click_basis": ["single_action", "needs_judgment", "no_safe_binding"],
@@ -53,6 +56,14 @@ import CoreFoundation
         "occlusion_area": ["full", "under_one_percent", "partial"],
         "editor_overlap": ["unknown", "inside", "outside"],
         "keyboard_failure": ["route", "missing_focus", "focus_guard", "focus_changed", "window_scope", "window_metadata", "window_owner", "window_geometry", "window_hidden", "window_missing", "window_occluded", "permission", "foreground", "packet", "capture", "deadline"],
+        "input_failure": [
+            "route", "missing_focus", "focus_guard", "focus_changed", "window_scope", "window_metadata",
+            "window_owner", "window_geometry", "window_hidden", "window_missing", "window_occluded",
+            "permission", "permission_screen", "permission_post", "foreground", "packet", "capture",
+            "deadline", "closed", "source_display", "source_capture", "point_outside", "event_source",
+            "workspace_route", "window_hit", "click_window", "bound_capture", "source_stale", "drag_scope",
+            "entry_rejected"
+        ],
         "role": [
             "owner", "successor", "review"
         ],
@@ -83,6 +94,10 @@ import CoreFoundation
             "predicate", "named", "template", "visual_rule", "ax_title", "explicit"
         ],
         "state":["absent","ambiguous","unobservable","found"],
+        "binding_reason": [
+            "no_pixels", "no_components", "filtered_area", "filtered_fill", "filtered_aspect",
+            "multiple", "fewer_than_pair", "geometry", "window_layer", "ok"
+        ],
         "condition": [
             "absent", "present", "delivery"
         ],
@@ -100,7 +115,9 @@ import CoreFoundation
             "invalid_stream", "provider_failed", "lease_expired", "transport_failed", "post_failed",
             "partial_input", "capture_failed", "monitor_lost", "target_lost", "capture_error", "geometry",
             "absent", "ambiguous", "unobservable", "no_safe_point", "validation_failed", "missing",
-            "lost_binding", "stale", "stale_before_down", "invalidated", "rejected", "mismatch", "unknown"
+            "lost_binding", "stale", "stale_before_down", "invalidated", "rejected", "mismatch", "unknown",
+            "manual", "closed", "replaced", "inactive", "start_failed", "asr_failed", "stopped",
+            "shape", "rule", "binding", "evidence", "reconcile"
         ],
         "status": [
             "delivered", "not_sent", "partial", "unknown", "failed", "posted", "queued"

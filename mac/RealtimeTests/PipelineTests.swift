@@ -516,6 +516,11 @@ private final class HeldResponse: URLProtocol {
               case .segmented(let foreground, let regions, let search) = original.evidence,
               case .absent = adapter.detect(image(22,-1,rgb)),
               case .ambiguous(let multiple) = adapter.detect(duplicate) else { fatalError("rule states") }
+        precondition(adapter.trace()?.reason == "multiple" && adapter.trace()?.accepted == 2)
+        _ = adapter.detect(image(22,-1,rgb))
+        precondition(adapter.trace()?.reason == "no_pixels" && adapter.trace()?.pixels == 0)
+        _ = adapter.detect(firstFrame)
+        precondition(adapter.trace()?.reason == "ok" && adapter.trace()?.accepted == 1)
         precondition(multiple.count == 2 && adapter.search == search && original.detectedSeq == firstFrame.seq)
         let grid128 = RTSpatialSolver.Grid(screenWidth:128,windowOrigin:CGPoint(x:-0.5,y:-0.5),columns:128)!
         let choice = RTSpatialSolver.solve(foreground,regions:regions,previous:nil,grid:grid128)!.choices[0]
@@ -535,6 +540,11 @@ private final class HeldResponse: URLProtocol {
         let boundary = RTRegionBinding(rule:edge,source:firstFrame,anchor:nil,workspace:false)!
         guard case .found = boundary.detect(firstFrame),
               case .absent = boundary.detect(image(23,8,[44,175,229])) else { fatalError("one channel threshold") }
+        let strict = try RTVisualRule.parse(["metric":"chroma","range":[0.35,1],"area":[0.5,1.0],
+                                             "region":[0,0,1,1],"trigger":"once","missing":"review"])
+        let strictAdapter = RTRegionBinding(rule:strict,source:firstFrame,anchor:nil,workspace:false)!.adapter(port)
+        guard case .absent = strictAdapter.detect(firstFrame) else { fatalError("area filter") }
+        precondition(strictAdapter.trace()?.reason == "filtered_area" && strictAdapter.trace()?.areaRejected == 1)
         let empty = RTSpatialSolver.Mask(width:1,height:1,origin:.zero,scale:1,pixels:Data([0]))
         func synthetic(_ evidence: RTSpatialEvidence) -> RTVisualTarget {
             RTVisualTarget(id:original.id,bounds:original.bounds,signature:original.signature,

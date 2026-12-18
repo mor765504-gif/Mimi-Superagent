@@ -169,6 +169,7 @@ struct FrameTests {
     }
     CVPixelBufferUnlockBaseAddress(image, [])
     precondition(retained.bytesPerRow == row && retained.width == 41 && retained.height == 39)
+    precondition(retained.colorSpace?.name == CGColorSpace.sRGB)
     let bytes = retained.dataProvider!.data!
     withExtendedLifetime(bytes) {
       precondition(CFDataGetBytePtr(bytes)![38 * row + 160] == 10)
@@ -234,13 +235,35 @@ struct FrameTests {
     precondition(check([cornerWindow,blocking],editor) == "window_occluded")
     precondition(check([windowRow(8,5,corner,0),blocking],editor) == "window_occluded")
     precondition(observation["editor_overlap"] == "inside" && observation["occlusion_alpha"] == "translucent")
-    precondition(check([windowRow(8,7,corner,1)],editor) == "window_occluded")
+    // Same-process auxiliary windows do not receive keyboard focus and must
+    // not block typing; external opaque windows still block.
+    precondition(check([windowRow(8,7,corner,1)],editor) == nil)
+    precondition(check([windowRow(8,5,corner,1)],editor) == "window_occluded")
     precondition(check([cornerWindow],.zero) == "window_occluded")
     precondition(check([cornerWindow],area.offsetBy(dx:1,dy:0)) == "window_occluded")
     precondition(check([windowRow(8,5,corner,0)],editor,windowRow(9,8,area,1)) == "window_owner")
     var unknown = cornerWindow
     unknown.removeValue(forKey:kCGWindowAlpha as String)
     precondition(check([unknown],editor) == "window_occluded")
+    // Mouse scope uses the same front-to-back rules, but a fully transparent
+    // window must not block a click and occlusion details are exported.
+    func mouse(_ rows:[[String:Any]], at point:CGPoint? = CGPoint(x:12,y:12),
+               system: (Int32,Int,CGRect)->Bool = { _,_,_ in false }) -> (String?, [String:String]) {
+      RTSurface.mouseWindowFailure(area, at: point, pid: 7, id: 9, rows: rows, system: system)
+    }
+    precondition(mouse([bound]).0 == nil)
+    precondition(mouse([windowRow(8,5,edge,0), bound]).0 == nil)
+    let blocked = mouse([windowRow(8,5,edge,1), bound])
+    precondition(blocked.0 == "window_occluded" && blocked.1["occluder"] == "external"
+      && blocked.1["occlusion_area"] == "under_one_percent")
+    let sameProcess = mouse([windowRow(8,7,edge,1), bound])
+    precondition(sameProcess.0 == "window_occluded" && sameProcess.1["occluder"] == "same_process")
+    precondition(mouse([windowRow(8,5,edge,1), bound], system: { _,_,_ in true }).0 == nil)
+    precondition(mouse([windowRow(9,8,area,1)]).0 == "window_owner")
+    precondition(mouse([windowRow(9,7,edge,1)]).0 == "window_geometry")
+    precondition(mouse([windowRow(9,7,area,0)]).0 == "window_hidden")
+    precondition(mouse([]).0 == "window_missing" && mouse([[:]]).0 == "window_metadata")
+    precondition(mouse([windowRow(8,5,edge,1), bound], at: nil).0 == nil)
     print("FrameTests PASS")
   }
 }

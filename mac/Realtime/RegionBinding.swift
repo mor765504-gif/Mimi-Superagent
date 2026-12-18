@@ -57,6 +57,7 @@ final class RTRegionBinding: @unchecked Sendable {
     private let geometry: RTFrame
     private var rows = [[Run]]()
     private var cached: RTFrame?
+    private var lastTrace: RTBindingTrace?
     private let lock = NSLock()
 
     init?(rule:RTVisualRule, source:RTFrame, anchor:[Int]?, workspace:Bool) {
@@ -93,7 +94,19 @@ final class RTRegionBinding: @unchecked Sendable {
                 guard let window else { return true }
                 return surface.observesLayers(frame) && frame.windowAt(x:action.x,y:action.y) == window &&
                     surface.clickScope(RTCommand(op:"click",x:action.x,y:action.y),source:frame) == window
-            }, detect:{ [self] frame in detect(frame) })
+            }, trace:{ [weak self] in self?.trace() },
+            detect:{ [self] frame in detect(frame) })
+    }
+
+    func trace() -> RTBindingTrace? { lock.withLock { lastTrace } }
+
+    private func record(_ trace: RTBindingTrace) {
+        lock.withLock { lastTrace = trace }
+    }
+
+    private static func empty(_ reason: String) -> RTBindingTrace {
+        .init(reason: reason, pixels: 0, components: 0, areaRejected: 0,
+              fillRejected: 0, aspectRejected: 0, accepted: 0)
     }
 
     private func update(_ frame:RTFrame) {
@@ -148,7 +161,9 @@ final class RTRegionBinding: @unchecked Sendable {
     }
 
     // Eight-connected components via a union of overlapping adjacent runs.
-    private func components() -> [Component] {
+    // Filters are applied in a fixed order so the trace names the first
+    // constraint that removed the target instead of only reporting absence.
+    private func components() -> ([Component], RTBindingTrace) {
         var nodes = [Run](), parents = [Int]()
         func root(_ start:Int) -> Int {
             var i = start
@@ -177,13 +192,49 @@ final class RTRegionBinding: @unchecked Sendable {
         }
         var groups = [Int:Component]()
         for (i,r) in nodes.enumerated() { groups[root(i),default:Component()].add(r) }
-        return groups.values.filter { $0.qualifies(rule,in:Int(rect.width)*Int(rect.height)) }
-            .sorted { ($0.top,$0.left,$0.runs[0].x) < ($1.top,$1.left,$1.runs[0].x) }
+        let raw = Array(groups.values)
+        let pixels = rows.reduce(0) { total, row in total + row.reduce(0) { $0 + $1.length } }
+        let searchArea = Int(rect.width) * Int(rect.height)
+        func inside(_ value: Double, _ pair: [Double]?) -> Bool {
+            guard let pair else { return true }
+            return pair[0] <= value && value <= pair[1]
+        }
+        var areaRejected = 0, fillRejected = 0, aspectRejected = 0
+        var accepted = [Component]()
+        for part in raw {
+            guard inside(Double(part.area) / Double(searchArea), rule.area) else {
+                areaRejected += 1
+                continue
+            }
+            guard inside(Double(part.area) / Double(part.width * part.height), rule.fill) else {
+                fillRejected += 1
+                continue
+            }
+            guard inside(Double(part.width) / Double(part.height), rule.aspect) else {
+                aspectRejected += 1
+                continue
+            }
+            accepted.append(part)
+        }
+        let reason: String
+        if pixels == 0 { reason = "no_pixels" }
+        else if raw.isEmpty { reason = "no_components" }
+        else if accepted.isEmpty {
+            reason = areaRejected > 0 ? "filtered_area"
+                : fillRejected > 0 ? "filtered_fill" : "filtered_aspect"
+        } else { reason = "ok" }
+        let trace = RTBindingTrace(reason: reason, pixels: pixels, components: raw.count,
+            areaRejected: areaRejected, fillRejected: fillRejected,
+            aspectRejected: aspectRejected, accepted: accepted.count)
+        return (accepted.sorted { ($0.top,$0.left,$0.runs[0].x) < ($1.top,$1.left,$1.runs[0].x) }, trace)
     }
 
     func detect(_ frame:RTFrame) -> RTDetection {
         guard geometry.sameGeometry(as:frame), rect.maxX <= Double(frame.width), rect.maxY <= Double(frame.height)
-        else { return .unobservable }
+        else {
+            record(Self.empty("geometry"))
+            return .unobservable
+        }
         if let window {
             let area = frame.captureBounds
             let sx = area.width/Double(frame.width), sy = area.height/Double(frame.height)
@@ -192,14 +243,21 @@ final class RTRegionBinding: @unchecked Sendable {
             guard let owner = frame.windowLayers.firstIndex(where: { $0.0 == window }),
                   frame.windowLayers[owner].1.contains(roi),
                   !frame.windowLayers[..<owner].contains(where: { $0.1.intersects(roi) })
-            else { return .unobservable }
+            else {
+                record(Self.empty("window_layer"))
+                return .unobservable
+            }
         }
-        let parts = lock.withLock {
+        let (parts, baseTrace) = lock.withLock {
             update(frame)
-            return components()
+            let result = components()
+            lastTrace = result.1
+            return result
         }
         guard !parts.isEmpty else { return .absent }
-        guard parts.count == (rule.equivalentPair == true ? 2 : 1) else {
+        let expected = rule.equivalentPair == true ? 2 : 1
+        guard parts.count == expected else {
+            record(baseTrace.withReason(parts.count > expected ? "multiple" : "fewer_than_pair"))
             // Include exact run geometry and texture in deterministic scan order.
             var signature = Data()
             frame.withBGRA { pixels,stride in

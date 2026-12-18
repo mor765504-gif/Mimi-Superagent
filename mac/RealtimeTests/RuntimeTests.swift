@@ -162,6 +162,8 @@ struct RTBoundCheck {
     func invalidatePending() { invalidations += 1 }
     var keyboardFailureStage: String?
     var keyboardOcclusion = [String:String]()
+    var inputFailureStage: String?
+    var inputOcclusion = [String:String]()
     var focusOK = true
     var canPipelineClicks = false
     var desktop = false
@@ -615,11 +617,46 @@ struct RTBoundCheck {
         print("Desktop independent dispatch, controlled cross-turn handoff and fallback PASS")
     }
 
+    static func inputFailureDiagnostics() async throws {
+        let surface = RTSurface(), model = RTModel()
+        model.high = true
+        let audit = RTSessionAudit()
+        var ended = false
+        let runtime = RTRuntime(surface: surface, model: model, goal: "click once", emit: { row in
+            audit.record(row)
+            if row["kind"] as? String == "stopped" { ended = true }
+        }, confirm: { _, _ in true })
+        try await runtime.start()
+        surface.frame(RTFrame(seq: 1, scene: 1))
+        await until { model.calls == [1] }
+        model.emit([RTCommand(op: "click", x: 10, y: 10)], request: 1)
+        await until { surface.callbacks.count == 1 }
+        surface.inputFailureStage = "window_occluded"
+        surface.inputOcclusion = ["occluder": "external", "occlusion_area": "partial"]
+        surface.callbacks[0](false, 0)
+        await until { ended }
+        let data = try audit.data()
+        let log = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        let rows = log["events"] as! [[String: Any]]
+        precondition(rows.contains {
+            $0["kind"] as? String == "receipt" && $0["action_id"] as? Int == 1 &&
+            $0["input_failure"] as? String == "window_occluded" &&
+            $0["occluder"] as? String == "external" && $0["occlusion_area"] as? String == "partial" &&
+            $0["delivery"] as? String == "failed"
+        })
+        precondition(rows.contains { $0["kind"] as? String == "post" && $0["delivery"] as? String == "queued" })
+        precondition(!rows.contains { $0["kind"] as? String == "receipt" && $0["action_id"] as? Int == 1 && $0["ok"] as? Bool == true })
+        print("Input failure stage attribution and no replay PASS")
+    }
+
     static func main() async throws {
         try await persistentCases()
+        try await initialBindingRecovery()
+        try await recoveryCases()
         try await desktopHandoffs()
         try await conflictAtAuthorization()
         try await races()
+        try await inputFailureDiagnostics()
         try await concurrencyCases()
         print("Independent scheduler cases PASS")
         try await interruptedResponse()

@@ -194,6 +194,11 @@ class Trials(unittest.IsolatedAsyncioTestCase):
         linked, = recurring_slq_evidence(rows)
         self.assertEqual(linked["instances"], 2)
         self.assertEqual(linked["action_ids"], [1, 2])
+        # The concurrency fixture writes a separate review trace. Read it back
+        # losslessly and prove a review-only trace cannot manufacture actions.
+        reviewEnvelope = json.loads(Path(path + ".review").read_bytes())
+        self.assertEqual(read_audit(reviewEnvelope), reviewEnvelope)
+        self.assertEqual(recurring_slq_evidence(reviewEnvelope["events"]), [])
         for kind in ("semantic_registered", "step_registered", "step_bound", "spatial_ready",
                      "authorized", "validated", "post", "receipt", "reconciled", "network", "request_started"):
             self.assertEqual(recurring_slq_evidence([r for r in rows if r["kind"] != kind]), [], kind)

@@ -5,7 +5,7 @@ import Foundation
 struct RTCommand: Sendable, Equatable {
     let op: String
     let x, y, x2, y2, dx, dy: Int
-    let text: String
+    var text: String
     let modifiers: [String]
     let callID: String
     let dispatch: String?
@@ -199,7 +199,7 @@ struct RTToolStream {
         let step: [String:Any] = ["type":"object","properties":fields,
             "required":["target","operation","trigger","on_missing","on_ambiguous"],"additionalProperties":false]
         return ["type":"function","name":"target_plan",
-            "description":"Register once, submitted alone. One recurring click step can bind all future matches locally. visual_rule needs predicate and, in workspace only, anchor_box. Only click may repeat. Other bindings require once + review. Omit after for sequence, [] for roots, else zero-based parents. verify checks presence. A nonterminal gesture needs expected (once) or releaseOnDelivery, a nonterminal recurring step needs advance.",
+            "description":"Register once, submitted alone. One recurring click step can bind all future matches locally. visual_rule needs predicate (metric and range); area, fill, aspect and region are optional and default to any/whole view. In workspace only it also needs anchor_box. Use rgbDistance for a specific color; chroma matches every saturated color. Prefer generous ranges and omit shape filters that vary. Only click may repeat. Other bindings require once + review. Omit after for sequence, [] for roots, else zero-based parents. verify checks presence. A nonterminal gesture needs expected (once) or releaseOnDelivery, a nonterminal recurring step needs advance.",
             "parameters":["type":"object","properties":["steps":["type":"array","items":step]],
                           "required":["steps"],"additionalProperties":false] as [String:Any]]
     }

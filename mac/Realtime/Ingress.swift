@@ -223,7 +223,7 @@ final class RTIngress: @unchecked Sendable {
       let w = max(1, Int((Double(image.width) * scale).rounded()))
       let h = max(1, Int((Double(image.height) * scale).rounded()))
       guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
-        bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+        bytesPerRow: 0, space: RTVisualColor.space,
         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw RTIngressError.encoding }
       context.interpolationQuality = .high
       context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
