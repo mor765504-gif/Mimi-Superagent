@@ -4,6 +4,15 @@
 
 完整只读审计报告（仓库外层 `mimi-v3-audit/`，未纳入公共仓库）：`repo.md`（资产/26 节/发布边界）、`vision.md`（视觉语义与 A 题）、`input.md`（输入与 B 题）、`task.md`（持久任务/复核/恢复）、`verify.md`（测试/证据链/CI）。以下只汇总会被本轮代码或后续验收直接使用的结论。
 
+## 0. 实机复测（2026-12-19）
+
+随后在真实桌面运行了修正场景与 TextEdit 任务，完整记录见 [20261219 实机报告](../../realtime-vision-v3-20261219/live/README.md)：
+
+- **A 业务 PASS**：4 轮绿色目标全部命中，0 误点，4 次 L1 成功、4 次 L3 反馈，模型报告完成。**持续语义 FAIL**：7 次请求全部为普通 `click`，没有 `target_plan`、绑定或 S/L/Q 复用。
+- **A 覆盖层诊断得到实机验证**：Skydive 全屏 layer 102 覆盖层与残留 `screencaptureui` layer 24 会让点击以 `window_occluded/external/opaque/full` 失败；临时隐藏/清理后测试恢复，Skydive 已恢复显示。
+- **B 定位到新 bug 并修复**：TextEdit 文档窗口前出现同进程 66×20 辅助窗口 `Window`（约覆盖 0.43%），基线整窗键盘检查把它当作遮挡，导致 `click` 成功后 `typeText` 以 `window_occluded/same_process/under_one_percent` 被拒。`9d30891` 让键盘遮挡跳过同进程窗口（AX 焦点检查保留），鼠标检查不变。
+- 修复后的 B 实机复测连续遇到服务端 HTTP 550/401，**未取得文本写入通过证据**；离线回归与 CI 已通过，B 修复的真实效果仍为 NOT_RUN。
+
 ## 1. 审计结论
 
 ### 1.1 必须保留的历史事实
@@ -31,7 +40,7 @@
 ### 1.4 输入执行链
 
 - 基线 `plainClick` 的全部失败分支只返回无原因布尔；`receipt` 只有键盘附带 `keyboard_failure`/遮挡类别。B 的 `L1 failed, down=0` 因此必然无法区分几何、遮挡、前台、命中、权限、末次帧复验或截止。本轮为所有输入增加 `input_failure` 与脱敏遮挡类别，并记录入口拒绝的 L1 终结事件。
-- 基线鼠标范围检查不跳过 `alpha=0` 窗口，与键盘检查不一致；本轮统一跳过全透明窗口，并导出遮挡者类别/层级/透明度/相交档位。真实 B 的具体遮挡者仍无法从旧日志恢复，需下一次可诊断重跑确认。
+- 基线鼠标范围检查不跳过 `alpha=0` 窗口，与键盘检查不一致；本轮统一跳过全透明窗口，并导出遮挡者类别/层级/透明度/相交档位。实机复测进一步暴露 TextEdit 同进程辅助窗口导致的键盘误拦，已在 `9d30891` 修复；历史 B 是否同一遮挡者仍无法从旧日志确认。
 - 单窗口 `displayBounds` 原先固定为主屏 bounds；本轮记录目标窗口所在显示器，避免副屏窗口被错误拒绝。
 - 复核拒绝原先无事件；本轮记录 `review_rejected`（shape/rule/binding/evidence/stale/reconcile）。
 
@@ -65,6 +74,7 @@
 ### 2.3 输入与诊断
 
 - `mac/Realtime/Surface.swift` / `Runtime.swift`：`inputFailureStage`、`inputOcclusion` 覆盖 click/keyboard/drag/scroll 等；`mouseWindowFailure` 可离线测试；跳过 alpha=0；透传遮挡类别；副屏 `displayBounds` 修正。
+- `mac/Realtime/Surface.swift`：`keyboardWindowFailure` 忽略同进程辅助窗口（键盘路由由 AX 焦点检查约束），鼠标范围检查保持严格；`FrameTests` 更新正反例。
 - `mac/Realtime/SessionAudit.swift` / `tools/realtime/native_trials.py`：导出白名单加入 `binding_reason`/计数、`initial_binding`、`input_failure`、`review_rejected`、`input_failure` 枚举；补 `manual`/`closed`/`replaced`/`inactive`/`start_failed`/`asr_failed` 等终止原因，避免被静默丢弃。
 
 ### 2.4 测试、CI 与场景
@@ -89,12 +99,14 @@
 | 同上 `--runs 2 --paired-tail-ms 200` | **退出 0**，4 行；`violations=[]`；marked=True 2 行均 `early_grants=1` 且后继输入提前，marked=False 2 行均为 0 |
 | `bash mac/build.sh /tmp/mimi-build-final` | **退出 0**，生成并签名 `/tmp/mimi-build-final/Mimi.app`；仅编译/打包检查，未安装到 `/Applications`，未启动实机 |
 | GitHub Actions `Realtime vision checks`（PR #41，run [50329687562](https://github.com/mor765504-gif/Mimi-Superagent/actions/runs/50329687562)） | **success**；macOS runner 3m50s 内完成 Swift 套件、Python 测试、区域 holdout、场景自检、回环探针与夹具上传；`paired-source` 同步 success |
+| GitHub Actions `Realtime vision checks`（`9d30891`，run [50347286415](https://github.com/mor765504-gif/Mimi-Superagent/actions/runs/50347286415)） | **success**（3m46s），包含同进程键盘修复后的全量离线检查；`paired-source` 首次因 MCP Chrome 启动超时（基础设施）失败，已重跑 |
 
 日志与夹具保存在 `/tmp/mimi-final/`（`swift.log`、`python.log`、`extra.log`、`build.log` 与 `audit*.json`）。`SecKeychainOpen` 弃用告警为既有告警。
 
 ## 4. 未验证与下一步
 
 1. **F15 实机仍为 NOT_RUN。** 需独立授权后重新冻结：修正后的绿色场景 + `green/plan.txt`；A 类干扰物、TextEdit 键盘、跨应用/多窗口、持续语义跨实例、真实回调乱序、性能分位数分别记录。
+   - 2026-12-19 的实机只覆盖了 A 业务成功与 B 遮挡定位；A 持续语义未激活，B 写入因 550/401 未重测，不能算 F15 通过。
 2. A 的历史归因需先确认当时运行的 `Scenes` 二进制；在无法找回时保留 FAIL，并标注 TEST_HARNESS/证据不足。
 3. B 的失败阶段需下一次重跑验证；新 `input_failure`/遮挡类别会直接区分遮挡、前台、命中、复验等分支，但不会在所有失败分支自动修复。
 4. SCStream 的 sRGB 输出与真实显示器色彩校准尚未实机核对；离线只能验证 `CGImage` 色彩空间、合成谓词与图像编码路径。B 的真实遮挡者、A 的实际谓词仍无法从旧日志还原。
