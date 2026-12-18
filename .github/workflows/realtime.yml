@@ -1,4 +1,6 @@
 name: Realtime vision checks
+# Offline only. Audit and evidence boundaries:
+# docs/history/realtime-vision-v3-20261218/cua-hardening/README.md
 
 on:
   pull_request:

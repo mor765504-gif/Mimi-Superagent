@@ -88,6 +88,7 @@
 | `PYTHONPATH=backend:. python -m tools.realtime.pipeline_probe --runs 2` | **退出 0**，2 行；`violations=[]`；`overlap=OBSERVED`；`parent_new_encodes_before_completed=1` |
 | 同上 `--runs 2 --paired-tail-ms 200` | **退出 0**，4 行；`violations=[]`；marked=True 2 行均 `early_grants=1` 且后继输入提前，marked=False 2 行均为 0 |
 | `bash mac/build.sh /tmp/mimi-build-final` | **退出 0**，生成并签名 `/tmp/mimi-build-final/Mimi.app`；仅编译/打包检查，未安装到 `/Applications`，未启动实机 |
+| GitHub Actions `Realtime vision checks`（PR #41，run [50329687562](https://github.com/mor765504-gif/Mimi-Superagent/actions/runs/50329687562)） | **success**；macOS runner 3m50s 内完成 Swift 套件、Python 测试、区域 holdout、场景自检、回环探针与夹具上传；`paired-source` 同步 success |
 
 日志与夹具保存在 `/tmp/mimi-final/`（`swift.log`、`python.log`、`extra.log`、`build.log` 与 `audit*.json`）。`SecKeychainOpen` 弃用告警为既有告警。
 
@@ -102,4 +103,4 @@
 
 ## 5. 回退
 
-本轮改动集中在一个提交中，回退该提交即可恢复到 `287769c` 的源码/测试/CI；历史 `docs/history/.../96f6c9e/**` 与 `docs/history/.../real-six/**` 未被修改。新增的 `tools/realtime/holdout/green/` 与 CI 工作流可随提交一起回退。
+本轮改动集中在 `57ff673`（源码、测试、场景、文档与 CI）、`bdcaeb8`（CI fixture 环境修正）及后续文档补充提交；回退这些提交即可恢复到 `287769c` 的源码/测试/CI。历史 `docs/history/.../96f6c9e/**` 与 `docs/history/.../real-six/**` 未被修改。新增的 `tools/realtime/holdout/green/` 与 CI 工作流可随提交一起回退。
